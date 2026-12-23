@@ -298,17 +298,30 @@ fn exchange(
 
 /// A synthetic container in sipnab's shape: two parties, an observer, and
 /// the given dialog objects. Not a capture of anyone's call.
+///
+/// A `uuid` that is not one is the end of one, so a test can name its
+/// container in a few characters and the forwarder's own check passes it.
 fn container(uuid: &str, dialog: &str) -> String {
+    let uuid = if uuid.len() == 36 {
+        uuid.to_owned()
+    } else {
+        let end: String = uuid.chars().filter(char::is_ascii_hexdigit).collect();
+        format!("018bcfe5-6800-8a6b-a667-{end:0>12}")
+    };
     format!(
         r#"{{"vcon":"0.4.0","uuid":"{uuid}","created_at":"2026-10-07T12:00:00+00:00","extensions":["sip-signaling","CC"],"parties":[{{"tel":"+15550100001","validation":"none"}},{{"tel":"+15550100002","validation":"none"}},{{"validation":"none","role":"observer"}}],"dialog":[{dialog}],"attachments":[],"analysis":[]}}"#
     )
 }
 
+/// The end of the uuid of a container a scripted store refuses.
+const REFUSE_ME: &str = "deadbeefdead";
+
 /// A recording Dialog Object, the kind `--retain-audio` makes sipnab write.
 const RECORDING: &str = r#"{"type":"recording","parties":[0,1],"start":"2026-10-07T12:00:00+00:00","mediatype":"audio/x-wav","encoding":"base64url","body":"UklGRg"}"#;
 
 /// The Dialog Object sipnab writes when the run kept no audio.
-const NO_CONTENT: &str = r#"{"sip_call_id":"synthetic-1@192.0.2.1"}"#;
+const NO_CONTENT: &str =
+    r#"{"type":"recording","parties":[0,1],"start":"2026-10-07T12:00:00+00:00"}"#;
 
 /// A spool with an auth file beside it, and the settings that forward it.
 struct Rig {
@@ -849,12 +862,10 @@ fn a_container_rewritten_during_its_send_stays_and_goes_again() -> Result<(), Te
 /// forwarder PUTs the container to it, uuid filled in from the container.
 #[test]
 fn a_409_with_a_replace_url_is_put_to_the_uuid() -> Result<(), TestError> {
-    let store = FakeStore::start(|req, _| {
-        if req.method == "POST" {
-            Reply::Status(409, "exists".into())
-        } else {
-            Reply::Status(200, "{}".into())
-        }
+    let store = FakeStore::start(|req, _| match req.method.as_str() {
+        "POST" => Reply::Status(409, "exists".into()),
+        "GET" => Reply::Status(403, "no read scope".into()),
+        _ => Reply::Status(200, "{}".into()),
     })?;
     let mut rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     rig.settings.replace_url = Some(store.url("/v1/vcons/{uuid}"));
@@ -863,9 +874,14 @@ fn a_409_with_a_replace_url_is_put_to_the_uuid() -> Result<(), TestError> {
 
     let report = rig.forwarder()?.pass(Instant::now(), &never);
 
-    let seen = store.requests();
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[1].method, "PUT");
+    // The GET that asks what the store holds was refused, and the operator
+    // named the replace URL.
+    assert_eq!(
+        methods(&store),
+        ["POST", "GET", "PUT"],
+        "asked what the store holds, then replaced"
+    );
+    let seen = store.requests().split_off(1);
     assert_eq!(
         seen[1].target,
         "/v1/vcons/018bcfe5-6800-8a6b-a667-78f1c5213809"
@@ -883,23 +899,481 @@ fn a_409_without_a_replace_url_is_a_refusal() -> Result<(), TestError> {
     let rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     rig.drop_in("k.vcon.json", &container("018bcfe5-8", RECORDING))?;
     let report = rig.forwarder()?.pass(Instant::now(), &never);
-    assert_eq!(store.requests().len(), 1);
+    assert_eq!(methods(&store), ["POST", "GET"], "asked what it holds");
     assert_eq!(report.refused, ["k.vcon.json"]);
     Ok(())
 }
 
-/// A container is sent unchanged, a Dialog Object without `type` and
-/// `parties` included: the forwarder never adjusts or refuses a container
-/// for its content.
+/// A container sipnab's own check refuses is not sent: it goes to the failed
+/// directory, and its record names the rule, in words.
 #[test]
-fn a_dialog_without_type_or_parties_is_sent_unchanged() -> Result<(), TestError> {
+fn a_container_the_own_check_refuses_is_not_sent() -> Result<(), TestError> {
     let store = FakeStore::start(|_, _| Reply::Status(201, String::new()))?;
     let rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
-    let bytes = container("018bcfe5-10", NO_CONTENT);
-    rig.drop_in("n.vcon.json", &bytes)?;
+    let stereo = stereo_recording();
+    let without = container("10", &stereo.replace(r#""parties":[0,1],"#, ""));
+    rig.drop_in("n.vcon.json", &without)?;
+    rig.drop_in("o.vcon.json", &container("11", &stereo))?;
     let report = rig.forwarder()?.pass(Instant::now(), &never);
-    assert_eq!(store.requests()[0].body, bytes.as_bytes());
-    assert_eq!(report.delivered, ["n.vcon.json"]);
+    assert_eq!(
+        report.refused,
+        ["n.vcon.json"],
+        "the check refuses the one without parties"
+    );
+    assert_eq!(report.delivered, ["o.vcon.json"], "and passes the other");
+    let sent = store.requests();
+    assert_eq!(sent.len(), 1, "only the one with parties: {sent:?}");
+    let record = failure_record(&rig, "n.vcon.json")?;
+    assert!(record["status"].is_null(), "{record}");
+    let reason = record["reason"].as_str().ok_or("a reason")?;
+    assert!(
+        reason.contains("4.3.4-channels at /dialog/0/parties"),
+        "{reason}"
+    );
+    Ok(())
+}
+
+/// A recording of two channels, silence in a WAV, with a party for each.
+fn stereo_recording() -> String {
+    use base64::Engine as _;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&52u32.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&[1, 0, 2, 0]);
+    wav.extend_from_slice(&8000u32.to_le_bytes());
+    wav.extend_from_slice(&32000u32.to_le_bytes());
+    wav.extend_from_slice(&[4, 0, 16, 0]);
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&[0; 16]);
+    let body = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(wav);
+    format!(
+        r#"{{"type":"recording","parties":[0,1],"start":"2026-10-07T12:00:00+00:00","mediatype":"audio/x-wav","encoding":"base64url","body":"{body}"}}"#
+    )
+}
+
+/// The record beside a refused container.
+fn failure_record(rig: &Rig, name: &str) -> Result<serde_json::Value, TestError> {
+    let path = rig.settings.failed_dir.join(format!("{name}.error.json"));
+    Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+}
+
+// ── A uuid the store holds ──────────────────────────────────────────────
+
+/// The version of a call: `messages` SIP messages, `seconds` of audio, and
+/// whether the call had ended.
+fn version(messages: u32, seconds: f64, ended: bool) -> Result<String, TestError> {
+    let mut doc: serde_json::Value = serde_json::from_str(&container("77", NO_CONTENT))?;
+    if seconds > 0.0 {
+        doc["dialog"][0] = serde_json::from_str(RECORDING)?;
+        doc["dialog"][0]["duration"] = serde_json::json!(seconds);
+    }
+    let trace: Vec<serde_json::Value> = (0..messages)
+        .map(|n| serde_json::json!({"timestamp": format!("2026-10-07T12:00:{n:02}Z")}))
+        .collect();
+    let start = "2026-10-07T12:00:00+00:00";
+    for (purpose, body) in [
+        ("sip-message-trace", serde_json::json!({"messages": trace})),
+        (
+            "sipnab-capture-completeness",
+            serde_json::json!({"call_ended": ended}),
+        ),
+    ] {
+        let attachment = serde_json::json!({
+            "purpose": purpose, "party": 2, "dialog": 0, "start": start,
+            "mediatype": "application/json", "encoding": "json", "body": body,
+        });
+        doc["attachments"]
+            .as_array_mut()
+            .ok_or("attachments")?
+            .push(attachment);
+    }
+    Ok(doc.to_string())
+}
+
+/// The uuid [`version`] gives.
+const VERSION_UUID: &str = "018bcfe5-6800-8a6b-a667-000000000077";
+
+/// What a [`versioned_store`] holds: the bytes and a version number.
+type Versions = Arc<Mutex<Vec<(Vec<u8>, u32)>>>;
+
+/// A store that answers as vcon-server 0.6 does: `POST /vcons` gives `201`
+/// with `Location` and `ETag`, `200` for the same bytes again and `409` for
+/// others under a held uuid; `PUT /vcons/{uuid}` needs `If-Match` with the
+/// current version (`428` without it, `412` for another); `GET` answers
+/// `403` unless `readable`.
+fn versioned_store(readable: bool) -> Result<(FakeStore, Versions), TestError> {
+    let held: Versions = Arc::new(Mutex::new(Vec::new()));
+    let kept = held.clone();
+    let store = FakeStore::start(move |req, _| {
+        let mut held = kept.lock();
+        let answer = |status: u16, version: u32, body: &str| {
+            Reply::Raw(format!(
+                "HTTP/1.1 {status} Scripted\r\nLocation: /vcons/{VERSION_UUID}\r\n\
+                 ETag: \"v{version}\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            ))
+        };
+        let conflict = r#"{"status":409,"title":"Another vCon holds the uuid"}"#;
+        let current = held.first().cloned();
+        match (req.method.as_str(), current) {
+            ("POST", None) => {
+                held.push((req.body.clone(), 1));
+                answer(201, 1, "")
+            }
+            ("POST", Some((bytes, n))) if bytes == req.body => answer(200, n, ""),
+            ("POST", Some(_)) => Reply::Status(409, conflict.into()),
+            ("GET", Some((bytes, n))) if readable => {
+                answer(200, n, &String::from_utf8_lossy(&bytes))
+            }
+            ("GET", Some(_)) => Reply::Status(403, "no read scope".into()),
+            ("PUT", Some((_, n))) => match req.header("if-match").as_slice() {
+                [] => Reply::Status(428, "If-Match is needed".into()),
+                [tag] if *tag == format!("\"v{n}\"") => {
+                    held[0] = (req.body.clone(), n + 1);
+                    answer(200, n + 1, "")
+                }
+                _ => Reply::Status(412, "not the current version".into()),
+            },
+            _ => Reply::Status(404, "not found".into()),
+        }
+    })?;
+    Ok((store, held))
+}
+
+/// The methods a store saw, in order.
+fn methods(store: &FakeStore) -> Vec<String> {
+    store.requests().iter().map(|r| r.method.clone()).collect()
+}
+
+/// A later version with more in it replaces the first with `If-Match`, on
+/// the word of the first answer alone: the key may only write. That holds
+/// after a restart of the forwarder too, and again for a third version.
+#[test]
+fn a_later_version_replaces_the_one_the_forwarder_delivered() -> Result<(), TestError> {
+    let (store, held) = versioned_store(false)?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    for (n, messages) in [(1u32, 4u32), (2, 6), (3, 8)] {
+        let bytes = version(messages, 9.58, n > 1)?;
+        rig.drop_in("v.vcon.json", &bytes)?;
+        let report = rig.forwarder()?.pass(Instant::now(), &never);
+        assert_eq!(report.delivered, ["v.vcon.json"], "version {n}");
+        assert_eq!(
+            held.lock().first(),
+            Some(&(bytes.into_bytes(), n)),
+            "the store holds version {n}"
+        );
+    }
+    assert_eq!(
+        methods(&store),
+        ["POST", "PUT", "PUT"],
+        "the first answer is enough: no GET"
+    );
+    assert!(
+        names_in(&rig.settings.failed_dir).is_empty(),
+        "nothing was refused"
+    );
+    Ok(())
+}
+
+/// A later version with less in it is not sent, and the store keeps the
+/// first; one that has more messages and less audio is refused, and the
+/// record says what each holds.
+#[test]
+fn a_later_version_with_less_never_replaces_the_first() -> Result<(), TestError> {
+    let (store, held) = versioned_store(true)?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    let mut fwd = rig.forwarder()?;
+    let first = version(4, 9.58, false)?;
+    rig.drop_in("v.vcon.json", &first)?;
+    fwd.pass(Instant::now(), &never);
+
+    rig.drop_in("v.vcon.json", &version(3, 9.58, false)?)?;
+    let report = fwd.pass(Instant::now(), &never);
+    assert_eq!(report.delivered, ["v.vcon.json"], "the store holds it all");
+    assert_eq!(methods(&store), ["POST"], "nothing was sent");
+    let delivered = rig.settings.done_dir.join("v.vcon.json");
+    assert_eq!(
+        std::fs::read_to_string(delivered)?,
+        first,
+        "the copy of what the store holds stays"
+    );
+
+    rig.drop_in("v.vcon.json", &version(6, 0.0, true)?)?;
+    let report = fwd.pass(Instant::now(), &never);
+    assert_eq!(
+        report.refused,
+        ["v.vcon.json"],
+        "neither version holds the other"
+    );
+    let reason = failure_record(&rig, "v.vcon.json")?["reason"].clone();
+    let reason = reason.as_str().ok_or("a reason")?;
+    assert!(
+        reason.contains("stored: 4 SIP message(s), 9.6 s of audio")
+            && reason.contains("this one: 6 SIP message(s), 0.0 s of audio"),
+        "{reason}"
+    );
+    assert_eq!(
+        held.lock().first(),
+        Some(&(first.into_bytes(), 1)),
+        "the store keeps the first"
+    );
+    Ok(())
+}
+
+/// Without the first answer (an earlier release delivered it) the stored
+/// vCon is read and compared; a key that may not read it gets a refusal that
+/// says so, and never counts the `409` as delivered.
+#[test]
+fn a_409_is_judged_by_the_stored_vcon() -> Result<(), TestError> {
+    for readable in [true, false] {
+        let (store, held) = versioned_store(readable)?;
+        held.lock().push((version(4, 9.58, false)?.into_bytes(), 1));
+        let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+        let later = version(6, 9.58, true)?;
+        rig.drop_in("v.vcon.json", &later)?;
+        let report = rig.forwarder()?.pass(Instant::now(), &never);
+        if readable {
+            assert_eq!(
+                report.delivered,
+                ["v.vcon.json"],
+                "a version with more is delivered"
+            );
+            assert_eq!(
+                methods(&store),
+                ["POST", "GET", "PUT"],
+                "compared, then replaced"
+            );
+            assert_eq!(
+                held.lock().first(),
+                Some(&(later.into_bytes(), 2)),
+                "the store holds the later version"
+            );
+        } else {
+            assert_eq!(report.refused, ["v.vcon.json"], "unread, so not replaced");
+            let record = failure_record(&rig, "v.vcon.json")?;
+            assert_eq!(record["status"], 409, "the record keeps the store's status");
+            let reason = record["reason"].as_str().ok_or("a reason")?;
+            assert!(
+                reason.contains("Give the key the scope to read"),
+                "{reason}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// With a replace URL, only a key that may not read replaces a vCon unread. A
+/// store that fails to answer the read is asked again, a bounded number of
+/// times, and an answer that is not that vCon is a refusal: in neither case
+/// is anything replaced.
+#[test]
+fn a_failed_read_never_replaces_the_stored_vcon() -> Result<(), TestError> {
+    for (status, tries) in [(500u16, 13usize), (404, 1), (200, 1)] {
+        let store = FakeStore::start(move |req, _| match req.method.as_str() {
+            "POST" => Reply::Status(409, "exists".into()),
+            _ => Reply::Status(status, "{}".into()),
+        })?;
+        let mut rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+        rig.settings.replace_url = Some(store.url("/vcons/{uuid}"));
+        rig.drop_in("v.vcon.json", &version(6, 9.58, true)?)?;
+        let mut fwd = rig.forwarder()?;
+        let start = Instant::now();
+        let mut passes = 0usize;
+        loop {
+            let at = start + Duration::from_secs(400 * u64::try_from(passes)?);
+            let report = fwd.pass(at, &never);
+            passes += 1;
+            if !report.refused.is_empty() {
+                break;
+            }
+            assert_eq!(report.waiting, ["v.vcon.json"], "{status}");
+            assert!(passes < 50, "{status}: retried without end");
+        }
+        assert_eq!(passes, tries, "{status}");
+        assert!(!methods(&store).contains(&"PUT".to_owned()), "{status}");
+        assert_eq!(
+            failure_record(&rig, "v.vcon.json")?["status"],
+            409,
+            "{status}: the record keeps the 409"
+        );
+    }
+    Ok(())
+}
+
+/// A store that lets no vCon be read there, whatever the key, is treated as
+/// one that refuses the key: with a replace URL the stored vCon is replaced
+/// unread, as the operator asked.
+#[test]
+fn a_store_without_a_read_route_is_replaced_by_the_replace_url() -> Result<(), TestError> {
+    for status in [401u16, 403, 405, 501] {
+        let store = FakeStore::start(move |req, _| match req.method.as_str() {
+            "POST" => Reply::Status(409, "exists".into()),
+            "GET" => Reply::Status(status, "no".into()),
+            _ => Reply::Status(200, "{}".into()),
+        })?;
+        let mut rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+        rig.settings.replace_url = Some(store.url("/vcons/{uuid}"));
+        rig.drop_in("v.vcon.json", &version(6, 9.58, true)?)?;
+        let report = rig.forwarder()?.pass(Instant::now(), &never);
+        assert_eq!(report.delivered, ["v.vcon.json"], "{status}");
+        assert_eq!(methods(&store), ["POST", "GET", "PUT"], "{status}");
+    }
+    Ok(())
+}
+
+/// An outage in which the container was not sent does not count as a look at
+/// the stored one: the first failed read after it is tried again.
+#[test]
+fn an_outage_before_the_409_does_not_use_up_the_looks() -> Result<(), TestError> {
+    let store = FakeStore::start(|req, n| match req.method.as_str() {
+        "POST" if n < 15 => Reply::Status(503, "down".into()),
+        "POST" => Reply::Status(409, "exists".into()),
+        _ => Reply::Status(503, "down".into()),
+    })?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    rig.drop_in("v.vcon.json", &version(6, 9.58, true)?)?;
+    let mut fwd = rig.forwarder()?;
+    let start = Instant::now();
+    for pass in 0..16u64 {
+        let report = fwd.pass(start + Duration::from_secs(400 * pass), &never);
+        assert_eq!(report.waiting, ["v.vcon.json"], "pass {pass}");
+    }
+    assert_eq!(
+        methods(&store).last().map(String::as_str),
+        Some("GET"),
+        "the stored vCon was asked for once"
+    );
+    Ok(())
+}
+
+/// A store that refuses each conditional replacement of the version it named
+/// itself is not asked without end.
+#[test]
+fn a_store_that_refuses_every_replacement_gets_a_refusal() -> Result<(), TestError> {
+    let first = version(4, 9.58, false)?;
+    let store = FakeStore::start(move |req, _| match req.method.as_str() {
+        "POST" => Reply::Status(409, "exists".into()),
+        "GET" => Reply::Raw(format!(
+            "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nContent-Length: {}\r\n\r\n{first}",
+            first.len()
+        )),
+        _ => Reply::Status(412, "not the current version".into()),
+    })?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    rig.drop_in("v.vcon.json", &version(6, 9.58, true)?)?;
+    let mut fwd = rig.forwarder()?;
+    let start = Instant::now();
+    let refused = (0..50u64).find(|n| {
+        !fwd.pass(start + Duration::from_secs(400 * n), &never)
+            .refused
+            .is_empty()
+    });
+    assert_eq!(
+        refused,
+        Some(12),
+        "refused after the bounded number of tries"
+    );
+    let reason = failure_record(&rig, "v.vcon.json")?["reason"].clone();
+    assert!(
+        reason.as_str().is_some_and(|r| r.contains("404 or 412")),
+        "{reason}"
+    );
+    Ok(())
+}
+
+/// A vCon another program added a transcript to is not replaced: the later
+/// version would take it away.
+#[test]
+fn what_another_program_added_to_the_stored_vcon_is_not_replaced() -> Result<(), TestError> {
+    let (store, held) = versioned_store(true)?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    let mut fwd = rig.forwarder()?;
+    rig.drop_in("v.vcon.json", &version(4, 9.58, false)?)?;
+    fwd.pass(Instant::now(), &never);
+    let enriched = {
+        let mut held = held.lock();
+        let (bytes, n) = held.first_mut().ok_or("the first version")?;
+        let mut doc: serde_json::Value = serde_json::from_slice(bytes)?;
+        doc["analysis"] = serde_json::json!([{"type": "transcript", "vendor": "example"}]);
+        *bytes = doc.to_string().into_bytes();
+        *n = 2;
+        bytes.clone()
+    };
+    rig.drop_in("v.vcon.json", &version(6, 9.58, true)?)?;
+    let report = fwd.pass(Instant::now(), &never);
+    assert_eq!(
+        report.refused,
+        ["v.vcon.json"],
+        "the transcript would be lost"
+    );
+    assert_eq!(
+        held.lock().first(),
+        Some(&(enriched, 2)),
+        "the store keeps the transcript"
+    );
+    Ok(())
+}
+
+/// A second refusal under a name the failed directory holds gets a name of
+/// its own: neither container is lost.
+#[test]
+fn a_second_refusal_does_not_take_the_place_of_the_first() -> Result<(), TestError> {
+    let store = FakeStore::start(|_, _| Reply::Status(422, r#"{"title":"no"}"#.into()))?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    let mut fwd = rig.forwarder()?;
+    let (one, two) = (version(4, 0.0, true)?, version(5, 0.0, true)?);
+    for bytes in [&one, &two] {
+        rig.drop_in("v.vcon.json", bytes)?;
+        fwd.pass(Instant::now(), &never);
+    }
+    let failed = &rig.settings.failed_dir;
+    assert_eq!(
+        std::fs::read_to_string(failed.join("v.vcon.json"))?,
+        one,
+        "the first refused container stays"
+    );
+    assert_eq!(
+        std::fs::read_to_string(failed.join("v.2.vcon.json"))?,
+        two,
+        "the second is beside it"
+    );
+    let record = failure_record(&rig, "v.2.vcon.json")?;
+    assert_eq!(
+        record["file"], "v.2.vcon.json",
+        "the record names the file it is about"
+    );
+    assert_eq!(record["reason"], "no", "the reason is the store's own");
+    Ok(())
+}
+
+/// The binary says why a container was refused, counts at the end of the
+/// run, and names what waits in the failed directory at the next start.
+#[test]
+fn the_binary_says_why_and_how_many_were_refused() -> Result<(), TestError> {
+    let store = FakeStore::start(|_, _| {
+        let problem = r#"{"status":422,"title":"A dialog is not well formed","rule":"4.5.4-channels","pointer":"/dialog/0/parties"}"#;
+        Reply::Status(422, problem.into())
+    })?;
+    let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+    rig.drop_in("v.vcon.json", &version(4, 0.0, true)?)?;
+    let args = forward_args(&rig, &store.url("/vcons"));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (_, err, code) = sipnab(&args)?;
+    assert_eq!(code, Some(1), "{err}");
+    for said in [
+        "Why: A dialog is not well formed: rule 4.5.4-channels at /dialog/0/parties",
+        "0 delivered, 1 refused, 0 still waiting",
+        "1 refused container(s) are in",
+        "sipnab --vcon-spool-status",
+    ] {
+        assert!(err.contains(said), "{said:?} is not in: {err}");
+    }
+    let (_, err, code) = sipnab(&args)?;
+    assert_eq!(code, Some(0), "nothing to send: {err}");
+    assert!(err.contains("1 refused container(s) are in"), "{err}");
     Ok(())
 }
 
@@ -1100,7 +1574,7 @@ const CREDENTIAL_ENV: &str = "SIPNAB_VCON_FORWARD_AUTH";
 #[test]
 fn once_exits_by_outcome_and_never_prints_the_secret() -> Result<(), TestError> {
     let store = FakeStore::start(|req, _| {
-        if String::from_utf8_lossy(&req.body).contains("refuse-me") {
+        if String::from_utf8_lossy(&req.body).contains(REFUSE_ME) {
             Reply::Status(
                 422,
                 format!("no: {}", req.header("authorization").join(",")),
@@ -1117,7 +1591,7 @@ fn once_exits_by_outcome_and_never_prints_the_secret() -> Result<(), TestError> 
     let (out, err, code) = sipnab(&argv)?;
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
 
-    rig.drop_in("bad.vcon.json", &container("refuse-me", RECORDING))?;
+    rig.drop_in("bad.vcon.json", &container(REFUSE_ME, RECORDING))?;
     let (out2, err2, code2) = sipnab(&argv)?;
     assert_eq!(code2, Some(1), "stdout: {out2}\nstderr: {err2}");
     assert!(
@@ -1254,7 +1728,7 @@ fn the_binary_honors_the_directory_ca_and_timeout_flags() -> Result<(), TestErro
         .with_single_cert(chain, key)?;
     let store = FakeStore::start_with(
         Arc::new(|req: &Recorded, _| {
-            if String::from_utf8_lossy(&req.body).contains("refuse-me") {
+            if String::from_utf8_lossy(&req.body).contains(REFUSE_ME) {
                 Reply::Status(400, "no".into())
             } else {
                 Reply::Status(201, String::new())
@@ -1265,7 +1739,7 @@ fn the_binary_honors_the_directory_ca_and_timeout_flags() -> Result<(), TestErro
     let url = format!("https://{}/v1/vcons", store.addr);
     let rig = Rig::new(&url, "Authorization")?;
     rig.drop_in("ok.vcon.json", &container("018bcfe5-30", RECORDING))?;
-    rig.drop_in("no.vcon.json", &container("refuse-me", RECORDING))?;
+    rig.drop_in("no.vcon.json", &container(REFUSE_ME, RECORDING))?;
     let sent = rig.dir.path().join("sent");
     let held = rig.dir.path().join("held");
     let mut args = forward_args(&rig, &url);
@@ -1427,7 +1901,7 @@ fn env_forward_args(rig: &Rig, url: &str) -> Vec<String> {
 #[test]
 fn the_credential_can_come_from_the_environment() -> Result<(), TestError> {
     let store = FakeStore::start(|req, _| {
-        if String::from_utf8_lossy(&req.body).contains("refuse-me") {
+        if String::from_utf8_lossy(&req.body).contains(REFUSE_ME) {
             Reply::Status(
                 422,
                 format!("no: {}", req.header("authorization").join(",")),
@@ -1438,7 +1912,7 @@ fn the_credential_can_come_from_the_environment() -> Result<(), TestError> {
     })?;
     let rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     rig.drop_in("good.vcon.json", &container("018bcfe5-50", RECORDING))?;
-    rig.drop_in("bad.vcon.json", &container("refuse-me", RECORDING))?;
+    rig.drop_in("bad.vcon.json", &container(REFUSE_ME, RECORDING))?;
     let args = env_forward_args(&rig, &store.url("/v1/vcons"));
     assert!(!args.iter().any(|a| a.contains("auth")), "{args:?}");
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1591,7 +2065,7 @@ fn toml_path(path: &Path) -> String {
 #[test]
 fn the_forwarder_reads_its_settings_from_sipnab_toml() -> Result<(), TestError> {
     let store = FakeStore::start(|req, _| {
-        if String::from_utf8_lossy(&req.body).contains("refuse-me") {
+        if String::from_utf8_lossy(&req.body).contains(REFUSE_ME) {
             Reply::Status(400, "no".into())
         } else {
             Reply::Status(201, String::new())
@@ -1599,7 +2073,7 @@ fn the_forwarder_reads_its_settings_from_sipnab_toml() -> Result<(), TestError> 
     })?;
     let rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     rig.drop_in("ok.vcon.json", &container("018bcfe5-53", RECORDING))?;
-    rig.drop_in("no.vcon.json", &container("refuse-me", RECORDING))?;
+    rig.drop_in("no.vcon.json", &container(REFUSE_ME, RECORDING))?;
     let sent = rig.dir.path().join("sent");
     let held = rig.dir.path().join("held");
     let config = write_forward_config(
@@ -1896,7 +2370,9 @@ fn the_2026_10_07_stand_in_refuses_the_default_copy() -> Result<(), TestError> {
 /// 2026-10-11, after its maintainer fixed the duplicate case: `POST /v1/vcons`
 /// answers `201` for a new uuid and `409` with this body for one it holds;
 /// `PUT /v1/vcons/{uuid}` with a body of the same uuid answers `200` and
-/// replaces the held container. Every container it holds is kept, by uuid, as the bytes sent.
+/// replaces the held container. `GET /v1/vcons/{uuid}` answers with the held
+/// container and a `_meta` member of the store's own. Every container it holds
+/// is kept, by uuid, as the bytes sent.
 fn vcon_store_2026_10_11_stand_in(key: String) -> Result<(FakeStore, Held), TestError> {
     let held: Held = Arc::new(Mutex::new(Vec::new()));
     let kept = held.clone();
@@ -1904,11 +2380,21 @@ fn vcon_store_2026_10_11_stand_in(key: String) -> Result<(FakeStore, Held), Test
         if req.header("authorization") != [format!("Bearer {key}").as_str()] {
             return Reply::Status(401, "unauthorized".into());
         }
+        let mut stored = kept.lock();
+        if req.method == "GET" {
+            let uuid = req.target.trim_start_matches("/v1/vcons/");
+            return stored
+                .iter()
+                .map(|bytes| String::from_utf8_lossy(bytes))
+                .find(|text| text.contains(uuid))
+                .map_or(Reply::Status(404, "not found".into()), |text| {
+                    Reply::Status(200, text.replacen('{', r#"{"_meta":{},"#, 1))
+                });
+        }
         let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&req.body) else {
             return Reply::Status(400, "invalid JSON".into());
         };
         let uuid = doc["uuid"].as_str().unwrap_or_default().to_owned();
-        let mut stored = kept.lock();
         let position = stored.iter().position(|b| {
             serde_json::from_slice::<serde_json::Value>(b).is_ok_and(|d| d["uuid"] == uuid.as_str())
         });
@@ -1938,81 +2424,97 @@ fn vcon_store_2026_10_11_stand_in(key: String) -> Result<(FakeStore, Held), Test
     Ok((store, held))
 }
 
-/// A second POST of a uuid the 2026-10-11 stand-in holds draws `409`. With no
-/// replace URL that is a refusal a retry will not change: the container moves
-/// to the failed directory with the store's answer in its record, it is not
-/// sent again, and `--vcon-forward-once` exits `1`.
-#[test]
-fn a_vcon_store_409_for_a_held_uuid_is_refused_not_retried() -> Result<(), TestError> {
-    let key = secret();
-    let (store, _held) = vcon_store_2026_10_11_stand_in(key.clone())?;
-    let rig = Rig::new(&store.url("/"), "Authorization")?;
-    let bytes = container("018bcfe5-6800-8a6b-a667-78f1c5213881", RECORDING);
-    let spool = rig.spool().display().to_string();
-    let base = format!("http://{}", store.addr);
-    let args = [
+/// The arguments of one pass over `rig`'s spool to the vcon.store stand-in
+/// at `base`, with `more` after them.
+fn vcon_store_args<'a>(spool: &'a str, base: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
         "--vcon-forward",
-        &spool,
+        spool,
         "--no-config",
         "--vcon-forward-kind",
         "vcon-store",
         "--vcon-forward-url",
-        &base,
+        base,
         "--vcon-forward-once",
     ];
-    rig.drop_in("a.vcon.json", &bytes)?;
-    let (_, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
-    assert_eq!(code, Some(0), "{err}");
-    rig.drop_in("again.vcon.json", &bytes)?;
-    let (out, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
-    assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
-    assert!(!rig.spool().join("again.vcon.json").exists(), "{err}");
-    let record =
-        std::fs::read_to_string(rig.settings.failed_dir.join("again.vcon.json.error.json"))?;
-    assert!(
-        record.contains("409") && record.contains("already exists"),
-        "{record}"
-    );
-    assert_eq!(store.requests().len(), 2, "the refusal was retried: {err}");
-    Ok(())
+    args.extend(more);
+    args
 }
 
-/// With `--vcon-forward-replace-url` naming `PUT /v1/vcons/{uuid}`, a `409`
-/// from the 2026-10-11 stand-in is PUT there, and the store then holds the
-/// copy sent second.
+/// The 2026-10-11 stand-in answers `409` to the container it holds, sent
+/// again. That one is read back, is the same, and counts as delivered. A later
+/// version with more in it needs a replace URL: without one it is refused, the
+/// record says why, and it is not sent again.
 #[test]
-fn a_vcon_store_409_with_the_replace_url_replaces_the_held_copy() -> Result<(), TestError> {
+fn a_vcon_store_409_is_judged_by_what_it_holds() -> Result<(), TestError> {
     let key = secret();
     let (store, held) = vcon_store_2026_10_11_stand_in(key.clone())?;
     let rig = Rig::new(&store.url("/"), "Authorization")?;
-    let uuid = "018bcfe5-6800-8a6b-a667-78f1c5213882";
-    let first = container(uuid, RECORDING);
-    let second = container(uuid, PLACEHOLDER);
+    let (first, later) = (version(4, 9.58, false)?, version(6, 9.58, true)?);
+    let spool = rig.spool().display().to_string();
+    let base = format!("http://{}", store.addr);
+    let args = vcon_store_args(&spool, &base, &[]);
+    for name in ["a.vcon.json", "again.vcon.json"] {
+        rig.drop_in(name, &first)?;
+        let (_, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
+        assert_eq!(code, Some(0), "{err}");
+        assert!(rig.settings.done_dir.join(name).exists(), "{err}");
+    }
+    rig.drop_in("later.vcon.json", &later)?;
+    let (out, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
+    assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
+    let record = failure_record(&rig, "later.vcon.json")?;
+    assert_eq!(record["status"], 409, "the record keeps the store's status");
+    let reason = record["reason"].as_str().ok_or("a reason")?;
+    assert!(
+        reason.contains("an earlier version with less in it"),
+        "{reason}"
+    );
+    assert_eq!(
+        methods(&store),
+        ["POST", "POST", "GET", "POST", "GET"],
+        "the refusal was retried: {err}"
+    );
+    assert_eq!(
+        held.lock().clone(),
+        vec![first.into_bytes()],
+        "the store keeps what it held"
+    );
+    Ok(())
+}
+
+/// With `--vcon-forward-replace-url` naming `PUT /v1/vcons/{uuid}`, a later
+/// version with more in it replaces the held copy, and one with less does not.
+#[test]
+fn a_vcon_store_replace_url_replaces_with_more_and_never_with_less() -> Result<(), TestError> {
+    let key = secret();
+    let (store, held) = vcon_store_2026_10_11_stand_in(key.clone())?;
+    let rig = Rig::new(&store.url("/"), "Authorization")?;
+    let (first, later) = (version(4, 9.58, false)?, version(6, 9.58, true)?);
     let spool = rig.spool().display().to_string();
     let base = format!("http://{}", store.addr);
     let replace = format!("{base}/v1/vcons/{{uuid}}");
-    let args = [
-        "--vcon-forward",
-        &spool,
-        "--no-config",
-        "--vcon-forward-kind",
-        "vcon-store",
-        "--vcon-forward-url",
-        &base,
-        "--vcon-forward-replace-url",
-        &replace,
-        "--vcon-forward-once",
-    ];
-    rig.drop_in("a.vcon.json", &first)?;
-    let (_, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
-    assert_eq!(code, Some(0), "{err}");
-    rig.drop_in("b.vcon.json", &second)?;
-    let (out, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
-    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
-    assert!(rig.settings.done_dir.join("b.vcon.json").exists(), "{err}");
-    let methods: Vec<String> = store.requests().iter().map(|r| r.method.clone()).collect();
-    assert_eq!(methods, ["POST", "POST", "PUT"], "{err}");
-    assert_eq!(held.lock().clone(), vec![second.into_bytes()]);
+    let args = vcon_store_args(&spool, &base, &["--vcon-forward-replace-url", &replace]);
+    for (name, bytes) in [
+        ("a.vcon.json", &first),
+        ("b.vcon.json", &later),
+        ("c.vcon.json", &first),
+    ] {
+        rig.drop_in(name, bytes)?;
+        let (out, err, code) = sipnab_env(&args, &[(CREDENTIAL_ENV, &key)])?;
+        assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+        assert!(rig.settings.done_dir.join(name).exists(), "{err}");
+    }
+    assert_eq!(
+        methods(&store),
+        ["POST", "POST", "GET", "PUT", "POST", "GET"],
+        "replaced with more, then left alone"
+    );
+    assert_eq!(
+        held.lock().clone(),
+        vec![later.into_bytes()],
+        "the store holds the later version"
+    );
     Ok(())
 }
 
@@ -2040,8 +2542,7 @@ fn conserver_stand_in(key: String) -> Result<FakeStore, TestError> {
 /// `[vcon_forward] kind = "conserver"` with the server's base URL and an
 /// auth file holding the bare key: the forwarder posts to the `sipnab`
 /// external ingress list with `x-conserver-api-token: <key>`, sends the
-/// container unchanged, delivers on `204`, and files a container the server
-/// answers `422` as refused.
+/// container unchanged, and delivers on `204`.
 #[test]
 fn the_conserver_kind_delivers_to_a_conserver_stand_in() -> Result<(), TestError> {
     use std::os::unix::fs::PermissionsExt;
@@ -2050,7 +2551,6 @@ fn the_conserver_kind_delivers_to_a_conserver_stand_in() -> Result<(), TestError
     let rig = Rig::new(&store.url("/"), "Authorization")?;
     let bytes = container("018bcfe5-71", NO_CONTENT);
     rig.drop_in("a.vcon.json", &bytes)?;
-    rig.drop_in("b.vcon.json", "{\"vcon\":\"0.4.0\"}")?;
     let bare = rig.dir.path().join("bare.key");
     std::fs::write(&bare, format!("{key}\n"))?;
     std::fs::set_permissions(&bare, std::fs::Permissions::from_mode(0o600))?;
@@ -2073,19 +2573,12 @@ fn the_conserver_kind_delivers_to_a_conserver_stand_in() -> Result<(), TestError
         &config,
         "--vcon-forward-once",
     ])?;
-    assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     let seen = store.requests();
-    assert_eq!(seen.len(), 2, "{err}");
+    assert_eq!(seen.len(), 1, "{err}");
     assert_eq!(seen[0].header("x-conserver-api-token"), [key.as_str()]);
     assert_eq!(seen[0].body, bytes.as_bytes(), "the container was changed");
     assert!(rig.settings.done_dir.join("a.vcon.json").exists(), "{err}");
-    assert!(
-        rig.settings
-            .failed_dir
-            .join("b.vcon.json.error.json")
-            .exists(),
-        "{err}"
-    );
     assert!(!out.contains(&key) && !err.contains(&key));
     Ok(())
 }
@@ -2114,7 +2607,7 @@ fn the_generic_kind_refuses_a_bare_key() -> Result<(), TestError> {
 #[test]
 fn two_chained_forwarders_deliver_to_two_stores() -> Result<(), TestError> {
     let first = FakeStore::start(|req, _| {
-        if String::from_utf8_lossy(&req.body).contains("refuse-me") {
+        if String::from_utf8_lossy(&req.body).contains(REFUSE_ME) {
             Reply::Status(400, "no".into())
         } else {
             Reply::Status(201, String::new())
@@ -2123,7 +2616,7 @@ fn two_chained_forwarders_deliver_to_two_stores() -> Result<(), TestError> {
     let second = FakeStore::start(|_, _| Reply::Status(201, String::new()))?;
     let rig = Rig::new(&first.url("/v1/vcons"), "Authorization")?;
     rig.drop_in("ok.vcon.json", &container("018bcfe5-80", RECORDING))?;
-    rig.drop_in("no.vcon.json", &container("refuse-me", RECORDING))?;
+    rig.drop_in("no.vcon.json", &container(REFUSE_ME, RECORDING))?;
     let spool = rig.spool().display().to_string();
     let delivered = rig.spool().join("delivered");
     let (first_url, second_url, auth, delivered_text, second_done) = (
@@ -2162,7 +2655,10 @@ fn two_chained_forwarders_deliver_to_two_stores() -> Result<(), TestError> {
     assert_eq!(first.requests().len(), 2);
     let reached = second.requests();
     assert_eq!(reached.len(), 1, "{reached:?}");
-    assert!(String::from_utf8_lossy(&reached[0].body).contains("018bcfe5-80"));
+    assert!(
+        String::from_utf8_lossy(&reached[0].body).contains("00018bcfe580"),
+        "the container the first store accepted"
+    );
     assert!(delivered.join("second").join("ok.vcon.json").exists());
     assert!(rig.settings.failed_dir.join("no.vcon.json").exists());
     Ok(())
@@ -2523,12 +3019,10 @@ fn a_gzip_format_container_is_posted_as_application_vcon_gzip() -> Result<(), Te
 /// read from inside the gzip, with the gzip media type.
 #[test]
 fn a_gzip_format_container_is_replaced_by_the_uuid_inside() -> Result<(), TestError> {
-    let store = FakeStore::start(|req, _| {
-        if req.method == "POST" {
-            Reply::Status(409, "exists".into())
-        } else {
-            Reply::Status(200, "{}".into())
-        }
+    let store = FakeStore::start(|req, _| match req.method.as_str() {
+        "POST" => Reply::Status(409, "exists".into()),
+        "GET" => Reply::Status(403, "no read scope".into()),
+        _ => Reply::Status(200, "{}".into()),
     })?;
     let mut rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     rig.settings.replace_url = Some(store.url("/v1/vcons/{uuid}"));
@@ -2539,9 +3033,14 @@ fn a_gzip_format_container_is_replaced_by_the_uuid_inside() -> Result<(), TestEr
     rig.drop_in_bytes("g.vcon.json", &packed)?;
 
     let report = rig.forwarder()?.pass(Instant::now(), &never);
-    let seen = store.requests();
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[1].method, "PUT");
+    // The GET that asks what the store holds was refused, and the operator
+    // named the replace URL.
+    assert_eq!(
+        methods(&store),
+        ["POST", "GET", "PUT"],
+        "asked what the store holds, then replaced"
+    );
+    let seen = store.requests().split_off(1);
     assert_eq!(
         seen[1].target,
         "/v1/vcons/018bcfe5-6800-8a6b-a667-78f1c5213a05"

@@ -497,6 +497,7 @@ pub fn validate_as(container: &Value, syntax: Syntax) -> SchemaReport {
         rules_of_0_5_0(container, &mut errors);
         references = unmatched_references(container, &mut notes);
     }
+    recording_channels(container, syntax, &mut errors);
 
     let verdict = if errors.is_empty() {
         SchemaVerdict::Valid
@@ -1171,6 +1172,99 @@ fn indices_resolve(container: &Value, out: &mut Vec<SchemaFinding>) {
             }
         }
     }
+}
+
+/// A recording of two or more channels has a `parties` array of one entry per
+/// channel: core-05 section 4.5.4 and core-04 section 4.3.4, both MUST. The
+/// stricter reading, vcon-server's: a recording without `parties` breaks the
+/// rule too.
+///
+/// The channels are counted from the header of an inline `base64url` body in
+/// WAV, FLAC, Ogg Opus or Ogg Vorbis ([`channels_of`]). A recording in another
+/// format, or at a `url`, is not judged.
+fn recording_channels(container: &Value, syntax: Syntax, out: &mut Vec<SchemaFinding>) {
+    let dialogs = container.get("dialog").and_then(Value::as_array);
+    for (i, dialog) in dialogs.into_iter().flatten().enumerate() {
+        let text = |member: &str| dialog.get(member).and_then(Value::as_str);
+        if text("type") != Some("recording") || text("encoding") != Some("base64url") {
+            continue;
+        }
+        let Some(channels) = text("body").and_then(channels_of).filter(|n| *n >= 2) else {
+            continue;
+        };
+        let entries = dialog
+            .get("parties")
+            .and_then(Value::as_array)
+            .map(Vec::len);
+        if entries == Some(usize::from(channels)) {
+            continue;
+        }
+        out.push(SchemaFinding {
+            instance_path: format!("/dialog/{i}/parties"),
+            keyword: match syntax {
+                Syntax::V0_4_0 => "4.3.4-channels",
+                Syntax::V0_5_0 => "4.5.4-channels",
+            },
+            detail: match (entries, dialog.get("parties")) {
+                (Some(n), _) => {
+                    format!("the recording has {channels} channels and `parties` has {n} entries")
+                }
+                (None, Some(_)) => {
+                    format!("the recording has {channels} channels and `parties` is not an array")
+                }
+                (None, None) => format!("the recording has {channels} channels and no `parties`"),
+            },
+        });
+    }
+}
+
+/// How many channels the recording in the base64url text `body` has, from the
+/// header of a WAV, FLAC, Ogg Opus or Ogg Vorbis file. `None` for another
+/// format and for a header that is cut short.
+fn channels_of(body: &str) -> Option<u16> {
+    use base64::Engine as _;
+    /// Every header read here is in the file's first bytes; a WAV `fmt ` chunk
+    /// behind longer ones is not looked for.
+    const HEAD_CHARS: usize = 4096;
+    // Cut on four characters, which are three whole bytes.
+    let head = body.get(..HEAD_CHARS).unwrap_or(body);
+    let head = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(head)
+        .ok()?;
+    let byte = |at: usize| head.get(at).copied().map(u16::from);
+    if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+        let mut at = 12usize;
+        loop {
+            let size = head.get(at + 4..at + 8)?;
+            if head.get(at..at + 4)? == b"fmt " {
+                return Some(u16::from_le_bytes([
+                    *head.get(at + 10)?,
+                    *head.get(at + 11)?,
+                ]));
+            }
+            let size = usize::try_from(u32::from_le_bytes(size.try_into().ok()?)).ok()?;
+            // Chunks are padded to an even length.
+            at = at
+                .checked_add(8)?
+                .checked_add(size)?
+                .checked_add(size % 2)?;
+        }
+    }
+    if head.starts_with(b"fLaC") {
+        // STREAMINFO is the first metadata block: 4 bytes of header, then
+        // sizes and rates, with the channel count less one in 3 bits.
+        return byte(4 + 4 + 12).map(|b| ((b >> 1) & 7) + 1);
+    }
+    if head.starts_with(b"OggS") {
+        let packet = 27 + usize::from(byte(26)?);
+        if head.get(packet..packet + 8) == Some(b"OpusHead") {
+            return byte(packet + 9);
+        }
+        if head.get(packet..packet + 7) == Some(b"\x01vorbis") {
+            return byte(packet + 11);
+        }
+    }
+    None
 }
 
 /// A `channel-contributors` event names a `recording` (section 4.3.5) and
@@ -3286,5 +3380,59 @@ mod tests {
             files.len()
         );
         Ok(())
+    }
+
+    /// A recording of two channels needs an entry of `parties` for each, in
+    /// both syntaxes; one of one channel, and one in a format no header is
+    /// read of, does not.
+    #[test]
+    fn a_recording_of_two_channels_needs_two_parties() {
+        use base64::Engine as _;
+        let body = |file: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(file);
+        let wav = |channels: u8| {
+            let mut wav = b"RIFF\x24\0\0\0WAVELIST\x03\0\0\0abc\0fmt \x10\0\0\0\x01\0".to_vec();
+            wav.extend_from_slice(&[channels, 0]);
+            wav.extend_from_slice(&[0; 40]);
+            wav
+        };
+        let mut opus = b"OggS".to_vec();
+        opus.extend_from_slice(&[0; 22]);
+        opus.extend_from_slice(b"\x01\x13OpusHead\x01\x02");
+        let mut flac = b"fLaC\0\0\0\x22".to_vec();
+        flac.extend_from_slice(&[0; 12]);
+        flac.push(0b0000_0010);
+        for (file, channels) in [
+            (wav(1), Some(1)),
+            (wav(2), Some(2)),
+            (opus, Some(2)),
+            (flac, Some(2)),
+            (b"RIFF\x24\0\0\0WAVEfmt ".to_vec(), None),
+            (b"ID3".to_vec(), None),
+        ] {
+            assert_eq!(channels_of(&body(&file)), channels, "{file:?}");
+        }
+        for (version, rule) in [("0.5.0", "4.5.4-channels"), ("0.4.0", "4.3.4-channels")] {
+            for (parties, broken) in [
+                (None, true),
+                (Some(serde_json::json!(0)), true),
+                (Some(serde_json::json!([0])), true),
+                (Some(serde_json::json!([0, 1])), false),
+            ] {
+                let mut dialog = serde_json::json!({
+                    "type": "recording", "encoding": "base64url", "body": body(&wav(2)),
+                });
+                if let Some(parties) = &parties {
+                    dialog["parties"] = parties.clone();
+                }
+                let vcon = serde_json::json!({
+                    "vcon": version, "parties": [{}, {}], "dialog": [dialog],
+                });
+                let found = validate(&vcon).errors;
+                let named = found
+                    .iter()
+                    .any(|f| f.keyword == rule && f.instance_path == "/dialog/0/parties");
+                assert_eq!(named, broken, "{version} {parties:?}: {found:?}");
+            }
+        }
     }
 }

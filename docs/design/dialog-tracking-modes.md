@@ -17,7 +17,9 @@ It is wrong for two real populations:
 - **Load generators.** [`tests/pcap-samples/sipp-branch-scenario.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sipp-branch-scenario.pcapng) is
   8,989 packets in which one Call-ID is reused across many transactions. sipnab
   reports it as a handful of enormous dialogs; a reader wanting per-transaction
-  detail cannot get it.
+  detail cannot get it. (Since 0.5.303 a call that uses the Call-ID of an ended
+  one is a dialog of its own in the default mode too; see
+  [When two calls use one Call-ID](../vcon.md#when-two-calls-use-one-call-id).)
 - **Proxies and B2BUAs under test**, where the same Call-ID legitimately recurs
   and the interesting unit is the transaction, not the call.
 

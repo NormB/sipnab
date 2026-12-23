@@ -49,6 +49,7 @@
 //! counted in [`CallKeys::left_out`]. The center refuses keys over the
 //! bounds ([`CallKeys::check`]).
 
+use crate::sip::call_reuse::sip_call_id_of;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
@@ -271,7 +272,11 @@ impl CallKeys {
     /// keys are counted.
     #[must_use]
     pub fn lookups(&self, call_id: &str) -> Lookups {
-        let mut out: Lookups = [UNKEYED_INDEX.to_vec(), index_value("x_call_ids", call_id)].into();
+        let mut out: Lookups = [
+            UNKEYED_INDEX.to_vec(),
+            index_value("x_call_ids", sip_call_id_of(call_id)),
+        ]
+        .into();
         let mut add = |list: &str, values: &[String]| {
             out.extend(values.iter().map(|v| index_value(list, v)));
         };
@@ -335,7 +340,7 @@ pub type Lookups = std::collections::HashSet<Vec<u8>>;
 #[must_use]
 pub fn index_of(call_id: &str, keys: Option<&CallKeys>) -> Vec<Vec<u8>> {
     match keys {
-        Some(keys) => std::iter::once(index_value("call_id", call_id))
+        Some(keys) => std::iter::once(index_value("call_id", sip_call_id_of(call_id)))
             .chain(keys.index_values())
             .collect(),
         None => vec![UNKEYED_INDEX.to_vec()],
@@ -350,7 +355,7 @@ pub fn wanted(call_id: &str, keys: Option<&CallKeys>, lookups: &Lookups) -> bool
     match keys {
         None => true,
         Some(keys) => {
-            lookups.contains(&index_value("call_id", call_id))
+            lookups.contains(&index_value("call_id", sip_call_id_of(call_id)))
                 || keys.index_values().any(|v| lookups.contains(&v))
         }
     }
@@ -687,6 +692,8 @@ pub fn strongest(
     origin_joins: bool,
     branch_joins: bool,
 ) -> Option<CorrelationReason> {
+    // Another leg's header names the Call-ID the messages carry.
+    let (source_id, candidate_id) = (sip_call_id_of(source_id), sip_call_id_of(candidate_id));
     // RFC 7989: set intersection of the correlatable UUIDs.
     if share(&source.session_ids, &candidate.session_ids) {
         return Some(CorrelationReason::SessionId);
@@ -732,12 +739,15 @@ pub fn strongest(
 #[must_use]
 pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Held]) -> Found {
     use std::collections::BTreeMap;
-    let mut newest: BTreeMap<(&str, &str), &Held> = BTreeMap::new();
+    // The start tells two calls of one member that used one Call-ID apart: a
+    // member that restarted numbers them from the first again.
+    let mut newest: BTreeMap<(&str, &str, Option<DateTime<Utc>>), &Held> = BTreeMap::new();
     for record in held {
-        let key = (record.member.as_str(), record.call_id.as_str());
-        if key == (source_member, source_id) {
+        if (record.member.as_str(), record.call_id.as_str()) == (source_member, source_id) {
             continue;
         }
+        let began = record.keys.as_ref().map(|k| k.first_at);
+        let key = (record.member.as_str(), record.call_id.as_str(), began);
         let keep = newest
             .get(&key)
             .is_none_or(|kept| kept.received_at < record.received_at);

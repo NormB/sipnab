@@ -742,7 +742,7 @@ impl ControlClient {
     pub fn query(&self, _permit: &TransmitPermit, call_id: &str) -> anyhow::Result<ControlReply> {
         let request = ControlRequest::new(
             ReadOnlyCommand::Query {
-                call_id: call_id.to_owned(),
+                call_id: crate::sip::call_reuse::sip_call_id_of(call_id).to_owned(),
             },
             self.next_seed(),
         );
@@ -780,7 +780,7 @@ impl ControlClient {
     ) -> anyhow::Result<ControlReply> {
         let request = ControlRequest::new(
             ReadOnlyCommand::Query {
-                call_id: call_id.to_owned(),
+                call_id: crate::sip::call_reuse::sip_call_id_of(call_id).to_owned(),
             },
             self.next_seed(),
         );

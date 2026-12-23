@@ -418,7 +418,8 @@ impl CallPusher {
         settle: chrono::TimeDelta,
     ) -> Vec<Selected> {
         use crate::sip::dialog::DialogState;
-        self.pushed.prune(|call_id| dialogs.get(call_id).is_some());
+        self.pushed
+            .prune(|call_id| dialogs.get_call(call_id).is_some());
         let mut out = Vec::new();
         for dialog in dialogs.iter() {
             let call_id = dialog.call_id.as_str();

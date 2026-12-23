@@ -113,7 +113,9 @@ src/
 │   ├── batch.rs          # BatchRunner: batch/offline receive loop, reports
 │   ├── servers.rs        # API + MCP servers on one shared tokio runtime
 │   ├── tui_mode.rs       # TUI mode entry
-│   └── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_contents.rs  # what a vCon holds of a call: which of two with one uuid holds more
+│   └── vcon_versions.rs  # when a live run writes a call again, and when its audio may go
 ├── cli.rs                # clap definitions (the terminal SIP tools flag superset)
 ├── config.rs             # sipnabrc parsing/merging (toml_edit for surgical writes)
 ├── pipeline.rs           # THE shared per-packet protocol router (all four paths)
@@ -146,6 +148,7 @@ src/
 │   ├── parser.rs         # zero-copy-spine SIP parser (DoS caps on headers/line length)
 │   ├── message.rs        # SipMessage (raw/body are Bytes slices; lazy accessors)
 │   ├── dialog.rs         # SipDialog state machine
+│   ├── call_reuse.rs     # two calls with one Call-ID: when an INVITE starts another call
 │   ├── dialog_store.rs   # capped store; Call-ID map + endpoint index; batched eviction
 │   ├── sdp.rs / sdp_timeline.rs   # SDP parse; offer/answer timeline (hold/resume/T.38)
 │   ├── dsl.rs            # --filter expression language (nom); regexes compiled at parse

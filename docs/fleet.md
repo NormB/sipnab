@@ -2305,8 +2305,9 @@ answer with this page.
    A member pushes a call again when it changes after its push, and a member
    that restarts and reads the same input again pushes its calls again. The
    center keeps every record it accepted. From 0.5.303 on, the answer holds
-   by default the newest record the center received of each member and
-   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   by default the newest record the center received of each member, Call-ID
+   and start of the call, so a call counts once and `limit` counts calls.
+   A later call that uses the same Call-ID counts as another call. `versions=all`
    returns every record, newest first, which is what release 0.5.302 always
    does.
 

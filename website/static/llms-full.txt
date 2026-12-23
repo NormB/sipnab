@@ -7207,6 +7207,21 @@ Alert on the current value or on a ratio there, never on `increase()`.
 and is absent from the scrape until the first alert. An absent series means
 no alert of that type has fired since the process started.
 
+### vCon export spools
+
+A run that writes a vCon spool (`--export-vcon-dir`, or a `[[vcon.rule]]`)
+publishes these. A run that writes none publishes none of them. sipnab counts
+the files at each scrape, in the spool and in its default `failed/` directory.
+A forwarder started with `--vcon-forward-failed` puts refused containers
+elsewhere, and they are not counted.
+
+| Metric | Type | Description |
+|---|---|---|
+| `sipnab_vcon_spool_waiting_containers{rule}` | gauge | Containers waiting for the forwarder. A value that keeps rising means the forwarder has stopped, or cannot reach the store. |
+| `sipnab_vcon_spool_failed_containers{rule}` | gauge | Containers a store or sipnab's own check refused. Alert on any value above `0`: each one needs a person. See [Find and resend refused containers](vcon.md#find-and-resend-refused-containers). |
+| `sipnab_vcon_versions_withheld_total` | counter | Calls that changed after sipnab wrote their vCon, and that it did not write again, because the new container would have held less. |
+| `sipnab_vcon_versions_unchanged_total` | counter | Times messages arrived for a call after sipnab wrote its vCon, and the vCon holds all of them already, such as retransmissions. sipnab wrote nothing. |
+
 ### Fleet member reporting
 
 A run that reports to a fleet center (`[fleet] report_url`) publishes these
@@ -8618,6 +8633,8 @@ then fetches a dialog reads both spellings.
 ### GET /v1/dialogs/:call_id
 
 Get full details for a single dialog by Call-ID, including associated RTP streams and media diagnosis.
+
+When a later call uses a Call-ID again, its `call_id` is `<Call-ID>;call=2`, and its `sip_call_id` is the Call-ID its messages carry. Ask for it by its `call_id`. The Call-ID alone names the oldest of them that sipnab still holds. See [When two calls use one Call-ID](vcon.md#when-two-calls-use-one-call-id).
 
 **curl:**
 
@@ -10593,7 +10610,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 60 Prometheus metrics. The listener that serves them is off
+sipnab exports 64 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -30909,43 +30926,123 @@ So `--redact` has nothing to act on. vCon is a JSON format for a recorded conver
 
 **Exit code:** 2.
 
-### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}`
+### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}. Why: {words}`
 
 The store answered with a 4xx status that a retry does not change. So the forwarder moved the container to the failed directory.
 
-- Such a status is any 4xx except 401 and 403, and except 409 when you set a replace URL.
+- Such a status is any 4xx except 401 and 403.
+- After a 409, the forwarder compares the container with the stored one. It refuses the container only when it cannot replace the stored one without a loss.
 - `{name}` is the container file.
 - `{method}` is POST or PUT.
 - `{url}` is where the forwarder sent it.
 - The first `{}` is the status. The second is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the store's answer with the credential removed.
+- `{words}` is the reason in words, which the record also holds as `reason`.
 
 **What to do:**
 
-- Read `<name>.error.json` for the store's reason.
+- Read the reason. [Find and resend refused containers](vcon.md#find-and-resend-refused-containers) says what to do for the common ones.
 - Correct the container or the forwarder settings. For example, `--vcon-forward-url`, `--vcon-forward-kind`, or `--vcon-forward-replace-url` for a 409.
 - Move the container back into the spool to send it again.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 
-### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+### `{name}: the store holds a vCon with this uuid, and it could not be read to compare: {why}; will retry`
 
-The store answered 409 (it already holds this uuid), and you set a replace URL. But the forwarder could not build the PUT request. The forwarder moved the container to the failed directory without sending it.
+The store answered 409, so it holds another version of this container. The forwarder replaces that one only after it compared the two, and the store did not let it read the stored one.
 
 - `{name}` is the container file.
-- `{reason}` says why:
-  - the container is not JSON;
-  - it has no `uuid`;
-  - its `uuid` is not 1 to 64 letters, digits or `-`;
-  - the filled-in replace URL does not parse.
+- `{why}` is what went wrong: no connection, or a status 408, 429 or 5xx.
+
+**What to do:** Nothing at first. The forwarder tries again after its back-off, 12 times. When it keeps failing, check the store's own log.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{name}: PUT {endpoint}: the stored version changed since it was read; will look again`
+
+Another program changed or removed the stored vCon between the forwarder's read and its replacement. The forwarder replaced nothing.
+
+- `{name}` is the container file.
+- `{endpoint}` is the address of the stored vCon.
+
+**What to do:** Nothing at first. The forwarder reads the stored vCon again on a later pass, 12 times at most. When the line repeats, find the program that writes to the same vCon.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{} refused container(s) are in '{}'. Each has a <name>{ERROR_RECORD_SUFFIX} beside it that says why; sipnab --vcon-spool-status '{}' prints them`
+
+Containers the store or sipnab's own check refused wait in the failed directory. The forwarder logs this line when it starts and when it stops, and does not send them again.
+
+- The first `{}` is how many. The second is the failed directory, and the third the spool.
+- `{ERROR_RECORD_SUFFIX}` is `.error.json`.
+
+**What to do:** Follow [Find and resend refused containers](vcon.md#find-and-resend-refused-containers).
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot list the failed directory '{}': {e}`
+
+The forwarder could not list its failed directory, so it does not know how many refused containers wait there.
+
+- `{}` is the directory.
+- `{e}` is the operating system's reason.
+
+**What to do:** Give the user the forwarder runs as the right to read the directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot keep the store's answer for {uuid}: {e}; a later version of it is compared with the stored vCon instead`
+
+The store accepted the container, but the forwarder could not write `<uuid>.etag` into the delivered directory. That file names the stored version. The delivery stands.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Free space in the delivered directory, or give the forwarder's user the right to write there. Without the file, the key needs the scope to read before a later version can replace this one.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot remove the receipt of {uuid}: {e}`
+
+The store no longer holds the version that `<uuid>.etag` in the delivered directory names, and the forwarder could not remove that file.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Remove the file, and give the forwarder's user the right to write in the delivered directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Call-ID '{call_id}' changed after its vCon was written, and part of its {what} is no longer held: the written container is kept, because a new one would hold less.`
+
+A live run wrote this call's vCon, and more of the call arrived later. sipnab no longer has all that the first container holds, so it kept that one. What a new one would hold is beside it, as `<container>.withheld`.
+
+- `{call_id}` is the call.
+- `{what}` is what is missing: `audio`, `media streams` or `messages`.
+
+**What to do:**
+
+- Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` writes no such file, and a run that is ending does not either.
+- For `audio`, raise `[limits] max_audio_bytes` when the log also names released audio.
+- For `messages`, raise `[limits] idle_compact_after_secs`.
+- [When a call changes after sipnab wrote it](vcon.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+
+sipnab's own check refused the container, the check `--vcon-validate` runs. The forwarder moved it to the failed directory without sending it.
+
+- `{name}` is the container file.
+- `{reason}` says why: the file is not a JSON object, or it breaks the rules it names. Each rule comes with the place in the container.
 - `{}` is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the same reason.
 
 **What to do:**
 
-- Read `<name>.error.json` in the failed directory.
-- Correct the container or the replace URL (`--vcon-forward-replace-url`).
-- Move the container back into the spool to send it again.
+- Run `sipnab --vcon-validate <file>` for every fault it has.
+- Write the container again from the capture, or correct the program that wrote it.
+- Move the corrected container into the spool.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 
@@ -36071,7 +36168,7 @@ All 42 addressable fields, organized by type.
 | `endpoint` | The name the run gives the source or destination address, from the hosts file, `--names` files and `[names.manual]`; matches when either end's name matches. Reverse DNS is never used here | `"pbx-1"`, `"carrier-a-gw"` |
 | `method` | SIP request method | `"INVITE"`, `"REGISTER"`, `"BYE"` |
 | `ua` | User-Agent header (first non-empty across dialog messages) | `"Olle"`, `"friendly-scanner"` |
-| `call_id` | SIP Call-ID header | `"abc123@host"` |
+| `call_id` | SIP Call-ID header. When several calls used one Call-ID, it selects all of them, and `<Call-ID>;call=2` selects the second alone | `"abc123@host"` |
 | `payload` | Raw message content — matches when ANY message in the dialog contains/matches the value (payload grep) | `"X-Custom-Header"`, `"sipsak"` |
 | `src.ip` | Source IP address (first message) | `"192.0.2.1"` |
 | `dst.ip` | Destination IP address (first message) | `"192.0.2.2"` |
@@ -47819,8 +47916,9 @@ answer with this page.
    A member pushes a call again when it changes after its push, and a member
    that restarts and reads the same input again pushes its calls again. The
    center keeps every record it accepted. From 0.5.303 on, the answer holds
-   by default the newest record the center received of each member and
-   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   by default the newest record the center received of each member, Call-ID
+   and start of the call, so a call counts once and `limit` counts calls.
+   A later call that uses the same Call-ID counts as another call. `versions=all`
    returns every record, newest first, which is what release 0.5.302 always
    does.
 
@@ -49546,9 +49644,9 @@ resource.
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
 | server | 8 | 5,992 | 40,033 |
-| vcon | 7 | 10,913 | 35,973 |
+| vcon | 7 | 10,913 | 36,035 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,495 |
+| full | 82 | 94,455 | 347,557 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -56880,7 +56978,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 60 Prometheus metrics, and the listener that serves them is off by
+exports 64 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -64913,6 +65011,7 @@ the same rules by the same ids.
 | `4.2.3-range` to `4.7.5-range`, and `4.5.12-range` | Each index in a Session, Dialog, Event, Attachment or Analysis Object, or in a redacted segment, names an element of the array it points into |
 | `4.2.8-session` | A session reference names a Session Object |
 | `4.3.5-recording`, `4.3.6-range` | A `channel-contributors` event names a `recording` Dialog Object, and each `channel` is below its channel count |
+| `4.5.4-channels` | A `recording` of two or more channels has a `parties` array with one entry for each. sipnab counts the channels from the header of an inline WAV, FLAC or Ogg body. In a `0.4.0` container the rule is `4.3.4-channels` |
 | `4.4.6-did` | A `did` is a DID: `did:`, a method of lowercase letters and digits, a colon and an identifier |
 | `4.8.1-unique` | No two entries of `redacted_strings` have the same `ref` |
 | `6.4-no-form` | The vCon has one of the members that mark the unsigned form: `parties`, `dialog`, `analysis`, `attachments`, `sessions` or `events` |
@@ -66588,10 +66687,8 @@ These are the guarantees a forwarder may rely on.
   - It writes a call once the call has ended and has been quiet for five seconds.
     Ended means Completed, Canceled, Failed, Redirected, Expired or Terminated.
   - Expect the container about ten seconds after the call's last message, at the latest.
-  - The call can change after that. For example, a late `200 OK` answers a canceled
-    call. sipnab then writes the container again under the same name.
-    - The rewrite keeps the `created_at` of the first write and carries `updated_at`, the time of the rewrite.
-    - The first write has no `updated_at`, unless the rule is `live = true`.
+  - The call can change after that. [When a call changes after sipnab wrote it](#when-a-call-changes-after-sipnab-wrote-it)
+    says when sipnab writes it again.
 - sipnab writes a call that has not ended once it has carried no SIP message
   and no RTP packet for 120 seconds.
   - This covers a call whose BYE sipnab never saw. For example, a phone lost power, or the capture point missed the
@@ -66600,11 +66697,7 @@ These are the guarantees a forwarder may rely on.
   - The container's `call_ended` field is `false`. Its completeness note says the call had not
     ended when sipnab wrote it (see
     [When the call had not ended](#when-the-call-had-not-ended)).
-  - If the BYE, or any other message, arrives later, sipnab writes the container again under
-    the same name.
-  - A forwarder that already delivered the first copy may be
-    refused the second by its store. For example, vcon.store answers `409` for
-    a uuid it already holds.
+  - If the BYE, or any other new message, arrives later, sipnab writes the call again.
   - sipnab writes a call on hold with no media for 120 seconds early, in the same way.
   - Idle compaction keeps a quiet call's opening request and outcome. It drops the messages between them.
     - It runs after `[limits] idle_compact_after_secs` (600 seconds by default).
@@ -66630,6 +66723,88 @@ sipnab refuses some flags on a live capture:
 - `--redact` and `--redact-map` with `--export-vcon`.
 
 These flags write their files at the end of the run. A stopped live run never gets there. Use them with `-I`.
+
+### When a call changes after sipnab wrote it
+
+A message can arrive after a live export wrote the call: the BYE of a call
+whose media stopped long before, or a late answer. sipnab compares what the
+call holds now with what its container holds:
+
+| The call now has | sipnab |
+|---|---|
+| Nothing the container lacks, such as a retransmission only | writes nothing, and counts it in `sipnab_vcon_versions_unchanged_total` |
+| More, and everything the container holds | writes the call again, under the same name and `uuid` |
+| More, but no longer part of what the container holds, such as audio that `[limits] max_audio_bytes` released | keeps the container, writes the new version beside it as `<container>.withheld`, and logs one warning that names the call |
+
+A `.withheld` file is a vCon with the late messages, for a person to read. No
+forwarder sends it, because its name does not end in `.json`, and nothing
+deletes it but you. Two cases have no such file, only the warning: a run with
+`--export-vcon`, which writes one file, and a message that arrives in the last
+five seconds of a run that ends on its own.
+
+A new version says that it replaces the first:
+
+- It keeps the `uuid` and the `created_at`, and carries `updated_at`, the time of this write.
+  The first version has no `updated_at`, unless the rule is `live = true`.
+- Its `sipnab-capture-completeness` attachment has a `replaces` member. For example:
+
+  ```json
+  "replaces": {
+    "written_at": "2026-01-05T12:02:10+00:00",
+    "because": "the call ended"
+  }
+  ```
+
+- A rule with `live = true` writes versions all through a call, and adds no `replaces`.
+- A rule that seals its containers also gives the new version a `uuid` of its own and `amended_from`. See
+  [Encrypt what a rule writes](#encrypt-what-a-rule-writes).
+
+So that a later version has the audio of the first, sipnab keeps the audio of
+a written call:
+
+- for 32 seconds after the last message and the last RTP packet of a call that
+  ended, the longest a sender repeats a SIP message;
+- for `--active-idle-window` (3600 seconds by default) after the last message
+  or RTP packet of a call that did not end.
+
+`[limits] max_audio_bytes` bounds all of it.
+
+### When two calls use one Call-ID
+
+[RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) asks for a Call-ID no other call uses. Load generators, replayed
+captures and some systems that count Call-IDs from a process number use one
+again. sipnab takes the later call as a call of its
+own, with its own container:
+
+- Its `uuid` comes from its own first message, so it is the same whichever
+  call sipnab saw first.
+- `sip_call_id` is the Call-ID on the wire.
+- The file name has `_call_2`, `_call_3` and so on after the Call-ID. When the
+  spool still holds another call's container under a name, the new file has
+  the `uuid` in its name.
+- Everywhere sipnab names a call by its Call-ID, the later call is
+  `<Call-ID>;call=2`. Give that to `--export-vcon`, to the REST API or to an
+  MCP tool. The Call-ID alone names the oldest of them that sipnab still holds.
+
+In doubt, sipnab keeps one call. An INVITE without a `To` tag starts a later
+call only 32 seconds or more after the last message of the first one, and only
+when one of these holds:
+
+- The first call ended with a BYE.
+- The INVITE is the first call's own again, with the same CSeq and Via branch,
+  more than 64 seconds after that message.
+- The first call ended without an answer, and the INVITE comes from another
+  caller (`From` tag).
+
+So these stay one call:
+
+- a proxy that tries one target after another, whatever the time between them;
+- two calls that use one Call-ID at the same time, or within 32 seconds. The
+  vCon then holds what the second one adds to the first. When the second only
+  repeats the messages of the first, as a replayed capture does, sipnab writes
+  nothing for it and counts it in `sipnab_vcon_versions_unchanged_total`.
+
+`--dialog-track branch` groups by transaction, so these rules do not apply to it.
 
 **A name resolves to a whole container, or to nothing.** Every write:
 
@@ -66930,7 +67105,7 @@ Stores differ in three ways:
 | Kind | Ingest path added to a base URL | The header a bare key goes in | A uuid it holds |
 |---|---|---|---|
 | `generic` (default) | none: the URL is the endpoint | not accepted: give `Header-Name: value` | not measured |
-| `vcon-store` | `/v1/vcons` | `Authorization: Bearer <key>` | `409`: the container goes to the failed directory, or to `--vcon-forward-replace-url` when you set one |
+| `vcon-store` | `/v1/vcons` | `Authorization: Bearer <key>` | `409`: see [When the store already holds the uuid](#when-the-store-already-holds-the-uuid) |
 | `conserver` | `/vcon/external-ingress?ingress_list=sipnab` | `x-conserver-api-token: <key>` | `204`, and the store replaces its copy |
 
 No kind changes the container sent. The last column is what each store
@@ -66986,8 +67161,10 @@ syntax = "0.4.0"
   - [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
     compares them byte for byte with what the released 0.5.295 binary wrote
     from every capture in the repository.
-  - Two things differ: the sipnab version a container carries, and the time
-    of the run.
+  - Three things differ: the sipnab version a container carries, the time
+    of the run, and the `parties` of a recording of two channels. 0.5.295 left
+    `parties` out when it could not attribute a channel, against section 4.3.4
+    of the draft.
 - **This is a deprecated setting.** sipnab logs one warning at startup when
   it finds the key, and a later release removes it. Delete the key once your
   store accepts `0.5.0`.
@@ -67139,21 +67316,31 @@ forwarder never sends `Content-Encoding`.
   - The forwarder keeps the back-off in memory, so after a restart it starts
     again at `--vcon-forward-backoff-first`.
 
+Before it sends a container, the forwarder runs sipnab's own check on it, the
+one `--vcon-validate` runs. The forwarder does not send a container that
+breaks a rule, and moves it to the failed directory.
+
 Then it moves the file by the answer:
 
 | The store answers | The forwarder |
 |---|---|
 | `2xx` | moves the file to `--vcon-forward-done`, `delivered/` in the spool by default, under its own name, and logs a `delivered` line |
 | `401` or `403` | stops. The answer refuses the credentials or the client, so every container would draw it: the forwarder sends nothing more, moves no file, logs one error line naming the status and the first 200 bytes of the answer, and exits `3`, with or without `--vcon-forward-once` |
-| `409`, with `--vcon-forward-replace-url` | PUTs the same bytes to that URL, with `{uuid}` replaced by the container's `uuid`, and acts on that answer |
-| any other `4xx`, `409` included without a replace URL | moves the file to `--vcon-forward-failed`, `failed/` in the spool by default, beside `<name>.error.json`, and logs one line naming the file and the status |
+| `409`: the store holds another container with this `uuid` | compares the two. See [When the store already holds the uuid](#when-the-store-already-holds-the-uuid) |
+| any other `4xx` | moves the file to `--vcon-forward-failed`, `failed/` in the spool by default, beside `<name>.error.json`, and logs one line naming the file, the status and the reason |
 | `5xx`, a timeout, or no connection | leaves the file in the spool and tries it again after `--vcon-forward-backoff-first` seconds (default 2), then twice that, and so on up to `--vcon-forward-backoff-cap` seconds (default 300). The other containers are not held up |
 
 `<name>.error.json` holds:
 
 - the status,
 - the method and URL,
-- the first `--vcon-forward-max-error-body` bytes (default 8192) of the store's answer.
+- the first `--vcon-forward-max-error-body` bytes (default 8192) of the store's answer,
+- `reason`: why, in words. The log line ends with the same words. It quotes at
+  most 500 bytes of the store's answer (`MAX_WORDS`), or names at most 3
+  faults of sipnab's own check (`MAX_NAMED_FAULTS`).
+
+A file never takes the place of another call's in either directory: the
+second gets a number, as in `<name>.2.vcon.json`.
 
 Some answers count as no answer:
 
@@ -67243,6 +67430,83 @@ The forwarder reads the spool by the contract above.
   - The forwarder checks that the file it moves is the file it
     sent. It leaves a newer one in the spool for the next pass.
 
+### When the store already holds the uuid
+
+sipnab writes a call again when it has more to say of it, under the same
+`uuid` ([When a call changes after sipnab wrote it](#when-a-call-changes-after-sipnab-wrote-it)).
+The forwarder replaces the stored container with a later version only when
+that version holds everything the stored one does. It compares the SIP
+messages, the recordings, and the number of attachments, analyses, dialogs and
+events:
+
+| The stored container | The forwarder |
+|---|---|
+| holds everything this one does | sends nothing more, and moves the file to `delivered/` |
+| holds less, and nothing this one lacks | replaces it with a `PUT` whose `If-Match` names the stored version |
+| holds something this one lacks, such as a transcript another program added | moves the file to `failed/`, and the reason says what each holds |
+| does not open to the forwarder's key (`401` or `403`), or the store serves none there (`405` or `501`) | moves the file to `failed/`, and the reason says so. With `--vcon-forward-replace-url`, it replaces the stored one |
+| does not arrive: the store does not answer, or answers `408`, `429` or `5xx` | tries again after its back-off, 12 times (`MAX_LOOKS`), counted from the forwarder's start. Then it moves the file to `failed/` |
+| does not come back for another reason, such as `404` or a redirect, with or without `--vcon-forward-replace-url` | moves the file to `failed/`, and the reason names the status |
+
+The forwarder learns what the store holds in one of two ways:
+
+- **From the first delivery.** A store such as vcon-server answers an accepted
+  container with `Location` and `ETag`. The forwarder keeps both in the
+  delivered directory, as `<uuid>.etag`, with a list of what the container
+  held. The key needs no scope but the one to write.
+- **From the store.** With no `.etag` file, the forwarder reads the stored
+  container after the `409`: at the replace URL, at the read path of the
+  store's kind, or at the ingest URL with `/<uuid>` after it. The key then
+  needs the scope to read.
+
+A store that gives no `ETag` needs `--vcon-forward-replace-url` for a replace.
+A `409` never counts as delivered on its own.
+
+### Find and resend refused containers
+
+A refusal needs a person: the forwarder does not send the container again.
+
+**How you learn of one.**
+
+- Each refusal logs one warning. It starts with `refused <name>`, and ends
+  with `Why:` and the reason.
+- The forwarder logs how many refused containers are in the failed directory
+  when it starts and when it stops. As it stops, it also logs how many it
+  delivered and refused, and how many still wait.
+- With `--vcon-forward-once`, a refusal makes the exit code `1`.
+- The capture process publishes
+  `sipnab_vcon_spool_failed_containers{rule="<name>"}` on its metrics endpoint.
+  See [vCon export spools](prometheus-metrics.md#vcon-export-spools).
+
+**Look at them.** This prints the reason for each:
+
+```sh
+sipnab --vcon-spool-status ./spool | jq -r '.failures[] | "\(.file): \(.record.reason)"'
+```
+
+**Resend one.** Correct the cause, such as the key's scope or a rule of the
+store. Then move the container back into the spool, without its record:
+
+```sh
+# Run all of these, in order.
+NAME=1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json
+rm "./spool/failed/$NAME.error.json"
+mv "./spool/failed/$NAME" ./spool/
+```
+
+A running forwarder sends it on its next pass. **Verify** with
+`--vcon-spool-status`: `failed` is one lower, and `delivered` one higher.
+
+**When the store refuses it again:**
+
+- `sipnab's own check refuses it`: write the container again from the capture
+  with this version of sipnab. Sending a file again does not change it.
+- `neither holds all of the other`: compare the two. Fetch the stored one with
+  [`--vcon-fetch`](#fetch-a-stored-vcon) and keep both. The refused file is
+  the only copy of what the stored one lacks.
+- `Give the key the scope to read`: the forwarder has no `.etag` file for this
+  `uuid`, because an earlier release delivered it, or somebody deleted the file.
+
 ### Trust a store's certificate
 
 Over `https://`, the forwarder and the fetcher verify the store's
@@ -67289,10 +67553,13 @@ every sipnab TLS client does
   - A store can answer `204` for a container it then fails to write.
   - To know the store kept a container, fetch it back
     (see [Fetch a stored vCon](#fetch-a-stored-vcon)).
+- **It never makes a stored container poorer.**
+  - It replaces one only with a version that holds everything the stored one does, unless
+    you name a replace URL for a store it cannot read.
 - **The bytes are sipnab's.** The forwarder never changes a container. It
   sends the file's bytes, whatever the kind.
 - **It does not retry a refusal.**
-  - This covers a `4xx` other than a `401`, a `403` or a `409` it can replace.
+  - This covers a `4xx` other than a `401`, a `403` or a `409` it can settle.
   - That container stays in the failed directory until a person reads the
     record and decides.
 - **A refused credential stops it, and moves nothing.**
@@ -68448,7 +68715,9 @@ The first Dialog Object of a leg describes its signaling.
 - `parties` names who contributed to the dialog, per [section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4).
   - On a `recording` with no content it is `[0, 1]`, the `From` party and the `To` party.
   - On an `incomplete` object it is the caller alone, because the call it tried to place never carried the other party.
-  - A container that carries audio lists the parties per channel instead, and only when sipnab can attribute every channel.
+  - A container that carries audio lists the party of each channel instead.
+  - On a recording of two channels, a channel sipnab cannot attribute names a Party Object of its own that holds only `validation: "none"`. sipnab does not guess that it is the other party.
+  - On a recording of one channel that sipnab cannot attribute, `parties` is absent.
 - `duration` is the conversation in seconds, from the 200 to the initial INVITE to the BYE.
   - [Section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3) defines `duration` in seconds.
   - It is absent when the capture lacks the initial INVITE, its 200 or the BYE.
@@ -68600,7 +68869,7 @@ When the recording session's INVITE, or a later request from the SRC, carries me
   - sipnab matches the address and port that sent the RTP to the m-line that names them, then follows the label to the stream and the stream to its sender.
   - The labels come from the SDP in the same message as the metadata.
     [RFC 7866 section 7.1.1](https://www.rfc-editor.org/rfc/rfc7866.html#section-7.1.1) limits a label's scope to "the SDP and metadata conveyed in the bodies of the SIP request or response that the label appeared in."
-  - When a channel's address and port match no labeled m-line, the rule for an ordinary call applies, and `parties` is usually absent.
+  - When a channel's address and port match no labeled m-line, [the rule for an ordinary call](#the-signaling-object-in-dialog) applies to every channel.
 - The completeness note says that the dialog is a SIPREC recording session, and where the participants came from.
 
 A recording session whose metadata names no participant keeps the container of an ordinary call: three parties, no roles and no stream map.
@@ -68938,7 +69207,7 @@ participant.
 | an absent field | the capture did not carry it | that the call lacked it |
 | a `dialog[]` object with no media fields | this export carries no media | that the call had none |
 | `parties` on a `recording` with a `body` | the stream on each channel came from the address and port the named party advertised in its own SDP | that the party spoke, or that the channel holds only that party's audio |
-| a `recording` with a `body` and no `parties` | at least one channel came from an address and port no party advertised in its SDP, such as a media relay's | that nobody was on that channel |
+| a channel of a `recording` whose party holds only `validation: "none"`, or a one-channel `recording` with no `parties` | the channel came from an address and port no party advertised in its SDP, such as a media relay's | that nobody was on that channel |
 
 Three rules follow from that table.
 
@@ -77312,17 +77581,19 @@ A capture run with `--mcp` or `--api` answers the same through:
 
 ## Replace a container the store already holds
 
-vcon.store answers `409` to a `POST` of a uuid it already holds. By default
-the forwarder treats that as a refusal:
+vcon.store answers `409` to a `POST` of a uuid it already holds. The forwarder
+then reads the held copy and compares the two:
 
-- The container goes to `spool/failed`.
-- The store's answer is in its `.error.json` record.
-- `--vcon-forward-once` exits `1`.
+- A held copy with everything the new container has: the forwarder sends
+  nothing more, and moves the container to `spool/delivered`.
+- Any other: by default it is a refusal. The container goes to
+  `spool/failed`, its `.error.json` record says why in `reason`, and
+  `--vcon-forward-once` exits `1`.
 
 The log line reads:
 
 ```text
-WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json
+WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json. Why: the store holds an earlier version with less in it, and named no version to replace (no ETag), so it was not replaced
 ```
 
 To replace the held copy instead, name the store's `PUT` endpoint with
@@ -77333,7 +77604,10 @@ after the `409`. `{uuid}` in the template becomes the container's uuid:
 sipnab --vcon-forward spool --vcon-forward-kind vcon-store --vcon-forward-url https://api.vcon.store --vcon-forward-auth-file vcon-store.key --vcon-forward-replace-url 'https://api.vcon.store/v1/vcons/{uuid}'
 ```
 
-Replacing is off by default, because it overwrites what the store holds.
+Replacing is off by default, because it overwrites what the store holds. With
+the flag, the forwarder still does not replace a held copy that has something
+the new container lacks. When the key may not read the held copy
+(`401` or `403`), it replaces it. For any other failed read, it does not.
 
 To send a container that is already in `spool/failed` again, move it back into
 `spool` and run the forwarder with `--vcon-forward-replace-url`.
@@ -77993,20 +78267,25 @@ forwarder's flags are the same there.
     `Another vCon holds the uuid`. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json. Why: the store holds another vCon with this uuid, and whether that one holds as much as this one could not be read: GET https://localhost:8443/vcons/018bcfe5-6800-834d-872c-02716ccaa297 answered 403. Give the key the scope to read
     ```
 
-  - sipnab rewrites a container when a call changes after sipnab wrote it.
-    vcon-server replaces a stored vCon only with a `PUT` that carries
-    `If-Match` with the stored version. The forwarder's
-    `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
-    it `428`. Leave that flag out against vcon-server.
+  - sipnab writes a call again when it has more to say of it. The forwarder
+    replaces the stored vCon with a `PUT` that names the stored version in
+    `If-Match`, as vcon-server requires. It does so only when the new version
+    holds everything the stored one does.
+  - A key with the `write` scope is enough for the containers this release
+    delivered. The forwarder keeps vcon-server's `ETag` beside them, in
+    `<uuid>.etag`. For a container an earlier release delivered, the forwarder
+    reads the stored vCon, so the key also needs the `read` scope.
+  - [Find and resend refused containers](vcon.md#find-and-resend-refused-containers)
+    says how to send it again.
 - **A container lands in `spool/failed` with status `422`.**
   - vcon-server read the container and found that it breaks a rule the server
     checks. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json. Why: The vCon has no uuid
     ```
 
   - The run exits `1`. The forwarder does not send that container again,
@@ -93523,11 +93802,17 @@ A **dialog** is the longer-lived relationship a successful INVITE establishes.
 
 [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) identifies a dialog by the triple Call-ID + From-tag + To-tag.
 
-- sipnab's [`DialogStore`](../../src/sip/dialog_store.rs) keys its map on **Call-ID alone**.
+- sipnab's [`DialogStore`](../../src/sip/dialog_store.rs) keys its map on the **Call-ID**, not on the tags.
 - It keeps `from_tag`/`to_tag` as fields on [`SipDialog`](../../src/sip/dialog.rs).
 - That is a deliberate simplification for a capture tool.
   - At capture time the To-tag does not exist yet (it arrives in the first response).
   - So keying on the full triple would mean re-keying every dialog mid-flight.
+
+A later call can use a Call-ID again, against RFC 3261.
+
+- [`call_reuse.rs`](../../src/sip/call_reuse.rs) decides when an INVITE starts another call, and which call a message belongs to.
+- `SipDialog::call_id` is then the key, `<Call-ID>;call=2`, and `SipDialog::sip_call_id()` the Call-ID on the wire.
+- Use `call_id` to look a call up, to count it and to link streams to it. Use `sip_call_id()` for anything compared with a message, or sent to another system.
 
 sipnab still captures the tags.
 It tells forked calls that share a Call-ID apart downstream, not by the map key.
@@ -106294,7 +106579,9 @@ src/
 │   ├── batch.rs          # BatchRunner: batch/offline receive loop, reports
 │   ├── servers.rs        # API + MCP servers on one shared tokio runtime
 │   ├── tui_mode.rs       # TUI mode entry
-│   └── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_contents.rs  # what a vCon holds of a call: which of two with one uuid holds more
+│   └── vcon_versions.rs  # when a live run writes a call again, and when its audio may go
 ├── cli.rs                # clap definitions (the terminal SIP tools flag superset)
 ├── config.rs             # sipnabrc parsing/merging (toml_edit for surgical writes)
 ├── pipeline.rs           # THE shared per-packet protocol router (all four paths)
@@ -106327,6 +106614,7 @@ src/
 │   ├── parser.rs         # zero-copy-spine SIP parser (DoS caps on headers/line length)
 │   ├── message.rs        # SipMessage (raw/body are Bytes slices; lazy accessors)
 │   ├── dialog.rs         # SipDialog state machine
+│   ├── call_reuse.rs     # two calls with one Call-ID: when an INVITE starts another call
 │   ├── dialog_store.rs   # capped store; Call-ID map + endpoint index; batched eviction
 │   ├── sdp.rs / sdp_timeline.rs   # SDP parse; offer/answer timeline (hold/resume/T.38)
 │   ├── dsl.rs            # --filter expression language (nom); regexes compiled at parse

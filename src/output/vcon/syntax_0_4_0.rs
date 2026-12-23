@@ -169,7 +169,7 @@ fn wrap_in_recording_set(dialog: &SipDialog, audio: &DialogAudio, objects: &mut 
         start: Some(audio.media_start.to_rfc3339()),
         duration: Some(span as f64 / 1000.0),
         dialogs: Some(vec![member]),
-        ..Dialog::bare(RECORDING_SET_TYPE, dialog.call_id.clone())
+        ..Dialog::bare(RECORDING_SET_TYPE, dialog.sip_call_id().to_owned())
     };
     let Some(first) = objects.first_mut() else {
         return;
@@ -185,7 +185,7 @@ fn wrap_in_recording_set(dialog: &SipDialog, audio: &DialogAudio, objects: &mut 
         body: filled.body,
         url: filled.url,
         content_hash: filled.content_hash,
-        ..Dialog::bare(RECORDING_TYPE, dialog.call_id.clone())
+        ..Dialog::bare(RECORDING_TYPE, dialog.sip_call_id().to_owned())
     });
 }
 
@@ -213,7 +213,8 @@ pub(super) fn object_model(
     parties.push(super::observer_party());
 
     let mut objects = vec![signaling_object(dialog, started.to_string())];
-    let media: MediaVerdict = super::media_objects(dialog, audio, &mut objects, budget, recorded);
+    let media: MediaVerdict =
+        super::media_objects(dialog, audio, &mut objects, budget, recorded, parties);
     if media.call_end.is_some()
         && let Some(audio) = decoded(audio)
     {
@@ -249,7 +250,7 @@ pub(super) fn object_model(
             transfer_target: target_party,
             original: Some(0),
             consultation,
-            ..Dialog::bare(TRANSFER_TYPE, dialog.call_id.clone())
+            ..Dialog::bare(TRANSFER_TYPE, dialog.sip_call_id().to_owned())
         });
     }
 

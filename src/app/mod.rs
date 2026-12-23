@@ -64,6 +64,8 @@ pub mod tui_mode;
 #[cfg(feature = "vcon")]
 pub mod vcon_audio_fetch;
 #[cfg(feature = "vcon")]
+pub mod vcon_contents;
+#[cfg(feature = "vcon")]
 pub mod vcon_enrich;
 #[cfg(feature = "vcon")]
 pub mod vcon_fetch;
@@ -77,6 +79,8 @@ pub mod vcon_resign;
 pub mod vcon_scitt;
 #[cfg(feature = "vcon")]
 pub mod vcon_spool;
+#[cfg(feature = "vcon")]
+pub mod vcon_versions;
 
 /// A build without the vCon exporter has no spools. The type exists so the
 /// servers' state has one shape in every build: a `Vec` of a type with no
@@ -91,6 +95,12 @@ pub mod vcon_spool {
     #[must_use]
     pub fn spools(_cli: &crate::cli::Cli, _config: &crate::config::Config) -> Vec<Spool> {
         Vec::new()
+    }
+
+    /// The run's spools, remembered for a metrics scrape: none.
+    #[must_use]
+    pub fn watched_spools(cli: &crate::cli::Cli, config: &crate::config::Config) -> Vec<Spool> {
+        spools(cli, config)
     }
 }
 

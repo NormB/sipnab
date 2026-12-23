@@ -753,8 +753,21 @@ fn reconstruct(
                 // The store takes the message by move — cloning a SipMessage
                 // deep-copies every header String — and the SDP the links
                 // were read from, so the body is parsed once.
-                ds.process_message_read(*msg, &sdp);
-                learn_links(ss, pp, &sdp_links);
+                //
+                // The same provenance the single-threaded router records, so
+                // a `--cores` run and a `--cores 1` run reach the same answer
+                // about which source advertised an endpoint and when. Learned
+                // at the frame's read position, which the merge orders the
+                // workers' endpoints by.
+                let reused = ds.process_message_of_call(*msg, &sdp);
+                ss.learning_at(pp.frame, |ss| {
+                    crate::pipeline::link_sdp(
+                        ss,
+                        reused.as_deref(),
+                        &sdp_links,
+                        sdp_provenance(pp),
+                    );
+                });
             }
         }
         PacketAction::ThMapping(event) => {
@@ -801,22 +814,6 @@ fn pipeline_options(cfg: &ParallelConfig) -> crate::pipeline::PipelineOptions {
     }
 }
 
-/// Bind the media sockets SDP in `pp` named to their call, in `ss`.
-///
-/// Same provenance the single-threaded router records, so a `--cores` run
-/// and a `--cores 1` run reach the same answer about which source advertised
-/// an endpoint and when. Stamped with the frame's read position, which the
-/// merge orders the workers' endpoints by.
-fn learn_links(
-    ss: &mut StreamStore,
-    pp: &ParsedPacket,
-    links: &[(IpAddr, u16, String, crate::sip::sdp::SdpMedia)],
-) {
-    ss.learning_at(pp.frame, |ss| {
-        learn_links_from(ss, sdp_provenance(pp), links)
-    });
-}
-
 /// The provenance SDP in `pp` is recorded under.
 fn sdp_provenance(pp: &ParsedPacket) -> crate::rtp::stream_store::SdpProvenance {
     crate::rtp::stream_store::SdpProvenance::observed(pp.input_origin, pp.timestamp)
@@ -853,7 +850,8 @@ fn learn_copy(ss: &mut StreamStore, copy: &CopyLinks) {
     });
 }
 
-/// [`learn_links`] for links already read, with the provenance they carry.
+/// Bind the media sockets a copy's SDP named to their call, in `ss`, with the
+/// provenance they carry.
 fn learn_links_from(
     ss: &mut StreamStore,
     provenance: crate::rtp::stream_store::SdpProvenance,
@@ -2764,6 +2762,7 @@ pub fn run_offline_parallel_set(
         &sweeps,
     );
     ss.reassociate_all();
+    ss.relink(|call_id, at| ds.call_at(call_id, at));
     progress.read_order.restore(&mut ds, &mut ss);
     let compacted = ds.total_idle_messages_evicted() - compacted_before;
     if compacted > 0 {

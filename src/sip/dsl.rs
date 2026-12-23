@@ -2672,7 +2672,7 @@ fn eval_compare(
                 .unwrap_or_default();
             compare_str(&ua, op, value)
         }
-        Field::CallId => compare_str(&dialog.call_id, op, value),
+        Field::CallId => compare_call_id(dialog, op, value),
         // Any message in the dialog whose raw content matches (
         // payload filter: greps the whole SIP message text). Matched on the
         // raw bytes directly — no per-message lossy UTF-8 allocation.
@@ -2904,6 +2904,23 @@ fn compare_str(field_val: &str, op: &Operator, value: &Value) -> bool {
         // arithmetic on the two parsed addresses.
         (Operator::InSubnet, Value::Str(cidr)) => ip_in_cidr(field_val, cidr),
         _ => false,
+    }
+}
+
+/// Compare a dialog's `call_id`. A later call that uses a Call-ID again
+/// answers to its Call-ID and to its own key
+/// ([`crate::sip::dialog::SipDialog::call_id`]), so a filter on the Call-ID
+/// selects every call that used it and one on the key selects that call.
+fn compare_call_id(dialog: &crate::sip::dialog::SipDialog, op: &Operator, value: &Value) -> bool {
+    let key = compare_str(&dialog.call_id, op, value);
+    if dialog.occurrence <= 1 {
+        return key;
+    }
+    let wire = compare_str(dialog.sip_call_id(), op, value);
+    if matches!(op, Operator::Ne) {
+        key && wire
+    } else {
+        key || wire
     }
 }
 
@@ -4987,6 +5004,34 @@ mod tests {
         assert!(compare_str("b", &Operator::Ge, &Value::Str("b".into())));
         let re = regex::Regex::new("^b")?;
         assert!(compare_str("bee", &Operator::Regex, &Value::Re(re)));
+        Ok(())
+    }
+
+    /// A filter on a Call-ID selects every call that used it, and one on a
+    /// later call's key selects that call; `!=` is the reverse of `==`.
+    #[test]
+    fn a_reused_call_id_selects_each_call_that_used_it() -> Result<(), TestError> {
+        let mut store = store_with(&["reused@example.com"])?;
+        let first = store.iter().next().ok_or("a dialog")?;
+        let mut again = first.messages[0].clone();
+        again.timestamp += chrono::TimeDelta::hours(3);
+        store.process_message(again);
+        assert_eq!(store.len(), 2, "the fixture's premise");
+        for (filter, selected) in [
+            ("call_id == 'reused@example.com'", vec![1, 2]),
+            ("call_id == 'reused@example.com;call=2'", vec![2]),
+            ("call_id =~ '^reused@example.com$'", vec![1, 2]),
+            ("call_id != 'reused@example.com'", vec![]),
+            ("call_id != 'other@example.com'", vec![1, 2]),
+        ] {
+            let expr = FilterExpr::parse(filter)?;
+            let got: Vec<u32> = store
+                .iter()
+                .filter(|d| expr.matches_dialog(d, &[], CaptureMedia::Absent, MosDelay::unknown()))
+                .map(|d| d.occurrence)
+                .collect();
+            assert_eq!(got, selected, "{filter}");
+        }
         Ok(())
     }
 

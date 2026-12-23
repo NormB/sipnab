@@ -50,6 +50,15 @@ entry that carries them.
   - Limit: an ask lives `--ask-ttl-secs` (default 120), then `timed_out`; 8 asks wait per member.
   - Do: turn it on only for a center whose `full` tokens may read the member's calls.
   - Docs: [Ask a member the center cannot reach](docs/fleet.md#ask-a-member-the-center-cannot-reach)
+- **The metrics endpoint counts a vCon spool's waiting and refused containers.**
+  - Effect: `sipnab_vcon_spool_waiting_containers` and `sipnab_vcon_spool_failed_containers`, by rule.
+  - Effect: `sipnab_vcon_versions_withheld_total` and `sipnab_vcon_versions_unchanged_total` count the later versions no store got.
+  - Do: alert on `sipnab_vcon_spool_failed_containers > 0`; a refused container needs a person.
+  - Docs: [Find and resend refused containers](docs/vcon.md#find-and-resend-refused-containers)
+- **`sipnab --vcon-forward` says why each container was refused, and how many wait.**
+  - Was: the log line named the status alone, and nothing counted what lay in `failed/`.
+  - Effect: the log line and the record's `reason` say why in words; a count is logged at the start and the end of a run.
+  - Docs: [Find and resend refused containers](docs/vcon.md#find-and-resend-refused-containers)
 
 ### Changed
 
@@ -66,6 +75,9 @@ entry that carries them.
   - Effect: 29,131,616 bytes became 27,746,992 in `binary-size.yml` (runs 51149104765 and 51193860600).
   - Effect: a resolved crash frame from this binary can name another function with the same machine code.
   - Docs: [What the report records](docs/troubleshooting.md#what-the-report-records-and-how-we-read-it)
+- **`sipnab --vcon-forward` checks each container with sipnab's own rules before it sends it.**
+  - Effect: a container `--vcon-validate` refuses goes to `failed/` unsent, and its record names the rule.
+  - Docs: [What it does with each container](docs/vcon.md#what-it-does-with-each-container)
 
 ### Security
 
@@ -85,6 +97,29 @@ entry that carries them.
 
 ### Fixed
 
+- **A later call with the Call-ID of an ended call is its own call.**
+  - Was: it joined the ended call, whose start, `uuid` and vCon it kept, so a store refused its record.
+  - Effect: it has its own dialog, streams, `uuid` and file, on every surface, and `<Call-ID>;call=2` names it.
+  - Effect: the center keeps both when a member restarts between two calls with one Call-ID.
+  - Docs: [When two calls use one Call-ID](docs/vcon.md#when-two-calls-use-one-call-id)
+- **A live run no longer rewrites a call's vCon with less in it.**
+  - Was: a BYE after two idle minutes wrote the call again without its audio, which was already released.
+  - Effect: sipnab keeps a written call's audio until no late message is expected; a new version holds all of the first.
+  - Effect: `replaces` in the new version says when the first was written and why it was not enough.
+  - Effect: a retransmission writes nothing, and a version that would hold less goes beside the first as `.withheld`, with a warning.
+  - Docs: [When a call changes after sipnab wrote it](docs/vcon.md#when-a-call-changes-after-sipnab-wrote-it)
+- **`sipnab --vcon-forward` replaces a stored vCon only with one that holds everything it does.**
+  - Was: a later version drew `409` and went to `failed/`; a replace URL overwrote the stored vCon unseen.
+  - Effect: it compares the two, and sends `PUT` with `If-Match` from the stored version's `ETag`, as vcon-server requires.
+  - Effect: a `409` counts as delivered only when the stored vCon holds everything the refused one does.
+  - Docs: [When the store already holds the uuid](docs/vcon.md#when-the-store-already-holds-the-uuid)
+- **A recording is no longer dated 6.2 days before its call.**
+  - Was: RTP timestamps that start again within a stream were read as one wrap of the 32-bit clock.
+  - Effect: `start` is never more than a second before the first packet the recording holds.
+- **A two-channel recording in a vCon always names a party for each channel.**
+  - Was: `parties` was left out when a channel could not be attributed, and vcon-server answered `422`, rule `4.5.4-channels`.
+  - Effect: such a channel names a party that is not known; `--vcon-validate` reports a recording without them.
+  - Docs: [The signaling object in `dialog`](docs/vcon.md#the-signaling-object-in-dialog)
 - **A fleet center compacts each closed day of its history into a few files.**
   - Was: one file for each filing, 1,440 a day, so a question past about 2.8 days answered `complete: false`.
   - Effect: two days after a day ends, its files become files of about 16 MiB, each row once, newest day first.
@@ -93,7 +128,7 @@ entry that carries them.
   - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store)
 - **`GET /v1/fleet/calls` answers each member's call once, with its newest record.**
   - Was: a call pushed again after a change or a member restart came back once per push, and `limit` counted each.
-  - Effect: the answer holds the newest record of each member and Call-ID; `versions=all` returns every record.
+  - Effect: the answer holds the newest record of each member, Call-ID and start of the call; `versions=all` returns every record.
   - Effect: a later page (`cursor`) leaves out the calls an earlier page answered.
   - Docs: [Keep call history at the center](docs/fleet.md#keep-call-history-at-the-center)
 

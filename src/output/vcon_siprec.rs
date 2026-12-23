@@ -637,16 +637,28 @@ mod tests {
         Ok(())
     }
 
-    /// A channel from a socket no labeled m-line names leaves the channel
-    /// list absent rather than partly filled.
+    /// A channel from a socket no labeled m-line names is attributed to no
+    /// participant: no channel is, and each names a party that is not known,
+    /// because core-05 section 4.5.4 requires an entry per channel.
     #[test]
-    fn a_channel_with_no_label_leaves_channel_parties_absent() -> Result<(), TestError> {
+    fn a_channel_with_no_label_names_unknown_parties() -> Result<(), TestError> {
         let one_unknown = audio(&[20000, 29999])?;
         let v = export_audio(&recording(METADATA)?, ObservedAudio::Decoded(&one_unknown))?;
-        assert!(
-            v["dialog"][0].get("parties").is_none(),
-            "all or nothing: {}",
-            v["dialog"][0]
+        let parties = v["parties"].as_array().ok_or("parties")?;
+        let channels = v["dialog"][0]["parties"].as_array().ok_or("channels")?;
+        assert_eq!(channels.len(), 2, "an entry per channel");
+        for channel in channels {
+            let index = usize::try_from(channel.as_u64().ok_or("an index")?)?;
+            assert_eq!(
+                parties[index],
+                serde_json::json!({"validation": "none"}),
+                "a party that is not known"
+            );
+        }
+        assert_eq!(
+            parties.last().ok_or("a last party")?["role"],
+            "observer",
+            "the observer stays last"
         );
         Ok(())
     }

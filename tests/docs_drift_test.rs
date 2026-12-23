@@ -7065,7 +7065,9 @@ fn every_packet_applier_carries_sdp_provenance() -> Result<(), TestError> {
         // name, so count the bare form only where it is NOT the `_from` call.
         let with = text.matches("link_to_dialog_with_sdp_from(").count();
         let total = text.matches("link_to_dialog_with_sdp").count();
-        if with > 0 {
+        // `pipeline::link_sdp` makes the `_from` call for every applier and
+        // takes the provenance as an argument, so calling it is carrying it.
+        if with > 0 || text.contains("pipeline::link_sdp(") {
             carrying += 1;
         }
         // Every mention must be the `_from` form, discounting doc references.

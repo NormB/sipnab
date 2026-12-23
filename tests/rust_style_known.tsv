@@ -565,7 +565,7 @@ AssertWithoutMessage	tests/vcon_enrich_test.rs	44
 AssertWithoutMessage	tests/vcon_export_test.rs	15
 AssertWithoutMessage	tests/vcon_fetch_doors_test.rs	2
 AssertWithoutMessage	tests/vcon_fetch_test.rs	51
-AssertWithoutMessage	tests/vcon_forward_test.rs	104
+AssertWithoutMessage	tests/vcon_forward_test.rs	97
 AssertWithoutMessage	tests/vcon_grouping_test.rs	8
 AssertWithoutMessage	tests/vcon_input_test.rs	16
 AssertWithoutMessage	tests/vcon_media_test.rs	8

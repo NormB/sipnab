@@ -12,6 +12,7 @@
 //! [`DialogState`](dialog::DialogState), [`SipMethod`],
 //! [`FilterExpr`](dsl::FilterExpr).
 
+pub mod call_reuse;
 pub mod charging_vector;
 pub mod contact_rewrite;
 pub mod diagnosis;

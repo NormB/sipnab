@@ -563,6 +563,10 @@ pub struct RtpStream {
     /// Each entry is one packet's [`RetainedFrame`]: its RTP timestamp,
     /// sequence number and payload bytes.
     pub payload_buffer: std::collections::VecDeque<RetainedFrame>,
+    /// When the first frame came into [`Self::payload_buffer`] while it was
+    /// empty: the first of the stream, or the first after its audio was
+    /// released. No retained frame is older. `None` while it is empty.
+    pub payload_since: Option<DateTime<Utc>>,
     /// Payload frames the ring dropped to stay inside its cap.
     ///
     /// Only an explicit `[limits] max_audio_frames` makes the buffer a ring.
@@ -1106,6 +1110,7 @@ impl RtpStream {
             cn_frames: 0,
             silence_periods: Vec::new(),
             payload_buffer: std::collections::VecDeque::new(),
+            payload_since: None,
             payload_frames_dropped: 0,
             payload_frames_released: 0,
             payload_frames_released_after_export: 0,

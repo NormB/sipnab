@@ -506,7 +506,7 @@ impl EventExecEngine {
         );
 
         let env: Vec<(&'static str, String)> = vec![
-            ("SIPNAB_CALL_ID", dialog.call_id.clone()),
+            ("SIPNAB_CALL_ID", dialog.sip_call_id().to_owned()),
             (
                 "SIPNAB_FROM",
                 dialog.from_user.as_deref().unwrap_or("").to_string(),

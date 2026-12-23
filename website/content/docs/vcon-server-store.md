@@ -290,20 +290,25 @@ forwarder's flags are the same there.
     `Another vCon holds the uuid`. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json. Why: the store holds another vCon with this uuid, and whether that one holds as much as this one could not be read: GET https://localhost:8443/vcons/018bcfe5-6800-834d-872c-02716ccaa297 answered 403. Give the key the scope to read
     ```
 
-  - sipnab rewrites a container when a call changes after sipnab wrote it.
-    vcon-server replaces a stored vCon only with a `PUT` that carries
-    `If-Match` with the stored version. The forwarder's
-    `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
-    it `428`. Leave that flag out against vcon-server.
+  - sipnab writes a call again when it has more to say of it. The forwarder
+    replaces the stored vCon with a `PUT` that names the stored version in
+    `If-Match`, as vcon-server requires. It does so only when the new version
+    holds everything the stored one does.
+  - A key with the `write` scope is enough for the containers this release
+    delivered. The forwarder keeps vcon-server's `ETag` beside them, in
+    `<uuid>.etag`. For a container an earlier release delivered, the forwarder
+    reads the stored vCon, so the key also needs the `read` scope.
+  - [Find and resend refused containers](@/docs/vcon.md#find-and-resend-refused-containers)
+    says how to send it again.
 - **A container lands in `spool/failed` with status `422`.**
   - vcon-server read the container and found that it breaks a rule the server
     checks. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json. Why: The vCon has no uuid
     ```
 
   - The run exits `1`. The forwarder does not send that container again,

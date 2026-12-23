@@ -1099,6 +1099,11 @@ const KNOWN_OTHER_WRITES: &[(&str, &str, &str)] = &[
     ),
     (
         "src/output/vcon.rs",
+        "if let Some(body) = completeness.and_then(|a| a.body.as_object_mut()) {",
+        "a vCon attachment's body (serde_json::Value)",
+    ),
+    (
+        "src/output/vcon.rs",
         "&& let Some(map) = attachment.body.as_object_mut()",
         "a vCon attachment's body (serde_json::Value)",
     ),

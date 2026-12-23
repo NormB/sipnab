@@ -423,6 +423,9 @@ pub struct PrometheusMetrics {
     pub hep_listener: Option<crate::capture::hep_roster::HepListenerCounts>,
     /// The `--hep-send` exporter's counts, when this run exports.
     pub hep_export: Option<crate::capture::hep_export::HepExportSnapshot>,
+    /// The vCon export spools this run writes, by rule.
+    #[cfg(feature = "vcon")]
+    pub vcon_spools: Vec<crate::app::vcon_spool::SpoolCounts>,
     /// The fleet member's delivery to its center, when this run is a member.
     #[cfg(any(feature = "api", feature = "mcp"))]
     pub fleet_report: Option<crate::output::inventory::FleetReportInfo>,
@@ -680,6 +683,8 @@ impl PrometheusMetrics {
             capture_quality: CaptureQuality::current(),
             capture_sources: crate::capture::packet::capture_source_counts(),
             buckets: configured_buckets(),
+            #[cfg(feature = "vcon")]
+            vcon_spools: crate::app::vcon_spool::watched_counts(),
             #[cfg(any(feature = "api", feature = "mcp"))]
             fleet_report: crate::output::inventory::fleet_report(),
             ..Self::default()
@@ -1072,6 +1077,9 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         out.push('\n');
     }
 
+    #[cfg(feature = "vcon")]
+    write_vcon_spools(&mut out, &metrics.vcon_spools);
+
     // The fleet member's delivery, when this run reports to a center. Omitted
     // otherwise, as the HEP series are: a zero would claim a member.
     #[cfg(any(feature = "api", feature = "mcp"))]
@@ -1398,6 +1406,57 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
 }
 
 // ── Internal helpers ─────────────────────────────────────────────────
+
+/// The vCon export spools: what waits for the forwarder and what a store or
+/// sipnab's own check refused, by rule, and the later versions withheld. A run
+/// that writes no spool publishes none of them.
+#[cfg(feature = "vcon")]
+fn write_vcon_spools(out: &mut String, spools: &[crate::app::vcon_spool::SpoolCounts]) {
+    if spools.is_empty() {
+        return;
+    }
+    for (name, help, failed) in [
+        (
+            "sipnab_vcon_spool_waiting_containers",
+            "vCon containers waiting in a rule's spool for the forwarder",
+            false,
+        ),
+        (
+            "sipnab_vcon_spool_failed_containers",
+            "vCon containers refused and kept in the failed directory of a rule's spool",
+            true,
+        ),
+    ] {
+        write_help_type(out, name, help, "gauge");
+        for spool in spools {
+            let _ = writeln!(
+                out,
+                "{name}{{rule=\"{}\"}} {}",
+                escape_label_value(&spool.rule),
+                if failed { spool.failed } else { spool.waiting }
+            );
+        }
+        out.push('\n');
+    }
+    for (name, help, value) in [
+        (
+            "sipnab_vcon_versions_withheld_total",
+            "Calls that changed after their vCon was written and were not written again, because \
+             the new container would have held less",
+            crate::app::vcon_versions::withheld(),
+        ),
+        (
+            "sipnab_vcon_versions_unchanged_total",
+            "Times messages arrived for a call whose vCon was written and all were ones it holds, \
+             so nothing was written",
+            crate::app::vcon_versions::unchanged(),
+        ),
+    ] {
+        write_help_type(out, name, help, "counter");
+        let _ = writeln!(out, "{name} {value}");
+        out.push('\n');
+    }
+}
 
 /// The fleet member's series: what waits, what failed, when the center last
 /// took a delivery and when the token expires. A time the member does not
@@ -2879,5 +2938,30 @@ mod tests {
         );
         crate::capture::reset_undecodable_frames();
         Ok(())
+    }
+
+    /// Each rule's spool has a series for what waits and what was refused, and
+    /// a run without a spool has none.
+    #[cfg(feature = "vcon")]
+    #[test]
+    fn vcon_spools_are_counted_by_rule() {
+        let none = format_metrics(&PrometheusMetrics::default());
+        assert!(!none.contains("sipnab_vcon_"), "{none}");
+        let out = format_metrics(&PrometheusMetrics {
+            vcon_spools: vec![crate::app::vcon_spool::SpoolCounts {
+                rule: "all-\"calls\"".to_owned(),
+                waiting: 2,
+                failed: 13,
+            }],
+            ..PrometheusMetrics::default()
+        });
+        for line in [
+            "sipnab_vcon_spool_waiting_containers{rule=\"all-\\\"calls\\\"\"} 2",
+            "sipnab_vcon_spool_failed_containers{rule=\"all-\\\"calls\\\"\"} 13",
+            "# TYPE sipnab_vcon_versions_withheld_total counter",
+            "# TYPE sipnab_vcon_versions_unchanged_total counter",
+        ] {
+            assert!(out.contains(line), "{line} is not in: {out}");
+        }
     }
 }

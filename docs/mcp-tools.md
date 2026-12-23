@@ -134,9 +134,9 @@ resource.
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
 | server | 8 | 5,992 | 40,033 |
-| vcon | 7 | 10,913 | 35,973 |
+| vcon | 7 | 10,913 | 36,035 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,495 |
+| full | 82 | 94,455 | 347,557 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.

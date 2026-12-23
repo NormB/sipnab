@@ -4883,43 +4883,123 @@ So `--redact` has nothing to act on. vCon is a JSON format for a recorded conver
 
 **Exit code:** 2.
 
-### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}`
+### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}. Why: {words}`
 
 The store answered with a 4xx status that a retry does not change. So the forwarder moved the container to the failed directory.
 
-- Such a status is any 4xx except 401 and 403, and except 409 when you set a replace URL.
+- Such a status is any 4xx except 401 and 403.
+- After a 409, the forwarder compares the container with the stored one. It refuses the container only when it cannot replace the stored one without a loss.
 - `{name}` is the container file.
 - `{method}` is POST or PUT.
 - `{url}` is where the forwarder sent it.
 - The first `{}` is the status. The second is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the store's answer with the credential removed.
+- `{words}` is the reason in words, which the record also holds as `reason`.
 
 **What to do:**
 
-- Read `<name>.error.json` for the store's reason.
+- Read the reason. [Find and resend refused containers](vcon.md#find-and-resend-refused-containers) says what to do for the common ones.
 - Correct the container or the forwarder settings. For example, `--vcon-forward-url`, `--vcon-forward-kind`, or `--vcon-forward-replace-url` for a 409.
 - Move the container back into the spool to send it again.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 
-### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+### `{name}: the store holds a vCon with this uuid, and it could not be read to compare: {why}; will retry`
 
-The store answered 409 (it already holds this uuid), and you set a replace URL. But the forwarder could not build the PUT request. The forwarder moved the container to the failed directory without sending it.
+The store answered 409, so it holds another version of this container. The forwarder replaces that one only after it compared the two, and the store did not let it read the stored one.
 
 - `{name}` is the container file.
-- `{reason}` says why:
-  - the container is not JSON;
-  - it has no `uuid`;
-  - its `uuid` is not 1 to 64 letters, digits or `-`;
-  - the filled-in replace URL does not parse.
+- `{why}` is what went wrong: no connection, or a status 408, 429 or 5xx.
+
+**What to do:** Nothing at first. The forwarder tries again after its back-off, 12 times. When it keeps failing, check the store's own log.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{name}: PUT {endpoint}: the stored version changed since it was read; will look again`
+
+Another program changed or removed the stored vCon between the forwarder's read and its replacement. The forwarder replaced nothing.
+
+- `{name}` is the container file.
+- `{endpoint}` is the address of the stored vCon.
+
+**What to do:** Nothing at first. The forwarder reads the stored vCon again on a later pass, 12 times at most. When the line repeats, find the program that writes to the same vCon.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{} refused container(s) are in '{}'. Each has a <name>{ERROR_RECORD_SUFFIX} beside it that says why; sipnab --vcon-spool-status '{}' prints them`
+
+Containers the store or sipnab's own check refused wait in the failed directory. The forwarder logs this line when it starts and when it stops, and does not send them again.
+
+- The first `{}` is how many. The second is the failed directory, and the third the spool.
+- `{ERROR_RECORD_SUFFIX}` is `.error.json`.
+
+**What to do:** Follow [Find and resend refused containers](vcon.md#find-and-resend-refused-containers).
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot list the failed directory '{}': {e}`
+
+The forwarder could not list its failed directory, so it does not know how many refused containers wait there.
+
+- `{}` is the directory.
+- `{e}` is the operating system's reason.
+
+**What to do:** Give the user the forwarder runs as the right to read the directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot keep the store's answer for {uuid}: {e}; a later version of it is compared with the stored vCon instead`
+
+The store accepted the container, but the forwarder could not write `<uuid>.etag` into the delivered directory. That file names the stored version. The delivery stands.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Free space in the delivered directory, or give the forwarder's user the right to write there. Without the file, the key needs the scope to read before a later version can replace this one.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot remove the receipt of {uuid}: {e}`
+
+The store no longer holds the version that `<uuid>.etag` in the delivered directory names, and the forwarder could not remove that file.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Remove the file, and give the forwarder's user the right to write in the delivered directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Call-ID '{call_id}' changed after its vCon was written, and part of its {what} is no longer held: the written container is kept, because a new one would hold less.`
+
+A live run wrote this call's vCon, and more of the call arrived later. sipnab no longer has all that the first container holds, so it kept that one. What a new one would hold is beside it, as `<container>.withheld`.
+
+- `{call_id}` is the call.
+- `{what}` is what is missing: `audio`, `media streams` or `messages`.
+
+**What to do:**
+
+- Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` writes no such file, and a run that is ending does not either.
+- For `audio`, raise `[limits] max_audio_bytes` when the log also names released audio.
+- For `messages`, raise `[limits] idle_compact_after_secs`.
+- [When a call changes after sipnab wrote it](vcon.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+
+sipnab's own check refused the container, the check `--vcon-validate` runs. The forwarder moved it to the failed directory without sending it.
+
+- `{name}` is the container file.
+- `{reason}` says why: the file is not a JSON object, or it breaks the rules it names. Each rule comes with the place in the container.
 - `{}` is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the same reason.
 
 **What to do:**
 
-- Read `<name>.error.json` in the failed directory.
-- Correct the container or the replace URL (`--vcon-forward-replace-url`).
-- Move the container back into the spool to send it again.
+- Run `sipnab --vcon-validate <file>` for every fault it has.
+- Write the container again from the capture, or correct the program that wrote it.
+- Move the corrected container into the spool.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 

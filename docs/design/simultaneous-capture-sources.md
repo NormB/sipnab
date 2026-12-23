@@ -102,7 +102,7 @@ uprobe reader — builds a `Packet` ([`src/capture/packet.rs:864`](https://githu
 `tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:301`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L301)<!-- "pub struct PacketTx" -->), and the
 channel is an unbounded crossbeam queue guarded by a bounded slot semaphore
 ([`src/capture/channel.rs:363`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L363)<!-- "fn channel_with_slots(slots:" -->). The consumer is the batch receive loop at
-[`src/app/batch.rs:4819`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4819)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
+[`src/app/batch.rs:4823`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4823)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
 is, when the last sender clone drops.
 
 **A second source joins here and nowhere else.** The channel is already
@@ -151,14 +151,14 @@ by SDP media endpoint, and the key is a bare `(IpAddr, u16)`.
 `extract_sdp_links` ([`src/pipeline.rs:1783`](https://github.com/NormB/sipnab/blob/main/src/pipeline.rs#L1783)<!-- "/// by returning" -->) resolves each `m=` section's address
 through `effective_address` ([`src/sip/sdp.rs:397`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs#L397)<!-- "pub fn effective_address(media: &SdpMedia" -->) — media-level `c=` when
 present, session-level otherwise — and yields `(ip, port, call_id, media)`
-tuples. `process_packet` ([`src/pipeline.rs:3298`](https://github.com/NormB/sipnab/blob/main/src/pipeline.rs#L3298)<!-- "/// Route one" -->) feeds each one to `link_to_dialog_with_sdp`
-([`src/rtp/stream_store.rs:1956`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1956)<!-- "pub fn link_to_dialog_with_sdp(" -->), which lands in `link_endpoint_with_ptime`
-([`src/rtp/stream_store.rs:2139`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2139)<!-- "pub fn link_endpoint_with_ptime(" -->). That function does two things:
+tuples. `process_packet` ([`src/pipeline.rs:3317`](https://github.com/NormB/sipnab/blob/main/src/pipeline.rs#L3317)<!-- "/// Route one" -->) feeds each one to `link_to_dialog_with_sdp`
+([`src/rtp/stream_store.rs:2030`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2030)<!-- "pub fn link_to_dialog_with_sdp(" -->), which lands in `link_endpoint_with_ptime`
+([`src/rtp/stream_store.rs:2213`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2213)<!-- "pub fn link_endpoint_with_ptime(" -->). That function does two things:
 
-1. `remember_sdp_endpoint` ([`src/rtp/stream_store.rs:2251`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2251)<!-- "fn remember_sdp_endpoint(" -->) records
+1. `remember_sdp_endpoint` ([`src/rtp/stream_store.rs:2325`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2325)<!-- "fn remember_sdp_endpoint(" -->) records
    `(addr, port) -> SdpEndpoint { call_id, rtpmap, ptime }`, so a stream created
    *later* resolves at creation through `resolve_from_sdp`
-   ([`src/rtp/stream_store.rs:2328`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2328)<!-- "fn resolve_from_sdp(&self," -->), called from [`src/rtp/stream_store.rs:1476`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1476)<!-- "self.resolve_from_sdp(&mut" -->.
+   ([`src/rtp/stream_store.rs:2402`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2402)<!-- "fn resolve_from_sdp(&self," -->), called from [`src/rtp/stream_store.rs:1549`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1549)<!-- "self.resolve_from_sdp(&mut" -->.
 2. It sweeps the endpoint index for streams that already exist and fills an
    unset `associated_dialog`.
 
@@ -188,14 +188,14 @@ Call-ID deserves the explicit zero. It is the obvious answer and it is not an
 answer: an RTP packet has no Call-ID field, so the identifier that makes the
 signaling side tractable does not exist on the media side. This is the same
 observation `attribute_media_quote` opens with
-([`src/rtp/stream_store.rs:2543`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2543)<!-- "pub fn attribute_media_quote(" -->): *"An ICMP error about media carries no
+([`src/rtp/stream_store.rs:2617`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2617)<!-- "pub fn attribute_media_quote(" -->): *"An ICMP error about media carries no
 Call-ID — a media datagram has none to carry."*
 
 Timing deserves a firmer no. "The stream started 40 ms after the 200 OK, so it
 belongs to that call" is a coincidence detector on a busy proxy, where dozens of
 calls answer per second and every one of them starts media. sipnab already
 carries a timing-based leg correlator at score 50 out of 100
-([`src/sip/dialog_store.rs:295`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L295)<!-- "Self::TimingHeuristic => 50," -->), the lowest of seven strategies, and that is for
+([`src/sip/dialog_store.rs:296`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L296)<!-- "Self::TimingHeuristic => 50," -->), the lowest of seven strategies, and that is for
 correlating *signaling to signaling* where a Call-ID is present as a
 cross-check. Using timing to attach media to a dialog has no such cross-check.
 It should stay out.
@@ -212,7 +212,7 @@ OpenSIPS engages rtpengine or any media relay, the SDP that OpenSIPS *received*
 describes the endpoints as the far side offered them, while media on the NIC
 flows to the relay's rewritten address. If HEP carried only the received message,
 the map entry and the observed socket would never meet and every stream would
-come out orphaned (`RtpStream::orphaned`, [`src/rtp/stream.rs:791`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L791)<!-- "pub fn orphaned(&self) -> bool {" -->).
+come out orphaned (`RtpStream::orphaned`, [`src/rtp/stream.rs:795`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L795)<!-- "pub fn orphaned(&self) -> bool {" -->).
 
 [Section 8, "What would make this not worth doing"](#8-what-would-make-this-not-worth-doing)
 said to answer that before writing code. It was answered — see
@@ -236,15 +236,15 @@ feature's documentation has to name the scope, not merely the topology.
 several nodes — the multi-node fan-in `hep_source_label` exists to make
 distinguishable — can be told by two nodes that `192.0.2.1:20000` belongs to two
 different calls. `remember_sdp_endpoint` overwrites `existing.call_id`
-([`src/rtp/stream_store.rs:2262`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2262)<!-- "match self.sdp_endpoints.get_full_mut(&(addr," --> onward), so the last offer wins, and
+([`src/rtp/stream_store.rs:2336`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2336)<!-- "match self.sdp_endpoints.get_full_mut(&(addr," --> onward), so the last offer wins, and
 `resolve_from_sdp` hands that winner to a stream. [RFC 1918](https://www.rfc-editor.org/rfc/rfc1918.html) space repeats across
 sites, so this is ordinary rather than exotic. **This is the wrong-attribution
 mode**, and it is the reason stage one should accept HEP from exactly one node.
 
 **F3 — Endpoint reuse over time.** `associated_dialog` is set only when unset
-([`src/rtp/stream_store.rs:2193`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2193)<!-- "let linked = stream.associated_dialog.is_none(); if linked { stream.associated_dialog = Some(call_id.to_string());" -->), and `sdp_endpoints` is bounded by insertion
+([`src/rtp/stream_store.rs:2267`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2267)<!-- "let linked = stream.associated_dialog.is_none(); if linked { stream.associated_dialog = Some(call_id.to_string());" -->), and `sdp_endpoints` is bounded by insertion
 order with oldest-out eviction rather than by age
-([`src/rtp/stream_store.rs:2298`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2298)<!-- "if self.max_streams > 0 && self.sdp_endpoints.len() >= self.max_streams { let batch = (self.max_streams / 10).max(1).min(self.sdp_endpoints.len()); self.sdp_endpoints.drain(0..batch); self.endpoints_learned.drop_front(batch); } self.sdp_endpoints.insert(" -->). A media gateway cycles a finite RTP port range,
+([`src/rtp/stream_store.rs:2372`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2372)<!-- "if self.max_streams > 0 && self.sdp_endpoints.len() >= self.max_streams { let batch = (self.max_streams / 10).max(1).min(self.sdp_endpoints.len()); self.sdp_endpoints.drain(0..batch); self.endpoints_learned.drop_front(batch); } self.sdp_endpoints.insert(" -->). A media gateway cycles a finite RTP port range,
 so on a process running for days — which is precisely the deployment shape this
 feature is for, unlike the minutes-long pcap read the eviction policy was sized
 for — a stale entry can outlive its call and claim the next stream on that
@@ -287,9 +287,9 @@ handles SDP-then-RTP and the endpoint sweep in `link_endpoint_with_ptime` handle
 RTP-then-SDP, which is exactly the SNB-0007 ordering fix — so the association is
 order-independent. What is *not* order-independent is the clock rate: a stream
 created before its `a=rtpmap` accumulates jitter against a placeholder, and
-`link_endpoint_with_ptime` ([`src/rtp/stream_store.rs:2139`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2139)<!-- "pub fn link_endpoint_with_ptime(" -->)
+`link_endpoint_with_ptime` ([`src/rtp/stream_store.rs:2213`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2213)<!-- "pub fn link_endpoint_with_ptime(" -->)
 restarts the estimator and records where, so `measured_jitter_ms`
-([`src/rtp/stream_store.rs:1798`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1798)<!-- "pub fn measured_jitter_ms(&self," -->) withholds the figure until it
+([`src/rtp/stream_store.rs:1872`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1872)<!-- "pub fn measured_jitter_ms(&self," -->) withholds the figure until it
 reconverges. That machinery exists and covers this. Worth a test, not a design change.
 
 **F6 — Duplicate observation.** If the NIC also sees the signaling that HEP is
@@ -303,7 +303,7 @@ detector later. It is not a reason to refuse the combination.
 ### 3.4 Say how strong the tie is
 
 sipnab already has the right pattern for this and should reuse it rather than
-invent one. `MediaMatch` ([`src/rtp/stream_store.rs:70`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L70)<!-- "#[derive(Debug, Clone, Copy, PartialEq, Eq," -->) grades ICMP media
+invent one. `MediaMatch` ([`src/rtp/stream_store.rs:71`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L71)<!-- "#[derive(Debug, Clone, Copy, PartialEq, Eq," -->) grades ICMP media
 attribution across five tiers and its rustdoc states the principle directly: the
 variant travels to every surface *"rather than collapsed to a boolean because
 the tiers are not equally strong. A reader deciding whether to act on a finding
@@ -346,7 +346,7 @@ device, one per HEP *sender* — and `input_origin` reaches `SipMessage`,
 
 **Leg correlation: adjacent, and deliberately separate.**
 [`docs/design/icid-correlation.md`](https://github.com/NormB/sipnab/blob/main/docs/design/icid-correlation.md) and the seven strategies at
-[`src/sip/dialog_store.rs:124`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L124)<!-- "pub enum CorrelationReason" --> correlate *signaling to signaling* across a B2BUA,
+[`src/sip/dialog_store.rs:125`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L125)<!-- "pub enum CorrelationReason" --> correlate *signaling to signaling* across a B2BUA,
 keyed on `Session-ID`, `P-Charging-Vector`, the SDP `o=` tuple, or `Via` branch.
 Every one of those keys is a SIP header. None exists on an RTP packet. The
 problem here is signaling-to-media across two transports, which shares the word
@@ -387,7 +387,7 @@ nothing.
 Each reader keeps a thread-local counter and stops at `config.count`
 ([`src/capture/hep.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4094)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1144)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
 consumer independently breaks at `total_count >= max_count`
-([`src/app/batch.rs:5220`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5220)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
+([`src/app/batch.rs:5224`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5224)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
 `CaptureConfig`, the per-reader copies are per source, so a member can stop
 itself while the other keeps going. The consumer's total still bounds the run,
 so the flag does not silently double — but the per-reader stop is a source-level
@@ -399,10 +399,10 @@ own start, and the starts are within milliseconds. No shared state needed.
 
 **Shutdown.** Already correct. Every reader polls `signals::shutdown_requested`,
 the coordinator drops its `tx` clone so the channel closes when the last reader
-exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4833`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4833)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
+exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4837`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4837)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
 When one member ends and the other continues — a HEP sender restarting while the
 NIC keeps capturing — the loop keeps running, which is correct: `source_exhausted`
-([`src/app/batch.rs:4452`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4452)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
+([`src/app/batch.rs:4454`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4454)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
 should keep meaning exactly that.
 
 One consequence to accept rather than fix: **the channel carries no
@@ -439,7 +439,7 @@ nothing.
 
 **Metrics and the writer read the source as a scalar.** The `-O` writer is the
 concrete casualty. It initializes on the first packet's `link_type`
-([`src/app/batch.rs:4866`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4866)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
+([`src/app/batch.rs:4870`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4870)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
 `DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1120`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1120)<!-- "pub fn with_pre_parsed(" -->) sets
 `link_type = 0` and a `data` buffer holding the bare transport payload — no
 Ethernet, no IP, no UDP. That absence is deliberate and documented at
@@ -782,7 +782,7 @@ the one the design expected to have to write. Run 3 is F1 reproduced on demand.
    capture-local one. Under scope `"t"` either rule works; under `"m"` the single
    advertised endpoint is the stream's *remote* peer, so a local-only rule binds
    zero streams where a both-ends rule binds one. sipnab already does the right
-   thing — `resolve_from_sdp` ([`src/rtp/stream_store.rs:2328`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2328)<!-- "fn resolve_from_sdp(&self," -->) tries `key.src`
+   thing — `resolve_from_sdp` ([`src/rtp/stream_store.rs:2402`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2402)<!-- "fn resolve_from_sdp(&self," -->) tries `key.src`
    and `key.dst` — so this is a property to keep rather than one to add.
 3. The ACK is never mirrored: it is end-to-end and outside the INVITE server
    transaction. No SDP rode on it here, but a delayed-offer call puts the ANSWER

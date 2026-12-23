@@ -331,7 +331,7 @@ impl Rig {
 /// A container as sipnab writes it, `extra` added to its top level.
 fn container(uuid: &str, extra: &str) -> String {
     format!(
-        r#"{{"vcon":"0.4.0","uuid":"{uuid}","created_at":"2026-10-07T12:00:00+00:00"{extra},"parties":[{{"validation":"none","role":"observer"}}],"dialog":[{{"sip_call_id":"c@192.0.2.1"}}],"attachments":[],"analysis":[]}}"#
+        r#"{{"vcon":"0.4.0","uuid":"{uuid}","created_at":"2026-10-07T12:00:00+00:00"{extra},"parties":[{{"validation":"none","role":"observer"}}],"dialog":[{{"type":"recording","start":"2026-10-07T12:00:00+00:00","sip_call_id":"c@192.0.2.1"}}],"attachments":[],"analysis":[]}}"#
     )
 }
 

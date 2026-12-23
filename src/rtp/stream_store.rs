@@ -7,6 +7,7 @@
 //! creating or updating streams as RTP/RTCP packets arrive. It handles
 //! dialog linking (from SDP), orphan detection, and capacity eviction.
 
+use crate::sip::call_reuse::occurrence_of;
 use std::net::{IpAddr, SocketAddr};
 
 use indexmap::IndexMap;
@@ -952,6 +953,10 @@ pub struct StreamStore {
     /// later call replaced. A pair absent here is on session 0. See
     /// [`StreamKey::session`].
     live_sessions: std::collections::HashMap<StreamKey, u32, ahash::RandomState>,
+    /// For each Call-ID more than one call used, the newest call's key (see
+    /// [`crate::sip::call_reuse`]): what [`Self::newest_call`] answers. Set
+    /// by [`Self::follow_call`]; at most `max_streams`, oldest forgotten first.
+    newest_calls: IndexMap<String, String, ahash::RandomState>,
     /// Counter bumped each time an SDP endpoint is recorded for the first
     /// time or moved to a different Call-ID. See `SdpEndpoint::bound_seq`.
     binding_seq: u64,
@@ -1023,10 +1028,72 @@ impl StreamStore {
             generation: 0,
             relay_control: crate::relay_vocab::ControlChannels::default_capacity(),
             live_sessions: std::collections::HashMap::default(),
+            newest_calls: IndexMap::default(),
             binding_seq: 0,
             learning_frame: None,
             endpoints_learned: LearnedColumn::default(),
             rtcp_learned: LearnedColumn::default(),
+        }
+    }
+
+    /// Remember that `key` is the newest call that uses `sip_call_id`, so what
+    /// names a call by its Call-ID alone, a media relay's control traffic,
+    /// links to that one.
+    pub fn follow_call(&mut self, sip_call_id: &str, key: &str) {
+        if let Some(held) = self.newest_calls.get_mut(sip_call_id) {
+            // A late message of an earlier call does not make it the newest.
+            if occurrence_of(key) > occurrence_of(held) {
+                key.clone_into(held);
+            }
+            return;
+        }
+        if self.newest_calls.len() >= self.max_streams.max(1) {
+            self.newest_calls.shift_remove_index(0);
+        }
+        self.newest_calls
+            .insert(sip_call_id.to_owned(), key.to_owned());
+    }
+
+    /// Forget what [`Self::follow_call`] remembered of `sip_call_id`: the dialog
+    /// store holds one call with it again, under the Call-ID itself.
+    pub fn forget_reuse(&mut self, sip_call_id: &str) {
+        if !self.newest_calls.is_empty() {
+            self.newest_calls.shift_remove(sip_call_id);
+        }
+    }
+
+    /// The key of the newest call that uses `sip_call_id`: the Call-ID itself
+    /// unless more than one call used it.
+    #[must_use]
+    pub fn newest_call<'a>(&'a self, sip_call_id: &'a str) -> &'a str {
+        self.newest_calls
+            .get(sip_call_id)
+            .map_or(sip_call_id, String::as_str)
+    }
+
+    /// Link each stream to the call `call_at` names for the call it is linked
+    /// to and the time of its first packet.
+    ///
+    /// For a `--cores` merge: each worker tells the calls that reused a
+    /// Call-ID apart from the messages it read alone, and only the merged
+    /// dialogs say which calls there were.
+    pub fn relink(&mut self, call_at: impl Fn(&str, DateTime<Utc>) -> Option<String>) {
+        let moved: Vec<(StreamKey, String, String)> = self
+            .streams
+            .iter()
+            .filter_map(|(key, stream)| {
+                let from = stream.associated_dialog.as_deref()?;
+                let to = call_at(from, stream.first_seen)?;
+                (to != from).then(|| (key.clone(), from.to_owned(), to))
+            })
+            .collect();
+        for (key, from, to) in moved {
+            self.unindex_call(&key, &from);
+            self.index_call(&key, &to);
+            if let Some(stream) = self.streams.get_mut(&key) {
+                stream.associated_dialog = Some(to);
+                self.generation += 1;
+            }
         }
     }
 
@@ -1244,6 +1311,7 @@ impl StreamStore {
                 .audio_bytes_retained
                 .saturating_sub(buffer_charge(&stream.payload_buffer));
             stream.payload_buffer = std::collections::VecDeque::new();
+            stream.payload_since = None;
             stream.payload_frames_released_after_export = stream
                 .payload_frames_released_after_export
                 .saturating_add(frames);
@@ -1259,7 +1327,7 @@ impl StreamStore {
     /// earliest frames of the OLDEST stream that holds any, which is normally
     /// an ended call, until the total is back inside it. Both are counted on
     /// the stream that lost the frames, so its export says PARTIAL and why.
-    fn retain_payload(&mut self, index: usize, frame: RetainedFrame) {
+    fn retain_payload(&mut self, index: usize, frame: RetainedFrame, at: DateTime<Utc>) {
         let Some((_, stream)) = self.streams.get_index_mut(index) else {
             return;
         };
@@ -1274,6 +1342,9 @@ impl StreamStore {
             // Counted, so the export can say the ring wrapped rather than
             // reporting the buffer's duration as the call's.
             stream.payload_frames_dropped = stream.payload_frames_dropped.saturating_add(1);
+        }
+        if stream.payload_buffer.is_empty() {
+            stream.payload_since = Some(at);
         }
         let buffer = &mut stream.payload_buffer;
         let capacity_before = buffer.capacity();
@@ -1308,6 +1379,7 @@ impl StreamStore {
                 if stream.payload_buffer.is_empty() {
                     freed += stream.payload_buffer.capacity() * AUDIO_SLOT_BYTES;
                     stream.payload_buffer = std::collections::VecDeque::new();
+                    stream.payload_since = None;
                 }
                 stream.payload_frames_released = stream.payload_frames_released.saturating_add(1);
                 self.audio_bytes_retained = self.audio_bytes_retained.saturating_sub(freed);
@@ -1426,6 +1498,7 @@ impl StreamStore {
                 self.retain_payload(
                     index,
                     RetainedFrame::new(rtp.timestamp, rtp.sequence, audio_slice.to_vec()),
+                    timestamp,
                 );
             }
         } else {
@@ -1513,6 +1586,7 @@ impl StreamStore {
                 self.retain_payload(
                     index,
                     RetainedFrame::new(rtp.timestamp, rtp.sequence, audio_slice.to_vec()),
+                    timestamp,
                 );
             }
         }
@@ -2687,6 +2761,7 @@ impl StreamStore {
         self.rtcp_learned = LearnedColumn::default();
         self.provenance.clear();
         self.live_sessions.clear();
+        self.newest_calls.clear();
         self.relay_control = crate::relay_vocab::ControlChannels::default_capacity();
         self.generation += 1;
     }

@@ -531,7 +531,7 @@ impl LiveDetectors {
         };
         let effects = {
             let dialog_guard = ds.read();
-            let dialog = sip_msg.call_id().and_then(|id| dialog_guard.get(id));
+            let dialog = dialog_guard.dialog_of(&sip_msg);
             let mut detectors = crate::security::detectors::Detectors {
                 scanner: self.scanner.as_mut(),
                 fraud: self.fraud.as_mut(),
