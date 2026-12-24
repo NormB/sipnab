@@ -2482,7 +2482,8 @@ fn dir_of(path: &Path) -> PathBuf {
 /// The paths the center reaches once it serves: the directory of
 /// `--store`, to write in, and the directory of `--revoked-file`, to read.
 /// The directory and not the file: an editor that saves the list writes a
-/// new file in its place, which a rule on the old file would not reach.
+/// new file in its place, which a rule on the old file would not reach. Where
+/// the file is a link, the directory it leads to as well.
 /// The keys and the TLS files were read before.
 ///
 /// With `--drill-token-dir`, also what a pull reads when it is made: that
@@ -2491,7 +2492,11 @@ fn dir_of(path: &Path) -> PathBuf {
 fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
     let mut paths = crate::sandbox::SandboxPaths {
         output_dirs: vec![dir_of(&args.store)],
-        read_files: args.revoked_file.iter().map(|file| dir_of(file)).collect(),
+        read_files: args
+            .revoked_file
+            .iter()
+            .flat_map(|file| super::run_paths::dirs_of(file))
+            .collect(),
         ..crate::sandbox::SandboxPaths::default()
     };
     if let Some(tokens) = &args.drill.token_dir {
@@ -2501,7 +2506,9 @@ fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
             .ca_file
             .clone()
             .or_else(crate::tls_files::host_ca_bundle);
-        paths.read_files.extend(ca.iter().map(|file| dir_of(file)));
+        paths
+            .read_files
+            .extend(ca.iter().flat_map(|file| super::run_paths::dirs_of(file)));
         paths.resolver_files = crate::sandbox::resolver_paths(Path::new("/etc/resolv.conf"));
     }
     paths

@@ -25,8 +25,8 @@ use anyhow::{Context, Result, ensure};
 /// The crypto provider every TLS configuration sipnab builds is based on.
 ///
 /// aws-lc-rs, with the key-exchange groups in [`HYBRID_KX_ORDER`]:
-/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. A sipnab
-/// client offers the hybrid group first; a sipnab server takes the first
+/// the two hybrid groups first, X25519MLKEM768 before SecP256r1MLKEM768, then
+/// X25519, secp256r1 and secp384r1. A sipnab client offers them in that order; a sipnab server takes the first
 /// group in the client's list that it supports. The `post_quantum` tests
 /// below hold the order.
 ///
@@ -154,23 +154,29 @@ fn post_quantum_only(base: rustls::crypto::CryptoProvider) -> rustls::crypto::Cr
 /// Named here, not taken from rustls's default list: rustls 0.23.48 moved
 /// secp384r1 ahead of X25519 in that list (rustls PR 3491), which changed the
 /// group a classical peer agreed with sipnab in a patch release.
-pub(crate) const HYBRID_KX_ORDER: [rustls::NamedGroup; 4] = [
+///
+/// SecP256r1MLKEM768 is second for the peer that has it and no
+/// X25519MLKEM768: without it that peer would agree a classical group.
+pub(crate) const HYBRID_KX_ORDER: [rustls::NamedGroup; 5] = [
     rustls::NamedGroup::X25519MLKEM768,
+    rustls::NamedGroup::secp256r1MLKEM768,
     rustls::NamedGroup::X25519,
     rustls::NamedGroup::secp256r1,
     rustls::NamedGroup::secp384r1,
 ];
 
-/// The `hybrid` profile's provider: aws-lc-rs's default provider, with its
-/// own group objects put in [`HYBRID_KX_ORDER`].
+/// The `hybrid` profile's provider: aws-lc-rs's default provider, with
+/// aws-lc-rs's groups put in [`HYBRID_KX_ORDER`]. They come from the list of
+/// all its groups: the default list has no SecP256r1MLKEM768.
 ///
-/// When the default provider lacks a named group, the provider is kept as
+/// When aws-lc-rs lacks a named group, the provider is kept as
 /// rustls ships it, with every group it has, and the run logs an error naming
 /// the missing group; no group is dropped. The test
-/// `the_default_provider_has_every_named_group` fails on such a rustls.
+/// `aws_lc_rs_has_every_named_group` fails on such a rustls.
 fn hybrid_provider() -> rustls::crypto::CryptoProvider {
-    let base = rustls::crypto::aws_lc_rs::default_provider();
-    match ordered_kx_groups(&base.kx_groups, &HYBRID_KX_ORDER) {
+    use rustls::crypto::aws_lc_rs::{ALL_KX_GROUPS, default_provider};
+    let base = default_provider();
+    match ordered_kx_groups(ALL_KX_GROUPS, &HYBRID_KX_ORDER) {
         Ok(kx_groups) => rustls::crypto::CryptoProvider { kx_groups, ..base },
         Err(missing) => {
             tracing::error!(
@@ -182,8 +188,8 @@ fn hybrid_provider() -> rustls::crypto::CryptoProvider {
     }
 }
 
-/// The `approved` profile's provider: X25519MLKEM768, secp256r1 and
-/// secp384r1 with AES-GCM.
+/// The `approved` profile's provider: X25519MLKEM768,
+/// SecP256r1MLKEM768, secp256r1 and secp384r1 with AES-GCM.
 ///
 /// Written out, so that a suite or group a later aws-lc-rs adds is not taken
 /// before someone has looked for its standard.
@@ -200,6 +206,7 @@ fn approved_provider() -> rustls::crypto::CryptoProvider {
         ],
         kx_groups: vec![
             kx_group::X25519MLKEM768,
+            kx_group::SECP256R1MLKEM768,
             kx_group::SECP256R1,
             kx_group::SECP384R1,
         ],
@@ -290,16 +297,16 @@ fn approved_reason(e: &rustls::Error) -> Option<&'static str> {
     match e {
         Error::PeerIncompatible(Peer::NoKxGroupsInCommon)
         | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => Some(
-            "--tls-profile approved requires the key-exchange group X25519MLKEM768, secp256r1 \
-             or secp384r1",
+            "--tls-profile approved requires the key-exchange group X25519MLKEM768, \
+             SecP256r1MLKEM768, secp256r1 or secp384r1",
         ),
         Error::PeerIncompatible(Peer::NoCipherSuitesInCommon)
         | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedCipherSuite) => {
             Some("--tls-profile approved requires a cipher suite with AES-GCM")
         }
         Error::AlertReceived(Alert::HandshakeFailure) => Some(
-            "--tls-profile approved requires AES-GCM and one of X25519MLKEM768, secp256r1 and \
-             secp384r1, and the peer refused the handshake",
+            "--tls-profile approved requires AES-GCM and one of X25519MLKEM768, \
+             SecP256r1MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake",
         ),
         _ => None,
     }
@@ -369,6 +376,8 @@ pub(crate) fn check_own_chain(
 }
 
 mod cnsa2;
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+pub(crate) mod expiry;
 #[cfg(any(feature = "vcon", feature = "api"))]
 pub(crate) mod identity;
 pub(crate) mod unapproved;
@@ -458,43 +467,6 @@ fn x509_time(tag: u8, text: &[u8]) -> std::result::Result<u64, String> {
         .map_err(|e| format!("a certificate time does not parse: {e}"))?;
     u64::try_from(parsed.and_utc().timestamp())
         .map_err(|_| "a certificate time is before 1970".to_owned())
-}
-
-/// How long before a listener's certificate expires its start warns.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
-const EXPIRY_NOTICE: chrono::Duration = chrono::Duration::days(14);
-
-/// The warning a listener logs when it starts with a certificate that has
-/// expired, is not valid yet, or expires within [`EXPIRY_NOTICE`]: clients
-/// refuse it outside its validity period, and their message names neither
-/// the file nor this host.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
-fn expiry_notice(
-    surface: &str,
-    cert: &std::path::Path,
-    validity: (u64, u64),
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<String> {
-    let at = |secs: u64| {
-        i64::try_from(secs)
-            .ok()
-            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
-    };
-    let (from, until) = (at(validity.0)?, at(validity.1)?);
-    let when = if now < from {
-        format!("is not valid before {from}")
-    } else if until < now {
-        format!("expired at {until}")
-    } else if until - now <= EXPIRY_NOTICE {
-        format!("expires at {until}")
-    } else {
-        return None;
-    };
-    Some(format!(
-        "{surface}: the certificate {} {when}, and clients refuse it outside its validity \
-         period. Renew it and restart sipnab",
-        cert.display()
-    ))
 }
 
 /// CA bundles a host may keep, tried in order when no CA file is named
@@ -804,18 +776,15 @@ pub(crate) fn server_config_for(
     } else {
         None
     };
-    // A date that does not parse is left to rustls, which reads the pair next.
     let leaves = match &both {
         Some(both) => both.leaves(),
-        None => chain.first().into_iter().collect(),
+        None => chain
+            .first()
+            .map(|leaf| ("the certificate", leaf))
+            .into_iter()
+            .collect(),
     };
-    for leaf in leaves {
-        if let Ok(validity) = certificate_validity(leaf)
-            && let Some(notice) = expiry_notice(surface, cert, validity, chrono::Utc::now())
-        {
-            tracing::warn!("{notice}");
-        }
-    }
+    expiry::serving(surface, cert, &leaves);
     if profile == TlsProfile::Cnsa2
         && let Some(private) = keys.first()
     {
@@ -942,12 +911,15 @@ impl BothKinds {
         Ok(Self { ml_dsa, classical })
     }
 
-    /// The certificate of each key.
-    fn leaves(&self) -> Vec<&rustls::pki_types::CertificateDer<'static>> {
-        [&self.ml_dsa, &self.classical]
-            .into_iter()
-            .filter_map(|pair| pair.cert.first())
-            .collect()
+    /// The certificate of each key, with what a message calls it.
+    fn leaves(&self) -> Vec<(&'static str, &rustls::pki_types::CertificateDer<'static>)> {
+        [
+            ("the ML-DSA certificate in", &self.ml_dsa),
+            ("the classical certificate in", &self.classical),
+        ]
+        .into_iter()
+        .filter_map(|(which, pair)| Some((which, pair.cert.first()?)))
+        .collect()
     }
 }
 
@@ -1256,43 +1228,6 @@ pub(crate) fn self_signed_pair(
 
 #[cfg(test)]
 mod tests {
-    /// A listener's start warns of a certificate that has expired, is not
-    /// valid yet or expires within 14 days, and of no other.
-    #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
-    #[test]
-    fn the_start_warns_of_a_certificate_near_its_end() {
-        const DAY: i64 = 86_400;
-        let (from, until) = (1_800_000_000_i64, 1_800_000_000 + 365 * DAY);
-        let notice = |now: i64| {
-            super::expiry_notice(
-                "API TLS",
-                std::path::Path::new("tls/cert.pem"),
-                (from.unsigned_abs(), until.unsigned_abs()),
-                chrono::DateTime::from_timestamp(now, 0).unwrap_or_default(),
-            )
-        };
-        for (now, said) in [
-            (from - 1, Some("is not valid before 2027-01-15")),
-            (from, None),
-            (until - 14 * DAY - 1, None),
-            (until - 14 * DAY, Some("expires at 2028-01-15")),
-            (until, Some("expires at 2028-01-15")),
-            (until + 1, Some("expired at 2028-01-15")),
-        ] {
-            let got = notice(now);
-            match said {
-                None => assert_eq!(got, None, "at {now}"),
-                Some(said) => assert!(
-                    got.as_deref().is_some_and(|line| {
-                        line.starts_with("API TLS: the certificate tls/cert.pem ")
-                            && line.contains(said)
-                    }),
-                    "at {now}: {got:?}"
-                ),
-            }
-        }
-    }
-
     /// After `--chroot`, the bundle found before it is the answer, though
     /// no candidate path exists inside the new root.
     #[cfg(any(feature = "hep", feature = "vcon", feature = "g729", feature = "api"))]
@@ -1724,7 +1659,7 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// After the hybrid group come the classical groups, X25519 first, so a
+    /// After the two hybrid groups come the classical groups, X25519 first, so a
     /// peer without the hybrid group still meets sipnab on X25519.
     #[test]
     fn the_provider_lists_the_classical_groups_after_it_in_order() {
@@ -1733,6 +1668,7 @@ pub(crate) mod post_quantum {
             groups,
             vec![
                 HYBRID,
+                NamedGroup::secp256r1MLKEM768,
                 NamedGroup::X25519,
                 NamedGroup::secp256r1,
                 NamedGroup::secp384r1
@@ -1741,10 +1677,11 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// rustls 0.23.48's aws-lc-rs default order: the hybrid group, then
+    /// The groups sipnab names in the order rustls 0.23.48 lists them:
     /// secp384r1 ahead of X25519 and secp256r1 (rustls PR 3491).
-    const RUSTLS_0_23_48_ORDER: [&'static dyn SupportedKxGroup; 4] = [
+    const RUSTLS_0_23_48_ORDER: [&'static dyn SupportedKxGroup; 5] = [
         kx_group::X25519MLKEM768,
+        kx_group::SECP256R1MLKEM768,
         kx_group::SECP384R1,
         kx_group::X25519,
         kx_group::SECP256R1,
@@ -1764,6 +1701,7 @@ pub(crate) mod post_quantum {
             got.as_deref().map(names),
             Ok(vec![
                 HYBRID,
+                NamedGroup::secp256r1MLKEM768,
                 NamedGroup::X25519,
                 NamedGroup::secp256r1,
                 NamedGroup::secp384r1
@@ -1777,6 +1715,7 @@ pub(crate) mod post_quantum {
     fn ordered_kx_groups_name_a_missing_group() {
         let without_p256 = [
             kx_group::X25519MLKEM768,
+            kx_group::SECP256R1MLKEM768,
             kx_group::SECP384R1,
             kx_group::X25519,
         ];
@@ -1808,6 +1747,7 @@ pub(crate) mod post_quantum {
             kx_group::SECP384R1,
             kx_group::X25519,
             kx_group::SECP256R1,
+            kx_group::SECP256R1MLKEM768,
             kx_group::X25519MLKEM768,
         ];
         let got = super::ordered_kx_groups(&with_extra, &super::HYBRID_KX_ORDER);
@@ -1818,18 +1758,18 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// The aws-lc-rs default provider this rustls ships has every group
+    /// The aws-lc-rs provider this rustls ships has every group
     /// sipnab names, so the hybrid profile never falls back to rustls's own
     /// order. A rustls that drops one turns this red.
     #[test]
-    fn the_default_provider_has_every_named_group() {
-        let base = rustls::crypto::aws_lc_rs::default_provider();
-        let got = super::ordered_kx_groups(&base.kx_groups, &super::HYBRID_KX_ORDER);
+    fn aws_lc_rs_has_every_named_group() {
+        let all = rustls::crypto::aws_lc_rs::ALL_KX_GROUPS;
+        let got = super::ordered_kx_groups(all, &super::HYBRID_KX_ORDER);
         assert!(
             got.is_ok(),
-            "rustls's aws-lc-rs default provider lacks {got:?} of {:?}; it lists {:?}",
+            "rustls's aws-lc-rs provider lacks {got:?} of {:?}; it lists {:?}",
             super::HYBRID_KX_ORDER,
-            names(&base.kx_groups)
+            names(all)
         );
     }
 

@@ -31,6 +31,7 @@ on:
       - 'build_script/**'
       - 'bpf/**'
       - 'crates/sipnab-bpf-types/**'
+      - 'crates/sipnab-common/**'
       - 'scripts/reproducible-build.sh'
       - 'scripts/split-debuginfo.sh'
       - 'tests/ci_runner_target_test.rs'

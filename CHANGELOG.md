@@ -15,7 +15,7 @@ entry that carries them.
 - **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a later release.**
   - Effect: Nothing changes yet. The log names each peer that used one of the two; `GET /metrics` says when.
   - Do: Try `--tls-profile approved`, which leaves both out, or set `hybrid` to keep them after the change.
-  - Limit: Only a peer without secp256r1, secp384r1 and X25519MLKEM768, or without AES-GCM, loses its connection.
+  - Limit: Only a peer without secp256r1, secp384r1 and a hybrid group, or without AES-GCM, loses its connection.
   - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
 
 ### Added
@@ -29,6 +29,11 @@ entry that carries them.
   - Effect: The certificate and key files can hold both pairs; each client gets the certificate it can check.
   - Limit: A key file with two keys of one kind now stops the listener; before, the first was used.
   - Docs: [A post-quantum certificate](docs/post-quantum-tls.md#a-post-quantum-certificate)
+- **A TLS listener warns once a day before its certificate expires, and `/metrics` counts down.**
+  - Effect: the log names the certificate from 14 days before its end; before, only the start of a run did.
+  - Effect: `sipnab_tls_certificate_expiry_seconds{listener}` has the seconds that are left, below zero once it has expired.
+  - Effect: of two certificates, sipnab watches both, and the metric takes the earlier end.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
 - **`sipnab cert create` makes a certificate for a first try or a private network.**
   - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
   - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
@@ -57,18 +62,22 @@ entry that carries them.
   - Effect: `ca` in a `[[vcon.enrich]]` names the only CA file trusted for its `https://` URL.
   - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
 - **`--tls-profile approved` offers only TLS algorithms that a NIST standard approves.**
-  - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, on every TLS listener and client, `[tls] profile` included.
+  - Effect: X25519MLKEM768, SecP256r1MLKEM768, secp256r1 and secp384r1 with AES-GCM, on every TLS listener and client, `[tls] profile` included.
   - Effect: `sipnab_tls_unapproved_last_use_timestamp_seconds` shows when a connection last used an algorithm the profile leaves out.
   - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
 
 ### Changed
 
+- **TLS offers a second post-quantum key exchange, SecP256r1MLKEM768, after X25519MLKEM768.**
+  - Effect: a peer that has it and no X25519MLKEM768 now agrees it, and not a classical group ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)).
+  - Limit: `cnsa2` stays with ML-KEM-1024 alone.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
 - **Breaking: the MCP tools write a file only with `--mcp-allow-export`.**
-  - Was: `--mcp-file-root` alone let `export_capture`, `export_audio`, `build_evidence_package` and `generate_repro` write into the directory.
+  - Was: `--mcp-file-root` alone let `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to` write there.
   - Do: add `--mcp-allow-export` to a server whose clients save files.
   - Docs: [Tools that write or act](docs/mcp.md#tools-that-write-or-act)
-- **Breaking: `start_tls_capture` over HTTP needs a token with the `actions` scope.**
-  - Was: a `full` token was enough, and the tool declared that it stays inside sipnab.
+- **Breaking: `start_tls_capture` and `stop_tls_capture` over HTTP need the `actions` scope.**
+  - Was: a `full` token was enough, and the tools declared that they stay inside sipnab.
   - Effect: `open_capture` no longer declares itself idempotent, and `cancel_find_in_captures` no longer read-only.
   - Do: mint a token with `--token-scope actions` for a client that starts a TLS capture.
   - Docs: [What the write verbs do](docs/mcp-protocol.md#what-the-write-verbs-do)
@@ -77,7 +86,7 @@ entry that carries them.
   - Effect: resource reads and completions count against the call limits and are in the audit log.
   - Docs: [Limits](docs/mcp-tools.md#response-bounding)
 - **An MCP "not found" says how far sipnab looked.**
-  - Effect: the error data has `dialogs_searched`, `source_exhausted` and `source_stopped_early`; `list_dialogs` and `search_messages` have `dialogs_examined`.
+  - Effect: the error data has `dialogs_searched`, `source_exhausted` and `source_stopped_early`; `list_dialogs`, `search_messages`, `search_by_time` and `find_problems` have `dialogs_examined`.
   - Docs: [MCP tools](docs/mcp-tools.md)
 - **A SCITT statement holds the hash of what it says, not the text (breaking).**
   - Was: the payload was the JSON object itself, which a log for hashes alone, such as scitt-server, refuses.
@@ -115,7 +124,7 @@ entry that carries them.
 ### Security
 
 - **MCP answers mark more of the text a caller wrote.**
-  - Was: SIPREC names, codec names, diagnosis hints, release causes and retained frames came unmarked, some without a limit.
+  - Was: SIPREC names and ids, codec names, diagnosis hints, release causes and retained frames came unmarked, some without a limit.
   - Docs: [Security model](docs/mcp-protocol.md#security-model)
 - **No MCP tool fetches a certificate from a URL inside a vCon.**
   - Was: with `--vcon-x5u-ca`, a container given to `analyze_vcon` or `validate_vcon` could make sipnab connect to a server it names.
@@ -130,6 +139,13 @@ entry that carries them.
 
 ### Fixed
 
+- **A run that dropped root, or is in its sandbox, still opens encrypted vCons.**
+  - Was: `--vcon-key`, `--vcon-signer-ca` and `--vcon-x5u-ca` were read with the first container, when the run could no longer read them.
+  - Docs: [vCon](docs/vcon.md)
+- **sipnab refuses a signed or encrypted vCon with a `crit` header.**
+  - Was: it read the container as if the header, which names what a reader must understand, was not there.
+  - Effect: a signature by an algorithm sipnab does not know no longer refuses a vCon that another one verifies.
+  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
 - **`--sandbox` lets a run write every directory its settings name.**
   - Was: a fleet member wrote no heartbeat under it, and a run with `--allow-action` stopped because its journal was denied.
   - Was: vCon export directories, `--evidence-out`, the audit files and a bare `-O` file name were denied too.

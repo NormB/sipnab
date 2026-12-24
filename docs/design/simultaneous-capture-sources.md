@@ -83,13 +83,13 @@ decisions downstream read the source as a scalar:
 
 - **Auto-detection.** [`src/app/bootstrap.rs:3936`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L3936)<!-- "let source = source.unwrap_or_else(auto_detect_source);" --> substitutes a default interface
   when the plan produced `None`.
-- **Channel shape.** [`src/app/bootstrap.rs:5058`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5058)<!-- "let (tx, rx) = match &source {" --> picks a batched channel for
+- **Channel shape.** [`src/app/bootstrap.rs:5073`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5073)<!-- "let (tx, rx) = match &source {" --> picks a batched channel for
   `File` and a per-packet channel for everything else, because a live source's
   packets have to become visible the moment they arrive.
 - **Transmit permission.** `TransmitPermit::for_source`
   ([`src/security/transmit_guard.rs:112`](https://github.com/NormB/sipnab/blob/main/src/security/transmit_guard.rs#L112)<!-- "pub fn for_source(source: &CaptureSource)" -->) grants or refuses the scanner-kill path
   from the source *variant*: `Live` and `Hep` yes, `File` and `Uprobe` no.
-- **Thread spawn.** [`src/app/bootstrap.rs:5128`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5128)<!-- "if !cli.capture_args.multi_device { return capture::start_capture(" --> branches to
+- **Thread spawn.** [`src/app/bootstrap.rs:5143`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5143)<!-- "if !cli.capture_args.multi_device { return capture::start_capture(" --> branches to
   `start_multi_capture` for `--multi-device`, otherwise `start_capture`
   ([`src/capture/native.rs:501`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs#L501)<!-- "pub fn start_capture(" -->), which matches the variant and spawns one named
   thread per arm.
@@ -97,7 +97,7 @@ decisions downstream read the source as a scalar:
 ### 2.3 How a packet reaches the pipeline
 
 Every reader — `capture_live_fanout` ([`src/capture/live.rs:315`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L315)<!-- "/// [`crate::capture::fanout`]" -->), `capture_files`
-([`src/capture/file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->), `capture_hep` ([`src/capture/hep.rs:3710`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L3710)<!-- "/// backpressure);" -->), the
+([`src/capture/file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->), `capture_hep` ([`src/capture/hep.rs:3720`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L3720)<!-- "/// backpressure);" -->), the
 uprobe reader — builds a `Packet` ([`src/capture/packet.rs:864`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L864)<!-- "pub struct Packet" -->) and calls
 `tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:301`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L301)<!-- "pub struct PacketTx" -->), and the
 channel is an unbounded crossbeam queue guarded by a bounded slot semaphore
@@ -112,7 +112,7 @@ parser already tells the two kinds of packet apart:
 - `Packet::interface` ([`src/capture/packet.rs:864`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L864)<!-- "pub struct Packet" -->) is a `SourceName` (an `Arc<str>` when this was written) naming the
   source. Live capture sets the device name ([`src/capture/live.rs:612`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L612)<!-- "interface_name: Some(crate::capture::packet::SourceName::interned( &fanout_source_name(device, socket_index)," -->); the
   HEP listener sets `hep:<capture-id>@<peer>` via `hep_source_label`
-  ([`src/capture/hep_roster.rs:229`](https://github.com/NormB/sipnab/blob/main/src/capture/hep_roster.rs#L229)<!-- "pub fn hep_source_label(capture_id:" -->) and `hep_to_packet` ([`src/capture/hep.rs:134`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L134)<!-- "/// * `hep` —" -->).
+  ([`src/capture/hep_roster.rs:229`](https://github.com/NormB/sipnab/blob/main/src/capture/hep_roster.rs#L229)<!-- "pub fn hep_source_label(capture_id:" -->) and `hep_to_packet` ([`src/capture/hep.rs:135`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L135)<!-- "/// * `hep` —" -->).
 - `ParsedPacket` ([`src/capture/parse.rs:172`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs#L172)<!-- "#[derive(Debug, Clone)] pub struct ParsedPacket {" -->) carries an `input_origin`
   field holding the `InputOrigin` enum ([`src/capture/parse.rs:90`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs#L90)<!-- "/// - [`Vcon`](Self::Vcon)" -->) — `Wire`, `Hep` or
   `Uprobe`. Line [`src/capture/parse.rs:2799`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs#L2799)<!-- "input_origin: match" --> derives it per packet from the presence of
@@ -256,15 +256,15 @@ compliant proxy keeps an unanswered INVITE transaction alive.
 
 **F4 — Clock disagreement.** A HEP v3 packet's timestamp comes from the
 *sender's* clock, read from the `TS_SEC`/`TS_USEC` chunks by `parse_hep_v3`
-([`src/capture/hep.rs:1151`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1151)<!-- "/// declared length" --> onward) and carried verbatim into `Packet::timestamp`
-by `hep_to_packet` ([`src/capture/hep.rs:134`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L134)<!-- "/// * `hep` —" -->). A live packet's timestamp comes
+([`src/capture/hep.rs:1152`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1152)<!-- "/// declared length" --> onward) and carried verbatim into `Packet::timestamp`
+by `hep_to_packet` ([`src/capture/hep.rs:135`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L135)<!-- "/// * `hep` —" -->). A live packet's timestamp comes
 from the local kernel (`pcap_ts_to_chrono`, [`src/capture/live.rs:1623`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1623)<!-- "/// [`capture_time`]." -->). Two
 clocks, no discipline between them. Every figure that subtracts a signaling time
 from a media time — post-dial delay against first RTP, ringback analysis,
 one-way-audio onset — inherits the offset.
 
 Two details soften this and one sharpens it. The HEP v1 header that `parse_hep_v12`
-([`src/capture/hep.rs:1493`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1493)<!-- "/// Returns an error when the packet is" -->) reads has no time field, so the listener stamps local
+([`src/capture/hep.rs:1494`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1494)<!-- "/// Returns an error when the packet is" -->) reads has no time field, so the listener stamps local
 receive time, and a v3 packet without a `TS_SEC` chunk is stamped the same way — a
 v1 mirror therefore has *one* clock, not two. A v2 packet carries the sender's time
 in its time header, as v3 does. And when the skew runs the wrong way,
@@ -385,7 +385,7 @@ nothing.
 
 **`--count N` is enforced twice, and the run-level copy is the one that holds.**
 Each reader keeps a thread-local counter and stops at `config.count`
-([`src/capture/hep.rs:4066`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4066)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1144)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
+([`src/capture/hep.rs:4076`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4076)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1144)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
 consumer independently breaks at `total_count >= max_count`
 ([`src/app/batch.rs:5184`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5184)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
 `CaptureConfig`, the per-reader copies are per source, so a member can stop
@@ -433,7 +433,7 @@ means no loss.
 
 **`--cores` is untouched.** `RunMode::CoresFile` requires `cli.has_input()`
 ([`src/app/bootstrap.rs:156`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L156)<!-- "if cli.limits_args.cores > 1 && cli.has_input() && !cli.capture_args.multi_device { return RunMode::CoresFile;" -->), so it never sees a live or HEP source. The existing
-`cores_ignored_warning` ([`src/app/bootstrap.rs:9245`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9245)<!-- "fn cores_ignored_warning(cli:" -->) already names both reasons a
+`cores_ignored_warning` ([`src/app/bootstrap.rs:9260`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9260)<!-- "fn cores_ignored_warning(cli:" -->) already names both reasons a
 run stays single-threaded. A composite source adds nothing here and needs
 nothing.
 
@@ -443,7 +443,7 @@ concrete casualty. It initializes on the first packet's `link_type`
 `DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1120`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1120)<!-- "pub fn with_pre_parsed(" -->) sets
 `link_type = 0` and a `data` buffer holding the bare transport payload — no
 Ethernet, no IP, no UDP. That absence is deliberate and documented at
-[`src/capture/hep.rs:109`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L109)<!-- "// ── HEP→Packet" --> onward: fabricating a `DLT_RAW` header made `etherparse`
+[`src/capture/hep.rs:110`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L110)<!-- "// ── HEP→Packet" --> onward: fabricating a `DLT_RAW` header made `etherparse`
 read `INVITE`'s leading `0x49` as an IPv4 header with IHL 9 and drop every HEP
 message silently. So the bytes are honest and unwritable, not an oversight to
 patch. Classic pcap refuses the second member outright
@@ -488,7 +488,7 @@ sipnab -N -d eth0 -L 127.0.0.1:9060 udp portrange 10000-20000
   ([`src/capture/parse.rs:85`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs#L85)<!-- "/// - [`Uprobe`](Self::Uprobe)" --> onward). Combining is coherent in principle and buys
   nothing over `-d` plus `--keylog`; leave it refused until someone asks.
 - **`--multi-device` with `-L`.** `--multi-device` reinterprets the `-d` string as
-  a comma-separated list ([`src/app/bootstrap.rs:5138`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5138)<!-- "let CaptureSource::Live { device } = &source else {" -->). Composing a list with a
+  a comma-separated list ([`src/app/bootstrap.rs:5153`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5153)<!-- "let CaptureSource::Live { device } = &source else {" -->). Composing a list with a
   HEP member is reasonable and should wait for stage three.
 - **`-O` with a composite.** See [section 5.2, "What breaks"](#52-what-breaks).
 - **`--cores > 1`.** Already warned, offline-only, no change.
@@ -497,7 +497,7 @@ sipnab -N -d eth0 -L 127.0.0.1:9060 udp portrange 10000-20000
 
 `plan` already sets the precedent: `--cores` with `--json` exits 2 with a precise
 message ([`src/app/bootstrap.rs:2362-2375`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L2362-L2375)<!-- "fn refuse_cores_without_their_outputs(cli: &Cli, config: &Config) {" -->), `--cores` on a live source warns
-(`cores_ignored_warning`, [`src/app/bootstrap.rs:9245`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9245)<!-- "fn cores_ignored_warning(cli:" -->), `-I` beating `-d` warns
+(`cores_ignored_warning`, [`src/app/bootstrap.rs:9260`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9260)<!-- "fn cores_ignored_warning(cli:" -->), `-I` beating `-d` warns
 ([`src/app/bootstrap.rs:1095`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L1095)<!-- "if cli.has_input() && cli.capture_args.device.is_some()" -->). Three rules follow that precedent:
 
 1. **Refuse what produces a wrong answer.** `-I` with a composite; `-O` with a
@@ -847,7 +847,7 @@ Things this design could not settle from the code alone.
   advertises the RTCP socket only there, and `extract_sdp_links` reads `m=`/`c=`.
   Whether that produces real orphans is unconfirmed — no RTCP flowed in the runs.
 - **Does OpenSIPS mirror RTCP over HEP in practice?** `HepProtocol`
-  ([`src/capture/hep.rs:984`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L984)<!-- "/// Protocol" -->) parses protocol type 5 as RTCP, and SRC1 says such a
+  ([`src/capture/hep.rs:985`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L985)<!-- "/// Protocol" -->) parses protocol type 5 as RTCP, and SRC1 says such a
   report has nothing to attach to. Whether it becomes attachable once the NIC
   supplies the stream depends on whether the HEP path reaches RTCP ingestion at
   all, which this design did not trace.

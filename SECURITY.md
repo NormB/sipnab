@@ -120,9 +120,10 @@ aws-lc-rs. Under the default TLS profile, `hybrid`, its key-exchange groups,
 in order, are:
 
 1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
-2. X25519,
-3. secp256r1,
-4. secp384r1.
+2. SecP256r1MLKEM768 (the hybrid of secp256r1 and ML-KEM-768),
+3. X25519,
+4. secp256r1,
+5. secp384r1.
 
 That covers every listener (HEP over TLS, the REST API and its WebSocket
 routes, MCP over HTTP, the metrics endpoint, the fleet center) and every
@@ -131,9 +132,10 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
 `sipnab g729 install`).
 
 - **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,
-  plus an X25519 share, in the first ClientHello. A server with the hybrid
-  group agrees on it; a server without it agrees on a classical group, with no
-  extra round trip when that group is X25519.
+  plus an X25519 share, in the first ClientHello. A server with that
+  group agrees on it. A server with SecP256r1MLKEM768 instead agrees on that,
+  after one more round trip. A server with neither agrees on a classical group,
+  with no extra round trip when that group is X25519.
 - **As a server**, sipnab takes the first group in the client's list that it
   supports. A client that lists X25519MLKEM768 first gets it. A client that
   ranks a classical group first, or has no hybrid group, gets that classical

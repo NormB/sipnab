@@ -5,7 +5,9 @@
 
 # The security modules: privilege drop, the secret-file rules, the system-call
 # filter and its derived allowlist, the file sandbox's paths, and the
-# credential checks with their throttles.
+# credential checks with their throttles. The rule for a file that holds a
+# secret is crates/sipnab-common/src/private_file.rs, which the workflow runs
+# apart: that crate has none of the features below.
 examine_globs = [
     "src/privilege.rs",
     "src/secret_files.rs",

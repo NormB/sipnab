@@ -237,24 +237,48 @@ fn an_mcp_tool_fetches_no_x5u_chain() -> Result<(), TestError> {
             "params": {"name": tool, "arguments": {"container": container}}}),
         );
     }
+    // The container again as a file of the MCP root, beside another one.
+    let root = home.path().join("root");
+    std::fs::create_dir(&root)?;
+    for name in ["a.vcon.json", "b.vcon.json"] {
+        std::fs::copy(&file, root.join(name))?;
+    }
+    for (id, tool, arguments) in [
+        (4, "list_captures", serde_json::json!({})),
+        (
+            5,
+            "compare_captures",
+            serde_json::json!({"a": "a.vcon.json", "b": "b.vcon.json"}),
+        ),
+    ] {
+        lines.push(
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments}}),
+        );
+    }
     let requests = home.path().join("requests");
     let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
     std::fs::write(&requests, text.join("\n") + "\n")?;
     let out = Command::new(env!("CARGO_BIN_EXE_sipnab"))
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .args(["-N", "--mcp", "--quiet", "--no-config", "-I", CAPTURE])
-        .args(["--vcon-x5u-ca", &pki.ca_file])
+        .args(["--vcon-x5u-ca", &pki.ca_file, "--mcp-file-root"])
+        .arg(&root)
         .env("HOME", home.path())
         .stdin(std::fs::File::open(&requests)?)
         .output()?;
     let said = String::from_utf8(out.stdout)?;
-    for id in [2, 3] {
+    for id in [2, 3, 4, 5] {
         assert!(
             said.contains(&format!("\"id\":{id}")),
             "no answer {id}: {said}{}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    assert!(
+        said.contains("a.vcon.json"),
+        "list_captures lists the container: {said}"
+    );
     assert_eq!(
         server.hits.load(Ordering::SeqCst),
         0,

@@ -20,6 +20,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::tls_files::expiry;
+
 /// How long a connecting client has to finish its TLS handshake.
 ///
 /// A client that connects and says nothing would otherwise hold its task and
@@ -517,7 +519,8 @@ fn client_certificate_refusal(e: &std::io::Error) -> Option<&rustls::Error> {
 ///
 /// Accepts connections until `ready`'s receiver is dropped. Logs a failed or
 /// timed-out handshake at debug and a shed connection at debug; neither stops
-/// the loop, so one bad client never takes the server down.
+/// the loop, so one bad client never takes the server down. Warns once a day
+/// of a certificate near its end.
 async fn accept_tls(
     surface: &'static str,
     tcp: tokio::net::TcpListener,
@@ -529,8 +532,16 @@ async fn accept_tls(
     handshake_timeout: Duration,
     slots: Arc<tokio::sync::Semaphore>,
 ) {
+    let mut look = tokio::time::interval(expiry::LOOK_EVERY);
     while !ready.is_closed() {
-        let (socket, peer) = match tcp.accept().await {
+        let accepted = tokio::select! {
+            accepted = tcp.accept() => accepted,
+            _ = look.tick() => {
+                expiry::check(surface, chrono::Utc::now());
+                continue;
+            }
+        };
+        let (socket, peer) = match accepted {
             Ok(conn) => conn,
             Err(e) => {
                 // Per-connection errors (the peer reset before we took it)

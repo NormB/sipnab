@@ -45,6 +45,9 @@ fn source_files() -> Vec<PathBuf> {
     }
     let mut out = Vec::new();
     walk(&repo().join("src"), &mut out);
+    walk(&repo().join("crates/sipnab-common/src"), &mut out);
+    let seal = repo().join("crates/sipnab-common/src/seal.rs");
+    assert!(out.contains(&seal), "the sealed files' code is read");
     out.sort();
     out
 }

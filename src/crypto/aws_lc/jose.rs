@@ -18,6 +18,7 @@ use aws_lc_rs::rsa::{
 };
 use aws_lc_rs::signature::{self, KeyPair as _};
 use aws_lc_rs::{agreement, key_wrap};
+use zeroize::Zeroizing;
 
 use super::super::Failed;
 use super::super::jose::MlDsa;
@@ -295,8 +296,8 @@ impl RsaDecryptionKey {
 
     /// The secret in `encrypted`, or `None` when it is not for this key.
     #[must_use]
-    pub fn decrypt(&self, encrypted: &[u8]) -> Option<Vec<u8>> {
-        let mut out = vec![0; self.0.min_output_size()];
+    pub fn decrypt(&self, encrypted: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let mut out = Zeroizing::new(vec![0; self.0.min_output_size()]);
         let len = self
             .0
             .decrypt(&OAEP_SHA1_MGF1SHA1, encrypted, &mut out, None)
@@ -327,9 +328,9 @@ impl P256KeyAgreement {
     /// The secret shared with the uncompressed `point`, or `None` when the
     /// point is not on the curve.
     #[must_use]
-    pub fn agree(&self, point: &[u8]) -> Option<Vec<u8>> {
+    pub fn agree(&self, point: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, point);
-        agreement::agree(&self.0, peer, (), |z| Ok(z.to_vec())).ok()
+        agreement::agree(&self.0, peer, (), |z| Ok(Zeroizing::new(z.to_vec()))).ok()
     }
 }
 
@@ -339,7 +340,7 @@ impl P256KeyAgreement {
 /// # Errors
 ///
 /// A `point` that is not on the curve, or no random numbers.
-pub fn p256_ephemeral(point: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failed> {
+pub fn p256_ephemeral(point: &[u8]) -> Result<(Vec<u8>, Zeroizing<Vec<u8>>), Failed> {
     let ephemeral =
         agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new())
             .map_err(|_| failed("the system random source failed"))?;
@@ -351,7 +352,7 @@ pub fn p256_ephemeral(point: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failed> {
         ephemeral,
         peer,
         failed("ECDH with the recipient's EC key failed"),
-        |z| Ok(z.to_vec()),
+        |z| Ok(Zeroizing::new(z.to_vec())),
     )?;
     Ok((public.as_ref().to_vec(), secret))
 }
@@ -380,8 +381,8 @@ pub fn aes256_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, Failed> {
 ///
 /// A length that is not a wrapped key's, or an integrity check that fails:
 /// the wrong `kek`, or bytes changed.
-pub fn aes256_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Vec<u8>, Failed> {
-    let mut out = vec![0; wrapped.len()];
+pub fn aes256_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, Failed> {
+    let mut out = Zeroizing::new(vec![0; wrapped.len()]);
     let len = AesKek::new(&key_wrap::AES_256, kek)
         .and_then(|kek| kek.unwrap(wrapped, &mut out).map(|key| key.len()))
         .map_err(|_| failed("the wrapped key's integrity check fails"))?;

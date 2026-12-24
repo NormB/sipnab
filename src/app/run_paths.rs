@@ -9,8 +9,9 @@
 //! capture went on. So the tests below hold this list to the settings
 //! themselves. Every flag and config key that names a path must be sorted
 //! there into one the run writes under the sandbox, which is then checked
-//! against [`written`], or one it does not, with the reason. A new setting
-//! that is in neither place fails them.
+//! against [`written`], one it reads under it, which is checked against the
+//! ruleset, or neither, with the reason. A new setting that is in no place
+//! fails them.
 
 use std::path::{Path, PathBuf};
 
@@ -162,6 +163,20 @@ pub fn written(cli: &Cli, config: &Config) -> Vec<Written> {
     out
 }
 
+/// The directories a read of `file` needs once the sandbox is in force: the
+/// one its name is in and, where the name is a link, the one it leads to.
+/// certbot keeps a certificate so, in `live/` with the file in `archive/`.
+pub(crate) fn dirs_of(file: &Path) -> Vec<PathBuf> {
+    let own = dir_of(file);
+    let real = std::fs::canonicalize(file)
+        .ok()
+        .and_then(|real| real.parent().map(Path::to_path_buf));
+    let elsewhere = real.filter(|dir| std::fs::canonicalize(&own).ok().as_ref() != Some(dir));
+    let mut dirs = vec![own];
+    dirs.extend(elsewhere);
+    dirs
+}
+
 /// The center this run reports to, when it is a fleet member.
 fn fleet_report_url<'a>(cli: &'a Cli, config: &'a Config) -> Option<&'a str> {
     cli.listener_args
@@ -196,7 +211,12 @@ pub fn read_late(cli: &Cli, config: &Config) -> Vec<PathBuf> {
         listener.api_revoked_file.as_deref(),
         cli.mcp_args.mcp_revoked_file.as_deref(),
     ];
-    out.extend(revoked.into_iter().flatten().map(|f| dir_of(Path::new(f))));
+    out.extend(
+        revoked
+            .into_iter()
+            .flatten()
+            .flat_map(|f| dirs_of(Path::new(f))),
+    );
     let keys = &config.fleet;
     if fleet_report_url(cli, config).is_some() {
         let renewed = [
@@ -214,13 +234,13 @@ pub fn read_late(cli: &Cli, config: &Config) -> Vec<PathBuf> {
             renewed
                 .into_iter()
                 .filter_map(|(flag, key)| flag.as_deref().or(key.as_deref()))
-                .map(dir_of),
+                .flat_map(dirs_of),
         );
     }
     if let Some(file) = keys.mcp_center_file() {
-        out.push(dir_of(file));
+        out.extend(dirs_of(file));
         #[cfg(feature = "api")]
-        out.extend(center_files(file).iter().map(|file| dir_of(file)));
+        out.extend(center_files(file).iter().flat_map(|file| dirs_of(file)));
     }
     let fetch = &cli.vcon_fetch_args;
     if listener.api_allow_vcon_fetch || cli.mcp_args.mcp_allow_vcon_fetch {
@@ -235,7 +255,7 @@ pub fn read_late(cli: &Cli, config: &Config) -> Vec<PathBuf> {
             renewed
                 .into_iter()
                 .filter_map(|(flag, key)| flag.as_deref().or(key.as_deref()))
-                .map(dir_of),
+                .flat_map(dirs_of),
         );
     }
     out
@@ -521,15 +541,40 @@ mod tests {
         ("config", "/w/sipnab.toml", "/w", &[]),
     ];
 
-    /// The flags that name a path a run does not write under its sandbox,
-    /// by why it does not.
+    /// The flags whose path a run reads under its sandbox: the flag, the path
+    /// it is given, and what else the command line needs for the run to read
+    /// it. The ruleset grants the path or its directory.
+    const READ_LATE: &[(&str, &str, &[&str])] = &[
+        ("input", "/r/a.pcap", &["-N"]),
+        ("api-file-root", "/r/root", &["-N"]),
+        ("api-revoked-file", "/r/revoked", &["-N"]),
+        ("mcp-revoked-file", "/r/revoked", &["-N"]),
+        ("fleet-report-token-file", "/r/token", REPORTING),
+        ("fleet-report-client-cert-file", "/r/m.pem", REPORTING),
+        ("fleet-report-client-key-file", "/r/m.key", REPORTING),
+        ("vcon-fetch-client-cert", "/r/f.pem", FETCHING),
+        ("vcon-fetch-client-key", "/r/f.key", FETCHING),
+        ("g729-tables", "/r/tables.bin", &["-N"]),
+        ("lint-suppress-file", "/r/lint", &["-N", "--lint"]),
+        ("names", "/r/names", &["-N"]),
+        #[cfg(feature = "plugins")]
+        ("plugin", "/r/p.wasm", &["-N"]),
+        #[cfg(feature = "tls")]
+        ("keylog", "/r/keys.log", &["-N"]),
+        #[cfg(feature = "tls")]
+        ("tls-key", "/r/server.pem", &["-N"]),
+    ];
+    /// A fleet member's command line.
+    const REPORTING: &[&str] = &["-N", "--fleet-report-url", "https://192.0.2.10:8444"];
+    /// The command line of a run whose MCP clients may fetch a vCon.
+    const FETCHING: &[&str] = &["-N", "--mcp", "--mcp-allow-vcon-fetch"];
+
+    /// The flags that name a path a run neither writes nor reads under its
+    /// sandbox, by why it does not.
     const NOT_WRITTEN: &[(&str, &[&str])] = &[
         (
-            "the run only reads it",
+            "the run reads it once, before its sandbox is in force",
             &[
-                "input",
-                "api-file-root",
-                "api-revoked-file",
                 "api-signing-key-file",
                 "api-tls-cert",
                 "api-tls-client-ca",
@@ -539,18 +584,11 @@ mod tests {
                 "dtls-keylog",
                 "expect",
                 "fleet-report-ca-file",
-                "fleet-report-client-cert-file",
-                "fleet-report-client-key-file",
-                "fleet-report-token-file",
-                "g729-tables",
                 "hep-auth-file",
                 "hep-tls-ca",
                 "hep-tls-cert",
                 "hep-tls-extra-ca",
                 "hep-tls-key",
-                "keylog",
-                "lint-suppress-file",
-                "mcp-revoked-file",
                 "mcp-signing-key-file",
                 "mcp-tls-cert",
                 "mcp-tls-client-ca",
@@ -559,16 +597,11 @@ mod tests {
                 "metrics-auth-file",
                 "metrics-tls-cert",
                 "metrics-tls-key",
-                "names",
-                "plugin",
                 "redact-key-file",
                 "srtp-keys",
-                "tls-key",
                 "uprobe-library",
                 "vcon-fetch-auth-file",
                 "vcon-fetch-ca",
-                "vcon-fetch-client-cert",
-                "vcon-fetch-client-key",
                 "vcon-fetch-decrypt-key",
                 "vcon-fetch-extra-ca",
                 "vcon-fetch-signer-ca",
@@ -581,6 +614,10 @@ mod tests {
             "the run writes it before its sandbox is in force",
             &["run-provenance-file"],
         ),
+        #[cfg(not(feature = "plugins"))]
+        ("this build has no plugin host", &["plugin"]),
+        #[cfg(not(feature = "tls"))]
+        ("this build decrypts no TLS", &["keylog", "tls-key"]),
         (
             "it is a directory the run moves into, not one it writes",
             &["chroot"],
@@ -626,9 +663,17 @@ mod tests {
     /// sandbox: `the_keys_that_name_a_written_path_are_granted` checks each.
     const WRITTEN_KEYS: &[&str] = &["crash.report_dir", "vcon.rule"];
 
-    /// The config keys without a flag that name a path the run only reads.
-    const READ_KEYS: &[&str] = &[
+    /// The config keys without a flag whose path a run reads under its
+    /// sandbox: the key, a configuration that names it, and the path.
+    const LATE_KEYS: &[(&str, &str, &str)] = &[(
         "fleet.center_file",
+        "[fleet]\ncenter_file = \"/r/center.toml\"\nmcp_tools = true\n",
+        "/r/center.toml",
+    )];
+
+    /// The config keys without a flag that name a path the run reads once,
+    /// before its sandbox is in force.
+    const READ_KEYS: &[&str] = &[
         "fleet.spool_key_file",
         "sip.th_callid_secret_file",
         "vcon.encrypt_to",
@@ -727,7 +772,8 @@ mod tests {
             "say in PATH_VALUES or OTHER_VALUES whether these values name a path: {unknown:?}"
         );
         let mut sorted = BTreeSet::new();
-        let names = WRITTEN.iter().map(|row| row.0).chain(
+        let late = READ_LATE.iter().map(|row| row.0);
+        let names = WRITTEN.iter().map(|row| row.0).chain(late).chain(
             NOT_WRITTEN
                 .iter()
                 .flat_map(|(_, flags)| flags.iter().copied()),
@@ -738,7 +784,8 @@ mod tests {
         assert_eq!(
             paths, sorted,
             "left: the flags that name a path; right: the ones sorted here. A flag whose path a \
-             run writes belongs in `written` and in WRITTEN, any other in NOT_WRITTEN"
+             run writes belongs in `written` and in WRITTEN, one it reads under the sandbox in \
+             `read_late` and in READ_LATE, any other in NOT_WRITTEN"
         );
     }
 
@@ -754,6 +801,7 @@ mod tests {
         let sorted: BTreeSet<String> = [WRITTEN_KEYS, READ_KEYS, OTHER_KEYS]
             .concat()
             .into_iter()
+            .chain(LATE_KEYS.iter().map(|row| row.0))
             .map(str::to_string)
             .collect();
         assert_eq!(
@@ -786,6 +834,67 @@ mod tests {
                 assert!(got.contains(&dir), "[{section}] {key}: {got:?}");
             }
         }
+        Ok(())
+    }
+
+    /// Every flag in [`READ_LATE`] and key in [`LATE_KEYS`] puts its path, or
+    /// the directory a renewed file appears in, in the ruleset to read.
+    #[test]
+    fn every_path_a_run_reads_late_is_granted() -> Result<(), TestError> {
+        let readable = |cli: &Cli, config: &Config| {
+            let paths = crate::app::bootstrap::sandbox_paths(cli, config, &[], None);
+            [paths.inputs, paths.read_files, paths.plugins].concat()
+        };
+        let granted = |got: &[PathBuf], path: &str| {
+            let path = Path::new(path);
+            got.iter()
+                .any(|p| p == path || Some(p.as_path()) == path.parent())
+        };
+        for (flag, path, with) in READ_LATE {
+            let long = format!("--{flag}");
+            let mut args = with.to_vec();
+            args.extend([long.as_str(), path]);
+            let got = readable(&cli(&args)?, &Config::default());
+            assert!(granted(&got, path), "--{flag}: {got:?}");
+        }
+        for (key, text, path) in LATE_KEYS {
+            let got = readable(&cli(&["-N", "--mcp"])?, &toml::from_str(text)?);
+            assert!(granted(&got, path), "{key}: {got:?}");
+        }
+        Ok(())
+    }
+
+    /// A renewed file that is a link, as certbot keeps a certificate, is
+    /// granted by the directory of the link and by the one it leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_grants_the_directory_it_leads_to() -> Result<(), TestError> {
+        let root = tempfile::tempdir()?;
+        let (live, archive) = (root.path().join("live"), root.path().join("archive"));
+        for dir in [&live, &archive] {
+            std::fs::create_dir(dir)?;
+        }
+        for name in ["cert.pem", "revoked"] {
+            std::fs::write(archive.join(name), "x")?;
+            std::os::unix::fs::symlink(Path::new("../archive").join(name), live.join(name))?;
+        }
+        let (cert, revoked) = (live.join("cert.pem"), live.join("revoked"));
+        let arg = |p: &Path| p.to_str().map(str::to_owned).ok_or("utf-8");
+        for (flag, file) in [
+            ("--fleet-report-client-cert-file", &cert),
+            ("--api-revoked-file", &revoked),
+        ] {
+            let mut args = REPORTING.to_vec();
+            let file = arg(file)?;
+            args.extend([flag, &file]);
+            let got = read_late(&cli(&args)?, &Config::default());
+            assert!(got.contains(&live), "{flag}: {got:?}");
+            assert!(
+                got.contains(&archive.canonicalize()?),
+                "{flag} leads to {archive:?}: {got:?}"
+            );
+        }
+        assert_eq!(dirs_of(&archive.join("revoked")), [archive], "a plain file");
         Ok(())
     }
 

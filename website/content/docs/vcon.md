@@ -1640,7 +1640,8 @@ beside the container as its own JWE:
 - `encrypt_to` without `sign_key` and `sign_cert`, or either of those without
   `encrypt_to`
 - a key or certificate file that sipnab cannot read, that holds no key or certificate,
-  or that holds a key other than RSA of at least 2048 bits or EC P-256
+  or that holds a key sipnab cannot use there: `sign_key` takes RSA of at least
+  2048 bits, EC P-256 or ML-DSA, and `encrypt_to` takes RSA or EC P-256
 - an RSA `sign_key` under 2048 bits, which the refusal names with its size;
   one over 8192 bits; or one whose public exponent is under 65537
 - an empty `encrypt_to` list
@@ -1763,11 +1764,16 @@ signature that a quantum computer can forge:
 algorithms = ["ML-DSA-65", "ML-DSA-87"]
 ```
 
+The list alone does not say who signed. An unsigned vCon, or one signed with
+anyone's ML-DSA key, still passes. Use it with `--vcon-signer-ca` or
+`--vcon-signer-sha256`, which refuse both.
+
 - **sipnab refuses a signed vCon** whose signature uses another algorithm, and
   the message names the algorithm and the setting. sipnab never reads it as if
   it had no signature.
   - Where a vCon has several signatures, one allowed signature that verifies is
-    enough. The others count for nothing.
+    enough. The ones by another algorithm count for nothing, also by one that
+    sipnab does not know.
   - The list judges the outermost signed layer. sipnab reads an old
     `RS256` vCon inside a layer that ML-DSA signed, because the outer signature
     covers all of its bytes.

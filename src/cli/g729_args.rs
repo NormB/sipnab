@@ -89,5 +89,11 @@ pub enum G729Command {
         /// The user `install` started this as, for the refusals.
         #[arg(long = "as-user", value_name = "USER")]
         as_user: String,
+        /// The TLS profile `install` read from `[tls]`.
+        #[arg(long, value_name = "PROFILE")]
+        tls_profile: Option<crate::config::TlsProfile>,
+        /// `[tls] allow_classical_tls = false`, as `install` read it.
+        #[arg(long)]
+        no_classical_tls: bool,
     },
 }

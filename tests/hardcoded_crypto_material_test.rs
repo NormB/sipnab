@@ -832,11 +832,14 @@ fn rust_sources() -> Result<Vec<PathBuf>, TestError> {
     }
     let mut v = Vec::new();
     walk(&repo().join("src"), &mut v)?;
+    walk(&repo().join("crates/sipnab-common/src"), &mut v)?;
+    let seal = repo().join("crates/sipnab-common/src/seal.rs");
+    assert!(v.contains(&seal), "the sealed files' code is read");
     v.sort();
     Ok(v)
 }
 
-/// Every `fn` declared under `src/`, so a test's literal is matched against
+/// Every `fn` declared in those files, so a test's literal is matched against
 /// the parameter it reaches in production code as well as in its own module.
 fn crate_functions() -> Result<Signatures, TestError> {
     let mut sigs = Signatures::default();

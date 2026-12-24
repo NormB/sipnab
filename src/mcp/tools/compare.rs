@@ -328,6 +328,8 @@ impl SipnabMcp {
         // On a blocking thread: two whole captures inside a handler would hold
         // the single runtime thread the MCP server and the REST API share.
         let comparison = tokio::task::spawn_blocking(move || {
+            #[cfg(feature = "vcon")]
+            let _offline = crate::capture::vcon_input::offline();
             crate::capture::compare::compare_opened(
                 (
                     crate::capture::compare::CaptureRef {

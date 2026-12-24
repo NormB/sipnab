@@ -514,8 +514,12 @@ renew:  delete the three files, run this command again, restart sipnab, and give
 - The keys that signed `cert.pem` are not kept, so a client that trusts
   `ca.pem` trusts these certificates alone. Whoever gets hold of `key.pem` can
   stand in for their names, and for no other host.
-- A listener logs a warning at its start when its certificate has expired, or
-  expires within 14 days.
+- A listener logs a warning at its start and then once a day when its
+  certificate has expired, or expires within 14 days. With two certificates it
+  checks both, and names the one it means. `GET /metrics` counts
+  down the seconds in
+  [`sipnab_tls_certificate_expiry_seconds`](@/docs/metrics.md).
+  The metrics endpoint itself warns when a client connects to it.
 
 #### Trust the certificate in a client
 

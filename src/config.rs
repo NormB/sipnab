@@ -1047,8 +1047,8 @@ pub struct TlsConfig {
     /// `hybrid` (the default), `approved` or `cnsa2`; see [`TlsProfile`].
     pub profile: Option<TlsProfile>,
     /// Whether a TLS peer without a post-quantum key exchange (ML-KEM, FIPS
-    /// 203) will do, and TLS 1.2; unset is true. False leaves TLS 1.3 with
-    /// X25519MLKEM768 and SecP256r1MLKEM768.
+    /// 203) will do, and TLS 1.2; unset is true. False is TLS 1.3 alone, with
+    /// X25519MLKEM768 or SecP256r1MLKEM768.
     /// `--allow-classical-tls` and `--no-classical-tls` replace it.
     pub allow_classical_tls: Option<bool>,
 }
@@ -1159,13 +1159,14 @@ impl std::fmt::Display for SignatureAlgorithm {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsProfile {
-    /// TLS 1.3 and 1.2; key exchange X25519MLKEM768 first, then X25519,
-    /// secp256r1 and secp384r1; every certificate type rustls verifies.
+    /// TLS 1.3 and 1.2; key exchange X25519MLKEM768 first, then
+    /// SecP256r1MLKEM768, X25519, secp256r1 and secp384r1; every certificate
+    /// type rustls verifies.
     #[default]
     Hybrid,
     /// `hybrid` without the two algorithms no NIST standard approves, plain
-    /// X25519 and ChaCha20-Poly1305: X25519MLKEM768, secp256r1 and secp384r1
-    /// with AES-GCM; TLS 1.3 and 1.2. The coming default.
+    /// X25519 and ChaCha20-Poly1305: X25519MLKEM768, SecP256r1MLKEM768,
+    /// secp256r1 and secp384r1 with AES-GCM; TLS 1.3 and 1.2. The coming default.
     Approved,
     /// The CNSA 2.0 profile (draft-becker-cnsa2-tls-profile-06): TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; any peer,

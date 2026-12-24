@@ -34,7 +34,7 @@ On this page:
 |---|---|---|
 | TLS versions | 1.3 and 1.2 | 1.3 only |
 | Cipher suites | the rustls aws-lc-rs defaults | TLS_AES_256_GCM_SHA384 (`0x1302`) only |
-| Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1, in that order | ML-KEM-1024 (`0x0202`) only |
+| Key exchange | X25519MLKEM768, SecP256r1MLKEM768 (from 0.6.0 on), X25519, secp256r1, secp384r1, in that order | ML-KEM-1024 (`0x0202`) only |
 | Certificates and handshake signatures | RSA, ECDSA, Ed25519 and the ML-DSA levels | ML-DSA-87 (`0x0906`) only, for the peer's and for sipnab's own |
 | sipnab's own certificate and key | any type rustls loads | ML-DSA-87 only; anything else stops sipnab at startup |
 

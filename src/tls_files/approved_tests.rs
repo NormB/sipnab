@@ -27,6 +27,7 @@ type TestError = Box<dyn std::error::Error>;
 const EVERY_GROUP: &[&dyn SupportedKxGroup] = &[
     kx_group::X25519,
     kx_group::X25519MLKEM768,
+    kx_group::SECP256R1MLKEM768,
     kx_group::SECP256R1,
     kx_group::SECP384R1,
 ];
@@ -66,6 +67,7 @@ fn the_profile_offers_approved_algorithms_alone() {
         groups,
         [
             NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
             NamedGroup::secp256r1,
             NamedGroup::secp384r1
         ],
@@ -133,7 +135,9 @@ fn the_listener_refuses_a_client_with_x25519_alone() -> Result<(), TestError> {
         ))?;
         assert_eq!(end, End::Server, "the listener refuses");
         assert!(
-            reason.is_some_and(|r| r.contains("X25519MLKEM768, secp256r1 or secp384r1")),
+            reason.is_some_and(|r| {
+                r.contains("X25519MLKEM768, SecP256r1MLKEM768, secp256r1 or secp384r1")
+            }),
             "the groups are what it needs: {reason:?}"
         );
     }

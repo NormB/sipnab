@@ -59,6 +59,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
 use crate::config::SignatureAlgorithm;
 use crate::crypto::{self, jose};
+use zeroize::Zeroizing;
 
 use crate::tls_files::certificate_validity;
 
@@ -546,7 +547,7 @@ pub fn a256cbc_hs512_seal(
     let (mac_key, enc_key) = split_key(key);
     let ciphertext =
         jose::aes256_cbc_encrypt(&enc_key, iv, plaintext).map_err(|e| e.to_string())?;
-    let tag = cbc_hs512_tag(&mac_key, iv, aad, &ciphertext)?;
+    let tag = cbc_hs512_tag(&*mac_key, iv, aad, &ciphertext)?;
     Ok((ciphertext, tag))
 }
 
@@ -560,7 +561,7 @@ pub fn a256cbc_hs512_open(
     tag: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
     let (mac_key, enc_key) = split_key(key);
-    if !crypto::constant_time_eq(&cbc_hs512_tag(&mac_key, iv, aad, ciphertext)?, tag) {
+    if !crypto::constant_time_eq(&cbc_hs512_tag(&*mac_key, iv, aad, ciphertext)?, tag) {
         return Err("the authentication tag does not match".to_owned());
     }
     jose::aes256_cbc_decrypt(&enc_key, iv, ciphertext).map_err(|e| e.to_string())
@@ -568,8 +569,8 @@ pub fn a256cbc_hs512_open(
 
 /// The MAC key and the encryption key, the two halves of an `A256CBC-HS512`
 /// key.
-fn split_key(key: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
-    let (mut mac, mut enc) = ([0; 32], [0; 32]);
+fn split_key(key: &[u8; 64]) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
+    let (mut mac, mut enc) = (Zeroizing::new([0; 32]), Zeroizing::new([0; 32]));
     mac.copy_from_slice(&key[..32]);
     enc.copy_from_slice(&key[32..]);
     (mac, enc)
@@ -702,7 +703,7 @@ fn encrypt_under(
     if recipients.is_empty() {
         return Err("the container has no recipient to encrypt to".into());
     }
-    let cek: [u8; 64] = crypto::random().map_err(|e| e.to_string())?;
+    let cek: Zeroizing<[u8; 64]> = Zeroizing::new(crypto::random().map_err(|e| e.to_string())?);
     let iv: [u8; 16] = crypto::random().map_err(|e| e.to_string())?;
     let protected = headers
         .protected
@@ -714,14 +715,14 @@ fn encrypt_under(
     for recipient in recipients {
         let (header, encrypted_key) = match recipient {
             Recipient::Rsa(key) => {
-                let encrypted_key = key.encrypt(&cek).map_err(|e| e.to_string())?;
+                let encrypted_key = key.encrypt(&*cek).map_err(|e| e.to_string())?;
                 (headers.recipient.clone(), encrypted_key)
             }
             Recipient::P256(point) => {
                 let (epk, kek) = ecdh_es_kek_for(point)?;
                 (
                     Some(serde_json::json!({ "alg": JWE_ALG_ECDH, "epk": epk })),
-                    aes_key_wrap(&kek, &cek)?,
+                    aes_key_wrap(&kek, &*cek)?,
                 )
             }
         };
@@ -1099,6 +1100,16 @@ fn decrypt_layer(
                 .into(),
         );
     }
+    if [&protected, &value["unprotected"]]
+        .into_iter()
+        .chain(recipients.iter().map(|r| &r["header"]))
+        .any(|h| h.get("crit").is_some())
+    {
+        return Err(unknown_extension(
+            "the container",
+            "RFC 7516 section 4.1.13",
+        ));
+    }
     let mut last = "the container has no recipients".to_owned();
     for recipient in recipients {
         let headers = [&protected, &value["unprotected"], &recipient["header"]];
@@ -1124,9 +1135,7 @@ fn decrypt_layer(
             last = "no recipient's content key opens with this private key".into();
             continue;
         };
-        let cek: [u8; 64] = cek
-            .try_into()
-            .map_err(|_| "the content key is not 64 bytes".to_owned())?;
+        let cek: Zeroizing<[u8; 64]> = array_of(&cek).ok_or("the content key is not 64 bytes")?;
         let plaintext = a256cbc_hs512_open(&cek, &iv, aad.as_bytes(), &ciphertext, &tag)?;
         let gzipped = plaintext.starts_with(&GZIP_MAGIC);
         let plaintext = if gzipped {
@@ -1138,6 +1147,12 @@ fn decrypt_layer(
         return Ok((plaintext, Layout::of_0_5_0(layout), gzipped));
     }
     Err(last)
+}
+
+/// The refusal of `what`, whose `crit` header lists extensions its reader has
+/// to understand or refuse it, as `section` says. sipnab knows no extension.
+fn unknown_extension(what: &str, section: &str) -> String {
+    format!("{what} has a `crit` header, and sipnab knows no extension ({section})")
 }
 
 /// The unprotected `uuid`, when present, is the uuid of the vCon inside.
@@ -1350,21 +1365,27 @@ fn verify_layer(
         layout = layout.or(signature_layout(signature, &protected));
         let headers = [&protected, &signature["header"]];
         let alg = one_header(&headers, "alg")?;
-        let algorithm = alg
-            .as_deref()
-            .and_then(SignatureAlgorithm::named)
-            .ok_or_else(|| {
-                format!(
-                    "a signature uses alg {alg:?}; sipnab verifies {}",
-                    names_of(&SignatureAlgorithm::ALL)
-                )
-            })?;
+        // A signature by an algorithm sipnab does not know, or one this run
+        // does not allow, counts for nothing, and another may be enough.
+        let Some(algorithm) = alg.as_deref().and_then(SignatureAlgorithm::named) else {
+            let known = names_of(&SignatureAlgorithm::ALL);
+            refused.get_or_insert(format!(
+                "a signature uses alg {alg:?}; sipnab verifies {known}"
+            ));
+            not_verified.push((
+                index,
+                format!("it uses alg {alg:?}, and sipnab verifies {known}"),
+            ));
+            continue;
+        };
         if !allowed.contains(&algorithm) {
-            // It counts for nothing, and another signature may be enough.
             let why = format!("it is signed {algorithm}, {}", not_allowed(allowed));
             refused.get_or_insert(format!("signature {index} does not count: {why}"));
             not_verified.push((index, why));
             continue;
+        }
+        if headers.iter().any(|h| h.get("crit").is_some()) {
+            return Err(unknown_extension("a signature", "RFC 7515 section 4.1.11"));
         }
         let placed: Vec<&serde_json::Value> = headers.iter().filter_map(|h| h.get("x5c")).collect();
         if placed.windows(2).any(|pair| pair[0] != pair[1]) {
@@ -1651,7 +1672,7 @@ fn content_key_by_ecdh(
     headers: &[&serde_json::Value],
     alg: &str,
     encrypted_key: &[u8],
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     let epk = headers
         .iter()
         .find_map(|h| h.get("epk"))
@@ -1676,9 +1697,8 @@ fn content_key_by_ecdh(
         }
         return Ok(Some(concat_kdf(&z, JWE_ENC, &apu, &apv, 64)));
     }
-    let kek: [u8; 32] = concat_kdf(&z, JWE_ALG_ECDH, &apu, &apv, 32)
-        .try_into()
-        .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
+    let kek: Zeroizing<[u8; 32]> = array_of(&concat_kdf(&z, JWE_ALG_ECDH, &apu, &apv, 32))
+        .ok_or("the key-encryption key is not 32 bytes")?;
     Ok(aes_key_unwrap(&kek, encrypted_key).ok())
 }
 
@@ -1686,13 +1706,21 @@ fn content_key_by_ecdh(
 /// `point`: the ephemeral public key as the JWK `epk`, and the
 /// `ECDH-ES+A256KW` key-encryption key derived from the agreement with no
 /// `apu` or `apv`.
-fn ecdh_es_kek_for(point: &[u8]) -> Result<(serde_json::Value, [u8; 32]), String> {
+fn ecdh_es_kek_for(point: &[u8]) -> Result<(serde_json::Value, Zeroizing<[u8; 32]>), String> {
     let (public, z) = jose::p256_ephemeral(point).map_err(|e| e.to_string())?;
     let epk = jwk_of_point(&public)?;
-    let kek: [u8; 32] = concat_kdf(&z, JWE_ALG_ECDH, &[], &[], 32)
-        .try_into()
-        .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
+    let kek = array_of(&concat_kdf(&z, JWE_ALG_ECDH, &[], &[], 32))
+        .ok_or("the key-encryption key is not 32 bytes")?;
     Ok((epk, kek))
+}
+
+/// `key` as an array, or `None` when it has another length.
+fn array_of<const N: usize>(key: &[u8]) -> Option<Zeroizing<[u8; N]>> {
+    let mut out = Zeroizing::new([0; N]);
+    (key.len() == N).then(|| {
+        out.copy_from_slice(key);
+        out
+    })
 }
 
 /// The JWK of an uncompressed P-256 point
@@ -1736,7 +1764,7 @@ fn point_of_jwk(jwk: &serde_json::Value) -> Result<Vec<u8>, String> {
 /// secret `z`, with `AlgorithmID` `alg`, `PartyUInfo` `apu`, `PartyVInfo`
 /// `apv` and `SuppPubInfo` the key length in bits.
 #[must_use]
-pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Vec<u8> {
+pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Zeroizing<Vec<u8>> {
     let field = |bytes: &[u8]| {
         let mut out = u32::try_from(bytes.len())
             .unwrap_or(u32::MAX)
@@ -1750,7 +1778,8 @@ pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Ve
     other.extend(field(apv));
     let bits = u32::try_from(len.saturating_mul(8)).unwrap_or(u32::MAX);
     other.extend_from_slice(&bits.to_be_bytes());
-    let mut out = Vec::with_capacity(len + 32);
+    // Room for a whole last round, so the buffer never moves.
+    let mut out = Zeroizing::new(Vec::with_capacity(len + 32));
     let mut round: u32 = 1;
     while out.len() < len {
         let mut hash = crypto::Sha256::new();
@@ -1784,28 +1813,31 @@ pub fn aes_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, String> {
 ///
 /// A length that is not a wrapped key's, or an integrity check that fails:
 /// the wrong `kek`, or bytes changed.
-pub fn aes_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Vec<u8>, String> {
+pub fn aes_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     if !wrapped.len().is_multiple_of(8) || wrapped.len() < 24 {
         return Err("a wrapped key is a whole number of at least three 64-bit blocks".into());
     }
     jose::aes256_key_unwrap(kek, wrapped).map_err(|e| e.to_string())
 }
 
-/// Every `-----BEGIN <label>-----` block in `text`, decoded.
-fn pem_blocks(text: &str) -> Vec<(String, Vec<u8>)> {
+/// Every `-----BEGIN <label>-----` block in `text`, decoded. Wiped when it is
+/// dropped, because a block can be a private key.
+fn pem_blocks(text: &str) -> Vec<(String, Zeroizing<Vec<u8>>)> {
     let mut blocks = Vec::new();
-    let mut current: Option<(String, String)> = None;
+    let mut current: Option<(String, Zeroizing<String>)> = None;
     for line in text.lines().map(str::trim) {
         if let Some(label) = line
             .strip_prefix("-----BEGIN ")
             .and_then(|l| l.strip_suffix("-----"))
         {
-            current = Some((label.to_owned(), String::new()));
+            // Room for all of it, so the text never moves.
+            let body = Zeroizing::new(String::with_capacity(text.len()));
+            current = Some((label.to_owned(), body));
         } else if line.starts_with("-----END ") {
             if let Some((label, body)) = current.take()
-                && let Ok(der) = STANDARD.decode(body)
+                && let Ok(der) = STANDARD.decode(body.as_bytes())
             {
-                blocks.push((label, der));
+                blocks.push((label, Zeroizing::new(der)));
             }
         } else if let Some((_, body)) = current.as_mut() {
             body.push_str(line);
@@ -1819,7 +1851,7 @@ fn certificates(pem: &str) -> Vec<Vec<u8>> {
     pem_blocks(pem)
         .into_iter()
         .filter(|(label, _)| label == "CERTIFICATE")
-        .map(|(_, der)| der)
+        .map(|(_, mut der)| std::mem::take(&mut *der))
         .collect()
 }
 
@@ -2268,7 +2300,7 @@ fn colon_hex(bytes: &[u8]) -> String {
 /// still verifies a signed container ([`Opener::unwrap`]).
 pub struct Opener {
     /// The PEM text of the RSA private key, when one was given.
-    key_pem: Option<String>,
+    key_pem: Option<Zeroizing<String>>,
     /// Who must have signed what it opens.
     trust: SignerTrust,
     /// What fetches an `x5u` chain; `None` fetches none.
@@ -2364,14 +2396,14 @@ impl Opener {
     /// container is the container's `content_hash`, which the caller checks
     /// over `jwe`.
     pub fn open_file(&self, jwe: &[u8]) -> Result<Vec<u8>, String> {
-        let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+        let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
         decrypt(jwe, key)
     }
 
     /// [`Self::open`] at `now`, in seconds since the Unix epoch: the time the
     /// signer's certificates must be valid at.
     pub fn open_at(&self, jwe: &[u8], max_unsigned: usize, now: u64) -> Result<Opened, String> {
-        let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+        let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
         let signed = decrypt(jwe, key)?;
         let layer = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
         self.trust.check(&layer.chain, now)?;
@@ -2618,7 +2650,7 @@ impl Opener {
             if reporting && self.key_pem.is_none() {
                 return Ok(Reported::Sealed(encrypted_layout(&current)));
             }
-            let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+            let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
             let (plaintext, refused, gzipped) = decrypt_layer(&current, key, max_unsigned)?;
             current = plaintext;
             layout = refused;
@@ -2709,7 +2741,7 @@ impl Opener {
 /// before the privilege drop (`[vcon_fetch] decrypt_key`) is judged by the
 /// mode it had then. The rule names no owner, so the advance read changes no
 /// verdict.
-fn read_private_key(what: &str, path: &std::path::Path) -> Result<String, String> {
+fn read_private_key(what: &str, path: &std::path::Path) -> Result<Zeroizing<String>, String> {
     #[cfg(unix)]
     {
         let mode = crate::secret_files::mode(path)
@@ -2723,6 +2755,7 @@ fn read_private_key(what: &str, path: &std::path::Path) -> Result<String, String
         }
     }
     crate::secret_files::read_to_string(path)
+        .map(Zeroizing::new)
         .map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
@@ -3341,7 +3374,7 @@ mod tests {
             "28C9F404C4B810F4 CBCCB35CFB87F826 3F5786E2D80ED326 CBC7F0E71A99F43B FB988B9B7A02DD21",
         );
         assert_eq!(aes_key_wrap(&kek, &key)?, wrapped);
-        assert_eq!(aes_key_unwrap(&kek, &wrapped)?, key);
+        assert_eq!(*aes_key_unwrap(&kek, &wrapped)?, key);
         let mut changed = wrapped.clone();
         changed[20] ^= 1;
         assert!(aes_key_unwrap(&kek, &changed).is_err());
@@ -3367,7 +3400,7 @@ mod tests {
         }))?;
         let z = bob.agree(&alice).ok_or("not on the curve")?;
         assert_eq!(
-            z,
+            *z,
             [
                 158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132, 38, 156, 251, 49,
                 110, 163, 218, 128, 106, 72, 246, 218, 167, 121, 140, 254, 144, 196
@@ -3432,7 +3465,7 @@ mod tests {
             concat_kdf(z, JWE_ENC, b"", b"", 64)
         })
         .map_err(|_| "agree")?;
-        let cek: [u8; 64] = cek.try_into().map_err(|_| "cek")?;
+        let cek: Zeroizing<[u8; 64]> = array_of(&cek).ok_or("cek")?;
         let iv: [u8; 16] = ring::rand::generate(&random).map_err(|_| "iv")?.expose();
         let signed = sign(&unsigned(), UUID, &signer()?)?;
         let (ciphertext, tag) = a256cbc_hs512_seal(&cek, &iv, b"", &signed)?;
@@ -3596,7 +3629,9 @@ mod tests {
             "gzip payload"
         );
         let opener = Opener {
-            key_pem: Some(std::fs::read_to_string(format!("{dir}/alice.key"))?),
+            key_pem: Some(Zeroizing::new(std::fs::read_to_string(format!(
+                "{dir}/alice.key"
+            ))?)),
             trust: SignerTrust::default(),
             x5u: None,
         };
@@ -3655,7 +3690,9 @@ mod tests {
         }
         assert_eq!(verified, 7, "every signed vector with an x5c chain");
         let opener = Opener {
-            key_pem: Some(fixture("vcon-server/conformance-recipient.key")?),
+            key_pem: Some(Zeroizing::new(fixture(
+                "vcon-server/conformance-recipient.key",
+            )?)),
             trust: SignerTrust::default(),
             x5u: None,
         };
@@ -4590,6 +4627,104 @@ mod tests {
         assert_eq!(layer.chain, certificates(&cert), "whose signature counts");
         assert_eq!(layer.not_verified.len(), 1, "{:?}", layer.not_verified);
         assert_eq!(layer.not_verified[0].0, 0, "the RS256 one is reported");
+        Ok(())
+    }
+
+    /// A signature by an algorithm sipnab does not know counts for nothing
+    /// beside one that verifies, and refuses the container alone.
+    #[test]
+    fn an_unknown_signature_beside_a_good_one_counts_for_nothing() -> TestResult {
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let good = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+        let mut value: serde_json::Value = serde_json::from_slice(&good)?;
+        let mut unknown = value["signatures"][0].clone();
+        unknown["protected"] = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA"}"#).into();
+        value["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .insert(0, unknown);
+        let layer = verify_layer(
+            value.to_string().as_bytes(),
+            usize::MAX,
+            None,
+            false,
+            &SignatureAlgorithm::ALL,
+        )?;
+        assert_eq!(
+            layer.algorithm,
+            Some(SignatureAlgorithm::MlDsa65),
+            "what counts"
+        );
+        let reported: Vec<usize> = layer.not_verified.iter().map(|(at, _)| *at).collect();
+        assert_eq!(reported, [0], "the EdDSA one is reported");
+
+        value["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .pop();
+        let err = verify(value.to_string().as_bytes())
+            .err()
+            .ok_or("EdDSA alone was accepted")?;
+        assert!(
+            err.contains("EdDSA") && err.contains("sipnab verifies"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    /// `crit` lists extensions a reader has to know or refuse the object
+    /// ([RFC 7515 section 4.1.11](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.11)): in either header, a signature that would
+    /// verify without it is refused.
+    #[test]
+    fn a_signature_with_a_critical_header_is_refused() -> TestResult {
+        let signer = signer()?;
+        let good: serde_json::Value = serde_json::from_slice(&sign(&unsigned(), UUID, &signer)?)?;
+        let mut unprotected = good.clone();
+        unprotected["signatures"][0]["header"]["crit"] = serde_json::json!(["exp"]);
+        let mut protected = good.clone();
+        let header = URL_SAFE_NO_PAD
+            .encode(serde_json::json!({"alg": "RS256", "crit": ["exp"], "exp": 1}).to_string());
+        let input = format!("{header}.{}", good["payload"].as_str().ok_or("payload")?);
+        let signature = URL_SAFE_NO_PAD.encode(signer.sign_input(input.as_bytes())?);
+        protected["signatures"][0]["protected"] = header.into();
+        protected["signatures"][0]["signature"] = signature.into();
+        assert!(
+            verify(good.to_string().as_bytes()).is_ok(),
+            "without `crit`"
+        );
+        for value in [unprotected, protected] {
+            let err = verify(value.to_string().as_bytes())
+                .err()
+                .ok_or("a critical header was ignored")?;
+            assert!(err.contains("`crit`"), "{err}");
+        }
+        Ok(())
+    }
+
+    /// The same rule for an encrypted container ([RFC 7516 section 4.1.13](https://www.rfc-editor.org/rfc/rfc7516.html#section-4.1.13)),
+    /// in each of the three headers a recipient reads.
+    #[test]
+    fn an_encrypted_container_with_a_critical_header_is_refused() -> TestResult {
+        let key = fixture("fake_grp.key")?;
+        let good = seal(&unsigned(), UUID, &signer()?, &recipient()?)?;
+        assert!(decrypt(&good, &key).is_ok(), "without `crit`");
+        for place in ["protected", "unprotected", "recipient"] {
+            let mut value: serde_json::Value = serde_json::from_slice(&good)?;
+            let crit = serde_json::json!(["exp"]);
+            match place {
+                "protected" => {
+                    value["protected"] = URL_SAFE_NO_PAD
+                        .encode(serde_json::json!({ "crit": crit }).to_string())
+                        .into();
+                }
+                "unprotected" => value["unprotected"]["crit"] = crit,
+                _ => value["recipients"][0]["header"] = serde_json::json!({ "crit": crit }),
+            }
+            let err = decrypt(value.to_string().as_bytes(), &key)
+                .err()
+                .ok_or("a critical header was ignored")?;
+            assert!(err.contains("`crit`"), "{place}: {err}");
+        }
         Ok(())
     }
 

@@ -40,6 +40,7 @@ use super::packet::{Packet, PreParsed};
 use super::parse::ParsedPacket;
 use crate::net::TransportProto;
 use crate::signals;
+use crate::tls_files::expiry;
 
 // ── HEP v3 chunk type constants (vendor 0x0000) ─────────────────────
 
@@ -2221,6 +2222,9 @@ pub struct HepListenerOpts<'a> {
 /// listener uses, and for the same reason.
 const HEP_STREAM_READ_TIMEOUT: Duration = Duration::from_millis(100);
 
+/// What the log calls this listener over TLS.
+const TLS_SURFACE: &str = "HEP TLS";
+
 /// How long the accept loop sleeps between polls of a non-blocking listener.
 const HEP_ACCEPT_POLL: Duration = Duration::from_millis(20);
 
@@ -2586,7 +2590,7 @@ fn hep_tls_server_config(
     crate::tls_files::server_config(
         cert,
         key_path,
-        "HEP TLS",
+        TLS_SURFACE,
         ("--hep-tls-cert", "--hep-tls-key"),
         Vec::new(),
     )
@@ -3476,6 +3480,8 @@ fn capture_hep_stream(
         // The stop the loop has seen, and when. From then on the loop only
         // takes what is waiting in the backlog (CAP-2).
         let mut stopped: Option<(ListenerStop, Instant)> = None;
+        // When the loop last looked at the end of the certificate.
+        let mut looked = Instant::now();
         // Until the pipeline wants nothing more.
         while !tx.finish_requested() {
             match accept_pass(
@@ -3497,6 +3503,10 @@ fn capture_hep_stream(
                     // while the line is written.
                     let sweep = shared.ingest.lock().sweep(now);
                     log_sweep(sweep, bind_addr, false);
+                    if tls.is_some() && now.duration_since(looked) >= expiry::LOOK_EVERY {
+                        looked = now;
+                        expiry::check(TLS_SURFACE, Utc::now());
+                    }
                 }
             }
 

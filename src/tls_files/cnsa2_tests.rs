@@ -1326,9 +1326,9 @@ fn f_an_unknown_profile_name_is_refused() {
 // Edge
 // =====================================================================
 
-/// E1. The hybrid default's groups are unchanged.
+/// E1. The hybrid default's groups: the two with ML-KEM, then the classical.
 #[test]
-fn e_the_hybrid_groups_are_unchanged() {
+fn e_the_hybrid_groups_are_the_named_ones() {
     let groups: Vec<NamedGroup> = super::provider_for(TlsProfile::Hybrid)
         .kx_groups
         .iter()
@@ -1338,6 +1338,7 @@ fn e_the_hybrid_groups_are_unchanged() {
         groups,
         vec![
             NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
             NamedGroup::X25519,
             NamedGroup::secp256r1,
             NamedGroup::secp384r1,
@@ -1484,16 +1485,16 @@ fn e_a_hybrid_listener_takes_mldsa87() -> Result<(), TestError> {
     Ok(())
 }
 
-/// E10. The hybrid ClientHello is unchanged: X25519MLKEM768 first, TLS 1.3
-/// and 1.2.
+/// E10. The hybrid ClientHello: X25519MLKEM768 first, SecP256r1MLKEM768
+/// second, then the classical groups; TLS 1.3 and 1.2.
 #[test]
-fn e_the_hybrid_hello_is_unchanged() -> Result<(), TestError> {
+fn e_the_hybrid_hello_names_its_groups_and_versions() -> Result<(), TestError> {
     let pki = good()?;
     let (_, exts) = client_hello(profile_client(TlsProfile::Hybrid, &pki)?)?;
     let groups = u16_list(ext(&exts, 10).ok_or("supported_groups")?, 2);
     assert_eq!(
         groups,
-        vec![0x11ec, 0x001d, 0x0017, 0x0018],
+        vec![0x11ec, 0x11eb, 0x001d, 0x0017, 0x0018],
         "hybrid supported_groups"
     );
     let versions = u16_list(ext(&exts, 43).ok_or("supported_versions")?, 1);

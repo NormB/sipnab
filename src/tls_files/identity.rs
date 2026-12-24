@@ -182,8 +182,15 @@ impl Identity {
     fn reread(&self, state: &mut State) -> Option<String> {
         // Taken before the files are read: a write after this changes them
         // again, and the next look reads that one.
-        let stamps = stamps(&self.cert, &self.key)?;
+        let Some(stamps) = stamps(&self.cert, &self.key) else {
+            let e = [&self.cert, &self.key].into_iter().find_map(|file| {
+                let e = std::fs::metadata(file).err()?;
+                Some(format!("'{}': {e}", file.display()))
+            })?;
+            return self.not_taken(state, "cannot be looked at", e);
+        };
         if state.stamps == Some(stamps) {
+            state.refused = None;
             return None;
         }
         let read = certified(
@@ -209,23 +216,29 @@ impl Identity {
                     shown(validity.1)
                 ))
             }
-            Err(why) if state.refused.as_deref() == Some(why.as_str()) => None,
-            Err(why) => {
-                let user = crate::privilege::dropped_to().map_or_else(String::new, |user| {
-                    format!(
-                        "; this run reads it as user '{user}' now, so give that user both files \
-                         (the key with mode 0600)"
-                    )
-                });
-                let line = format!(
-                    "the client certificate {} or its key changed but was not taken into use: \
-                     {why}{user}; the certificate read before stays in use",
-                    self.named()
-                );
-                state.refused = Some(why);
-                Some(line)
-            }
+            Err(why) => self.not_taken(state, "changed but was not taken into use", why),
         }
+    }
+
+    /// The line for a pair this look did not take, for `why`; `None` when the
+    /// last look said the same.
+    fn not_taken(&self, state: &mut State, what: &str, why: String) -> Option<String> {
+        if state.refused.as_deref() == Some(why.as_str()) {
+            return None;
+        }
+        let user = crate::privilege::dropped_to().map_or_else(String::new, |user| {
+            format!(
+                "; this run reads it as user '{user}' now, so give that user both files \
+                 (the key with mode 0600)"
+            )
+        });
+        let line = format!(
+            "the client certificate {} or its key {what}: {why}{user}; the certificate read \
+             before stays in use",
+            self.named()
+        );
+        state.refused = Some(why);
+        Some(line)
     }
 
     /// The day's warning when the certificate in use is not valid at `now`
@@ -248,7 +261,8 @@ impl Identity {
         state.warned_on = Some(today);
         Some(format!(
             "the client certificate {} {when}; a server that requires one refuses it outside \
-             its validity period. Renew both files: they are read again without a restart",
+             its validity period. Renew both files: they are read again without a restart when the user \
+             this run is can read them",
             self.named()
         ))
     }
@@ -599,6 +613,32 @@ mod tests {
         assert!(line.contains("used from now on"), "{line}");
         assert_eq!(presented(), next.chain, "the new pair is in use");
         assert_eq!(id.refresh(Utc::now()), 1, "a connection can tell");
+        Ok(())
+    }
+
+    /// A file that cannot be looked at is said once each time it goes, and
+    /// the pair read before stays in use.
+    #[test]
+    fn a_file_that_is_gone_is_said_once() -> Result<(), TestError> {
+        let ca = client_ca("gone")?;
+        let used = ca.issue("used", Validity::Current)?;
+        let id = identity(&used)?;
+        let reread = || id.reread(&mut id.state.lock());
+        for file in [&used.key_file, &used.cert_file] {
+            let away = format!("{file}.away");
+            std::fs::rename(file, &away)?;
+            let line = reread().ok_or("a missing file is said")?;
+            assert!(
+                line.contains("cannot be looked at")
+                    && line.contains(&format!("'{file}'"))
+                    && line.contains("stays in use"),
+                "{line}"
+            );
+            assert_eq!(reread(), None, "and said once");
+            std::fs::rename(&away, file)?;
+            assert_eq!(reread(), None, "back as it was");
+        }
+        assert_eq!(id.refresh(Utc::now()), 0, "no renewal is counted");
         Ok(())
     }
 

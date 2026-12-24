@@ -597,6 +597,12 @@ mod metrics {
             "{}",
             got.body
         );
+        assert!(
+            got.body
+                .contains("sipnab_tls_certificate_expiry_seconds{listener=\"metrics\"} "),
+            "the endpoint's own certificate: {}",
+            got.body
+        );
         stop(run);
         Ok(())
     }

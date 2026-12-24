@@ -4413,9 +4413,11 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
     let api_client_ca = cli.api_client_auth(config).ca;
     let mcp_client_ca = cli.mcp_client_auth(config).ca;
     let flag_or_key = |flag: &Option<PathBuf>, key: &Option<PathBuf>| flag.clone().or(key.clone());
-    let signer_ca = flag_or_key(&fetch.vcon_fetch_signer_ca, &config.vcon_fetch.signer_ca)
-        .filter(|p| p.as_os_str() != crate::config::SIGNER_CA_SYSTEM);
-    let advance: [(&str, Option<PathBuf>); 33] = [
+    let ca_file = |flag: &Option<PathBuf>, key: &Option<PathBuf>| {
+        flag_or_key(flag, key).filter(|p| p.as_os_str() != crate::config::SIGNER_CA_SYSTEM)
+    };
+    let (opens, opens_keys) = (&cli.capture_args, &config.vcon_input);
+    let advance: [(&str, Option<PathBuf>); 36] = [
         (
             "--api-signing-key-file",
             cli.listener_args
@@ -4525,9 +4527,23 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
             "--vcon-fetch-client-key",
             flag_or_key(&fetch.vcon_fetch_client_key, &config.vcon_fetch.client_key),
         ),
-        ("--vcon-fetch-signer-ca", signer_ca),
+        (
+            "--vcon-fetch-signer-ca",
+            ca_file(&fetch.vcon_fetch_signer_ca, &config.vcon_fetch.signer_ca),
+        ),
+        // Read when the first container is, which an MCP tool can open long
+        // after the drop.
+        ("--vcon-key", flag_or_key(&opens.vcon_key, &opens_keys.key)),
+        (
+            "--vcon-signer-ca",
+            ca_file(&opens.vcon_signer_ca, &opens_keys.signer_ca),
+        ),
+        (
+            "--vcon-x5u-ca",
+            ca_file(&opens.vcon_x5u_ca, &opens_keys.x5u_ca),
+        ),
     ];
-    let planned: [(&str, Option<PathBuf>); 9] = [
+    let planned: [(&str, Option<PathBuf>); 8] = [
         (
             "--archive-password-file",
             cli.archive_args.archive_password_file.clone(),
@@ -4568,7 +4584,6 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
                 &config.vcon_forward.scitt_sign_key,
             ),
         ),
-        ("[vcon_input] key", config.vcon_input.key.clone()),
         ("[vcon] sign_key", config.vcon.sign_key.clone()),
     ];
     let rules = config.vcon.rule.iter().filter_map(|r| {
@@ -17100,6 +17115,9 @@ mod secret_read_tests {
     #[test]
     fn every_secret_file_flag_is_read_before_the_drop() -> Result<(), TestError> {
         let cases: &[(&str, &[&str])] = &[
+            ("/s/vcon.key", &["--vcon-key", "/s/vcon.key"]),
+            ("/s/signer.pem", &["--vcon-signer-ca", "/s/signer.pem"]),
+            ("/s/x5u.pem", &["--vcon-x5u-ca", "/s/x5u.pem"]),
             (
                 "/s/api.signing",
                 &[
@@ -17362,7 +17380,7 @@ mod secret_read_tests {
             ("[sip] th_callid_secret_file", "/c/th"),
             ("--vcon-forward-auth-file", "/c/fwd"),
             ("[vcon] sign_key", "/c/vsign"),
-            ("[vcon_input] key", "/c/vin"),
+            ("--vcon-key", "/c/vin"),
             ("--vcon-fetch-decrypt-key", "/c/fetch"),
             ("--api-tls-key", "/c/api.key"),
         ] {

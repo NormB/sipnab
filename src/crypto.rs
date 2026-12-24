@@ -6,10 +6,11 @@
 //! hashes of the journal, the inventory and an exported file, and every
 //! random number.
 //!
-//! One library does all of it. The backend module (`aws_lc`, on aws-lc-rs)
-//! and the TLS provider in `tls_files` are the only code that names it for
-//! this purpose, and no type of the library is in a signature here.
-//! `tests/crypto_seam_test.rs` holds the rule.
+//! One library does all of it, aws-lc-rs. No type of the library is in a
+//! signature here. Besides the backend module (`aws_lc`), three places call
+//! it for this purpose: the TLS provider in `tls_files`, the sealed files of
+//! `sipnab-common`, and `sipnab cert create`, whose keys and certificates
+//! rcgen makes with it. `tests/crypto_seam_test.rs` holds the rule.
 //!
 //! What reads captured traffic (SRTP, TLS and DTLS decryption) uses the
 //! algorithms other systems chose and protects nothing. It is in

@@ -4,7 +4,8 @@
 //! Which source files may name a cryptographic crate.
 //!
 //! What protects sipnab's own data runs on one library, called from
-//! `src/crypto/`, the TLS provider and the fleet's sealed files. What reads
+//! `src/crypto/`, the TLS provider, the fleet's sealed files in
+//! `sipnab-common`, and `sipnab cert create` through rcgen. What reads
 //! captured traffic protects nothing and may use algorithms no standard
 //! approves; it is in `src/analysis_crypto.rs`. A crate named anywhere else
 //! puts protection outside the one library, or mixes the two sides, and
@@ -21,7 +22,14 @@ use repo::repo;
 type TestError = Box<dyn std::error::Error>;
 
 /// The files that protect, or make the TLS provider.
-const PROTECTING: &[&str] = &["src/crypto/", "src/tls_files.rs", "src/tls_files/cnsa2.rs"];
+const PROTECTING: &[&str] = &[
+    "src/crypto/",
+    "src/tls_files.rs",
+    "src/tls_files/cnsa2.rs",
+    "crates/sipnab-common/src/seal.rs",
+];
+/// The file that makes keys and certificates, with rcgen.
+const CERTIFYING: &[&str] = &["src/app/cert.rs"];
 /// The files that only read captured traffic.
 const ANALYZING: &[&str] = &["src/analysis_crypto.rs", "src/analysis_crypto/"];
 /// The files that may call the analysis side: the decoders of captured
@@ -67,11 +75,11 @@ fn names_crate(line: &str, name: &str) -> bool {
     })
 }
 
-/// The production code of each file under `src/`, comments and strings
+/// The production code of each file under `src/` and of `sipnab-common`, comments and strings
 /// blanked.
 fn sources() -> Result<Vec<(String, String)>, TestError> {
     let mut out = Vec::new();
-    let mut dirs = vec![repo().join("src")];
+    let mut dirs = vec![repo().join("src"), repo().join("crates/sipnab-common/src")];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir)? {
             let path = entry?.path();
@@ -114,6 +122,15 @@ fn only_the_crypto_modules_name_a_cryptographic_crate() -> Result<(), TestError>
     for name in LIBRARY {
         wrong.extend(outside(uses(&sources, name), &[PROTECTING, ANALYZING]));
     }
+    // Test modules use it too, those behind `cfg(all(test, …))` included.
+    let shipped: Vec<_> = sources
+        .iter()
+        .map(|(file, code)| {
+            let end = code.find("\n#[cfg(all(test,").unwrap_or(code.len());
+            (file.clone(), code[..end].to_owned())
+        })
+        .collect();
+    wrong.extend(outside(uses(&shipped, "rcgen"), &[CERTIFYING]));
     for name in ANALYSIS_ONLY {
         wrong.extend(outside(uses(&sources, name), &[ANALYZING]));
     }
@@ -124,10 +141,17 @@ fn only_the_crypto_modules_name_a_cryptographic_crate() -> Result<(), TestError>
         wrong.join("\n")
     );
     // The scan sees what it looks for.
-    assert!(
-        !uses(&sources, "aws_lc_rs").is_empty() && !uses(&sources, "rsa").is_empty(),
-        "the scan finds the crates where they are allowed"
-    );
+    for (name, file) in [
+        ("aws_lc_rs", "src/crypto/aws_lc.rs"),
+        ("aws_lc_rs", "crates/sipnab-common/src/seal.rs"),
+        ("rcgen", "src/app/cert.rs"),
+        ("rsa", "src/analysis_crypto/rsa_key.rs"),
+    ] {
+        assert!(
+            uses(&sources, name).iter().any(|(f, _, _)| f == file),
+            "the scan finds {name} in {file}"
+        );
+    }
     Ok(())
 }
 

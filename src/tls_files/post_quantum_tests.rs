@@ -86,6 +86,47 @@ fn only_ml_kem_groups_and_tls_13_suites_are_left() {
     );
 }
 
+/// A peer whose one group with ML-KEM is SecP256r1MLKEM768 agrees on it,
+/// not on the classical group it has too, while classical peers may still
+/// connect: as the listener's client and as sipnab's server.
+#[test]
+fn a_peer_with_the_p256_hybrid_alone_agrees_on_it() -> Result<(), TestError> {
+    let pki = ecdsa()?;
+    let peer = || {
+        peer_provider(
+            &[kx_group::SECP256R1MLKEM768, kx_group::SECP256R1],
+            DEFAULT_CIPHER_SUITES,
+        )
+    };
+    let group = Some(u16::from(NamedGroup::secp256r1MLKEM768));
+    for profile in PROFILES {
+        for (side, agreed) in [
+            (
+                "listener",
+                handshake(
+                    sipnab_server(profile, &pki)?,
+                    peer_client(peer(), BOTH, &pki)?,
+                ),
+            ),
+            (
+                "client",
+                handshake(
+                    peer_server(peer(), BOTH, &pki)?,
+                    profile_client(profile, &pki)?,
+                ),
+            ),
+        ] {
+            let agreed = agreed.map_err(|(end, e)| format!("{profile}, {side}: {end:?}: {e}"))?;
+            assert_eq!(
+                agreed.groups,
+                (group, group),
+                "{profile}, sipnab as the {side}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A listener refuses a client that has only classical groups, over TLS 1.3
 /// and 1.2, and one that has TLS 1.2 alone; the reason names the setting and
 /// what it requires.
@@ -301,6 +342,58 @@ fn each_client_gets_the_certificate_it_can_check() -> Result<(), TestError> {
                     presented(server, peer_client(tls12, TLS12, &old)?)?,
                     old.chain,
                     "{rules}: a client with TLS 1.2 alone"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The start warns of either certificate that has run out, by its kind, in
+/// either order in the file: an expired one is not hidden by the other.
+#[test]
+fn the_start_warns_of_either_certificate_that_has_run_out() -> Result<(), TestError> {
+    let made = |alg: &'static rcgen::SignatureAlgorithm, until: i32| {
+        let key = rcgen::KeyPair::generate_for(alg)?;
+        let mut params = rcgen::CertificateParams::new(vec!["localhost".to_string()])?;
+        params.not_before = rcgen::date_time_ymd(2020, 1, 1);
+        params.not_after = rcgen::date_time_ymd(until, 1, 1);
+        let cert = params.self_signed(&key)?.pem();
+        Ok::<_, TestError>((cert, key.serialize_pem()))
+    };
+    const ML_DSA: &str = "the ML-DSA certificate in";
+    const CLASSICAL: &str = "the classical certificate in";
+    for (new_until, old_until) in [(2021, 4000), (4000, 2021), (2021, 2021), (4000, 4000)] {
+        let new = made(&rcgen::PKCS_ML_DSA_65, new_until)?;
+        let old = made(&rcgen::PKCS_ECDSA_P256_SHA256, old_until)?;
+        for [one, two] in [[&new, &old], [&old, &new]] {
+            let dir = tempfile::tempdir()?;
+            let (cert, key) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
+            std::fs::write(&cert, format!("{}{}", one.0, two.0))?;
+            std::fs::write(&key, format!("{}{}", one.1, two.1))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))?;
+            }
+            let mut built = None;
+            let said = crate::test_utils::capture_logs(tracing::Level::WARN, || {
+                built = Some(super::server_config_for(
+                    TlsProfile::Hybrid,
+                    &cert,
+                    &key,
+                    "test TLS",
+                    ("--test-tls-cert", "--test-tls-key"),
+                    Vec::new(),
+                    None,
+                ));
+            });
+            built.ok_or("not run")??;
+            for (which, until) in [(ML_DSA, new_until), (CLASSICAL, old_until)] {
+                assert_eq!(
+                    said.contains(which),
+                    until == 2021,
+                    "{which}, until {until}: {said}"
                 );
             }
         }

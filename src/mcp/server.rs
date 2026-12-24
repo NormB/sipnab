@@ -194,8 +194,9 @@ pub struct SipnabMcp {
     /// is written, rather than at once. Set by the stdio transport; `None`
     /// stops at once. See [`super::stop`].
     stop_after_reply: Option<super::stop::StopAfterReply>,
-    /// Whether `export_capture`, `export_audio`, `build_evidence_package` and
-    /// `generate_repro` may write a file into the root.
+    /// Whether `export_capture`, `export_audio`, `build_evidence_package`,
+    /// `generate_repro` and `shutdown_server`'s `save_to` may write a file
+    /// into the root.
     allow_export: bool,
     /// Whether `open_capture` may replace the loaded capture.
     allow_open_capture: bool,
@@ -551,7 +552,7 @@ impl SipnabMcp {
     }
 
     /// The registered tools that change a system outside sipnab (see
-    /// [`is_action_tool`]), sorted by name. The handshake names these.
+    /// [`is_action_tool`]), sorted by name.
     fn action_tool_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .tool_router
@@ -562,6 +563,54 @@ impl SipnabMcp {
             .collect();
         names.sort();
         names
+    }
+
+    /// The handshake's sentence about actions: that this server changes no
+    /// external system, or what the operator enabled that does.
+    ///
+    /// The TLS capture tools attach probes to programs on this host and have
+    /// a flag of their own. Every other action tool acts on TFPS, the one
+    /// action target, so a new one is named here without an edit.
+    fn actions_sentence(&self) -> String {
+        use crate::security::actions::ActionSurface;
+        const PROBES: [&str; 2] = ["start_tls_capture", "stop_tls_capture"];
+        let (probes, tools): (Vec<String>, Vec<String>) = self
+            .action_tool_names()
+            .into_iter()
+            .partition(|name| PROBES.contains(&name.as_str()));
+        let tools = tools.join(", ");
+        let probing = self.allow_tls_capture && probes.iter().any(|name| name == PROBES[0]);
+        let (intro, other) = if probing {
+            (
+                " start_tls_capture attaches kernel probes to programs on this \
+                 host (--mcp-allow-tls-capture). Over HTTP it and \
+                 stop_tls_capture need an \"actions\"-scope token.",
+                "other",
+            )
+        } else {
+            ("", "external")
+        };
+        let targets = self.actions.policy().targets_on(ActionSurface::Mcp);
+        if tools.is_empty() {
+            return format!(
+                "{intro} This server changes no {other} system: no tool that would \
+                 is loaded."
+            );
+        }
+        if targets.is_empty() {
+            return format!(
+                "{intro} This server changes no {other} system: the tools that would \
+                 ({tools}) refuse unless the operator enables them with \
+                 --allow-action."
+            );
+        }
+        let targets: Vec<String> = targets.iter().map(|t| format!("{t}:mcp")).collect();
+        format!(
+            "{intro} The operator enabled actions that change another system from MCP \
+             (--allow-action {}): {tools}. Over HTTP they also need an \"actions\"-scope \
+             token.",
+            targets.join(" ")
+        )
     }
 
     /// The built-in bundles every one of whose carried tools is loaded.
@@ -1765,24 +1814,21 @@ fn unread_suppressions(found: &std::path::Path, e: &std::io::Error) -> rmcp::Err
     )
 }
 
-/// A call's SIPREC metadata with every text its sender wrote marked: the
-/// name and address of a participant fenced, and the identifiers, which join
-/// a stream to its participant and its `m=` line, cut to a field's length.
+/// A call's SIPREC metadata with every text its sender wrote fenced, the
+/// identifiers too: equal ones stay equal, so a stream still names its
+/// participant.
 fn fenced_siprec(mut md: crate::sip::siprec::SirecMetadata) -> crate::sip::siprec::SirecMetadata {
-    use super::shape::{fence_field, sanitize_field};
-    fn each(fields: [&mut Option<String>; 2], mark: fn(&str) -> String) {
-        for text in fields.into_iter().flatten() {
-            *text = mark(text);
+    let mark = |fields: &mut [&mut Option<String>]| {
+        for text in fields.iter_mut().filter_map(|f| f.as_mut()) {
+            *text = super::shape::fence_field(text);
         }
-    }
-    each([&mut md.session_id, &mut md.mode], sanitize_field);
+    };
+    mark(&mut [&mut md.session_id, &mut md.mode]);
     for p in &mut md.participants {
-        each([&mut p.name, &mut p.aor], fence_field);
-        each([&mut p.participant_id, &mut None], sanitize_field);
+        mark(&mut [&mut p.participant_id, &mut p.aor, &mut p.name]);
     }
     for s in &mut md.streams {
-        each([&mut s.stream_id, &mut s.label], sanitize_field);
-        each([&mut s.participant_id, &mut None], sanitize_field);
+        mark(&mut [&mut s.stream_id, &mut s.label, &mut s.participant_id]);
     }
     md
 }
@@ -1793,8 +1839,8 @@ fn fenced_termination(
 ) -> crate::sip::termination::Termination {
     use super::shape::{fence_field, sanitize_field};
     t.cause_text = t.cause_text.as_deref().map(fence_field);
-    // The scale of the number and the header it came from: names, not prose.
-    t.protocol = t.protocol.as_deref().map(sanitize_field);
+    t.protocol = t.protocol.as_deref().map(fence_field);
+    // One of the headers sipnab looks for.
     t.source_header = sanitize_field(&t.source_header);
     t
 }
@@ -3470,8 +3516,9 @@ pub struct RuntimeFlags {
     /// Whether `shutdown_server` may stop this process
     /// (`--mcp-allow-shutdown`).
     pub mcp_allow_shutdown: bool,
-    /// Whether `export_capture`, `export_audio`, `build_evidence_package` and
-    /// `generate_repro` may write a file (`--mcp-allow-export`).
+    /// Whether `export_capture`, `export_audio`, `build_evidence_package`,
+    /// `generate_repro` and `shutdown_server`'s `save_to` may write a file
+    /// (`--mcp-allow-export`).
     pub mcp_allow_export: bool,
     /// Whether `open_capture` may replace the loaded capture
     /// (`--mcp-allow-open-capture`).
@@ -7591,7 +7638,7 @@ impl SipnabMcp {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     pub async fn stop_tls_capture(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -8888,6 +8935,9 @@ impl SipnabMcp {
         };
         let truncated = rest.len() > limit;
         rest.truncate(limit);
+        // A container's first message is read, and its URL is not fetched.
+        #[cfg(feature = "vcon")]
+        let _offline = crate::capture::vcon_input::offline();
         for &(name, path, kind) in &rest {
             // Opened once, through no link, and read through that descriptor:
             // a link put at the name after the listing is not followed.
@@ -9753,7 +9803,10 @@ impl SipnabMcp {
         // that its filename is unusable from the report rather than from the
         // call that was meant to stop the process.
         let save_path = match &params.save_to {
-            Some(name) => Some(self.resolve_in_root_for_write(name)?),
+            Some(name) => {
+                self.require_export("shutdown_server with save_to")?;
+                Some(self.resolve_in_root_for_write(name)?)
+            }
             None => None,
         };
         let saved_to = save_path.as_ref().map(|p| p.display().to_string());
@@ -9888,7 +9941,7 @@ impl SipnabMcp {
     ///
     /// # Why this is a tool rather than a metrics scrape
     ///
-    /// sipnab exports 66 Prometheus metrics and the listener that serves them
+    /// sipnab exports 67 Prometheus metrics and the listener that serves them
     /// is off by default, so on most deployments those numbers exist in-process
     /// and nothing can read them. An agent asked "is this server healthy"
     /// cannot enable a listener to find out.
@@ -10908,7 +10961,15 @@ impl ServerHandler for SipnabMcp {
         // `ReadResourceResponse` is the SDK's request/response envelope; the
         // result converts into it.
         let contents = self.limited_request("resources/read", &request.uri, &context, || {
-            self.resource_read(&request.uri)
+            self.resource_read(&request.uri).map_err(|mut e| {
+                errors::add_search_extent(
+                    &mut e,
+                    self.dialog_store.read().len(),
+                    self.source_is_exhausted(),
+                    super::completeness::source_stopped_early(),
+                );
+                e
+            })
         })?;
         Ok(rmcp::model::ReadResourceResult::new(contents).into())
     }
@@ -11066,10 +11127,13 @@ impl ServerHandler for SipnabMcp {
         }
 
         if let Ok(rmcp::model::CallToolResponse::Complete(complete)) = &mut result {
-            if matches!(&*tool, "list_dialogs" | "search_messages") {
+            if matches!(
+                &*tool,
+                "list_dialogs" | "search_messages" | "find_problems" | "search_by_time"
+            ) {
                 super::completeness::stamp_examined(complete, self.dialog_store.read().len());
             }
-            if let Some(size) = super::budget::over_ceiling(complete, self.response_cap) {
+            if let Some(size) = super::budget::over_ceiling(&tool, complete, self.response_cap) {
                 result = Err(errors::refuse(
                     Reason::LimitExceeded,
                     format!(
@@ -11194,7 +11258,7 @@ impl ServerHandler for SipnabMcp {
              exports write only under the configured file root, and stopping \
              the server requires an explicit server-side opt-in."
                 .to_string()
-                + &actions_sentence(self.actions.policy(), &self.action_tool_names())
+                + &self.actions_sentence()
                 + &tools_sentence(&self.tool_selection),
         );
         info
@@ -11219,44 +11283,6 @@ fn tools_sentence(selection: &super::profile::ToolSelection) -> String {
         " Tools loaded: {asked}. Other bundles, which the operator can add with \
          --mcp-tools or [mcp] tools: {}.",
         others.join(", ")
-    )
-}
-
-/// The handshake's sentence about actions: that this server changes no
-/// external system, or which actions the operator enabled for MCP.
-///
-/// `action_tools` is every action tool this client was given (see
-/// [`is_action_tool`]), so a new action tool is named here without an edit.
-/// TFPS is the only action target, and every action tool acts on it.
-fn actions_sentence(
-    policy: &crate::security::actions::ActionPolicy,
-    action_tools: &[String],
-) -> String {
-    use crate::security::actions::ActionSurface;
-    let targets = policy.targets_on(ActionSurface::Mcp);
-    let tools = action_tools.join(", ");
-    if action_tools.is_empty() {
-        return " This server changes no external system: no tool that would \
-                is loaded."
-            .to_string();
-    }
-    if targets.is_empty() {
-        return format!(
-            " This server changes no external system: the tools that would \
-             ({tools}) refuse unless the operator enables them with \
-             --allow-action."
-        );
-    }
-    format!(
-        " The operator enabled actions that change another system from MCP \
-         (--allow-action {}): {}. Over HTTP they also need an \"actions\"-scope \
-         token.",
-        targets
-            .iter()
-            .map(|t| format!("{t}:mcp"))
-            .collect::<Vec<_>>()
-            .join(" "),
-        tools
     )
 }
 
@@ -14128,6 +14154,14 @@ mod tests {
             rest_only.contains("changes no external system"),
             "enabled for REST only, MCP still acts on nothing: {rest_only}"
         );
+        assert!(!default.contains("start_tls_capture"), "{default}");
+        let probing = text(empty_server().with_tls_capture());
+        assert!(
+            probing.contains("start_tls_capture attaches kernel probes")
+                && probing.contains("--mcp-allow-tls-capture")
+                && !probing.contains("no external system"),
+            "a server that may attach probes says so: {probing}"
+        );
         Ok(())
     }
 
@@ -14151,7 +14185,12 @@ mod tests {
         let enabled_policy =
             crate::security::actions::ActionPolicy::from_settings(&["tfps:mcp".to_string()], &[])
                 .map_err(|e| format!("valid: {e:?}"))?;
-        for srv in [empty_server(), empty_server().with_actions(enabled_policy)] {
+        for srv in [
+            empty_server().with_tls_capture(),
+            empty_server()
+                .with_tls_capture()
+                .with_actions(enabled_policy),
+        ] {
             let text = srv.get_info().instructions.unwrap_or_default();
             for name in &action_tools {
                 assert!(text.contains(name.as_str()), "{name} is not named: {text}");
@@ -17040,7 +17079,11 @@ mod tests {
             crate::mcp::shape::fence_field("Network out of order"),
             "the peer wrote it"
         );
-        assert_eq!(v["termination"]["protocol"], "Q.850");
+        assert_eq!(
+            v["termination"]["protocol"],
+            crate::mcp::shape::fence_field("Q.850"),
+            "the peer wrote it"
+        );
         assert_eq!(v["termination"]["source_header"], "Reason");
         assert_eq!(
             v["verdict"], "none",
@@ -18777,6 +18820,22 @@ mod tests {
             0,
             "a file was written"
         );
+        let stop = server
+            .clone()
+            .with_shutdown()
+            .shutdown_server(
+                Parameters(ShutdownParams {
+                    dry_run: None,
+                    save_to: Some("out.pcap".to_string()),
+                    discard_unsaved: None,
+                }),
+                Extension(crate::mcp::elicit::Confirm::unavailable()),
+                rmcp::handler::server::common::RequestId(rmcp::model::NumberOrString::Number(1)),
+            )
+            .await
+            .err()
+            .ok_or("save_to was accepted")?;
+        assert!(stop.message.contains("--mcp-allow-export"), "{stop:?}");
         let done = server.with_export().export_capture(ask()).await;
         assert!(done.is_ok(), "{done:?}");
         Ok(())
@@ -19808,6 +19867,7 @@ mod tests {
             [
                 "actions_revert",
                 "start_tls_capture",
+                "stop_tls_capture",
                 "tfps_ban",
                 "tfps_unban"
             ],
@@ -19920,6 +19980,7 @@ mod tests {
             if [
                 "actions_revert",
                 "start_tls_capture",
+                "stop_tls_capture",
                 "tfps_ban",
                 "tfps_unban",
             ]
@@ -21909,9 +21970,9 @@ mod in_process_handler_tests {
         assert_eq!(v["schema_version"], 1);
         assert!(v["capture_identity"].is_object(), "{v}");
         let md = &v["siprec"];
-        assert_eq!(md["session_id"], "sess-1");
-        assert_eq!(md["mode"], "complete");
         let fenced = crate::mcp::shape::fence_field;
+        assert_eq!(md["session_id"], fenced("sess-1"), "{v}");
+        assert_eq!(md["mode"], fenced("complete"), "{v}");
         assert_eq!(
             md["participants"][0]["aor"],
             fenced("sip:alice@example.invalid"),
@@ -21921,10 +21982,14 @@ mod in_process_handler_tests {
         let streams = md["streams"].as_array().cloned().unwrap_or_default();
         let bob = streams
             .iter()
-            .find(|s| s["stream_id"] == "s-bob")
+            .find(|s| s["stream_id"] == fenced("s-bob"))
             .ok_or_else(|| format!("no s-bob stream: {v}"))?;
-        assert_eq!(bob["label"], "1");
-        assert_eq!(bob["participant_id"], "p-bob", "the sender owns the stream");
+        assert_eq!(bob["label"], fenced("1"), "{v}");
+        assert_eq!(
+            bob["participant_id"],
+            fenced("p-bob"),
+            "the sender owns the stream"
+        );
         Ok(())
     }
 

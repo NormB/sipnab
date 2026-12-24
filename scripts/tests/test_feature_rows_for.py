@@ -128,6 +128,13 @@ def test_success_an_ungated_change_lints_singles_and_hook_rows():
     assert "outside every feature-gated module" in note and "src/error.rs" in note, note
 
 
+def test_success_a_change_of_the_common_crate_lints_singles_and_hook_rows():
+    path = "crates/sipnab-common/src/seal.rs"
+    rows, note = choose([path], {})
+    assert set(names(rows)) == set(HOOK) | set(SINGLES), names(rows)
+    assert path in note, note
+
+
 def test_success_the_fallback_note_counts_from_the_rows():
     _rows, note = choose(["src/error.rs"], {"src/error.rs": alts(set())})
     assert "the 6 single-feature rows and the 3 rows marked `hook`" in note, note

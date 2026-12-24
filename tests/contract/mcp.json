@@ -1748,7 +1748,7 @@
       "hints": {
         "destructive": false,
         "idempotent": true,
-        "open_world": false,
+        "open_world": true,
         "read_only": false
       }
     },

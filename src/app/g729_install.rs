@@ -69,9 +69,19 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         Err(e) => return crate::output::stdout::clap_exit_code(&e),
     };
     let work_root = std::env::temp_dir();
-    if let G729Command::InternalFetch { as_user } = &cli.command {
+    if let G729Command::InternalFetch {
+        as_user,
+        tls_profile,
+        no_classical_tls,
+    } = &cli.command
+    {
         // The child of an install started as root: it reads no config file,
-        // and its standard output carries the table file.
+        // so the install hands it the [tls] rules, and its standard output
+        // carries the table file.
+        crate::app::bootstrap::install_tls_rules(
+            crate::config::TlsProfile::effective(*tls_profile, None),
+            !no_classical_tls,
+        );
         let mut out = crate::output::stdout::handle();
         let mut err = std::io::stderr();
         return internal_fetch(
@@ -177,7 +187,7 @@ pub fn run(
 ) -> i32 {
     let outcome = match command {
         G729Command::Status => return status(location, io.out),
-        G729Command::InternalFetch { as_user } => {
+        G729Command::InternalFetch { as_user, .. } => {
             return internal_fetch(as_user, env.root, env.work_root, fetch, io.out, io.err);
         }
         G729Command::Install {
@@ -619,14 +629,26 @@ pub fn work_dir(work_root: &Path, user: Option<&str>) -> Result<tempfile::TempDi
 
 /// The arguments a child of a root install runs the sipnab binary with. The
 /// user goes in the same argument as its flag, so a name that starts with a
-/// dash is still its value.
+/// dash is still its value. The child reads no config file, so what `[tls]`
+/// says of its download, when it is not the default, goes with them.
 #[must_use]
-pub fn child_args(user: &str) -> Vec<String> {
-    vec![
+pub fn child_args(
+    user: &str,
+    tls_profile: crate::config::TlsProfile,
+    allow_classical_tls: bool,
+) -> Vec<String> {
+    let mut args = vec![
         "g729".into(),
         "internal-fetch".into(),
         format!("--as-user={user}"),
-    ]
+    ];
+    if tls_profile != crate::config::TlsProfile::default() {
+        args.push(format!("--tls-profile={tls_profile}"));
+    }
+    if !allow_classical_tls {
+        args.push("--no-classical-tls".into());
+    }
+    args
 }
 
 /// Read what the child sent: the table file, at most `limit` bytes.
@@ -761,8 +783,9 @@ fn fetch_in_child(exe: &Path, user: &str) -> Result<Vec<u8>, String> {
     use std::os::unix::process::CommandExt as _;
     let (uid, gid) = crate::privilege::resolve_user(user)
         .map_err(|e| format!("{COMMAND}: no user '{user}' to download as: {e:#}"))?;
+    let rules = crate::tls_files::active_rules();
     let mut child = std::process::Command::new(exe)
-        .args(child_args(user))
+        .args(child_args(user, rules.profile, rules.allow_classical))
         .uid(uid)
         .gid(gid)
         .stdin(std::process::Stdio::null())
@@ -1612,25 +1635,35 @@ mod tests {
 
         // ---- the child's arguments ----
 
+        use crate::config::TlsProfile;
+
         /// Success: the child runs the hidden command as the named user.
         #[test]
         fn the_child_runs_internal_fetch_as_the_user() {
             assert_eq!(
-                child_args("nobody"),
+                child_args("nobody", TlsProfile::Hybrid, true),
                 ["g729", "internal-fetch", "--as-user=nobody"],
                 "the child's arguments"
             );
         }
 
-        /// Success: the arguments parse back to the hidden command.
+        /// Success: the arguments parse back to the hidden command, with the
+        /// [tls] rules of the install.
         #[test]
         fn the_child_arguments_parse() -> Result<(), TestError> {
             use clap::Parser as _;
-            let args = std::iter::once("sipnab g729".to_string())
-                .chain(child_args("svc").into_iter().skip(1));
+            let args = std::iter::once("sipnab g729".to_string()).chain(
+                child_args("svc", TlsProfile::Cnsa2, false)
+                    .into_iter()
+                    .skip(1),
+            );
             let cli = G729Cli::try_parse_from(args)?;
             assert!(
-                matches!(cli.command, G729Command::InternalFetch { ref as_user } if as_user == "svc"),
+                matches!(cli.command, G729Command::InternalFetch {
+                        ref as_user,
+                        tls_profile: Some(TlsProfile::Cnsa2),
+                        no_classical_tls: true,
+                    } if as_user == "svc"),
                 "parsed: {:?}",
                 cli.command
             );
@@ -1642,11 +1675,14 @@ mod tests {
         #[test]
         fn a_dash_user_parses_as_the_value() -> Result<(), TestError> {
             use clap::Parser as _;
-            let args = std::iter::once("sipnab g729".to_string())
-                .chain(child_args("-x").into_iter().skip(1));
+            let args = std::iter::once("sipnab g729".to_string()).chain(
+                child_args("-x", TlsProfile::Hybrid, true)
+                    .into_iter()
+                    .skip(1),
+            );
             let cli = G729Cli::try_parse_from(args)?;
             assert!(
-                matches!(cli.command, G729Command::InternalFetch { ref as_user } if as_user == "-x"),
+                matches!(cli.command, G729Command::InternalFetch { ref as_user, .. } if as_user == "-x"),
                 "parsed: {:?}",
                 cli.command
             );

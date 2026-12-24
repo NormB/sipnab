@@ -455,7 +455,7 @@ hep = ["native", "dep:rustls", "dep:base64", "dep:aws-lc-rs"]
 # so it is independent of the `api` feature). Needs base64 for Basic-auth and
 # rustls for HTTPS (`--metrics-tls-cert`), served with rustls's blocking
 # stream on the same threads.
-metrics = ["native", "dep:base64", "dep:rustls", "dep:rcgen"]
+metrics = ["native", "dep:base64", "dep:rustls", "dep:rcgen", "dep:zeroize"]
 audio = ["dep:libloading", "dep:libc"]
 # `rustls` and `tokio-rustls` are HTTPS for the API (`--api-tls-cert`). Not
 # `tls`: that feature is capture-side decryption and would drag rsa/aes/cbc in.
@@ -491,7 +491,7 @@ bpf = ["native", "dep:aya", "sipnab-bpf-types/pod"]
 # `rustls` is HTTPS for the forwarder (`--vcon-forward`), the separate process
 # that delivers the spool to a vCon store; the capture process never connects
 # anywhere for a container.
-vcon = ["native", "dep:base64", "dep:rustls", "dep:aws-lc-rs", "dep:webpki"]
+vcon = ["native", "dep:base64", "dep:rustls", "dep:aws-lc-rs", "dep:webpki", "dep:zeroize"]
 # Password-protected capture archives: ZIP (none, ZipCrypto, WinZip AES)
 # opened in memory with a password the operator supplies. NON-DEFAULT, and IN
 # `full`, so the pre-commit hook's `cargo test --features full` covers it.

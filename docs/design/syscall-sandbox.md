@@ -73,7 +73,7 @@ Every row below was read at the SHA in the header.
 |---|---|---|---|
 | Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:145-163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L163)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1241`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1241)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
 | `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1179`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1179)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
-| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:804`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L804)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4692-4698`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4692-L4698)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
+| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:804`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L804)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4707-4713`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4707-L4713)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
 | `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1211`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1211)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4149`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4149)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
 | WASM plugin host: no imports registered at all, plus fuel, memory and output caps | [`src/plugin/mod.rs:311`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L311)<!-- "let linker = wasmi::Linker::<StoreState>::new(&self.engine);" -->, caps at [`:75`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L75)<!-- "const FUEL_PER_DIALOG:" -->, [`:93`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L93)<!-- "const MAX_MEMORY_PAGES:" -->, [`:123`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L123)<!-- "const MAX_OUTPUT_BYTES:" --> | A third-party plugin doing anything but returning findings | Anything in the host process, libpcap included |
 
@@ -157,7 +157,7 @@ deliberately:
   is not, and `set_no_new_privs` reads the flag back with
   `PR_GET_NO_NEW_PRIVS` rather than trusting the return code.
 - `disable_core_dumps` is **fatal**, which is what its caller already assumed
-  ([`src/app/bootstrap.rs:4692-4698`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4692-L4698)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error). It runs only
+  ([`src/app/bootstrap.rs:4707-4713`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4707-L4713)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error). It runs only
   when TLS/SRTP/DTLS key material is resident AND the operator did not pass
   `--allow-coredump`; continuing past a refused `PR_SET_DUMPABLE` means a later
   crash writes those keys to disk. `--allow-coredump` is the escape hatch, and
@@ -237,7 +237,7 @@ configuration**. Enumerated from the code, everything below runs after
 | Audio playback plugin | `Library::new`, [`src/rtp/playback.rs:548`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L548)<!-- "match unsafe { Library::new(cand)" --> | `dlopen` of `libsipnab_audio.so`: openat, mmap, **mprotect with PROT_EXEC** |
 | Event exec hooks | `Command::new("sh").spawn()`, [`src/output/event_exec.rs:726-732`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L726-L732)<!-- "let mut command =" --> | **clone + execve + wait4** |
 | Crash report write | [`src/crash.rs:137-138`](https://github.com/NormB/sipnab/blob/main/src/crash.rs#L137-L138)<!-- "fn open_new_report_file(path: &Path)" --> | file create with `O_EXCL` |
-| HEP listener / sender | [`src/capture/hep.rs:4011`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4011)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" --> | UDP bind |
+| HEP listener / sender | [`src/capture/hep.rs:4021`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4021)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" --> | UDP bind |
 
 Two rows deserve to be read twice.
 
@@ -550,7 +550,7 @@ Proposed ruleset, derived from what actually runs post-drop:
 
 **Landlock does not bound the network in the way an operator might assume.**
 Network rules arrived at ABI 4 and cover TCP bind/connect only. They do not cover
-the HEP UDP listener ([`src/capture/hep.rs:4011`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4011)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" -->) and they do not
+the HEP UDP listener ([`src/capture/hep.rs:4021`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4021)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" -->) and they do not
 cover the pre-drop `CAP_NET_RAW` socket, which is not a Landlock-governed object
 at all. Saying so plainly is better than letting "sandboxed" imply a guarantee it
 does not make — the same rule
@@ -612,7 +612,7 @@ Reporting means three things:
    implemented".
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
-   ([`src/mcp/server.rs:3916-3926`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3916-L3926)<!-- "// That machine's traffic is confidential" -->).
+   ([`src/mcp/server.rs:3963-3973`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3963-L3973)<!-- "// That machine's traffic is confidential" -->).
 3. **`--require-sandbox`**, which turns degradation into a refusal. Opt-in,
    never the default, for the operator who would rather not capture than capture
    unsandboxed. Without this flag there is no way to express that preference; with

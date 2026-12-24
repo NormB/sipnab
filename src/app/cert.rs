@@ -17,6 +17,8 @@
 
 use std::path::{Path, PathBuf};
 
+use zeroize::Zeroizing;
+
 use crate::cli::cert_args::{CertAlgorithm, CertCli, CertCommand, DEFAULT_NAMES};
 
 /// The file in `--dir` that clients trust: the authority's certificate.
@@ -74,10 +76,6 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
 /// listener and a client use them.
 fn report(made: &Created) -> String {
     let (ca, cert, key) = (made.ca.display(), made.cert.display(), made.key.display());
-    let host = made
-        .names
-        .first()
-        .map_or_else(String::new, |n| bracketed(n));
     let algorithm = match made.algorithm {
         CertAlgorithm::Both => {
             "ML-DSA-65 (post-quantum, FIPS 204), and ECDSA P-256 for clients without ML-DSA"
@@ -87,6 +85,22 @@ fn report(made: &Created) -> String {
         }
         CertAlgorithm::Es256 => "ECDSA P-256 (classical)",
     };
+    // The line to serve with goes with the one that trusts: a certificate for
+    // another name is for clients that reach another address.
+    let local = made.names.iter().find(|name| {
+        name.eq_ignore_ascii_case("localhost") || name.parse().is_ok_and(crate::net::is_loopback)
+    });
+    let host = local
+        .or(made.names.first())
+        .map_or_else(String::new, |n| bracketed(n));
+    let (bind, where_) = if local.is_some() {
+        ("127.0.0.1", String::new())
+    } else {
+        (
+            "ADDRESS",
+            format!("  (ADDRESS: where clients reach {host}; off loopback the API needs a token)"),
+        )
+    };
     format!(
         "certificate  {cert}\n\
          private key  {key} (mode 0600; keep it on this machine)\n\
@@ -95,7 +109,7 @@ fn report(made: &Created) -> String {
          names        {names}\n\
          expires      {expires} 00:00 UTC\n\
          \n\
-         serve:  sipnab -N -d any --api 127.0.0.1:8443 --api-tls-cert {cert} --api-tls-key {key}\n\
+         serve:  sipnab -N -d any --api {bind}:8443 --api-tls-cert {cert} --api-tls-key {key}{where_}\n\
          trust:  curl --cacert {ca} https://{host}:8443/health\n\
          renew:  delete the three files, run this command again, restart sipnab, and give the \
          clients the new {CA_FILE}\n",
@@ -163,7 +177,11 @@ fn create(
         CertAlgorithm::MlDsa65 => &[&rcgen::PKCS_ML_DSA_65],
         CertAlgorithm::Es256 => &[&rcgen::PKCS_ECDSA_P256_SHA256],
     };
-    let mut pem = Pem::default();
+    // Room for both keys, so that the text never moves and leaves a copy.
+    let mut pem = Pem {
+        key: Zeroizing::new(String::with_capacity(16 * 1024)),
+        ..Pem::default()
+    };
     for &key in keys {
         let one = signed(&wanted, key, today, expires)
             .map_err(|e| format!("could not make the certificate: {e}"))?;
@@ -175,9 +193,9 @@ fn create(
     // The certificate last: where it is, the other two are.
     let mut written: Vec<&Path> = Vec::new();
     for (path, text, mode) in [
-        (&key, &pem.key, 0o600),
-        (&ca, &pem.ca, 0o644),
-        (&cert, &pem.cert, 0o644),
+        (&key, pem.key.as_str(), 0o600),
+        (&ca, pem.ca.as_str(), 0o644),
+        (&cert, pem.cert.as_str(), 0o644),
     ] {
         if let Err(e) = write_new(path, text, mode) {
             for path in written {
@@ -213,8 +231,8 @@ struct Pem {
     ca: String,
     /// Each server certificate.
     cert: String,
-    /// The private key of each server certificate.
-    key: String,
+    /// The private key of each server certificate, wiped when dropped.
+    key: Zeroizing<String>,
 }
 
 /// An authority, and the certificate for `names` it signs, each with a key
@@ -277,7 +295,7 @@ fn signed(
     Ok(Pem {
         ca: authority.pem(),
         cert: cert.pem(),
-        key: key.serialize_pem(),
+        key: Zeroizing::new(key.serialize_pem()),
     })
 }
 
@@ -320,6 +338,30 @@ mod tests {
             let got = create(&[bad.to_string()], &dir, 1, CertAlgorithm::Both, today);
             assert!(got.is_err_and(|e| e.contains("--name")), "{bad:?}");
             assert!(!dir.exists(), "{bad:?} wrote something");
+        }
+        Ok(())
+    }
+
+    /// The address to serve on and the one to try go together: the loopback
+    /// address when the certificate holds a loopback name, else the address
+    /// clients reach, which the operator fills in.
+    #[test]
+    fn the_serve_line_and_the_trust_line_go_together() -> Result<(), TestError> {
+        let today = chrono::Utc::now().date_naive();
+        for (names, bind, host) in [
+            (&[][..], "127.0.0.1", "localhost"),
+            (&["capture.example.net", "::1"], "127.0.0.1", "[::1]"),
+            (&["capture.example.net"], "ADDRESS", "capture.example.net"),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let names: Vec<String> = names.iter().map(ToString::to_string).collect();
+            let said = report(&create(&names, dir.path(), 1, CertAlgorithm::Es256, today)?);
+            assert!(said.contains(&format!("--api {bind}:8443 ")), "{said}");
+            assert!(
+                said.contains(&format!(" https://{host}:8443/health")),
+                "{said}"
+            );
+            assert_eq!(said.contains("needs a token"), bind == "ADDRESS", "{said}");
         }
         Ok(())
     }

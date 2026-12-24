@@ -226,12 +226,17 @@ fn serialized_len(v: &Value) -> Result<usize, String> {
 }
 
 /// The size of `result` when it is over `ceiling` and no page of its own kept
-/// it under: such an answer has no `truncated_by`.
+/// it under. A page is a JSON object with a `next_cursor`, null on the last
+/// one: it is under the ceiling already ([`fit`]), but for one row that is
+/// over it alone. `vcon_spool_status` has a cursor and is not fitted.
 ///
-/// The size is that of its text blocks. A page is under the ceiling already
-/// ([`fit`]), but for one row that is over it alone.
+/// The size is that of its text blocks.
 #[must_use]
-pub fn over_ceiling(result: &rmcp::model::CallToolResult, ceiling: usize) -> Option<usize> {
+pub fn over_ceiling(
+    tool: &str,
+    result: &rmcp::model::CallToolResult,
+    ceiling: usize,
+) -> Option<usize> {
     let texts = || {
         result.content.iter().filter_map(|block| match block {
             rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
@@ -239,7 +244,13 @@ pub fn over_ceiling(result: &rmcp::model::CallToolResult, ceiling: usize) -> Opt
         })
     };
     let size = texts().map(str::len).sum();
-    let paged = || texts().any(|text| text.contains("\"truncated_by\":"));
+    let paged = || {
+        tool != "vcon_spool_status"
+            && texts()
+                .next()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .is_some_and(|page| page.get("next_cursor").is_some())
+    };
     (size > ceiling && !paged()).then_some(size)
 }
 
@@ -255,14 +266,18 @@ mod tests {
         let answer = |text: &str| {
             rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)])
         };
-        assert_eq!(over_ceiling(&answer("12345678"), 8), None, "at the ceiling");
-        assert_eq!(
-            over_ceiling(&answer("123456789"), 8),
-            Some(9),
-            "one byte over"
-        );
-        let page = answer(r#"{"truncated_by":"max_response_bytes"}"#);
-        assert_eq!(over_ceiling(&page, 8), None, "a page of one large row");
+        let over = |tool: &str, text: &str| over_ceiling(tool, &answer(text), 8);
+        assert_eq!(over("t", "12345678"), None, "at the ceiling");
+        assert_eq!(over("t", "123456789"), Some(9), "one byte over");
+        let page = r#"{"rows":["one large"],"next_cursor":null}"#;
+        assert_eq!(over("t", page), None, "the last page, of one large row");
+        assert!(over("vcon_spool_status", page).is_some(), "not fitted");
+        for not_a_page in [
+            r#"a report that quotes "next_cursor": from a header"#,
+            r#"{"hint":"\"truncated_by\": \"next_cursor\""}"#,
+        ] {
+            assert!(over("t", not_a_page).is_some(), "{not_a_page}");
+        }
     }
 
     /// A page of `n` rows, each `{"id":"<i>","pad":"<width x's>"}`.

@@ -26,7 +26,7 @@ lines on stdin, the way a client does.
   narrower than "read-only":
   - `export_capture`, `export_audio`, `build_evidence_package` and
     `generate_repro` write files under `--mcp-file-root` where
-    `--mcp-allow-export` permits it.
+    `--mcp-allow-export` permits it. So does `shutdown_server` with `save_to`.
   - `shutdown_server` ends the run where `--mcp-allow-shutdown` permits it.
   - `open_capture` replaces the loaded capture where
     `--mcp-allow-open-capture` does.
@@ -186,8 +186,8 @@ lines on stdin, the way a client does.
   [What the write verbs do](#what-the-write-verbs-do) names the fourteen that
   are not.
 
-  Every tool but ten sets `openWorldHint` to `false`. sipnab answers from the
-  loaded capture and contacts no external service. The ten that reach past
+  Every tool but eleven sets `openWorldHint` to `false`. sipnab answers from the
+  loaded capture and contacts no external service. The eleven that reach past
   this process say so:
 
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
@@ -195,7 +195,8 @@ lines on stdin, the way a client does.
   - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
     `[fleet] center_file` names (from 0.5.303 only when `[fleet] mcp_tools` is
     on),
-  - `start_tls_capture`, which attaches probes to programs on this host,
+  - `start_tls_capture` and `stop_tls_capture`, which attach probes to programs on
+    this host and remove them,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -365,13 +366,11 @@ What the file guarantees:
 
 Leave the flag off and sipnab creates no file.
 
-sipnab audits only `tools/call`, in the log line and in the file. It does
-not record these methods:
+sipnab audits tool calls, resource reads and completions, in the log line and in
+the file. It does not record these methods:
 
 - `resources/list`,
-- `resources/read`,
 - `resources/templates/list`,
-- `completion/complete`,
 - `resources/subscribe` and `resources/unsubscribe`,
 - the prompt methods.
 
@@ -653,7 +652,7 @@ confirmation:
 | `save_findings` | false | **false** | Appends one agent annotation. Additive, but each call records another. |
 | `shutdown_server` | **true** | true | Ends the run. Gated on `--mcp-allow-shutdown`. |
 | `start_tls_capture` | false | **false** | Attaches uprobes to a TLS library in a running process, which changes the state of a program that is not sipnab. Over HTTP it needs a token with the `actions` scope. Needs `CAP_BPF`/root, and each call attaches again. |
-| `stop_tls_capture` | false | true | Detaches them. |
+| `stop_tls_capture` | false | true | Detaches them. Over HTTP it needs the `actions` scope too. |
 | `build_evidence_package` | false | **false** | Creates a directory of artifacts under `--mcp-file-root`. Additive. It refuses a name already on disk rather than overwriting, so a second call with the same name fails. |
 | `cancel_find_in_captures` | false | true | Stops a sweep job. Whoever holds the job id can stop it, so the id is random. |
 | `compare_captures` | false | true | Reads two capture files into private stores and drops them. No later answer depends on it, but the reads add to the process-wide undecodable-frame counts `get_capture_report` reports. |
@@ -662,9 +661,9 @@ confirmation:
 | `tfps_unban` | false | true | The release of a ban sipnab placed. Restores rather than destroys. |
 | `actions_revert` | false | true | Lifts the bans sipnab placed: one by its action id, or every one it still holds. Restores rather than destroys; reverting what is already reverted changes nothing. |
 
-Every tool sets `openWorldHint` explicitly. All but ten set it to `false`:
+Every tool sets `openWorldHint` explicitly. All but eleven set it to `false`:
 sipnab answers from the capture it has loaded, and an agent cannot use those
-tools to reach the network. The ten exceptions each reach past this process:
+tools to reach the network. The eleven exceptions each reach past this process:
 
 - `query_relay`, `relay_stats` and `relay_compare` put questions to the
   configured media relay.
@@ -673,7 +672,8 @@ tools to reach the network. The ten exceptions each reach past this process:
 - `fleet_traffic` and `fleet_alerts` ask the fleet center that
   `[fleet] center_file` names. From 0.5.303 they do so only when
   `[fleet] mcp_tools` is on.
-- `start_tls_capture` attaches probes to programs on this host.
+- `start_tls_capture` attaches probes to programs on this host, and
+  `stop_tls_capture` removes them.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.

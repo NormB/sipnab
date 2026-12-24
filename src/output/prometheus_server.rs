@@ -114,6 +114,9 @@ pub struct MetricsAccess {
     pub plain_http: crate::plain_http::PlainHttp,
 }
 
+/// What the log calls this listener when it serves HTTPS.
+const SURFACE: &str = "metrics TLS";
+
 /// Start a standalone Prometheus metrics HTTP server in a background thread.
 ///
 /// Serves `/metrics` with Prometheus text exposition format. Any other path
@@ -217,6 +220,11 @@ pub fn start_metrics_server(
             for stream in listener.incoming() {
                 if crate::signals::shutdown_requested() {
                     break;
+                }
+                // This loop waits for a connection and for nothing else, so
+                // the day's first scrape brings the day's warning.
+                if tls.is_some() {
+                    crate::tls_files::expiry::check(SURFACE, chrono::Utc::now());
                 }
 
                 let mut stream = match stream {
@@ -396,7 +404,7 @@ pub fn metrics_tls_config(
     crate::tls_files::server_config(
         std::path::Path::new(chain),
         std::path::Path::new(pem),
-        "metrics TLS",
+        SURFACE,
         crate::cli::METRICS_TLS_FLAGS,
         Vec::new(),
     )

@@ -1042,6 +1042,7 @@ A shard of the 24 takes about 80 minutes, and the whole run about five and a hal
 ### What it covers
 
 [`.cargo/mutants.toml`](../../.cargo/mutants.toml) is the scope, and cargo-mutants reads it without a flag.
+The secret-file rule of `sipnab-common` runs apart, beside the first shard, because that crate has none of the scope's features.
 
 | Module | What it holds |
 |---|---|

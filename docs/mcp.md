@@ -414,15 +414,15 @@ with the flag that allows it:
 | `cancel_find_in_captures` | Stops a `find_in_captures` job by its random id | `--mcp-file-root` |
 | `open_capture` | Replaces the capture the server is reading with a file from the file root | `--mcp-allow-open-capture` and `--mcp-file-root` |
 | `save_findings` | Writes findings to the log | `--mcp-allow-save-findings` |
-| `shutdown_server` | Stops the capture and the servers | `--mcp-allow-shutdown` |
+| `shutdown_server` | Stops the capture and the servers; with `save_to`, first writes the capture to a file | `--mcp-allow-shutdown`, and for `save_to` `--mcp-allow-export` and `--mcp-file-root` |
 | `start_tls_capture` | Starts a uprobe TLS capture on this host | `--mcp-allow-tls-capture` |
 | `stop_tls_capture` | Stops the capture `start_tls_capture` began | `--mcp-allow-tls-capture`, to have started one |
 | `tfps_ban` | Asks TFPS to ban one source | `--allow-action tfps:mcp` |
 | `tfps_unban` | Asks TFPS to lift a ban sipnab placed | `--allow-action tfps:mcp` |
 | `actions_revert` | Backs out bans sipnab placed | `--allow-action tfps:mcp` |
 
-Over HTTP, the three TFPS tools and `start_tls_capture` also need a token with
-the actions scope.
+Over HTTP, the three TFPS tools, `start_tls_capture` and `stop_tls_capture`
+also need a token with the actions scope.
 
 ## Explore the tools with MCP Inspector
 

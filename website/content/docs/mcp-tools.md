@@ -138,10 +138,10 @@ resource.
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
-| server | 8 | 5,992 | 40,432 |
+| server | 8 | 5,992 | 40,464 |
 | vcon | 7 | 10,645 | 36,138 |
-| tls | 3 | 2,282 | 4,388 |
-| full | 82 | 93,634 | 348,513 |
+| tls | 3 | 2,281 | 4,387 |
+| full | 82 | 93,633 | 348,544 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -565,7 +565,8 @@ The rules:
 
 These tools all require `--mcp-file-root <DIR>` and refuse to run without it.
 The ones that write a file, `export_capture`, `export_audio`,
-`build_evidence_package` and `generate_repro`, also need `--mcp-allow-export`:
+`build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to`,
+also need `--mcp-allow-export`:
 
 - `list_captures`, `export_capture`, `export_audio`,
 - [`compare_captures`](@/docs/mcp-tools-captures.md#compare-captures),

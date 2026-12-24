@@ -4702,8 +4702,8 @@ pub struct McpArgs {
     pub retain_audio: bool,
 
     /// Allow the MCP tools `export_capture`, `export_audio`,
-    /// `build_evidence_package` and `generate_repro` to write files into
-    /// `--mcp-file-root`.
+    /// `build_evidence_package`, `generate_repro` and `shutdown_server` with
+    /// `save_to` to write files into `--mcp-file-root`.
     ///
     /// Off by default: the directory alone lets a client list and read its
     /// files. A write takes a new name and never replaces a file.

@@ -438,6 +438,26 @@ fn tmp_root(name: &str) -> Result<test_scratch::ScratchDir, TestError> {
     Ok(d)
 }
 
+/// Under a lowered `--mcp-max-response-bytes` a report, which has no pages, is
+/// refused, and a page answers with the one row that is over the limit alone.
+#[test]
+fn the_response_ceiling_refuses_an_answer_without_pages() -> Result<(), TestError> {
+    // Over what `capture_status` answers, which the harness asks first.
+    let ceiling = ["--mcp-max-response-bytes", "1400"];
+    let call = serde_json::json!({ "call_id": "1-1966@10.0.2.20" });
+    let report = call_tool_with_args(G711, &ceiling, "get_dialog_report", call)?;
+    let why = report["error"]["message"].as_str().ok_or("a refusal")?;
+    assert!(why.contains("--mcp-max-response-bytes"), "{report}");
+    assert_eq!(
+        report["error"]["data"]["reason"], "limit_exceeded",
+        "{report}"
+    );
+    let one = serde_json::json!({ "limit": 1 });
+    let page = ok_payload(&call_tool_with_args(G711, &ceiling, "rtp_stats", one)?)?;
+    assert_eq!(page["returned"], 1, "one row, over the limit alone: {page}");
+    Ok(())
+}
+
 /// `export_capture` must produce a real, non-empty pcap.
 #[test]
 fn export_capture_writes_a_real_pcap() -> Result<(), TestError> {

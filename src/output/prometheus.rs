@@ -433,6 +433,18 @@ pub struct PrometheusMetrics {
     /// `--tls-profile approved` does not offer. No series names a peer, for
     /// the reason [`Self::hep_listener`] gives; the log does.
     pub tls_unapproved: Vec<TlsUnapprovedUse>,
+    /// When the certificates of this run's TLS listeners expire.
+    pub tls_certificates: Vec<TlsCertificateExpiry>,
+}
+
+/// The end of what one TLS listener serves: of the certificate that expires
+/// first, when it has two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsCertificateExpiry {
+    /// `api` (the fleet center's too), `mcp`, `metrics` or `hep`.
+    pub listener: String,
+    /// The seconds until then, negative once it has expired.
+    pub seconds: i64,
 }
 
 /// An algorithm that `--tls-profile approved` does not offer and a TLS
@@ -722,6 +734,8 @@ impl PrometheusMetrics {
                 feature = "g729"
             ))]
             tls_unapproved: crate::tls_files::unapproved::uses(),
+            #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+            tls_certificates: crate::tls_files::expiry::left(chrono::Utc::now()),
             ..Self::default()
         };
         for t in &undecodable.reasons {
@@ -1123,6 +1137,7 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     }
 
     write_tls_unapproved(&mut out, &metrics.tls_unapproved);
+    write_tls_certificates(&mut out, &metrics.tls_certificates);
 
     // The `--hep-send` exporter, when this run has one: what it delivered and
     // every kind of failure, zeros included. Over UDP "sent" means handed to
@@ -1591,6 +1606,28 @@ fn write_tls_unapproved(out: &mut String, uses: &[TlsUnapprovedUse]) {
             "sipnab_tls_unapproved_last_use_timestamp_seconds{{direction=\"{}\",\
              algorithm=\"{}\"}} {}",
             u.direction, u.algorithm, u.last_use
+        );
+    }
+    out.push('\n');
+}
+
+/// When the certificate of each TLS listener expires. Nothing for a run
+/// without one.
+fn write_tls_certificates(out: &mut String, listeners: &[TlsCertificateExpiry]) {
+    if listeners.is_empty() {
+        return;
+    }
+    write_help_type(
+        out,
+        "sipnab_tls_certificate_expiry_seconds",
+        "Seconds until the first certificate of a TLS listener expires, negative once it has",
+        "gauge",
+    );
+    for one in listeners {
+        let _ = writeln!(
+            out,
+            "sipnab_tls_certificate_expiry_seconds{{listener=\"{}\"}} {}",
+            one.listener, one.seconds
         );
     }
     out.push('\n');
@@ -2228,6 +2265,32 @@ mod tests {
             out.contains(&format!(
                 "# TYPE {NAME} gauge\n{NAME}{{direction=\"inbound\",algorithm=\"X25519\"}} \
                  1798012800\n"
+            )),
+            "{out}"
+        );
+    }
+
+    /// The gauge of the listeners' certificates: a series for each listener,
+    /// below zero once one has expired, and no family without a listener.
+    #[test]
+    fn a_tls_listener_scrapes_the_seconds_its_certificate_has_left() {
+        const NAME: &str = "sipnab_tls_certificate_expiry_seconds";
+        assert!(
+            !format_metrics(&PrometheusMetrics::default()).contains(NAME),
+            "no listener"
+        );
+        let of = |listener: &str, seconds| TlsCertificateExpiry {
+            listener: listener.to_string(),
+            seconds,
+        };
+        let out = format_metrics(&PrometheusMetrics {
+            tls_certificates: vec![of("api", 86_400), of("hep", -5)],
+            ..PrometheusMetrics::default()
+        });
+        assert!(
+            out.contains(&format!(
+                "# TYPE {NAME} gauge\n{NAME}{{listener=\"api\"}} 86400\n\
+                 {NAME}{{listener=\"hep\"}} -5\n"
             )),
             "{out}"
         );

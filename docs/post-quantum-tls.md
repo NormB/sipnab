@@ -2,7 +2,8 @@
 
 Under the default TLS profile, `hybrid`, every TLS connection sipnab makes
 offers one hybrid key exchange first, X25519MLKEM768, and its listeners
-agree on it with a client that lists it first. A peer without it gets a
+agree on it with a client that lists it first. From 0.6.0 on, a second one,
+SecP256r1MLKEM768, follows it. A peer without either gets a
 classical group. This page says what that protects, which connections it
 covers, and how to check which group a connection agreed. It applies from
 release 0.5.283. Earlier releases built their TLS on rustls's ring
@@ -60,7 +61,7 @@ On this page:
   client that authenticates with a certificate, in new connections.
   TLS 1.2 has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
-- **The fallback.** Under `hybrid`, a peer without the hybrid group, such as
+- **The fallback.** Under `hybrid`, a peer without a hybrid group, such as
   one built on OpenSSL before 3.5, agrees on a classical group (X25519,
   secp256r1 or secp384r1), and the connection goes ahead. From 0.6.0 on,
   `--no-classical-tls` refuses such a peer
@@ -139,7 +140,7 @@ agrees on X25519MLKEM768 with an ECDSA certificate.
   TLS only. The uprobe
   capture reads plaintext inside a wolfSSL process on the same host, and
   does not link wolfSSL either.
-- **vcon-server.** Release 0.4.21 offers the same groups in the same order,
+- **vcon-server.** Release 0.4.21 offers X25519MLKEM768 first too,
   so `--vcon-forward` to it agrees on X25519MLKEM768.
 
 ## CNSA 2.0
@@ -246,8 +247,7 @@ and the other queries take `--no-classical-tls` too. scitt-server has the same
 word for it.
 
 - It holds for every listener and every connection sipnab makes.
-- Only TLS 1.3 remains, with one of two groups, X25519MLKEM768 or
-  SecP256r1MLKEM768
+- sipnab then speaks TLS 1.3 alone, with X25519MLKEM768 or SecP256r1MLKEM768
   ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)). Both need
   ML-KEM-768 of FIPS 203. There is no fallback: TLS 1.2 has no such group, so
   it is off.
@@ -314,7 +314,7 @@ nothing changes unless you set it.
 
 | What | `hybrid`, the default today | `approved`, the coming default |
 |---|---|---|
-| Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, secp256r1, secp384r1 |
+| Key exchange | X25519MLKEM768, SecP256r1MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, SecP256r1MLKEM768, secp256r1, secp384r1 |
 | Cipher suites | AES-GCM and ChaCha20-Poly1305 | AES-GCM |
 | Versions, certificates | TLS 1.3 and 1.2; any certificate sipnab took before | the same |
 
@@ -354,9 +354,9 @@ for a day with `SIPNAB_LOG=debug`. A handshake a listener refuses for it ends
 with one of these texts, and a client's error holds the same text:
 
 ```text
---tls-profile approved requires the key-exchange group X25519MLKEM768, secp256r1 or secp384r1
+--tls-profile approved requires the key-exchange group X25519MLKEM768, SecP256r1MLKEM768, secp256r1 or secp384r1
 --tls-profile approved requires a cipher suite with AES-GCM
---tls-profile approved requires AES-GCM and one of X25519MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake
+--tls-profile approved requires AES-GCM and one of X25519MLKEM768, SecP256r1MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake
 ```
 
 To go back, set `profile = "hybrid"`. That value keeps its meaning after the
@@ -482,8 +482,8 @@ sudo tshark -i any -f 'tcp port 9061' -a duration:60 \
   -T fields -e tls.handshake.extensions_key_share_group
 ```
 
-It prints `4588` for X25519MLKEM768, `29` for X25519 and `23` for
-secp256r1, one line for each TLS 1.3 connection captured in that time. A
+It prints `4588` for X25519MLKEM768, `4587` for SecP256r1MLKEM768, `29` for
+X25519 and `23` for secp256r1, one line for each TLS 1.3 connection captured in that time. A
 TLS 1.2 connection prints an empty line: TLS 1.2 has no key share. The
 filter leaves out a HelloRetryRequest, which names the group the server
 asks for, not the one agreed.
