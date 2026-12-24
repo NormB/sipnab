@@ -1022,7 +1022,7 @@ fn note_tls_records_unread(before: u64, after: u64) {
 }
 
 /// Record that `records` records opened too late for any report of this run.
-#[cfg(feature = "tls")]
+#[cfg(all(feature = "tls", feature = "native"))]
 pub(crate) fn note_tls_records_opened_too_late(records: u64) {
     tls_tally::UNREAD_RECORDS.fetch_add(records, Ordering::Relaxed);
 }

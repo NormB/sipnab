@@ -484,11 +484,11 @@ Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/si
 
 ```text
 problems: 23 frame(s), 5 dialog(s), 0 stream(s)
-  major  server_failure  2 call(s)
-    decline-7c6d5e@198.51.100.30  Decline
+  major  server_failure  1 call(s)
     unavail-4e5f60@192.0.2.50  Service Unavailable
-  minor  request_failure  2 call(s)
+  minor  request_failure  3 call(s)
     busy-3a2b1c@192.0.2.30  Busy Here
+    decline-7c6d5e@198.51.100.30  Decline
     notfound-1b2c3d@203.0.113.30  Not Found
 ```
 
@@ -840,16 +840,16 @@ Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/si
 
 ```text
 problems: 23 frame(s), 5 dialog(s), 0 stream(s)
-  major  server_failure  2 call(s)
-    decline-7c6d5e@198.51.100.30  Decline
+  major  server_failure  1 call(s)
     unavail-4e5f60@192.0.2.50  Service Unavailable
-  minor  request_failure  2 call(s)
+  minor  request_failure  3 call(s)
     busy-3a2b1c@192.0.2.30  Busy Here
+    decline-7c6d5e@198.51.100.30  Decline
     notfound-1b2c3d@203.0.113.30  Not Found
 summary: 5 dialog(s) listed: 4 Failed, 1 Completed
-next: triage_call decline-7c6d5e@198.51.100.30
 next: triage_call unavail-4e5f60@192.0.2.50
 next: triage_call busy-3a2b1c@192.0.2.30
+next: triage_call decline-7c6d5e@198.51.100.30
 next: triage_call notfound-1b2c3d@203.0.113.30
 ```
 
@@ -941,9 +941,9 @@ python3 clients/python/evidence_handoff.py capture.pcap --file-root /var/lib/sip
 
 ```text
 package failed-calls: 4 call(s), 16 message(s)
-repro failed-calls.call-01.xml  decline-7c6d5e@198.51.100.30  asserts 603  pinned request_uri
-repro failed-calls.call-02.xml  unavail-4e5f60@192.0.2.50  asserts 503  pinned request_uri
-repro failed-calls.call-03.xml  busy-3a2b1c@192.0.2.30  asserts 486  pinned request_uri
+repro failed-calls.call-01.xml  unavail-4e5f60@192.0.2.50  asserts 503  pinned request_uri
+repro failed-calls.call-02.xml  busy-3a2b1c@192.0.2.30  asserts 486  pinned request_uri
+repro failed-calls.call-03.xml  decline-7c6d5e@198.51.100.30  asserts 603  pinned request_uri
 repro failed-calls.call-04.xml  notfound-1b2c3d@203.0.113.30  asserts 404  pinned request_uri
 ```
 
