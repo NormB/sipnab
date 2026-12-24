@@ -84,6 +84,7 @@ entry that carries them.
 - **The files of the operations journal are opened through no link (GHSA-g2j2-4jgg-5j48).**
   - Was: a command run as root, such as `sipnab --revert-actions`, followed a link the service user had put there.
   - Effect: a journal file must be a regular file with one name; only a file sipnab has just created changes its owner.
+  - Effect: on macOS 11 and later the system refuses a link in the path while it opens a file, as Linux does.
   - Do: upgrade before you run `sipnab --revert-actions` as root again; the advisory has the conditions and a check.
   - Docs: [the revert command](docs/cli-reference.md#security)
 - **A fleet center counts and logs the records a member sends twice.**
