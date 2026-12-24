@@ -124,7 +124,7 @@ max_audio_bytes = 1073741824
 
 # [vcon_forward]
 # kind = "conserver"
-# url = "http://127.0.0.1:8000"
+# url = "https://vcon.example.net:8443"
 # auth_file = "/etc/sipnab/conserver.key"
 # done = "/var/spool/sipnab-vcon-sent"
 # failed = "/var/spool/sipnab-vcon-held"

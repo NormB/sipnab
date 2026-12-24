@@ -1079,7 +1079,7 @@ fn credential_file_refusal_exit_code_follows_where_it_was_named() -> Result<(), 
         std::fs::set_permissions(&blank_path, std::fs::Permissions::from_mode(0o600))?;
     }
     let blank = blank_path.display().to_string();
-    let url = "--vcon-forward-url=http://127.0.0.1:9/vcon";
+    let url = "--vcon-forward-url=https://127.0.0.1:9/vcon";
     let mut failures = Vec::new();
     for file in [&missing, &blank] {
         let from_key = format!("[vcon_forward]\nauth_file = \"{file}\"\n");

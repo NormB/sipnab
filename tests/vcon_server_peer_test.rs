@@ -314,6 +314,7 @@ fn forward(server: &Server, spool: &Path) -> Result<(String, Option<i32>), TestE
     sipnab(&[
         "--vcon-forward",
         &spool,
+        "--allow-http",
         "--vcon-forward-url",
         &url,
         "--vcon-forward-auth-file",
@@ -355,6 +356,7 @@ fn a_forwarded_vcon_is_stored_and_reads_back_byte_for_byte() -> Result<(), TestE
     let (err, code) = sipnab(&[
         "--vcon-fetch",
         &uuid,
+        "--allow-http",
         "--vcon-fetch-url",
         &template,
         "--vcon-fetch-auth-file",

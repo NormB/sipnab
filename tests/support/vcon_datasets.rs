@@ -431,7 +431,7 @@ pub fn fetch_round_trip(
     std::fs::set_permissions(&auth_file, std::fs::Permissions::from_mode(0o600))?;
     let settings = FetchSettings {
         url: read_url(
-            &Endpoint::parse(&format!("{}/{{uuid}}", store.base), UrlUse::FETCHER)?,
+            &Endpoint::parse(&format!("{}/{{uuid}}", store.base), UrlUse::FETCHER, true)?,
             StoreKind::Generic,
         )?,
         kind: StoreKind::Generic,

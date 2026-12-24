@@ -69,7 +69,8 @@ comes from a run on 2026-11-07 on one host, with a development build of
 - **TLS for each instance's API.** A certificate whose subject alternative
   name is the address or name in the instance's URL, its key readable by the
   sipnab user only, and the certificate of the issuing CA on the controller.
-  Plain `http://` works too, and sends the token in clear text.
+  Plain `http://` needs `allow_http = true` in the `[[host]]`, and goes to this
+  machine only.
 - **A signing key on each instance**, in a file only the sipnab user can read.
   [Set up authentication](@/docs/auth.md) shows how to create one.
 - **Network.** The controller reaches each instance's API port over TCP, 8443
@@ -152,7 +153,7 @@ comes from a run on 2026-11-07 on one host, with a development build of
   ```
 
   - `name` is the name the report shows. Each name appears once.
-  - `url` is the instance's REST API, `https://` or `http://`.
+  - `url` is the instance's REST API, `https://`.
   - `token_file` holds the instance's `inventory` token on one line.
   - `ca_file` is optional: a PEM CA file to trust instead of the host's CA
     bundle.
@@ -443,10 +444,11 @@ the run used.
   capture and needs no capture privilege.
 - **A TLS certificate for the center**, whose subject alternative name is the
   address or name members use, its key readable by the center's user only, and
-  the certificate of the issuing CA on each member. The center refuses plain HTTP on
-  any address but loopback, because members send their token and their
-  inventory. Behind a TLS proxy in another container,
-  `--insecure-plain-http-on-network` allows it, with a warning at each start.
+  the certificate of the issuing CA on each member. The center does not start without one,
+  because members send their token and their inventory.
+  [Make a certificate](@/docs/auth.md#make-a-certificate) makes one, and
+  [Secure every listener](@/docs/auth.md#secure-every-listener) has the options for a
+  TLS proxy.
 - **A signing key for the center**, in a file only the center's user can read.
   The center mints and verifies member tokens with it. It is not any member's
   REST API key.
@@ -690,9 +692,9 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 
   The flags `--fleet-report-url`, `--fleet-report-token-file`,
   `--fleet-report-ca-file` and `--fleet-spool-dir` set the same and override
-  the keys. `report_url` takes `http://` only to loopback: sipnab refuses
-  plain HTTP to another machine and does not start (exit `2` for a flag, `1`
-  for a key).
+  the keys. `report_url` is `https://`. sipnab does not start with `http://`
+  (exit `2` for a flag, `1` for a key), unless you set `--allow-http` (or
+  `[fleet] allow_http = true`) and the center is on this machine.
 
 - **[member]** Start the run as usual. It logs where it reports, what it
   pushes and when its token expires. This line comes from a run on
@@ -940,7 +942,7 @@ that the callee answered and that then ended.
    The member's start line names the rule:
 
    ```text
-   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions, rollups: every 60 s
+   INFO sipnab::app::fleet_member: fleet member reporting to https://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions, rollups: every 60 s
    ```
 
 The member looks at its dialogs every 5 seconds. It sends a call once the
@@ -1109,7 +1111,7 @@ and rows. Only the times differ.
    The member's start line names it:
 
    ```text
-   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: none, rollups: every 60 s
+   INFO sipnab::app::fleet_member: fleet member reporting to https://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: none, rollups: every 60 s
    ```
 
 2. **[center]** Choose how long the center keeps rollups:
@@ -1439,8 +1441,7 @@ writes. Available from 0.5.303.
    ```
 
    The URL travels in each heartbeat, and the center pulls only while it
-   matches the URL the operator pins in step 3. The member refuses
-   `http://` except to loopback.
+   matches the URL the operator pins in step 3. It is `https://`.
 
 2. **[member]** Mint the center's drill token with the member's own API
    signing key:
@@ -1710,9 +1711,13 @@ member's last one.
 
 - **[member]** Send `edge-a`'s inventory as a heartbeat:
 
+  The server here presents the certificate that `sipnab cert create --dir tls`
+  makes, and its clients trust `tls/ca.pem`. Make it once:
+  [Make a certificate](@/docs/auth.md#make-a-certificate).
+
   ```bash
   # Run all of these, in order.
-  curl -s -H "Authorization: Bearer $EDGE_A_INVENTORY_TOKEN" http://127.0.0.1:18080/v1/inventory \
+  curl --cacert tls/ca.pem -s -H "Authorization: Bearer $EDGE_A_INVENTORY_TOKEN" https://127.0.0.1:18080/v1/inventory \
     | jq -c '{schema_version: 1, kind: "heartbeat", stream: "edge-a-manual", seq: 1, sent_at: (now | todate), heartbeat_secs: 30, inventory: .}' \
     > heartbeat.ndjson
   curl -s --cacert /etc/sipnab/fleet/internal-ca.pem -H "Authorization: Bearer $EDGE_A_REPORT_TOKEN" \
@@ -2556,7 +2561,7 @@ a history that holds many heartbeat files, and ask for the members at
 once:
 
 ```bash
-curl -s -i -H "Authorization: Bearer $OPS_TOKEN" http://127.0.0.1:8444/v1/fleet/members
+curl --cacert tls/ca.pem -s -i -H "Authorization: Bearer $OPS_TOKEN" https://127.0.0.1:8444/v1/fleet/members
 ```
 
 The answer is `503` with `Retry-After: 5` until the center logs `fleet
@@ -3796,12 +3801,11 @@ Each output below comes from the same run.
   400 {"detail":"line 2: not a record: expected ident at line 1 column 2","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
-- **`is not a loopback address and has no certificate`.** The command line
-  names an address other than loopback and no `--tls-cert` and `--tls-key`. It
-  exits `2` before it creates the store:
+- **`has no certificate`.** The command line names no `--tls-cert` and
+  `--tls-key`. It exits `2` before it creates the store:
 
   ```text
-  sipnab fleet serve: fleet center refuses to start: --listen 192.0.2.10:8444 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, use: --listen 192.0.2.10:8444 --tls-cert cert.pem --tls-key key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --listen 192.0.2.10:8444 --insecure-plain-http-on-network
+  sipnab fleet serve: fleet center refuses to start: --listen 192.0.2.10:8444 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, make a certificate once with: sipnab cert create --dir tls --name NAME (the host name or address that clients use); then use: --listen 192.0.2.10:8444 --tls-cert tls/cert.pem --tls-key tls/key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --listen 192.0.2.10:8444 --insecure-plain-http-on-network
   ```
 
 - **`can be read or written by other users`.** Other users can read the store

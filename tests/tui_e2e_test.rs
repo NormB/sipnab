@@ -325,6 +325,7 @@ mod tui_e2e {
                 &pcap.to_string_lossy(),
                 "--api",
                 "127.0.0.1:0",
+                "--api-plain-http",
             ],
         )?;
         s.wait_for("INVITE")?;
@@ -628,6 +629,7 @@ mod tui_e2e {
                 "--mcp",
                 "--mcp-transport",
                 "http",
+                "--mcp-plain-http",
                 "--mcp-bind",
                 "127.0.0.1:0",
             ],

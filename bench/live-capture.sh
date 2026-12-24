@@ -350,7 +350,9 @@ argv_sipnab() { # <iface> <duration-s> <api> <bpf> <config> <buffer-mb|""> <budg
   printf '%s\n' --no-cli-print
   printf '%s\n' --no-priv-drop
   printf '%s\n' --config "$cfg"
-  printf '%s\n' --api "$api"
+  # Plain HTTP: the listener is on loopback inside this run's own network
+  # namespace, and the scraper is this script.
+  printf '%s\n' --api "$api" --api-plain-http
   printf '%s\n' --duration "${dur}s"
   [ -n "$buf" ] && printf '%s\n' -B "$buf"
   [ -n "$budget" ] && printf '%s\n' --buffer-budget "$budget"

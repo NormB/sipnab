@@ -284,7 +284,9 @@ impl Rig {
             url: Endpoint::parse(
                 &store.url("/v1/vcons"),
                 sipnab::app::https_client::UrlUse::FORWARDER,
+                true,
             )?,
+            allow_http: true,
             replace_url: None,
             auth: AuthHeader::read_file(&auth_file)?,
             timeout: Duration::from_secs(5),
@@ -298,6 +300,7 @@ impl Rig {
                 url: Endpoint::parse(
                     &scrapi.url("/scitt"),
                     sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+                    true,
                 )?,
                 auth,
                 ca: None,
@@ -613,6 +616,7 @@ fn a_registration_that_does_not_complete_is_recorded_and_delivery_stands() -> Re
         scitt.url = Endpoint::parse(
             "http://127.0.0.1:9/scitt",
             sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
     }
     rig.drop_in("c.vcon.json", &container(UUID, ""))?;
@@ -651,6 +655,7 @@ fn an_https_service_is_trusted_by_its_own_ca() -> Result<(), TestError> {
         scitt.url = Endpoint::parse(
             &format!("https://{}/scitt", scrapi.addr),
             sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
         scitt.ca = Some(PathBuf::from(&pki.ca_file));
     }
@@ -725,7 +730,7 @@ fn the_binary_registers_by_key_and_by_flag() -> Result<(), TestError> {
     std::fs::write(
         &config,
         format!(
-            "[vcon_forward]\nurl = \"{}\"\nauth_file = \"{}\"\nscitt_url = \"{}\"\n\
+            "[vcon_forward]\nallow_http = true\nurl = \"{}\"\nauth_file = \"{}\"\nscitt_url = \"{}\"\n\
              scitt_sign_key = \"{}\"\nscitt_sign_cert = \"{}\"\nscitt_issuer = \"{ISSUER}\"\n",
             store.url("/v1/vcons"),
             auth.display(),
@@ -808,6 +813,7 @@ fn the_binary_trusts_the_scitt_ca_and_sends_its_credential() -> Result<(), TestE
     let args = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         store.url("/v1/vcons"),
         "--vcon-forward-auth-file".into(),
@@ -863,6 +869,7 @@ fn the_binary_refuses_an_incomplete_scitt_setup() -> Result<(), TestError> {
     let base = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         "http://127.0.0.1:9/v1/vcons".into(),
         "--vcon-forward-auth-file".into(),
@@ -1376,6 +1383,7 @@ fn the_binary_refuses_a_key_its_certificate_does_not_match() -> Result<(), TestE
         vec![
             "--vcon-forward".to_owned(),
             s(&spool),
+            "--allow-http".into(),
             "--vcon-forward-url".into(),
             store.url("/v1/vcons"),
             "--vcon-forward-auth-file".into(),
@@ -1439,6 +1447,7 @@ fn a_refused_scitt_url_exits_by_where_it_came_from() -> Result<(), TestError> {
     let base = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         "http://127.0.0.1:9/v1/vcons".into(),
         "--vcon-forward-auth-file".into(),

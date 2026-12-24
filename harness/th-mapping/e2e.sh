@@ -40,12 +40,13 @@ docker network create --subnet 192.0.2.0/24 --gateway 192.0.2.1 \
 # the one docs/opensips-sipnab.md gives: with --hep-listen as well as a
 # device, sipnab's default filter keeps media only, expecting the signaling
 # over HEP, and here the signaling is on the wire.
+"$sipnab" cert create --dir "$work/tls" >/dev/null
 sudo "$sipnab" -N -d "$net" --hep-listen "192.0.2.1:$port" --hep-allow 192.0.2.10/32 \
-  --api "$api" --config /dev/null 'udp port 5060 or udp[8] & 0xc0 = 0x80' \
+  --api "$api" --api-tls-cert "$work/tls/cert.pem" --api-tls-key "$work/tls/key.pem" --config /dev/null 'udp port 5060 or udp[8] & 0xc0 = 0x80' \
   > "$work/sipnab.out" 2> "$work/sipnab.err" &
 sipnab_pid=$!
 for _ in $(seq 50); do
-  curl -sf "http://$api/v1/stats" >/dev/null 2>&1 && break
+  curl -sf --cacert "$work/tls/ca.pem" "https://$api/v1/stats" >/dev/null 2>&1 && break
   sleep 0.2
 done
 
@@ -61,20 +62,20 @@ sipp -sf "$here/uac.xml" -i 192.0.2.1 -p 5080 -nostdin -s service 192.0.2.10:506
   -trace_err -error_file "$work/uac.err" >/dev/null
 sleep 2
 
-stats=$(curl -sf "http://$api/v1/stats")
+stats=$(curl -sf --cacert "$work/tls/ca.pem" "https://$api/v1/stats")
 echo "dialogs: $(jq -c .dialogs <<<"$stats")"
 echo "th_mappings: $(jq -c .th_mappings <<<"$stats")"
 fail=0
 for n in 1 2 3; do
   caller="$n-th-e2e@example.com"
-  answer=$(curl -s "http://$api/v1/dialogs/$caller/correlated")
+  answer=$(curl -s --cacert "$work/tls/ca.pem" "https://$api/v1/dialogs/$caller/correlated")
   callee=$(jq -r '[(.legs // [])[] | select(.method == "mapping")][0].call_id // empty' <<<"$answer" 2>/dev/null || true)
   if [ -z "$callee" ]; then
     echo "call $n: NOT joined by a mapping: $answer"
     fail=1
     continue
   fi
-  back=$(curl -sf "http://$api/v1/dialogs/$callee/correlated")
+  back=$(curl -sf --cacert "$work/tls/ca.pem" "https://$api/v1/dialogs/$callee/correlated")
   status=$(jq -r .th_callid <<<"$back")
   to=$(jq -r '[.legs[] | select(.method == "mapping")][0].call_id // empty' <<<"$back")
   echo "call $n: $caller <-> $callee (method mapping, th_callid $status)"

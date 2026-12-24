@@ -793,14 +793,19 @@ moves back to it when it is the oldest. `latest_message_at` never moves back,
 
 1. Start sipnab on the capture or the set:
 
+   The server here presents the certificate that `sipnab cert create --dir tls`
+   makes, and its clients trust `tls/ca.pem`. Make it once:
+   [Make a certificate](auth.md#make-a-certificate).
+
    ```bash
-   sipnab -N -I edge.pcap -I core.pcap --api 127.0.0.1:8080
+   sipnab -N -I edge.pcap -I core.pcap --api 127.0.0.1:8080 \
+     --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
    ```
 
 2. Read each dialog's four times and its duration:
 
    ```bash
-   curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs \
+   curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs \
      | jq -c '.dialogs[] | {call_id, created_at, updated_at, earliest_message_at, latest_message_at, duration_sec}'
    ```
 
@@ -847,14 +852,14 @@ after the cursor comes back, whatever its new message's timestamp.
 1. Poll without a cursor:
 
    ```bash
-   curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/tail \
+   curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/tail \
      | jq '{next_cursor, rows: [.dialogs[].call_id]}'
    ```
 
 2. Pass `next_cursor` back as `since` on the next poll, unchanged:
 
    ```bash
-   curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/tail?since=v2:42"
+   curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/tail?since=v2:42"
    ```
 
 3. When a poll returns no rows, nothing has changed since the cursor. Keep the

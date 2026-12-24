@@ -1319,8 +1319,7 @@ pub struct ApiServerConfig {
     pub console: bool,
     /// Which listener this is, for the messages about plain HTTP.
     pub listener: crate::plain_http::HttpListener,
-    /// The plain HTTP this listener may serve. The default allows it on
-    /// loopback only.
+    /// The plain HTTP this listener may serve; by default none.
     pub plain_http: crate::plain_http::PlainHttp,
 }
 
@@ -1381,7 +1380,7 @@ impl ApiListener {
 /// # Side effects
 ///
 /// Binds a TCP listener and serves HTTP or HTTPS until shutdown; logs a
-/// warning when it serves plain HTTP off loopback.
+/// warning when it serves plain HTTP.
 pub async fn run_server(
     bind_addr: SocketAddr,
     state: ApiState,
@@ -8844,7 +8843,7 @@ impl utoipa::Modify for SharedRefusals {
         license(name = "MIT OR Apache-2.0"),
         contact(name = "sipnab", url = "https://sipnab.com")
     ),
-    servers((url = "http://127.0.0.1:8080", description = "The default bind, which is loopback on purpose")),
+    servers((url = "https://127.0.0.1:8080", description = "The default bind, which is loopback on purpose")),
     modifiers(&BearerAuth, &SharedRefusals),
     paths(
         health_check,

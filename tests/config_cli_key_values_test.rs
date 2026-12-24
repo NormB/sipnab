@@ -129,6 +129,7 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     ("api", "console", KeyKind::Bool),
     ("api", "insecure_plain_http_on_network", KeyKind::Bool),
+    ("api", "plain_http", KeyKind::Bool),
     (
         "api",
         "tls_cert",
@@ -637,12 +638,15 @@ static KEY_SPECS: &[KeySpec] = &[
                 "\"http://127.0.0.1:8443\"",
             ],
             reject: &["\"\"", "\"x\"", "\"http://192.0.2.10:8443\""],
-            ctx: "report_url = \"http://127.0.0.1:8444\"\nreport_token_file = \"x\"\n\
+            ctx: "allow_http = true\nreport_url = \"http://127.0.0.1:8444\"\nreport_token_file = \"x\"\n\
                   spool_dir = \"y\"",
         },
     ),
     ("fleet", "drill_history", KeyKind::Bool),
     ("fleet", "answer_asks", KeyKind::Bool),
+    ("fleet", "allow_http", KeyKind::Bool),
+    ("vcon_forward", "allow_http", KeyKind::Bool),
+    ("vcon_fetch", "allow_http", KeyKind::Bool),
     ("fleet", "history_hours", KeyKind::Int { lo: 1, hi: 168 }),
     ("fleet", "drill_max_mib", KeyKind::Int { lo: 1, hi: 4096 }),
     (
@@ -679,7 +683,7 @@ static KEY_SPECS: &[KeySpec] = &[
         KeyKind::Literal {
             accept: &["\"http://127.0.0.1:8444\"", "\"http://localhost:8444\""],
             reject: &["\"\"", "\"x\"", "\"http://192.0.2.10:8444\""],
-            ctx: "report_token_file = \"x\"\nspool_dir = \"y\"",
+            ctx: "allow_http = true\nreport_token_file = \"x\"\nspool_dir = \"y\"",
         },
     ),
     (
@@ -1267,6 +1271,8 @@ static KEY_SPECS: &[KeySpec] = &[
         },
     ),
     ("mcp", "insecure_plain_http_on_network", KeyKind::Bool),
+    ("mcp", "plain_http", KeyKind::Bool),
+    ("metrics", "plain_http", KeyKind::Bool),
     ("metrics", "insecure_plain_http_on_network", KeyKind::Bool),
     ("mcp", "output_schemas", KeyKind::Bool),
     (
@@ -3033,7 +3039,7 @@ fn forward_with(body: &str, extra: &[&str]) -> Result<Outcome, TestError> {
 /// `--vcon-forward` needs and nothing gave, exits 2.
 #[test]
 fn forwarder_keys_are_checked_when_the_forwarder_runs() -> Result<(), TestError> {
-    const BASE: &str = "url = \"http://127.0.0.1:9/v1/vcons\"\nauth_file = \"/nonexistent/auth\"";
+    const BASE: &str = "allow_http = true\nurl = \"http://127.0.0.1:9/v1/vcons\"\nauth_file = \"/nonexistent/auth\"";
     let mut failures = Vec::new();
     let accepted = forward_with(BASE, &[])?;
     if !accepted.accepted() {
@@ -3075,7 +3081,7 @@ fn forwarder_keys_are_checked_when_the_forwarder_runs() -> Result<(), TestError>
             2,
         ),
         (
-            "url = \"http://127.0.0.1:9/v1/vcons\"",
+            "allow_http = true\nurl = \"http://127.0.0.1:9/v1/vcons\"",
             &[],
             &["--vcon-forward-auth-file", "[vcon_forward] auth_file"],
             2,

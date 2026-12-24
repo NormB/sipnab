@@ -3,7 +3,7 @@
 
 // snippet:start sipnab-client
 // sipnab-client.ts: runs on Node 22.18+ (built-in fetch, type stripping)
-const API = process.env.SIPNAB_URL ?? "http://localhost:8080";
+const API = process.env.SIPNAB_URL ?? "https://localhost:8080";
 const KEY = process.env.SIPNAB_API_KEY;
 if (!KEY) throw new Error("SIPNAB_API_KEY not set");
 

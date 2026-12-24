@@ -376,7 +376,7 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "[[host]]\nname = \"c\"\nurl = \"http://{addr}\"\ntoken_file = \"{}\"\n",
+                "[[host]]\nname = \"c\"\nallow_http = true\nurl = \"http://{addr}\"\ntoken_file = \"{}\"\n",
                 token.display()
             ),
         )?;
@@ -465,7 +465,7 @@ mod tests {
         std::fs::write(
             &file,
             format!(
-                "[[host]]\nname = \"c\"\nurl = \"http://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
+                "[[host]]\nname = \"c\"\nallow_http = true\nurl = \"http://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
                 token.display()
             ),
         )?;

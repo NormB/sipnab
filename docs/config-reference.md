@@ -426,7 +426,9 @@ See [Enrich a call before it is written](vcon.md#enrich-a-call-before-it-is-writ
 |-----|------|---------|-------------|
 | `name` | string | -- | The service's name, recorded in every container sipnab sent it. 1 to 64 ASCII letters, digits, `-` or `_`. Required and unique |
 | `rules` | array of strings | -- | The `[[vcon.rule]]` names whose calls go to this service. Required |
-| `url` | string | -- | Where sipnab POSTs the request: `https://`, or `http://` to a loopback address only. One of `url` and `command` |
+| `url` | string | -- | Where sipnab POSTs the request, `https://`. One of `url` and `command` |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
+| `ca` | string | -- | The only CA file (PEM) trusted for the service. Default: the host's CA bundle |
 | `command` | string | -- | A program run per call, reading the request on stdin and answering on stdout. One of `url` and `command` |
 | `auth_file` | string | -- | A file holding one `Header-Name: value` line sent with each request, such as `Authorization: Bearer <token>`. Never written to a container |
 | `timeout_secs` | integer | `120` | How long sipnab waits for the answer, in seconds, 1 to 3600. sipnab refuses any other value at startup, exit 1, naming the service |
@@ -999,6 +1001,7 @@ schemas.
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--mcp-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: MCP over HTTP then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](mtls.md). An empty string fails validation and names the key. `--mcp-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--mcp-tls-client-auth` overrides it |
+| `plain_http` | boolean | `false` | Serve MCP over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](auth.md#secure-every-listener). `--mcp-plain-http` turns it on |
 | `insecure_plain_http_on_network` | boolean | `false` | Serve MCP over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--mcp-insecure-plain-http-on-network` turns it on |
 
 ```toml
@@ -1027,6 +1030,7 @@ bind).
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--api-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: the REST API then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](mtls.md). An empty string fails validation and names the key. `--api-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--api-tls-client-auth` overrides it |
+| `plain_http` | boolean | `false` | Serve the REST API over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](auth.md#secure-every-listener). `--api-plain-http` turns it on |
 | `insecure_plain_http_on_network` | boolean | `false` | Serve the REST API over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--api-insecure-plain-http-on-network` turns it on |
 
 ```toml
@@ -1087,6 +1091,7 @@ How the metrics endpoint serves when `--metrics` starts it.
 | `allowed_hosts` | list of strings | `[]` | Extra `Host` values the metrics endpoint serves, such as the name Prometheus scrapes. `"*"` turns the check off. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). `--metrics-allowed-host` replaces the list |
 | `tls_cert` | string | -- | PEM certificate chain the metrics endpoint serves HTTPS with, the server's certificate first. Needs `tls_key`. See [Metrics TLS](prometheus-metrics.md#metrics-tls). An empty string fails validation and names the key. `--metrics-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--metrics-tls-key` overrides it |
+| `plain_http` | boolean | `false` | Serve the metrics endpoint over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](auth.md#secure-every-listener). `--metrics-plain-http` turns it on |
 | `insecure_plain_http_on_network` | boolean | `false` | Serve the metrics endpoint over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--metrics-insecure-plain-http-on-network` turns it on |
 
 ```toml
@@ -1159,7 +1164,8 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `kind` | string | `"generic"` | The kind of store: `generic`, `vcon-store` or `conserver`. A kind supplies the ingest path when `url` names no path and the header when the credential is a bare key; no kind changes the container sent. `generic` supplies nothing. `--vcon-forward-kind` overrides it |
-| `url` | string | -- | Where the forwarder POSTs each container, `http://` or `https://`. With a `kind` other than `generic` and no path, the store's base URL. Checked when the forwarder starts, by the rule `--vcon-forward-url` follows: sipnab refuses a URL with a user name or password in it, and the message shows that part as `[redacted]`. A URL refused from this key exits `1`, as every refused config value does; the same URL from `--vcon-forward-url` exits `2`. `--vcon-forward-url` overrides it |
+| `url` | string | -- | Where the forwarder POSTs each container, `https://`. With a `kind` other than `generic` and no path, the store's base URL. Checked when the forwarder starts, by the rule `--vcon-forward-url` follows: sipnab refuses a URL with a user name or password in it, and the message shows that part as `[redacted]`. A URL refused from this key exits `1`, as every refused config value does; the same URL from `--vcon-forward-url` exits `2`. `--vcon-forward-url` overrides it |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, `replace_url` and `scitt_url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `replace_url` | string | -- | URL template the forwarder PUTs a container to when the POST answers `409`, with `{uuid}` replaced by the container's `uuid`. Checked when the forwarder starts. A template refused from this key exits `1`; from `--vcon-forward-replace-url`, `2`. `--vcon-forward-replace-url` overrides it |
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it, and beside `--vcon-forward-auth` or `SIPNAB_VCON_FORWARD_AUTH`. A file sipnab cannot read, or one that holds no credential, stops the forwarder with exit 1, as any refused key does. `--vcon-forward-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-forward-ca` overrides it |
@@ -1211,6 +1217,7 @@ more uuids, see
 |-----|------|---------|-------------|
 | `kind` | string | `"generic"` | The kind of store: `generic`, `vcon-store`, `conserver` or `vcon-mcp`. A kind supplies the read path after the path the URL names, the header when the credential is a bare key, and the removal of what the store wraps around the container. `generic` supplies nothing. `--vcon-fetch-kind` overrides it |
 | `url` | string | -- | The store's base URL, or, for the `generic` kind, a URL template holding `{uuid}`. Checked when the fetcher starts, by the rule `--vcon-fetch-url` follows. A URL refused from this key exits `1`; the same URL from `--vcon-fetch-url` exits `2`. `--vcon-fetch-url` overrides it |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it. A file sipnab cannot read, or one that holds no credential, stops the fetcher with exit 1, as any refused key does. `--vcon-fetch-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-fetch-ca` overrides it |
 | `extra_ca` | path | -- | A CA (PEM) trusted for an `https://` store in addition to the host's CA bundle. Refused beside `ca`. `--vcon-fetch-ca` and `--vcon-fetch-extra-ca` each replace both keys |
@@ -1357,7 +1364,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `report_url` | string | -- | The center, `https://HOST:PORT`; `http://` only to loopback. Flag: `--fleet-report-url` |
+| `report_url` | string | -- | The center, `https://HOST:PORT`. Flag: `--fleet-report-url` |
+| `allow_http` | boolean | `false` | Take `http://` in `report_url` and `advertise_url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `report_token_file` | string | -- | The member's `fleet-report` token, readable by this user only. Flag: `--fleet-report-token-file` |
 | `report_ca_file` | string | -- | A PEM CA file to trust for the center. Flag: `--fleet-report-ca-file` |
 | `spool_dir` | string | -- | Where heartbeats wait until the center takes them. Flag: `--fleet-spool-dir` |
@@ -1369,7 +1377,7 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) |
 | `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
 | `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
-| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT` (`http://` only to loopback), sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT`, sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) |
 | `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
 | `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
 | `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |

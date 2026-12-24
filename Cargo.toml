@@ -284,6 +284,9 @@ tokio = { version = "1", features = ["full"], optional = true }
 # line above, so one crypto provider serves every TLS surface. That provider
 # was ring until X25519MLKEM768 was wanted: ring has no post-quantum group.
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"], optional = true }
+# `sipnab cert create`: the certificate for a first try of the
+# HTTPS listeners. On aws-lc-rs, the library rustls already builds.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
 # The live audio route's WebSocket: hyper's upgrade of the request, and
 # hyper-util's adapter from the upgraded connection to tokio I/O. The events
 # route's body is a futures-core Stream. All three are already built under
@@ -370,7 +373,8 @@ wat = "1"
 # read them: no encrypted blob is committed. The encoder is DEV ONLY.
 sevenz-rust2 = { version = "0.28", default-features = false, features = ["aes256", "compress"] }
 # Generates the private CA and the end-entity server certificate the HEP TLS
-# tests hand to rustls. DEV ONLY -- sipnab issues no certificates. It replaces
+# tests hand to rustls. `sipnab cert create` uses it in the shipped build, on
+# aws-lc-rs alone (see the optional `rcgen` above). It replaces
 # shelling out to `openssl`, whose x509 subcommands differ between the OpenSSL
 # on the Linux runners and the LibreSSL on the macOS one, and whose absence
 # would turn a transport test into a skipped one.
@@ -446,7 +450,7 @@ hep = ["native", "dep:rustls", "dep:base64", "dep:aws-lc-rs"]
 # so it is independent of the `api` feature). Needs base64 for Basic-auth and
 # rustls for HTTPS (`--metrics-tls-cert`), served with rustls's blocking
 # stream on the same threads.
-metrics = ["native", "dep:base64", "dep:rustls"]
+metrics = ["native", "dep:base64", "dep:rustls", "dep:rcgen"]
 audio = ["dep:libloading", "dep:libc"]
 # `rustls` and `tokio-rustls` are HTTPS for the API (`--api-tls-cert`). Not
 # `tls`: that feature is capture-side decryption and would drag rsa/aes/cbc in.
@@ -454,7 +458,7 @@ audio = ["dep:libloading", "dep:libc"]
 # (src/output/websocket.rs); rustls already builds it, so it adds no crate.
 # `webpki` reads a verified client certificate's names
 # (`--api-tls-client-ca`); rustls already builds it too.
-api = ["native", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
+api = ["native", "dep:rcgen", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
 mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:aws-lc-rs"]
 mcp-http = ["mcp", "api", "rmcp/transport-streamable-http-server"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:console_error_panic_hook"]

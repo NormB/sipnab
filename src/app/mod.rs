@@ -8,6 +8,8 @@
 
 pub mod batch;
 pub mod bootstrap;
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub mod cert;
 #[cfg(feature = "api")]
 pub mod fleet;
 #[cfg(feature = "api")]

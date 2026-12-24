@@ -3,12 +3,15 @@
 //! When a listener may serve plain HTTP.
 //!
 //! One rule for every listener that answers HTTP: the REST API with its web
-//! console, MCP over HTTP, the metrics endpoint and the fleet center. On an
-//! address that is not loopback, a listener without a certificate does not
-//! start, because tokens and call data would cross the network in clear text.
-//! `--insecure-plain-http-on-network` (with the listener's prefix) allows it
-//! for a TLS proxy in front, as in a container, and logs a warning at each
-//! start.
+//! console, MCP over HTTP, the metrics endpoint and the fleet center. A
+//! listener without a certificate does not start, on this machine too: while
+//! sipnab is down, any local program can take its port and answer in its
+//! place, and a container network or an SSH tunnel can make another machine
+//! look like this one.
+//!
+//! Two options allow plain HTTP, each with the listener's prefix and a
+//! warning at each start: `--plain-http` on a loopback address, and
+//! `--insecure-plain-http-on-network` on any address.
 
 use std::net::SocketAddr;
 
@@ -35,6 +38,8 @@ struct Words {
     /// The flags of its HTTPS pair. Neutral names, because CodeQL's
     /// cleartext-logging query reads a value named for a key as that key.
     pair: (&'static str, &'static str),
+    /// The flag that allows plain HTTP on a loopback address.
+    on_loopback: &'static str,
     /// The flag that allows plain HTTP on any address.
     on_network: &'static str,
 }
@@ -47,34 +52,39 @@ impl HttpListener {
                 name: "REST API",
                 address: "--api",
                 pair: crate::cli::API_TLS_FLAGS,
+                on_loopback: "--api-plain-http",
                 on_network: "--api-insecure-plain-http-on-network",
             },
             Self::Mcp => Words {
                 name: "MCP HTTP",
                 address: "--mcp-bind",
                 pair: crate::cli::MCP_TLS_FLAGS,
+                on_loopback: "--mcp-plain-http",
                 on_network: "--mcp-insecure-plain-http-on-network",
             },
             Self::Metrics => Words {
                 name: "metrics server",
                 address: "--metrics",
                 pair: crate::cli::METRICS_TLS_FLAGS,
+                on_loopback: "--metrics-plain-http",
                 on_network: "--metrics-insecure-plain-http-on-network",
             },
             Self::FleetCenter => Words {
                 name: "fleet center",
                 address: "--listen",
                 pair: ("--tls-cert", "--tls-key"),
+                on_loopback: "--plain-http",
                 on_network: "--insecure-plain-http-on-network",
             },
         }
     }
 }
 
-/// The plain HTTP one listener was allowed to serve. Default: none beyond
-/// loopback.
+/// The plain HTTP one listener was allowed to serve. Default: none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlainHttp {
+    /// `--plain-http`: on a loopback address.
+    pub on_loopback: bool,
     /// `--insecure-plain-http-on-network`: on any address.
     pub on_network: bool,
 }
@@ -94,31 +104,45 @@ pub struct PlainHttpListeners {
 impl PlainHttp {
     /// Why `listener` may not start on `bind`, or `None` when it may.
     ///
-    /// The refusal names both ways out with the flags to type: a certificate,
-    /// or the option that allows plain HTTP.
+    /// The refusal names both ways out with the commands to type: a
+    /// certificate, or the option that allows plain HTTP.
     #[must_use]
     pub fn refusal(self, listener: HttpListener, bind: SocketAddr, tls: bool) -> Option<String> {
-        if tls || self.on_network || is_loopback(bind) {
+        let loopback = crate::net::is_loopback(bind.ip());
+        if tls || self.on_network || (self.on_loopback && loopback) {
             return None;
         }
         let Words {
             name,
             address,
             pair: (first, second),
+            on_loopback,
             on_network,
         } = listener.words();
-        Some(format!(
-            "{name} refuses to start: {address} {bind} is not a loopback address and has no \
-             certificate, so tokens and call data would cross the network in plain HTTP. \
-             To serve HTTPS, use: {address} {bind} {first} cert.pem {second} key.pem. \
-             To serve plain HTTP behind a TLS proxy, as in a container, use: \
-             {address} {bind} {on_network}"
-        ))
+        let https = format!("{address} {bind} {first} tls/cert.pem {second} tls/key.pem");
+        Some(if loopback {
+            format!(
+                "{name} refuses to start: {address} {bind} has no certificate, and plain HTTP is \
+                 off by default, on this machine too: while sipnab is down, any local program can \
+                 take the port and answer in its place. \
+                 To serve HTTPS, make a certificate once with: sipnab cert create --dir tls; \
+                 then use: {https}. \
+                 To serve plain HTTP on this machine, use: {address} {bind} {on_loopback}"
+            )
+        } else {
+            format!(
+                "{name} refuses to start: {address} {bind} is not a loopback address and has no \
+                 certificate, so tokens and call data would cross the network in plain HTTP. \
+                 To serve HTTPS, make a certificate once with: sipnab cert create --dir tls \
+                 --name NAME (the host name or address that clients use); then use: {https}. \
+                 To serve plain HTTP behind a TLS proxy, as in a container, use: \
+                 {address} {bind} {on_network}"
+            )
+        })
     }
 
     /// Refuse `listener` as [`Self::refusal`] does, or warn when it is about
-    /// to serve plain HTTP off loopback. Called once, when the listener
-    /// starts.
+    /// to serve plain HTTP. Called once, when the listener starts.
     ///
     /// # Errors
     ///
@@ -131,10 +155,21 @@ impl PlainHttp {
         if let Some(refusal) = self.refusal(listener, bind, tls) {
             return Err(refusal);
         }
-        if !tls && !is_loopback(bind) {
-            let Words {
-                name, on_network, ..
-            } = listener.words();
+        if tls {
+            return Ok(());
+        }
+        let Words {
+            name,
+            on_loopback,
+            on_network,
+            ..
+        } = listener.words();
+        if crate::net::is_loopback(bind.ip()) {
+            tracing::warn!(
+                "{name} serves plain HTTP on {bind} ({on_loopback}). While sipnab is down, any \
+                 local program can take this port and read the tokens clients send"
+            );
+        } else {
             tracing::warn!(
                 "INSECURE: {name} serves plain HTTP on {bind} ({on_network}). Anyone on the \
                  network path can read the tokens and the call data. Let only the TLS proxy \
@@ -143,12 +178,6 @@ impl PlainHttp {
         }
         Ok(())
     }
-}
-
-/// Whether `bind` is loopback: `127.0.0.0/8`, `::1`, or an IPv4 loopback
-/// address written as IPv6 (`::ffff:127.0.0.1`).
-fn is_loopback(bind: SocketAddr) -> bool {
-    bind.ip().to_canonical().is_loopback()
 }
 
 #[cfg(test)]
@@ -164,10 +193,10 @@ mod tests {
         HttpListener::FleetCenter,
     ];
 
-    /// Off loopback a listener needs a certificate or the option; on
-    /// loopback it needs neither.
+    /// Without a certificate a listener needs an option on every address, and
+    /// `--plain-http` counts on loopback only.
     #[test]
-    fn plain_http_off_loopback_needs_the_option() -> Result<(), TestError> {
+    fn plain_http_needs_the_option_of_its_address() -> Result<(), TestError> {
         for (bind, loopback) in [
             ("127.0.0.1:8080", true),
             ("127.0.0.2:8080", true),
@@ -181,11 +210,25 @@ mod tests {
         ] {
             let addr: SocketAddr = bind.parse()?;
             for listener in LISTENERS {
-                let refused =
-                    |on_network, tls| PlainHttp { on_network }.check(listener, addr, tls).is_err();
-                assert_eq!(refused(false, false), !loopback, "{listener:?} {bind}");
-                assert!(!refused(true, false), "{listener:?} {bind} with the option");
-                assert!(!refused(false, true), "{listener:?} {bind} with TLS");
+                let refused = |on_loopback, on_network, tls| {
+                    PlainHttp {
+                        on_loopback,
+                        on_network,
+                    }
+                    .check(listener, addr, tls)
+                    .is_err()
+                };
+                assert!(refused(false, false, false), "{listener:?} {bind}");
+                assert_eq!(
+                    refused(true, false, false),
+                    !loopback,
+                    "{listener:?} {bind}"
+                );
+                assert!(
+                    !refused(false, true, false),
+                    "{listener:?} {bind} on network"
+                );
+                assert!(!refused(false, false, true), "{listener:?} {bind} with TLS");
             }
         }
         Ok(())
@@ -195,42 +238,32 @@ mod tests {
     /// typed.
     #[test]
     fn the_refusal_names_both_ways_out() -> Result<(), TestError> {
-        let bind: SocketAddr = "0.0.0.0:9000".parse()?;
-        for (listener, commands) in [
-            (
-                HttpListener::RestApi,
-                [
-                    "--api 0.0.0.0:9000 --api-tls-cert cert.pem --api-tls-key key.pem",
-                    "--api 0.0.0.0:9000 --api-insecure-plain-http-on-network",
-                ],
-            ),
-            (
-                HttpListener::Mcp,
-                [
-                    "--mcp-bind 0.0.0.0:9000 --mcp-tls-cert cert.pem --mcp-tls-key key.pem",
-                    "--mcp-bind 0.0.0.0:9000 --mcp-insecure-plain-http-on-network",
-                ],
-            ),
-            (
-                HttpListener::Metrics,
-                [
-                    "--metrics 0.0.0.0:9000 --metrics-tls-cert cert.pem --metrics-tls-key key.pem",
-                    "--metrics 0.0.0.0:9000 --metrics-insecure-plain-http-on-network",
-                ],
-            ),
-            (
-                HttpListener::FleetCenter,
-                [
-                    "--listen 0.0.0.0:9000 --tls-cert cert.pem --tls-key key.pem",
-                    "--listen 0.0.0.0:9000 --insecure-plain-http-on-network",
-                ],
-            ),
-        ] {
-            let refusal = PlainHttp::default()
-                .refusal(listener, bind, false)
-                .ok_or("plain HTTP off loopback was accepted")?;
-            for command in commands {
-                assert!(refusal.contains(command), "missing {command:?}: {refusal}");
+        for bind in ["0.0.0.0:9000", "127.0.0.1:9000"] {
+            let addr: SocketAddr = bind.parse()?;
+            for (listener, address, prefix) in [
+                (HttpListener::RestApi, "--api", "--api-"),
+                (HttpListener::Mcp, "--mcp-bind", "--mcp-"),
+                (HttpListener::Metrics, "--metrics", "--metrics-"),
+                (HttpListener::FleetCenter, "--listen", "--"),
+            ] {
+                let refusal = PlainHttp::default()
+                    .refusal(listener, addr, false)
+                    .ok_or("plain HTTP was accepted")?;
+                let option = if addr.ip().is_loopback() {
+                    "plain-http"
+                } else {
+                    "insecure-plain-http-on-network"
+                };
+                for command in [
+                    "sipnab cert create --dir tls".to_string(),
+                    format!(
+                        "{address} {bind} {prefix}tls-cert tls/cert.pem {prefix}tls-key \
+                         tls/key.pem"
+                    ),
+                    format!("{address} {bind} {prefix}{option}"),
+                ] {
+                    assert!(refusal.contains(&command), "missing {command:?}: {refusal}");
+                }
             }
         }
         Ok(())

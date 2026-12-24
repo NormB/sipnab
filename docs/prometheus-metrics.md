@@ -29,18 +29,23 @@ A deployment can use both.
 
 ## Scrape the metrics of a capture file
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 With `--api`, sipnab keeps serving after it has read a file, until you stop
 it. On a loopback address with no API key, `/metrics` needs no token. Start
 it:
 
 ```bash
-sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 --no-cli-print
+sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print
 ```
 
 From a second terminal, read it:
 
 ```bash
-curl -s http://127.0.0.1:19392/metrics | head -n 16
+curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 16
 ```
 
 The first 16 lines of the scrape:
@@ -78,14 +83,14 @@ The Python, Go and JavaScript examples are the core of the `metrics` programs in
 [`clients/`](../clients/). CI compiles and runs those programs against a sipnab
 replaying a committed capture. Those programs read:
 
-- the base URL from `SIPNAB_URL`, default `http://127.0.0.1:8080`;
+- the base URL from `SIPNAB_URL`, default `https://127.0.0.1:8080`;
 - the token from `SIPNAB_API_KEY`, default `my-secret-token`.
 
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/metrics
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/metrics
 ```
 
 **Python:**
@@ -321,11 +326,18 @@ through your browser.
 # prometheus.yml
 scrape_configs:
   - job_name: sipnab
-    bearer_token: your-api-key
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/sipnab-ca.pem
+    authorization:
+      credentials: your-api-key
     static_configs:
       - targets: ['127.0.0.1:8080']
     scrape_interval: 15s
 ```
+
+`ca_file` is a copy of the certificate sipnab presents, or of the CA that
+issued it ([Make a certificate](auth.md#make-a-certificate)).
 
 A scrape interval of 5 to 15 seconds suits the endpoint. Scrape cost grows
 with the number of tracked dialogs (see `sipnab_diagnosis_total`).
@@ -389,10 +401,10 @@ each of these cases:
   Group-readable stays allowed.
 - the key does not belong to the certificate.
 
-A non-loopback bind needs `--metrics-auth` or `--metrics-auth-file`, and a
-certificate: without either, sipnab does not start. Behind a TLS proxy that
-needs plain HTTP, `--metrics-insecure-plain-http-on-network` allows it, with a
-warning at each start: the credential then crosses that network unencrypted.
+Every bind needs a certificate, and a non-loopback bind also `--metrics-auth`
+or `--metrics-auth-file`: sipnab does not start without them.
+[Secure every listener](auth.md#secure-every-listener) has the two options
+that allow plain HTTP for a TLS proxy.
 
 Each read and each write on a scrape connection times out after 5 seconds, as
 on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`

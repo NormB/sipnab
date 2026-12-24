@@ -7199,7 +7199,11 @@ pub fn read_config(cli: &Cli) -> Result<LoadedConfig, PlanError> {
 /// Mutates process-global parser and dialog-store limits via
 /// `set_parser_limits` / `set_max_messages_per_dialog`, and installs the
 /// topology-hiding Call-ID decoder via `set_th_callid` (`tls` builds).
-pub fn apply_config(cli: &Cli, loaded: LoadedConfig) -> Result<LoadedConfig, PlanError> {
+pub fn apply_config(cli: &Cli, mut loaded: LoadedConfig) -> Result<LoadedConfig, PlanError> {
+    // One flag for every destination of this run; each has its own key.
+    if cli.listener_args.allow_http {
+        loaded.config.allow_http_everywhere();
+    }
     if let Err(e) = loaded.config.limits.validate() {
         return Err(PlanError {
             exit_code: 1,

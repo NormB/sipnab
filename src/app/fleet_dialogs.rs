@@ -135,11 +135,15 @@ impl DrillReport {
     ///
     /// # Errors
     ///
-    /// The URL is refused by the member's own rule
-    /// ([`super::fleet_member::advertise_url`]).
+    /// The URL is too long or does not parse. Its host is not looked up: a
+    /// member could make the center ask DNS for any name, and the center
+    /// pulls only at the URL its operator pinned.
     pub fn check(&self) -> Result<(), String> {
+        use super::https_client::{Endpoint, UrlUse};
         if let Some(url) = &self.advertise_url {
-            super::fleet_member::advertise_url(url)?;
+            super::fleet_member::advertise_url_length(url)?;
+            Endpoint::parse_text(url, UrlUse::FLEET_REPORT, true)
+                .map_err(|e| format!("[fleet] advertise_url {e}"))?;
         }
         Ok(())
     }
@@ -209,6 +213,8 @@ pub struct DrillSettings {
     /// `--drill-allow-loopback`: pull members whose URL resolves to
     /// loopback, as on one host.
     pub allow_loopback: bool,
+    /// `--allow-http`: pull members at an `http://` URL, on loopback only.
+    pub allow_http: bool,
     /// `--ask-ttl-secs`: how long a relayed ask waits for its answer.
     pub ask_ttl: Duration,
 }
@@ -340,7 +346,7 @@ impl DrillCenter {
                 token.display()
             ));
         }
-        let url = pinned_url(&dir.join(format!("{member}.url")))?;
+        let url = pinned_url(&dir.join(format!("{member}.url")), self.settings.allow_http)?;
         if let Some(advertised) = self.report(member).and_then(|r| r.advertise_url)
             && advertised != url
         {
@@ -422,7 +428,7 @@ impl DrillCenter {
 ///
 /// The file is missing, unreadable, writable by other users, over
 /// [`MAX_URL_FILE_BYTES`], or its URL is refused.
-fn pinned_url(file: &Path) -> Result<String, String> {
+fn pinned_url(file: &Path, allow_http: bool) -> Result<String, String> {
     use std::io::Read as _;
     let opened = std::fs::File::open(file).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -461,7 +467,15 @@ fn pinned_url(file: &Path) -> Result<String, String> {
         ));
     }
     let url = text.trim();
-    super::fleet_member::advertise_url(url).map_err(|e| format!("{}: {e}", file.display()))?;
+    super::fleet_member::advertise_url_length(url)
+        .and_then(|()| {
+            super::https_client::Endpoint::parse(
+                url,
+                super::https_client::UrlUse::FLEET_DRILL,
+                allow_http,
+            )
+        })
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(url.to_string())
 }
 
@@ -714,12 +728,11 @@ pub fn pull(
     query: &DrillQuery,
     timeout: Duration,
 ) -> Result<Pulled, String> {
-    let endpoint = super::https_client::Endpoint::parse(url, super::https_client::UrlUse::FLEET)?;
-    if !endpoint.tls && !endpoint.is_loopback() {
-        return Err(format!(
-            "its URL {url} is plain HTTP off loopback; the center sends no token there"
-        ));
-    }
+    let endpoint = super::https_client::Endpoint::parse(
+        url,
+        super::https_client::UrlUse::FLEET_DRILL,
+        settings.allow_http,
+    )?;
     let deadline = std::time::Instant::now() + timeout;
     let addrs = check_addresses(&endpoint, settings.allow_loopback)?;
     let files = super::fleet::read_files(&super::fleet::HostEntry {
@@ -727,6 +740,7 @@ pub fn pull(
         url: url.to_string(),
         token_file: token_file.to_path_buf(),
         ca_file: settings.ca_file.clone(),
+        allow_http: settings.allow_http,
     })?;
     check_drill_token(files.token(), Utc::now())?;
     super::fleet::get_at(&files, &query.target(), &addrs, deadline, &mut |reader| {
@@ -1255,6 +1269,7 @@ mod tests {
             timeout: Duration::from_secs(1),
             max_members: DEFAULT_MAX_MEMBERS,
             allow_loopback: true,
+            allow_http: true,
             ask_ttl: Duration::from_secs(super::super::fleet_asks::DEFAULT_ASK_TTL_SECS),
         }
     }
@@ -1554,7 +1569,7 @@ mod tests {
             Duration::from_secs(1),
         );
         assert!(
-            got.is_err_and(|e| e.contains("plain HTTP")),
+            got.is_err_and(|e| e.contains("not loopback")),
             "refused before any read"
         );
         Ok(())

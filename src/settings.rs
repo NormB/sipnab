@@ -131,6 +131,9 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("alert-json", Link::Key("security", "alert", Merge::Either)),
     ("allow-action", Link::Key("actions", "tfps", Merge::Union)),
     ("allow-coredump", Link::Pending),
+    // One run's intent for every destination; each destination has its own
+    // `allow_http` key.
+    ("allow-http", Link::PerRun),
     ("analyze", Link::PerRun),
     ("api", Link::Pending),
     ("api-accept-archive-passwords", Link::Pending),
@@ -151,6 +154,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "api-max-rows",
         Link::Key("limits", "api_max_rows", Merge::Override),
+    ),
+    (
+        "api-plain-http",
+        Link::Key("api", "plain_http", Merge::Override),
     ),
     (
         "api-rate-limit-per-peer",
@@ -528,6 +535,10 @@ pub const FLAGS: &[(&str, Link)] = &[
         "mcp-output-schemas",
         Link::Key("mcp", "output_schemas", Merge::Override),
     ),
+    (
+        "mcp-plain-http",
+        Link::Key("mcp", "plain_http", Merge::Override),
+    ),
     ("mcp-rate-limit-per-peer", Link::Pending),
     ("mcp-resource-url", Link::Pending),
     ("mcp-revoked-file", Link::Pending),
@@ -586,6 +597,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "metrics-max-conn",
         Link::Key("limits", "metrics_max_conn", Merge::Override),
+    ),
+    (
+        "metrics-plain-http",
+        Link::Key("metrics", "plain_http", Merge::Override),
     ),
     (
         "metrics-tls-cert",
@@ -1056,6 +1071,9 @@ pub const FILE_ONLY: &[(&str, &str, FileOnly)] = &[
     ("fleet", "history_hours", FileOnly::Tuning),
     ("fleet", "drill_max_mib", FileOnly::Tuning),
     ("fleet", "answer_asks", FileOnly::Tuning),
+    ("fleet", "allow_http", FileOnly::Tuning),
+    ("vcon_forward", "allow_http", FileOnly::Tuning),
+    ("vcon_fetch", "allow_http", FileOnly::Tuning),
     ("media", "codec_ie", FileOnly::Table),
     ("media", "listening_context", FileOnly::Tuning),
     ("crash", "reports", FileOnly::Tuning),

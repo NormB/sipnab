@@ -337,7 +337,7 @@ with_client() {
 	shift
 	# From the start, not after a fixed wait: a server shape that ended
 	# before the first poll recorded nothing of answering one.
-	(while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 0.5; done) &
+	(while :; do curl -s -m 1 --cacert "$TLS_DIR/ca.pem" -o /dev/null "$url" || true; sleep 0.5; done) &
 	client=$!
 	"$@"
 	rc=$?
@@ -429,16 +429,26 @@ if [ -n "$IFACE" ]; then
 	# A live -O run: the disk-floor thread's fstatfs, among others, that no
 	# offline write makes.
 	shape live-output timeout 30 "$BIN" -N -d "$IFACE" --duration 15s -O "$OUT/live.pcap" --seccomp log
+	# HTTPS, as every listener serves it: the handshake and the certificate
+	# files are part of what a server run does.
+	TLS_DIR="$WORK/tls"
+	"$BIN" cert create --dir "$TLS_DIR" >/dev/null
+	API_TLS="--api-tls-cert $TLS_DIR/cert.pem --api-tls-key $TLS_DIR/key.pem"
+	METRICS_TLS="--metrics-tls-cert $TLS_DIR/cert.pem --metrics-tls-key $TLS_DIR/key.pem"
 	# The server surfaces, which is where the set actually grows. `live-api`
 	# added eighteen syscalls that eleven earlier shapes never made — socket,
 	# bind, listen, accept and the runtime they pull in. A list derived
 	# without them kills every run that turns a server on.
-	shape live-api with_client http://127.0.0.1:29061/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29061 --seccomp log
-	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --metrics 127.0.0.1:29062 --seccomp log
+	# shellcheck disable=SC2086 # API_TLS and METRICS_TLS are flag lists.
+	shape live-api with_client https://127.0.0.1:29061/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29061 $API_TLS --seccomp log
+	# shellcheck disable=SC2086 # API_TLS and METRICS_TLS are flag lists.
+	shape live-metrics with_client https://127.0.0.1:29062/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --metrics 127.0.0.1:29062 $METRICS_TLS --seccomp log
 	shape live-hep timeout 30 "$BIN" -N -L 127.0.0.1:29060 --duration 15s --seccomp log
-	shape live-mcp timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
-	shape live-all with_client http://127.0.0.1:29065/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
-	shape live-repeat with_client http://127.0.0.1:29066/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29066 --seccomp log
+	shape live-mcp timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --mcp-tls-cert "$TLS_DIR/cert.pem" --mcp-tls-key "$TLS_DIR/key.pem" --seccomp log
+	# shellcheck disable=SC2086 # API_TLS and METRICS_TLS are flag lists.
+	shape live-all with_client https://127.0.0.1:29065/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29064 $API_TLS --metrics 127.0.0.1:29065 $METRICS_TLS --seccomp log
+	# shellcheck disable=SC2086 # API_TLS and METRICS_TLS are flag lists.
+	shape live-repeat with_client https://127.0.0.1:29066/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29066 $API_TLS --seccomp log
 fi
 
 COMBINED="$WORK/combined.log"

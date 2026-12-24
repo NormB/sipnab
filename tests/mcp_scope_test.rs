@@ -86,6 +86,7 @@ fn spawn_with_stderr_and(
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--mcp-signing-key",

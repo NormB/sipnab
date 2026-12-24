@@ -45,13 +45,19 @@ The `.deb` and `.rpm` packages install `sipnab.service` and leave it stopped.
 It runs:
 
 ```text
-/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
+/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
 ```
 
 - `-N -d any` captures on every interface, headless.
 - `--no-cli-print` keeps the per-message stream out of the journal.
 - `--syslog` sends security alerts to syslog. See [Where the log goes](#where-the-log-goes).
-- `--metrics 127.0.0.1:9090` serves Prometheus metrics on loopback.
+- `--metrics 127.0.0.1:9090` serves Prometheus metrics on loopback, over
+  HTTPS with the certificate the next item makes.
+- Before the first start, `ExecStartPre=` makes `cert.pem`, `key.pem` and
+  `ca.pem` in `/etc/sipnab/tls` with `sipnab cert create`, for `localhost`, `127.0.0.1` and `::1`,
+  valid for ten years. It leaves files that are there as they are, so put your
+  own certificate there to use it. Clients trust `ca.pem`.
 - The unit runs as the `sipnab` user, with `CAP_NET_RAW` and `CAP_NET_ADMIN`
   as ambient capabilities. Nothing in it runs as root.
 - It may write only to `/var/lib/sipnab` (`StateDirectory=sipnab`, mode 0700).
@@ -76,7 +82,8 @@ systemctl status sipnab --no-pager
      Active: active (running) since Tue 2026-11-03 14:34:43 UTC; 3s ago
    Main PID: 218 (sipnab)
      CGroup: /system.slice/sipnab.service
-             └─218 /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
+             └─218 /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+               --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
 ```
 
 Read its startup lines. The first line, the generated capture filter, is long
@@ -95,7 +102,7 @@ INFO sipnab::output::prometheus_server: Prometheus metrics server listening on 1
 Scrape the metrics endpoint:
 
 ```bash
-curl -s 127.0.0.1:9090/metrics | head -3
+curl --cacert /etc/sipnab/tls/ca.pem -s https://127.0.0.1:9090/metrics | head -3
 ```
 
 ```text
@@ -114,7 +121,8 @@ grep -h CapEff /proc/"$(pgrep -x sipnab)"/task/*/status | sort -u
 ```
 
 ```text
-sipnab   /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
+sipnab   /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
 CapEff:	0000000000000000
 ```
 
@@ -155,14 +163,15 @@ appears in the process list.
   EnvironmentFile=/etc/sipnab/api.env
   ExecStart=
   ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+    --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
       --api 0.0.0.0:8443 --api-allowed-host capture01.example.net \
-      --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
+      --api-tls-cert /etc/sipnab/api/cert.pem --api-tls-key /etc/sipnab/api/key.pem
   EOF
   ```
 
   sipnab does not start on an address other than loopback without a
-  certificate. [Make a certificate](@/docs/auth.md#make-a-certificate) makes the two
-  files and `ca.pem`, which clients trust.
+  certificate. [Make a certificate](@/docs/auth.md#make-a-certificate) makes one that
+  names `capture01.example.net`.
 
 - Load it and restart:
 
@@ -178,7 +187,7 @@ and without it.
 ```bash
 # Run all of these, in order.
 TOKEN="$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token')"
-SIPNAB="--cacert /etc/sipnab/ca.pem --resolve capture01.example.net:8443:127.0.0.1"
+SIPNAB="--cacert /etc/sipnab/api/ca.pem --resolve capture01.example.net:8443:127.0.0.1"
 curl -s -o /dev/null -w '%{http_code}\n' $SIPNAB https://capture01.example.net:8443/v1/stats
 curl -s -o /dev/null -w '%{http_code}\n' $SIPNAB -H "Authorization: Bearer $TOKEN" https://capture01.example.net:8443/v1/stats
 ```
@@ -216,7 +225,9 @@ unit.
 
   [Service]
   Type=simple
-  ExecStart=/usr/local/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
+  ExecStart=/usr/local/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+    --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
+  ExecStartPre=+/bin/sh -ec 'test -e /etc/sipnab/tls/key.pem || { /usr/local/bin/sipnab cert create --days 3650 --dir /etc/sipnab/tls && chgrp sipnab /etc/sipnab/tls/key.pem && chmod 640 /etc/sipnab/tls/key.pem; }'
   User=sipnab
   Group=sipnab
   AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
@@ -807,7 +818,7 @@ The refusals a service meets most often:
 | `REST API refuses to start: --api 0.0.0.0:18080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied.` | 2 | Bind `127.0.0.1`, or give a key as in [Change the packaged unit with a drop-in](#change-the-packaged-unit-with-a-drop-in) |
 | `MCP HTTP refuses to start: --mcp-bind 0.0.0.0:18731 is non-loopback but no --mcp-token / --mcp-token-file / SIPNAB_MCP_TOKEN / --mcp-signing-key / --mcp-signing-key-file / SIPNAB_MCP_SIGNING_KEY was supplied. Bind 127.0.0.1, or supply one of them.` | 2 | Bind `127.0.0.1`, or give a token file |
 | `metrics server refuses to start: --metrics 0.0.0.0:19090 is non-loopback but no --metrics-auth / --metrics-auth-file was supplied.` | 2 | Bind `127.0.0.1`, or give `--metrics-auth-file` |
-| `REST API refuses to start: --api 0.0.0.0:18080 is not a loopback address and has no certificate` (`MCP HTTP` and `metrics server` say the same) | 2 | Give the certificate and the key the message names, or bind `127.0.0.1` |
+| `REST API refuses to start: --api 127.0.0.1:18080 has no certificate` (`MCP HTTP` and `metrics server` say the same) | 2 | A drop-in from before 0.6.0 names no certificate. Add the two flags the message names, with the files in `/etc/sipnab/tls` |
 | `HEP listener refuses to start: --hep-listen 0.0.0.0:19060 is non-loopback but neither a shared secret (--hep-auth / --hep-auth-file) nor a source allowlist (--hep-allow) was configured.` | 2 | Add `--hep-allow` with your SIP servers' addresses, or a secret |
 | `HEP listener refuses to start: --hep-listen "19060" is not an address. Give it as IP:PORT, for example 127.0.0.1:9060.` | 2 | Give the listener an address and a port, such as `127.0.0.1:19060` |
 | `HEP listener refuses to start: --hep-listen localhost:19060 names a host, and sipnab does not resolve a name to decide whether it is loopback.` | 2 | Use a literal address such as `127.0.0.1:19060`, or add `--hep-allow` or a secret |

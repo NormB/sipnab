@@ -305,15 +305,6 @@
       "why": "describe() WARN arm in vcon_fetch.rs."
     },
     {
-      "file": "src/app/vcon_forward.rs",
-      "call": "warn!(\"{warning}\")",
-      "count": 1,
-      "carries": [
-        "{endpoint} is plain http to another machine: the auth header and every container cross the network unencrypted. Use https:// for anything but loopback"
-      ],
-      "why": "plaintext_warning in vcon_forward.rs."
-    },
-    {
       "file": "src/cli.rs",
       "call": "Error::CliValidation(refusal)",
       "count": 4,
@@ -744,13 +735,6 @@
       "count": 1,
       "carries": [],
       "why": "Fetcher::new error includes vcon_forward.rs::client_config, which passes through src/tls_files pem_certificates and rustls error text verbatim."
-    },
-    {
-      "file": "src/app/vcon_fetch.rs",
-      "call": "warn!(\"{warning}\")",
-      "count": 1,
-      "carries": [],
-      "why": "src/app/vcon_forward.rs::plaintext_warning (different in-scope file, format! not a site); the same text is carried under the vcon_forward.rs site."
     },
     {
       "file": "src/app/vcon_forward.rs",

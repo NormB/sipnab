@@ -12,7 +12,12 @@ Type=simple
 # upgrade replaces it. The REST API is off until a drop-in adds --api,
 # with the key in SIPNAB_API_KEY from an EnvironmentFile= so that it never
 # appears on the command line.
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+    --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
+# HTTPS for the metrics endpoint: makes a certificate for this machine's
+# loopback names at the first start, as root (`+`), and hands the key to the
+# sipnab group. Files that are there stay, so your own pair works too.
+ExecStartPre=+/bin/sh -ec 'test -e /etc/sipnab/tls/key.pem || { /usr/bin/sipnab cert create --days 3650 --dir /etc/sipnab/tls && chgrp sipnab /etc/sipnab/tls/key.pem && chmod 640 /etc/sipnab/tls/key.pem; }'
 # Both packages create the sipnab user. The two capabilities are all that
 # live capture needs, so the daemon never runs as root.
 User=sipnab

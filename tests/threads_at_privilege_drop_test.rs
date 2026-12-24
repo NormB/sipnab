@@ -390,7 +390,7 @@ mod before_the_launch {
             &["--internal-kill-worker"],
         ),
         (
-            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),",
+            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),",
             &[
                 "g729 install",
                 "g729 internal-fetch",
@@ -406,6 +406,7 @@ mod before_the_launch {
                 "fleet history",
                 "fleet calls",
                 "fleet dialogs",
+                "cert create",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:
@@ -485,7 +486,7 @@ mod before_the_launch {
             .collect()
     }
 
-    /// For each line of `text` that ends the process: that line with the three
+    /// For each line of `text` that ends the process: that line with the four
     /// code lines above it.
     fn exit_sites(text: &str) -> Vec<String> {
         let lines = code_lines(text);
@@ -493,7 +494,7 @@ mod before_the_launch {
             .iter()
             .enumerate()
             .filter(|(_, line)| EXIT_SPELLINGS.iter().any(|s| line.contains(s)))
-            .map(|(at, _)| lines[at.saturating_sub(3)..=at].join("\n"))
+            .map(|(at, _)| lines[at.saturating_sub(4)..=at].join("\n"))
             .collect()
     }
 

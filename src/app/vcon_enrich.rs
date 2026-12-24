@@ -56,8 +56,8 @@ use crate::output::vcon::{Analysis, Attachment, Vcon};
 /// What an enrichment service's trust refusals name: the service has no CA
 /// setting, so each names its URL key.
 const ENRICH_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::TrustNames {
-    ca: "[[vcon.enrich]] url",
-    extra: "[[vcon.enrich]] url",
+    ca: "[[vcon.enrich]] ca",
+    extra: "[[vcon.enrich]] ca",
     issuer: "the service's CA",
 };
 
@@ -129,9 +129,9 @@ impl Service {
 ///
 /// A message naming the enrichment: an unusable or repeated name, no rules or
 /// a rule no `[[vcon.rule]]` defines, both or neither of `url` and `command`,
-/// an `http://` URL to anything but a loopback address, a `send` other than
-/// `audio` and `signaling`, a `timeout_secs` of 0 or above an hour, or an
-/// auth file that does not load.
+/// an `http://` URL without `allow_http` or to anything but a loopback
+/// address, a `send` other than `audio` and `signaling`, a `timeout_secs` of
+/// 0 or above an hour, or an auth file or CA file that does not load.
 pub fn services(
     config: &[crate::config::VconEnrichConfig],
     rule_names: &[&str],
@@ -169,14 +169,9 @@ pub fn services(
                 let endpoint = crate::app::vcon_forward::Endpoint::parse(
                     url,
                     crate::app::https_client::UrlUse::ENRICHER,
+                    entry.allow_http.unwrap_or(false),
                 )
                 .map_err(say)?;
-                if !endpoint.tls && !is_loopback_host(&endpoint.host) {
-                    return Err(say(format!(
-                        "'{url}' sends call content in the clear to another host; use https:// \
-                         (plain http:// is for a service on this host, 127.0.0.1 or ::1)"
-                    )));
-                }
                 (Target::Url(endpoint), url.clone())
             }
             (None, Some(command)) => (
@@ -228,7 +223,8 @@ pub fn services(
             .map_err(say)?;
         let tls = match &target {
             Target::Url(endpoint) if endpoint.tls => Some(
-                crate::app::vcon_forward::client_config(None, None, &ENRICH_TRUST).map_err(say)?,
+                crate::app::vcon_forward::client_config(entry.ca.as_deref(), None, &ENRICH_TRUST)
+                    .map_err(say)?,
             ),
             _ => None,
         };
@@ -246,14 +242,6 @@ pub fn services(
         }));
     }
     Ok(out)
-}
-
-/// Whether `host` is a loopback address or `localhost`.
-fn is_loopback_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("localhost")
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// One leg's audio for the request.
@@ -1898,16 +1886,5 @@ mod tests {
         ran.sort_unstable();
         assert_eq!(ran, [1, 2]);
         Ok(())
-    }
-
-    /// `http://` is for a service on this host only.
-    #[test]
-    fn plain_http_is_for_this_host_only() {
-        for host in ["127.0.0.1", "::1", "localhost", "LocalHost", "127.9.9.9"] {
-            assert!(is_loopback_host(host), "{host}");
-        }
-        for host in ["192.0.2.7", "example.com", "10.0.0.1"] {
-            assert!(!is_loopback_host(host), "{host}");
-        }
     }
 }

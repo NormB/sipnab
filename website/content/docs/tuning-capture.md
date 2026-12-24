@@ -698,19 +698,23 @@ irrelevant. Look outside sipnab:
 
 ### Read the interface's own counters
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 sipnab's two drop counters describe its capture handle. The interface keeps
 counters of its own in `/sys/class/net`, and sipnab reports them beside its
 own on the runtime surface: REST `GET /v1/runtime` and the MCP `runtime_stats`
 tool. Start the capture with the REST API on:
 
 ```bash
-sudo sipnab -N -d eth0 --api 127.0.0.1:8080
+sudo sipnab -N -d eth0 --api 127.0.0.1:8080 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 Then, from another terminal:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/runtime | jq .interfaces
+curl --cacert tls/ca.pem -s https://127.0.0.1:8080/v1/runtime | jq .interfaces
 ```
 
 A run on a lab bridge, `hepx`, answered:

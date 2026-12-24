@@ -383,14 +383,14 @@ const LOOPBACK_BIND: &str = "127.0.0.1:0";
 const LOOPBACK_DISCARD: &str = "127.0.0.1:9";
 
 /// Where a vCon forwarder posts, in place of the store the page names.
-const LOOPBACK_DISCARD_URL: &str = "http://127.0.0.1:9/v1/vcons";
+const LOOPBACK_DISCARD_URL: &str = "https://127.0.0.1:9/v1/vcons";
 
 /// Where a vCon forwarder PUTs on a `409`, in place of the page's template.
-const LOOPBACK_DISCARD_REPLACE_URL: &str = "http://127.0.0.1:9/v1/vcons/{uuid}";
+const LOOPBACK_DISCARD_REPLACE_URL: &str = "https://127.0.0.1:9/v1/vcons/{uuid}";
 
 /// Where a vCon fetcher reads, in place of the store the page names: a
 /// template, which every kind takes as written.
-const LOOPBACK_DISCARD_FETCH_URL: &str = "http://127.0.0.1:9/v1/vcons/{uuid}";
+const LOOPBACK_DISCARD_FETCH_URL: &str = "https://127.0.0.1:9/v1/vcons/{uuid}";
 
 /// URL flags naming a store the vCon forwarder TRANSMITS to, each with the
 /// discard-port URL it is rewritten to. A URL, not an address, so they are
@@ -949,7 +949,9 @@ fn nothing_is_left_unrun_without_a_reason() -> Result<(), TestError> {
 /// sipnab's arguments takes it out of the run, which is how the old README's
 /// `--call-report "$CALL_ID"` went unexecuted. The one bucket allowed besides
 /// the run ones is `SideEffects`, for `sudo sipnab --setup-caps`, which the
-/// first-run section has to show and this suite must never execute.
+/// first-run section has to show and this suite must never execute, and for
+/// `sipnab cert create`, which `tests/cert_command_test.rs` runs with the
+/// commands around it.
 #[test]
 fn the_readme_commands_are_walked_and_all_run() -> Result<(), TestError> {
     let readme: Vec<Invocation> = documented_invocations()?
@@ -972,7 +974,7 @@ fn the_readme_commands_are_walked_and_all_run() -> Result<(), TestError> {
             plan.why(),
             inv.text
         );
-        ran += usize::from(plan.is_run());
+        ran += usize::from(plan.is_run() || inv.text.starts_with("sipnab cert create"));
     }
     assert!(
         ran + 1 >= readme.len(),

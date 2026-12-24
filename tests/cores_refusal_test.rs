@@ -54,7 +54,7 @@ const IGNORED: &[&[&str]] = &[
     &["--tshark-filter", "sip"],
     &["--recommend-block", "all"],
     &["--hep-send", "127.0.0.1:9"],
-    &["--api", "127.0.0.1:0"],
+    &["--api", "127.0.0.1:0", "--api-plain-http"],
     &["--evidence-out", "-"],
     &["--srtp-keys", "/nonexistent"],
     &["--dtls-keylog", "/nonexistent"],

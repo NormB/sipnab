@@ -32,7 +32,7 @@ lc = _load("leg_correlate")
 
 def node(instance: str, dialogs=None, streams=None) -> dict:
     return {
-        "base": f"http://127.0.0.1/{instance}",
+        "base": f"https://127.0.0.1/{instance}",
         "node": instance,
         "instance": instance,
         "source": "live",
@@ -170,7 +170,7 @@ def test_a_dead_capture_point_stops_the_report(monkeypatch):
 
     monkeypatch.setattr(lc.urllib.request, "urlopen", refused)
     with pytest.raises(SystemExit) as e:
-        lc.preflight(["http://127.0.0.1:8080", "http://127.0.0.1:8081"], "k")
+        lc.preflight(["https://127.0.0.1:8080", "https://127.0.0.1:8081"], "k")
     msg = str(e.value)
     assert "8080" in msg, "the failing node must be named"
     assert "half the evidence" in msg, "and why its absence matters"
@@ -191,7 +191,7 @@ def test_preflight_passes_when_every_node_answers(monkeypatch):
             return False
 
     monkeypatch.setattr(lc.urllib.request, "urlopen", lambda *a, **k: Ok(b"{}"))
-    lc.preflight(["http://127.0.0.1:8080", "http://127.0.0.1:8081"], "k")
+    lc.preflight(["https://127.0.0.1:8080", "https://127.0.0.1:8081"], "k")
 
 
 def test_the_table_names_every_codec_the_relay_carried():

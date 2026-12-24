@@ -45,6 +45,9 @@ pub struct UrlUse {
     /// The setting this surface reads credentials from, or `None` when it
     /// takes none.
     pub credentials: Option<&'static str>,
+    /// The setting that allows `http://` to this machine, as a refusal names
+    /// it, or `None` where no setting does.
+    pub allow_http: Option<&'static str>,
 }
 
 impl UrlUse {
@@ -52,62 +55,87 @@ impl UrlUse {
     pub const FORWARDER: Self = Self {
         client: "the forwarder",
         credentials: Some("--vcon-forward-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_forward] allow_http = true)"),
     };
     /// The forwarder's transparency service URL.
     pub const FORWARDER_SCITT: Self = Self {
         client: "the forwarder",
         credentials: Some("--vcon-forward-scitt-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_forward] allow_http = true)"),
     };
     /// The vCon fetcher's store URL.
     pub const FETCHER: Self = Self {
         client: "the fetcher",
         credentials: Some("--vcon-fetch-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_fetch] allow_http = true)"),
     };
     /// A `[[vcon.enrich]]` service URL.
     pub const ENRICHER: Self = Self {
         client: "the enricher",
         credentials: Some("[[vcon.enrich]] auth_file"),
+        allow_http: Some("--allow-http (or allow_http = true in this [[vcon.enrich]])"),
     };
     /// An instance URL in a `sipnab fleet` hosts file.
     pub const FLEET: Self = Self {
         client: "sipnab fleet",
         credentials: Some("the host's token_file"),
+        allow_http: Some("allow_http = true in its [[host]]"),
     };
     /// A fleet member's center URL, `[fleet] report_url`.
     pub const FLEET_REPORT: Self = Self {
         client: "the fleet member",
         credentials: Some("--fleet-report-token-file"),
+        allow_http: Some("--allow-http (or [fleet] allow_http = true)"),
+    };
+    /// The URL a fleet center pulls a member at.
+    pub const FLEET_DRILL: Self = Self {
+        client: "the fleet center",
+        credentials: Some("--drill-token-dir"),
+        allow_http: Some("--allow-http"),
     };
     /// A URL sipnab reads without credentials: one named inside a vCon, a
     /// transparency service's `Location`, or the G.729 package download.
     pub const DOWNLOAD: Self = Self {
         client: "sipnab",
         credentials: None,
+        allow_http: None,
     };
 }
 
 impl Endpoint {
-    /// Whether the host is this machine: `localhost` or a loopback address.
-    ///
-    /// The one rule for where plain `http://` crosses no network: the vCon
-    /// forwarder warns off it, and a fleet member refuses off it.
-    #[must_use]
-    pub fn is_loopback(&self) -> bool {
-        self.host.eq_ignore_ascii_case("localhost")
-            || self
-                .host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    }
-
-    /// Parse an `http://` or `https://` URL read by `user`.
+    /// Parse an `https://` URL read by `user`, or with `allow_http` an
+    /// `http://` URL to this machine.
     ///
     /// # Errors
     ///
-    /// Any other scheme, whitespace, an empty host, a bad port, credentials
-    /// in the URL (they would reach the log) or a fragment. The scheme and
-    /// credential refusals name `user`.
-    pub fn parse(url: &str, user: UrlUse) -> Result<Self, String> {
+    /// Any other scheme, `http://` without `allow_http` or to a host with an
+    /// address that is not loopback, whitespace, an empty host, a bad port,
+    /// credentials in the URL (they would reach the log) or a fragment. The
+    /// scheme and credential refusals name `user`.
+    ///
+    /// # Side effects
+    ///
+    /// Resolves the host of an allowed `http://` URL. A name that does not
+    /// resolve yet is accepted: `connect` checks each address again before
+    /// it connects to it.
+    pub fn parse(url: &str, user: UrlUse, allow_http: bool) -> Result<Self, String> {
+        let endpoint = Self::parse_text(url, user, allow_http)?;
+        if !endpoint.tls
+            && let Ok(addrs) = resolve(&endpoint)
+        {
+            check_plain_http(&endpoint, addrs.as_slice())?;
+        }
+        Ok(endpoint)
+    }
+
+    /// [`Self::parse`] without its lookup: the host of an `http://` URL is
+    /// checked only when it is an address. For a URL that another machine
+    /// sent and sipnab does not connect to.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::parse`], but for a name.
+    pub fn parse_text(url: &str, user: UrlUse, allow_http: bool) -> Result<Self, String> {
         // Every refusal below quotes the URL; none may quote its userinfo.
         let shown = crate::app::run_provenance::redact_url_userinfo(url);
         let (tls, rest) = if let Some(rest) = url.strip_prefix("https://") {
@@ -116,10 +144,17 @@ impl Endpoint {
             (false, rest)
         } else {
             let client = user.client;
-            return Err(format!(
-                "'{shown}': {client} speaks http:// and https:// only"
-            ));
+            return Err(format!("'{shown}': {client} speaks https:// only"));
         };
+        if !tls && !allow_http {
+            if let Some(setting) = user.allow_http {
+                return Err(format!(
+                    "'{shown}' is plain HTTP: use https://, or allow plain HTTP to this \
+                     machine with {setting}"
+                ));
+            }
+            return Err(format!("'{shown}' is plain HTTP: use https://"));
+        }
         if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(format!("'{shown}': a URL cannot hold whitespace"));
         }
@@ -159,12 +194,16 @@ impl Endpoint {
         } else {
             target.to_string()
         };
-        Ok(Self {
+        let endpoint = Self {
             tls,
             host: host.to_string(),
             port,
             target,
-        })
+        };
+        if let Ok(ip) = endpoint.host.parse::<std::net::IpAddr>() {
+            check_plain_http(&endpoint, &[(ip, endpoint.port).into()])?;
+        }
+        Ok(endpoint)
     }
 
     /// The port this scheme uses when the URL names none.
@@ -193,6 +232,31 @@ impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let scheme = if self.tls { "https" } else { "http" };
         write!(f, "{scheme}://{}{}", self.host_header(), self.target)
+    }
+}
+
+/// Refuse to send plain HTTP to `endpoint` unless every address of `addrs`
+/// is loopback.
+///
+/// Every address, not the one that is tried first: a name with a loopback
+/// address and another one would send the request to another machine whenever
+/// the first does not answer. Nothing is asked of an `https://` endpoint.
+///
+/// # Errors
+///
+/// The first address that is not loopback, named.
+fn check_plain_http(endpoint: &Endpoint, addrs: &[std::net::SocketAddr]) -> Result<(), String> {
+    if endpoint.tls {
+        return Ok(());
+    }
+    match addrs.iter().find(|a| !crate::net::is_loopback(a.ip())) {
+        None => Ok(()),
+        Some(addr) => Err(format!(
+            "'{}' has the address {}, which is not loopback; sipnab sends plain HTTP to this \
+             machine only. Use https://",
+            endpoint.host,
+            addr.ip()
+        )),
     }
 }
 
@@ -261,6 +325,7 @@ pub(crate) fn exchange_at<T>(
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
+    check_plain_http(endpoint, addrs)?;
     let mut last = format!("'{}' resolved to no address", endpoint.host);
     for addr in addrs {
         let left = left_until(deadline).map_err(|e| format!("{addr}: {e}"))?;
@@ -490,9 +555,12 @@ pub(crate) fn resolve(
 }
 
 /// Connect to `endpoint`, trying each address it resolves to, and set the
-/// read and write timeouts.
+/// read and write timeouts. Plain HTTP connects only when every one of those
+/// addresses is loopback, and to the address that was checked: the host is
+/// looked up once.
 fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Socket, String> {
     let addrs = resolve(endpoint)?;
+    check_plain_http(endpoint, addrs.as_slice())?;
     let mut last = format!("'{}' resolved to no address", endpoint.host);
     for addr in addrs {
         match std::net::TcpStream::connect_timeout(&addr, timeout) {
@@ -777,6 +845,86 @@ fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
 mod tests {
     use super::*;
 
+    /// `http://` needs the option, and then goes to loopback only: by
+    /// address, by a name, and by the short forms (`127.1`, `10.1`) that a
+    /// resolver reads as an address.
+    #[test]
+    fn plain_http_goes_to_this_machine_only_and_with_the_option() {
+        for (url, loopback) in [
+            ("http://127.0.0.1:8000/x", true),
+            ("http://127.0.0.2:8000/x", true),
+            ("http://[::1]:8000/x", true),
+            ("http://[::ffff:127.0.0.1]:8000/x", true),
+            ("http://localhost:8000/x", true),
+            ("http://127.1:8000/x", true),
+            ("http://120.0.0.1:8000/x", false),
+            ("http://10.0.0.1:8000/x", false),
+            ("http://10.1:8000/x", false),
+            ("http://0.0.0.0:8000/x", false),
+            ("http://[::]:8000/x", false),
+            ("http://[::ffff:10.0.0.1]:8000/x", false),
+        ] {
+            let without = Endpoint::parse(url, UrlUse::FORWARDER, false);
+            assert!(
+                without.is_err_and(|e| e.contains("--allow-http")),
+                "{url} without the option"
+            );
+            let with = Endpoint::parse(url, UrlUse::FORWARDER, true);
+            assert_eq!(with.is_ok(), loopback, "{url} with the option: {with:?}");
+            if let Err(e) = with {
+                assert!(e.contains("not loopback"), "{url}: {e}");
+            }
+        }
+        // A surface with no such option takes none.
+        let refused = Endpoint::parse("http://127.0.0.1/x", UrlUse::DOWNLOAD, false);
+        assert!(
+            refused.is_err_and(|e| e.contains("use https://")),
+            "a download takes no plain HTTP"
+        );
+    }
+
+    /// A name counts as loopback only when every address it has is: with one
+    /// other address nothing is sent, not even to the loopback one.
+    #[test]
+    fn one_other_address_refuses_the_name() -> Result<(), Box<dyn std::error::Error>> {
+        let endpoint = |scheme: &str| {
+            Endpoint::parse_text(
+                &format!("{scheme}://store.invalid/"),
+                UrlUse::FORWARDER,
+                true,
+            )
+        };
+        let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], 80));
+        let other = std::net::SocketAddr::from(([10, 0, 0, 1], 80));
+        for addrs in [&[loopback, other][..], &[other, loopback], &[other]] {
+            let got = check_plain_http(&endpoint("http")?, addrs);
+            assert!(got.is_err_and(|e| e.contains("10.0.0.1")), "{addrs:?}");
+            assert!(
+                check_plain_http(&endpoint("https")?, addrs).is_ok(),
+                "HTTPS goes to any address: {addrs:?}"
+            );
+        }
+        assert!(
+            check_plain_http(&endpoint("http")?, &[loopback]).is_ok(),
+            "loopback alone is this machine"
+        );
+        Ok(())
+    }
+
+    /// The check runs again when it connects: a name that resolved to
+    /// loopback at the start and to another machine later gets nothing.
+    #[test]
+    fn a_connection_checks_the_addresses_it_uses() -> Result<(), Box<dyn std::error::Error>> {
+        // `10.1` is 10.0.0.1 to a resolver, and no address to the parser.
+        let endpoint = Endpoint::parse_text("http://10.1:9/", UrlUse::FORWARDER, true)?;
+        let got = exchange(&endpoint, Duration::from_secs(5), None, b"x", |_| Ok(()));
+        assert!(
+            got.as_ref().is_err_and(|e| e.contains("not loopback")),
+            "{got:?}"
+        );
+        Ok(())
+    }
+
     /// [`exchange_at`] goes to the addresses it is given and looks nothing
     /// up: the host here has no address at all.
     #[cfg(feature = "api")]
@@ -791,7 +939,7 @@ mod tests {
                 let _ = sock.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
             }
         });
-        let endpoint = Endpoint::parse("http://member.invalid/", UrlUse::DOWNLOAD)?;
+        let endpoint = Endpoint::parse("http://member.invalid/", UrlUse::DOWNLOAD, true)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let status = exchange_at(
             &endpoint,

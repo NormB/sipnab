@@ -20,6 +20,17 @@ entry that carries them.
 
 ### Added
 
+- **`sipnab cert create` makes a certificate for a first try or a private network.**
+  - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
+  - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
+  - Effect: a client that trusts `ca.pem` trusts this one certificate; the key that signed it is not kept.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
+- **A TLS listener warns when its certificate has expired or soon expires.**
+  - Effect: at the start, from 14 days before the end; the log line names the listener, the file and the date.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
+- **An enrichment service can have its own CA.**
+  - Effect: `ca` in a `[[vcon.enrich]]` names the only CA file trusted for its `https://` URL.
+  - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
 - **`--tls-profile approved` offers only TLS algorithms that a NIST standard approves.**
   - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, on every TLS listener and client, `[tls] profile` included.
   - Effect: `sipnab_tls_unapproved_last_use_timestamp_seconds` shows when a connection last used an algorithm the profile leaves out.
@@ -27,12 +38,22 @@ entry that carries them.
 
 ### Changed
 
-- **Breaking: a listener on an address other than loopback needs HTTPS.**
-  - Was: the REST API, MCP over HTTP and the metrics endpoint served plain HTTP there with a warning, when a credential was set.
-  - Effect: without a certificate sipnab does not start, exit 2, and the message holds the flags to add.
-  - Do: give `--api-tls-cert` and `--api-tls-key`, or the `--mcp-` or `--metrics-` pair; clients then use `https://`.
-  - Do: behind a TLS proxy in another container, add `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network` or `--metrics-insecure-plain-http-on-network`; sipnab warns at each start.
-  - Docs: [API TLS](docs/rest-api.md#api-tls)
+- **Breaking: the REST API, MCP over HTTP, metrics and the fleet center need HTTPS.**
+  - Was: they served plain HTTP on loopback, and all but the center off loopback with a credential set.
+  - Effect: without a certificate sipnab does not start, exit 2, and the message holds the commands to run.
+  - Do: run `sipnab cert create --dir tls`, add the two flags the message names, and have clients use `https://` and trust `tls/ca.pem`.
+  - Do: for a TLS proxy on this host use `--api-plain-http`, `--mcp-plain-http` or `--metrics-plain-http`; in another container, `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network` or `--metrics-insecure-plain-http-on-network`; sipnab warns at each start.
+  - Docs: [Secure every listener](docs/auth.md#secure-every-listener)
+- **Breaking: sipnab sends vCons, fleet reports and enrichment requests over `https://` only.**
+  - Was: `http://` was accepted; the vCon forwarder and fetcher warned when it left the machine.
+  - Effect: `--allow-http`, or `allow_http = true` beside the URL, allows `http://` to this machine only; every address of the host must be loopback.
+  - Do: use `https://`, with the store's CA file where it has its own; for a service on this machine, add `--allow-http`.
+  - Do: in a `sipnab fleet` hosts file, add `allow_http = true` to a `[[host]]` on this machine that has no HTTPS.
+  - Docs: [Secure every listener](docs/auth.md#secure-every-listener)
+- **Breaking: the packaged unit serves its metrics over HTTPS.**
+  - Effect: its first start makes `cert.pem`, `key.pem` and `ca.pem` in `/etc/sipnab/tls` for the loopback names, and leaves files that are there.
+  - Do: scrape `https://127.0.0.1:9090` with that `ca.pem` as `ca_file`; in a drop-in with its own `ExecStart=`, add the two `--metrics-tls-` flags.
+  - Docs: [Start the packaged unit](docs/run-as-a-service.md#start-the-packaged-unit)
 - **One cryptographic library, aws-lc-rs, protects all of sipnab's own data.**
   - Effect: Tokens, HEP authentication, redaction, vCon signing and encryption keep their formats; older files and tokens still work.
   - Effect: In the library crate, capture decryption moved from `sipnab::crypto` and `sipnab::capture::rsa_key` to `sipnab::analysis_crypto`.

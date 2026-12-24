@@ -85,6 +85,15 @@
           "value": null,
           "values": null
         },
+        "--allow-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--analyze": {
           "default": null,
           "env": null,
@@ -198,6 +207,18 @@
           "short": null,
           "value": "<N>",
           "values": null
+        },
+        "--api-plain-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
         },
         "--api-rate-limit-per-peer": {
           "default": null,
@@ -1842,6 +1863,18 @@
             "false"
           ]
         },
+        "--mcp-plain-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--mcp-rate-limit-per-peer": {
           "default": "100",
           "env": null,
@@ -2085,6 +2118,18 @@
           "short": null,
           "value": "<N>",
           "values": null
+        },
+        "--metrics-plain-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
         },
         "--metrics-tls-cert": {
           "default": null,

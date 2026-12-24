@@ -110,7 +110,7 @@ fn member(
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\ncall_push = \"none\"\nanswer_asks = {asks}\n",
             tok.to_str().ok_or("utf-8")?,
             spool.to_str().ok_or("utf-8")?,
@@ -268,6 +268,7 @@ fn setup(extra: &[&str]) -> Result<Setup, TestError> {
         &[
             "--listen",
             "127.0.0.1:0",
+            "--plain-http",
             "--store",
             store.to_str().ok_or("utf-8")?,
             "--store-key-file",
@@ -279,6 +280,7 @@ fn setup(extra: &[&str]) -> Result<Setup, TestError> {
             "--drill-timeout-secs",
             "10",
             "--drill-allow-loopback",
+            "--allow-http",
         ]
         .iter()
         .chain(extra)
@@ -294,7 +296,7 @@ fn setup(extra: &[&str]) -> Result<Setup, TestError> {
     std::fs::write(
         &center_file,
         format!(
-            "[[host]]\nname = \"center\"\nurl = \"http://{}\"\ntoken_file = {:?}\n",
+            "[[host]]\nname = \"center\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = {:?}\n",
             center.addr,
             full.to_str().ok_or("utf-8")?
         ),

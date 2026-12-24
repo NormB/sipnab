@@ -56,7 +56,7 @@ struct HostsFile {
 pub struct HostEntry {
     /// The name the report shows; unique in the file.
     pub name: String,
-    /// The instance's REST API base URL, `http://` or `https://`.
+    /// The instance's REST API base URL, `https://`.
     pub url: String,
     /// A file holding the bearer token for the instance, readable by this
     /// user only.
@@ -64,6 +64,9 @@ pub struct HostEntry {
     /// A PEM CA file to trust instead of the host's bundle, for `https://`.
     #[serde(default)]
     pub ca_file: Option<PathBuf>,
+    /// Take an `http://` URL, to this machine only.
+    #[serde(default)]
+    pub allow_http: bool,
 }
 
 /// Parse a hosts file.
@@ -408,9 +411,11 @@ pub fn fetch_with(
         Err(e) => {
             // The report names what the host resolved to even when a file
             // of the entry was refused.
-            if let Ok(base) =
-                super::https_client::Endpoint::parse(&entry.url, super::https_client::UrlUse::FLEET)
-            {
+            if let Ok(base) = super::https_client::Endpoint::parse(
+                &entry.url,
+                super::https_client::UrlUse::FLEET,
+                entry.allow_http,
+            ) {
                 resolve_into(&base, &mut addresses);
             }
             Err(e)
@@ -456,7 +461,7 @@ pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
     use super::https_client::{Endpoint, UrlUse};
     use std::io::Read as _;
 
-    let base = Endpoint::parse(&entry.url, UrlUse::FLEET)?;
+    let base = Endpoint::parse(&entry.url, UrlUse::FLEET, entry.allow_http)?;
     let mut token = String::new();
     sipnab_common::private_file::open_private_file(&entry.token_file, "token_file")?
         .read_to_string(&mut token)
@@ -705,7 +710,9 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_client_auth,
                 tls_bind_token_to_cert,
                 tls_profile,
+                plain_http,
                 insecure_plain_http_on_network,
+                allow_http,
                 retention_hours,
                 forget_after_days,
                 alert_exec,
@@ -749,6 +756,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 bind_token_to_cert: tls_bind_token_to_cert,
                 plain_http: crate::plain_http::PlainHttp {
                     on_network: insecure_plain_http_on_network,
+                    on_loopback: plain_http,
                 },
                 retention_hours,
                 forget_after_days,
@@ -768,6 +776,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                     timeout: std::time::Duration::from_secs(drill_timeout_secs),
                     max_members: usize::try_from(drill_max_members).unwrap_or(usize::MAX),
                     allow_loopback: drill_allow_loopback,
+                    allow_http,
                     ask_ttl: std::time::Duration::from_secs(ask_ttl_secs),
                 },
                 audit_retention_days,

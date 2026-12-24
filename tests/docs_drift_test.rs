@@ -758,12 +758,47 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/mcp-deploy.md",
             "docs/prometheus-metrics.md",
             "website/content/docs/metrics.md",
+            "README.md",
+            "docs/archives.md",
+            "docs/asterisk-sipnab.md",
+            "docs/call-quality.md",
+            "docs/capture-queries.md",
             "docs/examples.md",
+            "docs/freeswitch-sipnab.md",
+            "docs/mcp-estate.md",
+            "docs/mcp-protocol.md",
+            "docs/mcp.md",
+            "docs/opensips-sipnab.md",
+            "docs/output-formats.md",
+            "docs/prometheus-sipnab.md",
+            "docs/relay-engines.md",
+            "docs/relay-statistics.md",
             "docs/rtpengine.md",
             "docs/run-as-a-service.md",
+            "docs/sip-lint-rules.md",
+            "docs/tfps-sipnab.md",
+            "docs/tuning-capture.md",
+            "docs/vcon-harness.md",
             "website/content/docs/cookbook.md",
             "website/content/docs/rtpengine.md",
             "website/content/docs/run-as-a-service.md",
+            "website/content/docs/archives.md",
+            "website/content/docs/asterisk-sipnab.md",
+            "website/content/docs/call-quality.md",
+            "website/content/docs/capture-queries.md",
+            "website/content/docs/freeswitch-sipnab.md",
+            "website/content/docs/mcp-estate.md",
+            "website/content/docs/mcp-protocol.md",
+            "website/content/docs/mcp.md",
+            "website/content/docs/opensips-sipnab.md",
+            "website/content/docs/output-formats.md",
+            "website/content/docs/prometheus-sipnab.md",
+            "website/content/docs/relay-engines.md",
+            "website/content/docs/relay-statistics.md",
+            "website/content/docs/sip-lint-rules.md",
+            "website/content/docs/tfps-sipnab.md",
+            "website/content/docs/tuning-capture.md",
+            "website/content/docs/vcon-harness.md",
         ],
     ),
     // `llvm-symbolizer --obj` and `dwarfdump --uuid`, named by the
@@ -2751,11 +2786,16 @@ fn cli_long_flags() -> BTreeSet<String> {
     }
     // `sipnab fleet inventory` likewise: its own clap definition, dispatched
     // on the first argument, documented in docs/fleet.md and the CLI reference.
-    let fleet = sipnab::cli::fleet_args::FleetCli::command();
-    for sub in std::iter::once(&fleet).chain(fleet.get_subcommands()) {
-        for arg in sub.get_arguments() {
-            if let Some(long) = arg.get_long() {
-                flags.insert(long.to_string());
+    // So is `sipnab cert create`, documented in docs/auth.md.
+    for command in [
+        sipnab::cli::fleet_args::FleetCli::command(),
+        sipnab::cli::cert_args::CertCli::command(),
+    ] {
+        for sub in std::iter::once(&command).chain(command.get_subcommands()) {
+            for arg in sub.get_arguments() {
+                if let Some(long) = arg.get_long() {
+                    flags.insert(long.to_string());
+                }
             }
         }
     }

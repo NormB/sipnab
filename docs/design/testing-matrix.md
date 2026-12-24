@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 432 | 362 | 26 | 44 | 0 |
+| CLI flags | 436 | 366 | 26 | 44 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -289,12 +289,14 @@ behind them.
 | `--exec-queue-depth` |  | `N` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0 |
 | `--exec-pass-env` |  | `NAME` | Event execution | referenced | `src/app/batch.rs`, `tests/bootstrap_test.rs` | **behavior** | exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it |
 | `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
+| `--allow-http` |  |  | Network listeners | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +4 |  |  |
 | `--metrics` |  | `ADDR` | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/config_cli_flag_values_test.rs` +7 |  |  |
 | `--metrics-auth` |  |  | Network listeners | e2e | `tests/http_early_answer_test.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind |
 | `--metrics-auth-file` |  | `FILE` | Network listeners | e2e | `tests/privilege_drop_test.rs` |  |  |
 | `--metrics-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/doc_commands_run_test.rs` |  |  |
 | `--metrics-tls-cert` |  | `FILE` | Network listeners | e2e | `tests/cli_help_test.rs`, `tests/config_cli_flag_values_test.rs` +3 | **behavior** | metrics_tls_flags_serve_https (tests/listener_tls_test.rs): /metrics 200 in the Prometheus text format over HTTPS; plain HTTP not served; an untrusting client fails the handshake; a silent client does not block another; Basic auth 401/200 over HTTPS; the plaintext-credential warning fires only without TLS; one flag alone, missing file, world-readable key, mismatched key refused at startup; refused without --metrics; a flag replaces [metrics] tls_cert (config_keys::a_flag_replaces_its_own_key) |
 | `--metrics-tls-key` |  | `FILE` | Network listeners | e2e | `tests/config_cli_flag_values_test.rs`, `tests/privilege_drop_test.rs` +1 | **behavior** | same tests; metrics_a_world_readable_key_is_refused_naming_it and metrics_a_key_that_is_not_the_certificates_is_refused name the key file |
+| `--metrics-plain-http` |  |  | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/howto_claims_test.rs` +3 |  |  |
 | `--metrics-insecure-plain-http-on-network` |  |  | Network listeners | referenced | `src/plain_http.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it |
 | `--api` |  | `ADDR` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_test.rs` +21 |  |  |
 | `--api-key` |  | `KEY` | Network listeners | e2e | `tests/actions_optin_rest_test.rs`, `tests/api_test.rs` +11 | **behavior** | auth_accepts_correct_bearer_and_rejects_everything_else (tests/api_test.rs): 200 vs 401 across five shapes |
@@ -302,10 +304,11 @@ behind them.
 | `--api-signing-key-file` |  | `FILE` | Network listeners | e2e | `tests/cli_flag_behavior_test.rs`, `tests/fleet_inventory_test.rs` +2 |  |  |
 | `--api-revoked-file` |  | `FILE` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_token_test.rs` +1 | **behavior** | revoked_id_is_rejected_via_denylist_file: denylisted 401, fresh 200, both with valid tokens |
 | `--api-token-ttl` |  | `SECS` | Network listeners | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
-| `--api-tls-cert` |  | `FILE` | Network listeners | e2e | `tests/api_test.rs`, `tests/cli_help_test.rs` +5 | **behavior** | tls_flags_serve_https: HTTPS /health 200 with a CA-issued cert; plain HTTP to the port not served; an untrusting client fails the handshake; one_tls_flag_alone_fails_fast_naming_it; a_missing_tls_file_fails_fast_naming_it; unit api_tls_refuses_* cover no-certificate, mismatch and missing-file |
-| `--api-tls-key` |  | `FILE` | Network listeners | e2e | `tests/api_test.rs`, `tests/config_cli_flag_values_test.rs` +4 | **behavior** | same tests; unit api_tls_refuses_a_world_readable_key and api_tls_refuses_a_key_file_with_no_private_key; one_tls_flag_alone_fails_fast_naming_it covers the key without the cert |
+| `--api-tls-cert` |  | `FILE` | Network listeners | e2e | `tests/api_test.rs`, `tests/cert_command_test.rs` +6 | **behavior** | tls_flags_serve_https: HTTPS /health 200 with a CA-issued cert; plain HTTP to the port not served; an untrusting client fails the handshake; one_tls_flag_alone_fails_fast_naming_it; a_missing_tls_file_fails_fast_naming_it; unit api_tls_refuses_* cover no-certificate, mismatch and missing-file |
+| `--api-tls-key` |  | `FILE` | Network listeners | e2e | `tests/api_test.rs`, `tests/cert_command_test.rs` +5 | **behavior** | same tests; unit api_tls_refuses_a_world_readable_key and api_tls_refuses_a_key_file_with_no_private_key; one_tls_flag_alone_fails_fast_naming_it covers the key without the cert |
 | `--api-tls-client-ca` |  | `FILE` | Network listeners | e2e | `tests/config_cli_flag_values_test.rs`, `tests/listener_tls_test.rs` | **behavior** | client_certs: no certificate, another CA's, expired, not yet valid and serverAuth-only refused with the logged reason; a good one served and logged; certificate without token is 401; startup refusals; unit tls_listener tests cover several CAs in one file, intermediates, self-signed, CA-as-client, TLS 1.2, one second past expiry, unicode and empty names, empty, corrupt, unreadable and world-writable CA files |
 | `--api-tls-client-auth` |  | `MODE` | Network listeners | e2e | `tests/listener_tls_test.rs` | **behavior** | optional serves no certificate and refuses a bad one; off overrides a config-file CA and logs that the CA is not read; required without a CA refused at startup |
+| `--api-plain-http` |  |  | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/app_servers_wiring_test.rs` +15 |  |  |
 | `--api-insecure-plain-http-on-network` |  |  | Network listeners | e2e | `tests/api_test.rs`, `tests/archive_password_test.rs` | **behavior** | plain_http_off_loopback_is_refused_with_both_commands: exit 2 without it; the_plain_http_option_warns_at_the_start: the flag and the config key start the API on 0.0.0.0 and warn (tests/api_test.rs) |
 | `--api-max-conn` |  | `N` | Network listeners | e2e | `tests/api_test.rs` | **parse-only** | DoS BOUND. Asserts the server still serves with the flag set; the 503 saturation path is untested |
 | `--api-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/api_test.rs`, `tests/doc_commands_run_test.rs` |  |  |
@@ -330,6 +333,7 @@ behind them.
 | `--mcp-tls-key` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/config_cli_flag_values_test.rs`, `tests/privilege_drop_test.rs` | **behavior** | same tests; mcp_a_world_readable_key_is_refused_naming_it and mcp_a_key_that_is_not_the_certificates_is_refused name the key file |
 | `--mcp-tls-client-ca` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/config_cli_flag_values_test.rs`, `tests/listener_tls_test.rs` | **behavior** | no certificate, another CA's and expired refused; a good one served and named in the audit record as client-cert=; [mcp] tls_client_ca key; refused on stdio |
 | `--mcp-tls-client-auth` |  | `MODE` | MCP (Model Context Protocol) | e2e | `tests/listener_tls_test.rs` | **behavior** | optional serves an agent without a certificate; optional without a CA refused at startup |
+| `--mcp-plain-http` |  |  | MCP (Model Context Protocol) | e2e | `tests/howto_claims_test.rs`, `tests/listener_tls_test.rs` +5 |  |  |
 | `--mcp-insecure-plain-http-on-network` |  |  | MCP (Model Context Protocol) | referenced | `src/cli.rs`, `src/plain_http.rs` +1 | **behavior** | mcp_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it |
 | `--mcp-signing-key` |  | `KEY` | MCP (Model Context Protocol) | e2e | `tests/mcp_http_test.rs`, `tests/mcp_scope_test.rs` +1 |  |  |
 | `--mcp-signing-key-file` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/cli_flag_behavior_test.rs`, `tests/mcp_token_rotation_test.rs` +1 |  |  |
@@ -433,24 +437,24 @@ behind them.
 | `--token-scope` |  | `SCOPE` | Token minting | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
 | `--token-audience` |  | `AUDIENCE` | Token minting | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
 | `--token-members` |  | `PATTERNS` | Token minting | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
-| `--vcon-forward` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +7 |  |  |
+| `--vcon-forward` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +6 |  |  |
 | `--vcon-spool-status` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/feature_gate_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
-| `--vcon-forward-url` |  | `URL` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +6 |  |  |
-| `--vcon-forward-auth-file` |  | `FILE` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
+| `--vcon-forward-url` |  | `URL` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
+| `--vcon-forward-auth-file` |  | `FILE` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
 | `--vcon-forward-auth` |  | `HEADER` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +13 |  |  |
 | `--vcon-forward-kind` |  | `KIND` | vCon forwarder | e2e | `tests/howto_claims_test.rs`, `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-done` |  | `DIR` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-failed` |  | `DIR` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-replace-url` |  | `TEMPLATE` | vCon forwarder | e2e | `tests/doc_commands_run_test.rs`, `tests/howto_claims_test.rs` +1 |  |  |
-| `--vcon-forward-once` |  |  | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +5 |  |  |
+| `--vcon-forward-once` |  |  | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +4 |  |  |
 | `--vcon-forward-interval` |  | `SECS` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
-| `--vcon-forward-timeout` |  | `SECS` | vCon forwarder | e2e | `tests/tls_profile_test.rs`, `tests/vcon_forward_test.rs` |  |  |
+| `--vcon-forward-timeout` |  | `SECS` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-backoff-first` |  | `SECS` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +3 |  |  |
 | `--vcon-forward-backoff-cap` |  | `SECS` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +3 |  |  |
 | `--vcon-forward-max-response-head` |  | `BYTES` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +1 |  |  |
 | `--vcon-forward-max-error-body` |  | `BYTES` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +1 |  |  |
 | `--vcon-forward-content-type` |  | `TYPE` | vCon forwarder | e2e | `tests/howto_claims_test.rs`, `tests/vcon_forward_test.rs` +1 |  |  |
-| `--vcon-forward-ca` |  | `FILE` | vCon forwarder | e2e | `tests/tls_profile_test.rs`, `tests/vcon_forward_test.rs` +1 |  |  |
+| `--vcon-forward-ca` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs`, `tests/vcon_server_peer_test.rs` |  |  |
 | `--vcon-forward-extra-ca` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-scitt-url` |  | `URL` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-auth-file` |  | `FILE` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +3 |  |  |
@@ -458,16 +462,16 @@ behind them.
 | `--vcon-forward-scitt-sign-key` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-sign-cert` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-issuer` |  | `URI` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
-| `--vcon-fetch` |  | `UUID` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
-| `--vcon-fetch-url` |  | `URL` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
-| `--vcon-fetch-auth-file` |  | `FILE` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
-| `--vcon-fetch-kind` |  | `KIND` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
-| `--vcon-fetch-out` |  | `DIR` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +3 |  |  |
+| `--vcon-fetch` |  | `UUID` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
+| `--vcon-fetch-url` |  | `URL` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
+| `--vcon-fetch-auth-file` |  | `FILE` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +3 |  |  |
+| `--vcon-fetch-kind` |  | `KIND` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +1 |  |  |
+| `--vcon-fetch-out` |  | `DIR` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
 | `--vcon-fetch-overwrite` |  |  | vCon fetcher | referenced | `src/app/vcon_fetch.rs`, `src/cli.rs` +1 |  |  |
 | `--vcon-fetch-timeout` |  | `SECS` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-max-size` |  | `BYTES` | vCon fetcher | referenced | `src/app/vcon_fetch.rs`, `src/cli.rs` +2 |  |  |
 | `--vcon-fetch-max-response-head` |  | `BYTES` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
-| `--vcon-fetch-ca` |  | `FILE` | vCon fetcher | e2e | `tests/tls_profile_test.rs`, `tests/vcon_fetch_test.rs` +1 |  |  |
+| `--vcon-fetch-ca` |  | `FILE` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs`, `tests/vcon_server_peer_test.rs` |  |  |
 | `--vcon-fetch-extra-ca` |  | `FILE` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-decrypt-key` |  | `FILE` | vCon fetcher | e2e | `tests/config_cli_flag_values_test.rs`, `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-signer-ca` |  |  | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |

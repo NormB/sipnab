@@ -946,7 +946,7 @@ mod reader {
             // precisely so that it never reaches the log.
             let shown = crate::app::run_provenance::redact_url_userinfo(url);
             // The https rule is vcon_jose's, checked before any fetch.
-            let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD)
+            let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD, false)
                 .map_err(|e| format!("x5u {shown:?}: {e}"))?;
             let request = format!(
                 "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: sipnab/{}\r\nAccept: application/pem-certificate-chain\r\nConnection: close\r\n\r\n",

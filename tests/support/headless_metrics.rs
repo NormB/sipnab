@@ -70,6 +70,7 @@ impl HeadlessMetrics {
                 "127.0.0.1:0",
                 "--metrics",
                 "127.0.0.1:0",
+                "--metrics-plain-http",
                 "--quiet",
             ])
             .args(extra)

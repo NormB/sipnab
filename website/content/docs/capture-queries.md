@@ -467,15 +467,20 @@ server holds, and the terminal interface about the one it shows.
 The terminal-interface keys work from the call list. See
 [Keybindings](@/docs/keybindings.md#call-list).
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Over REST, the routes take the same names as query parameters. A server that
 holds the capture, and the question asked of it:
 
 ```bash
 # Run all of these, in order.
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
-sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 --no-cli-print --quiet &
+sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print --quiet &
 sleep 2
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/aggregate?by=response_code" | jq -c '.buckets'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/aggregate?by=response_code" | jq -c '.buckets'
 kill %1
 ```
 

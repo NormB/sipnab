@@ -1285,8 +1285,8 @@ static SPECS: &[Spec] = &[
     (
         "fleet-report-url",
         Kind::Text {
-            accept: &["http://127.0.0.1:8444", "http://localhost:8444"],
-            reject: &[("http://192.0.2.10:8444", 2), ("x", 2), ("", 2)],
+            accept: &["https://127.0.0.1:8444", "https://center.example.net:8444"],
+            reject: &[("http://127.0.0.1:8444", 2), ("x", 2), ("", 2)],
         },
         &["--fleet-report-token-file", "x", "--fleet-spool-dir", "y"],
     ),
@@ -1878,6 +1878,18 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     ("api-accept-archive-passwords", Kind::Switch, &[]),
+    ("allow-http", Kind::Switch, &[]),
+    ("api-plain-http", Kind::Choice, &["--api", "127.0.0.1:0"]),
+    (
+        "metrics-plain-http",
+        Kind::Choice,
+        &["--metrics", "127.0.0.1:0"],
+    ),
+    (
+        "mcp-plain-http",
+        Kind::Choice,
+        &["--mcp", "--mcp-transport", "http"],
+    ),
     (
         "api-insecure-plain-http-on-network",
         Kind::Choice,
@@ -2731,7 +2743,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
         ],
@@ -2740,7 +2752,7 @@ static SPECS: &[Spec] = &[
         "vcon-forward-url",
         Kind::Text {
             accept: &[
-                "http://127.0.0.1:9/x",
+                "https://127.0.0.1:9/x",
                 "https://store.example.com/v1/vcons?ingress_list=sipnab",
             ],
             reject: &[
@@ -2748,6 +2760,7 @@ static SPECS: &[Spec] = &[
                 ("", 2),
                 (" ", 2),
                 ("ftp://127.0.0.1/x", 2),
+                ("http://127.0.0.1:9/x", 2),
                 ("https://user:pw@store.example.com/v1", 2),
                 ("https://store.example.com/v1#part", 2),
             ],
@@ -2767,7 +2780,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward",
             "/var/tmp",
         ],
@@ -2780,7 +2793,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2795,7 +2808,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2806,19 +2819,19 @@ static SPECS: &[Spec] = &[
         "vcon-forward-replace-url",
         Kind::Text {
             accept: &[
-                "http://127.0.0.1:9/x/{uuid}",
+                "https://127.0.0.1:9/x/{uuid}",
                 "https://store.example.com/v1/vcons/{uuid}",
             ],
             reject: &[
                 ("x", 2),
                 ("", 2),
-                ("http://127.0.0.1:9/x", 2),
+                ("https://127.0.0.1:9/x", 2),
                 ("x{uuid}", 2),
             ],
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2830,7 +2843,7 @@ static SPECS: &[Spec] = &[
         Kind::Switch,
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2842,7 +2855,7 @@ static SPECS: &[Spec] = &[
         Kind::Int { lo: 1, hi: 3600 },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2854,7 +2867,7 @@ static SPECS: &[Spec] = &[
         Kind::Int { lo: 1, hi: 600 },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2864,12 +2877,12 @@ static SPECS: &[Spec] = &[
     (
         "vcon-forward-scitt-url",
         Kind::Text {
-            accept: &["http://127.0.0.1:9/s", "https://ts.example.com/scitt"],
+            accept: &["https://127.0.0.1:9/s", "https://ts.example.com/scitt"],
             reject: &[("x", 2), ("", 2), (" ", 2), ("ftp://127.0.0.1/x", 2)],
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -2890,13 +2903,13 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
             "/var/tmp",
             "--vcon-forward-scitt-url",
-            "http://127.0.0.1:9/s",
+            "https://127.0.0.1:9/s",
             "--vcon-forward-scitt-sign-key",
             "/nonexistent/scitt.key",
             "--vcon-forward-scitt-sign-cert",
@@ -2913,13 +2926,13 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
             "/var/tmp",
             "--vcon-forward-scitt-url",
-            "http://127.0.0.1:9/s",
+            "https://127.0.0.1:9/s",
             "--vcon-forward-scitt-sign-key",
             "/nonexistent/scitt.key",
             "--vcon-forward-scitt-sign-cert",
@@ -2936,13 +2949,13 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
             "/var/tmp",
             "--vcon-forward-scitt-url",
-            "http://127.0.0.1:9/s",
+            "https://127.0.0.1:9/s",
             "--vcon-forward-scitt-sign-cert",
             "/nonexistent/scitt.crt",
             "--vcon-forward-scitt-issuer",
@@ -2957,13 +2970,13 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
             "/var/tmp",
             "--vcon-forward-scitt-url",
-            "http://127.0.0.1:9/s",
+            "https://127.0.0.1:9/s",
             "--vcon-forward-scitt-sign-key",
             "/nonexistent/scitt.key",
             "--vcon-forward-scitt-issuer",
@@ -2978,13 +2991,13 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
             "/var/tmp",
             "--vcon-forward-scitt-url",
-            "http://127.0.0.1:9/s",
+            "https://127.0.0.1:9/s",
             "--vcon-forward-scitt-sign-key",
             "/nonexistent/scitt.key",
             "--vcon-forward-scitt-sign-cert",
@@ -2999,7 +3012,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3014,7 +3027,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3037,7 +3050,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3053,7 +3066,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3069,7 +3082,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3084,7 +3097,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3109,7 +3122,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3121,7 +3134,7 @@ static SPECS: &[Spec] = &[
         Kind::Choice,
         &[
             "--vcon-forward-url",
-            "http://127.0.0.1:9/x",
+            "https://127.0.0.1:9/x",
             "--vcon-forward-auth-file",
             "/nonexistent/auth",
             "--vcon-forward",
@@ -3269,7 +3282,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
         ],
@@ -3278,15 +3291,16 @@ static SPECS: &[Spec] = &[
         "vcon-fetch-url",
         Kind::Text {
             accept: &[
-                "http://127.0.0.1:9/v/{uuid}",
+                "https://127.0.0.1:9/v/{uuid}",
                 "https://store.example.com/v1/vcons/{uuid}?full=1",
             ],
             reject: &[
                 ("x", 2),
                 ("", 2),
                 (" ", 2),
-                ("http://127.0.0.1:9/v", 2),
+                ("https://127.0.0.1:9/v", 2),
                 ("ftp://127.0.0.1/x/{uuid}", 2),
+                ("http://127.0.0.1:9/v/{uuid}", 2),
                 ("https://user:pw@store.example.com/{uuid}", 2),
                 ("https://store.example.com/v1/{uuid}#part", 2),
             ],
@@ -3306,7 +3320,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch",
             "018bcfe5-6800-8a6b-a667-78f1c5213800",
         ],
@@ -3316,7 +3330,7 @@ static SPECS: &[Spec] = &[
         Kind::Choice,
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3331,7 +3345,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3346,7 +3360,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3361,7 +3375,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch-decrypt-key",
@@ -3389,7 +3403,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch-decrypt-key",
@@ -3403,7 +3417,7 @@ static SPECS: &[Spec] = &[
         Kind::Switch,
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3415,7 +3429,7 @@ static SPECS: &[Spec] = &[
         Kind::Int { lo: 1, hi: 600 },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3430,7 +3444,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3445,7 +3459,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3460,7 +3474,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3475,7 +3489,7 @@ static SPECS: &[Spec] = &[
         },
         &[
             "--vcon-fetch-url",
-            "http://127.0.0.1:9/v/{uuid}",
+            "https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file",
             "/nonexistent/auth",
             "--vcon-fetch",
@@ -3932,7 +3946,7 @@ fn value_flags_refuse_a_missing_value() -> Result<(), TestError> {
             ));
         }
     }
-    if bare_ok > 7 {
+    if bare_ok > 10 {
         failures.push(format!("{bare_ok} flags accept a bare form; review each"));
     }
     verdict(failures)

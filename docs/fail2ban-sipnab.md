@@ -108,6 +108,13 @@ After four `scanner_detected src=203.0.113.42` lines the jail counted
 nftables held the set `addr-set-sipnab`. No SIP server, phone or network
 namespace took part.
 
+Release 0.6.0 moved some commands here to HTTPS. Every block ran as the page now
+shows it, except those under these sections:
+
+- [Run sipnab with its detectors, writing the log](#run-sipnab-with-its-detectors-writing-the-log).
+
+Those blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Install sipnab
 
 ```bash
@@ -126,12 +133,20 @@ service captures on every interface. The package does not start it.
 
 ## Run sipnab with its detectors, writing the log
 
+These blocks ran over plain HTTP, before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 A drop-in does two things:
 
 - It adds the two detectors and `--fail2ban` to the packaged command.
 - It sends sipnab's standard output, where the lines go, to
   `/var/log/sipnab.log`.
   - That is the file the contrib jail reads.
+
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](auth.md#make-a-certificate).
 
 sipnab's own messages, on standard error, stay in the journal:
 
@@ -142,6 +157,7 @@ sudo tee /etc/systemd/system/sipnab.service.d/fail2ban.conf >/dev/null <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
   --kill-scanner --reg-flood --fail2ban
 StandardOutput=append:/var/log/sipnab.log
 StandardError=journal

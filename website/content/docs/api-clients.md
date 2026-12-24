@@ -17,8 +17,14 @@ The Python one also scrapes `/metrics`. Adapt to your environment.
 
 The Go, TypeScript and Rust clients are complete programs in the repository, under [`clients/`](https://github.com/NormB/sipnab/tree/main/clients). The code on this page is the code of those programs.
 
-- Each reads the base URL from `SIPNAB_URL` (default `http://localhost:8080`).
+- Each reads the base URL from `SIPNAB_URL` (default `https://localhost:8080`).
 - Each reads the bearer token from `SIPNAB_API_KEY`.
+
+sipnab serves HTTPS. For the certificate that `sipnab cert create` makes, name
+it in the environment: `SSL_CERT_FILE` for Python, Go and Rust,
+`REQUESTS_CA_BUNDLE` for Python's `requests`, `NODE_EXTRA_CA_CERTS` for Node.js,
+`CURL_CA_BUNDLE` for curl. See [Trust the certificate in a
+client](@/docs/auth.md#trust-the-certificate-in-a-client).
 
 > **Filter parameters:** `/v1/dialogs` accepts:
 >
@@ -59,7 +65,8 @@ Set the server address and token once per shell.
 
 ```bash
 # Run all of these, in order.
-API="http://localhost:8080"
+API="https://localhost:8080"
+export CURL_CA_BUNDLE=tls/ca.pem
 KEY="my-secret-token"
 ```
 
@@ -186,7 +193,7 @@ from typing import Any
 
 import requests
 
-API = os.environ.get("SIPNAB_URL", "http://localhost:8080")
+API = os.environ.get("SIPNAB_URL", "https://localhost:8080")
 KEY = os.environ["SIPNAB_API_KEY"]  # raises KeyError if unset
 
 
@@ -305,7 +312,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-API = os.environ.get("SIPNAB_URL", "http://localhost:8080")
+API = os.environ.get("SIPNAB_URL", "https://localhost:8080")
 KEY = os.environ["SIPNAB_API_KEY"]
 
 
@@ -345,7 +352,7 @@ if __name__ == "__main__":
 <!-- snippet: clients/typescript/sipnab-client.ts#sipnab-client -->
 ```typescript
 // sipnab-client.ts: runs on Node 22.18+ (built-in fetch, type stripping)
-const API = process.env.SIPNAB_URL ?? "http://localhost:8080";
+const API = process.env.SIPNAB_URL ?? "https://localhost:8080";
 const KEY = process.env.SIPNAB_API_KEY;
 if (!KEY) throw new Error("SIPNAB_API_KEY not set");
 
@@ -441,13 +448,13 @@ SIPNAB_API_KEY=my-secret-token node sipnab-client.ts
 ```rust
 // Cargo.toml [dependencies]:
 //   anyhow = "1"
-//   reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
+//   reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 //   serde = { version = "1", features = ["derive"] }
 
 //! Lists every failed dialog, a page at a time, and prints the post-dial
 //! delay and NAT diagnosis of the first five.
 //!
-//! SIPNAB_URL sets the API base URL (default http://localhost:8080) and
+//! SIPNAB_URL sets the API base URL (default https://localhost:8080) and
 //! SIPNAB_API_KEY the bearer token, which is required.
 
 // No abort on a production path; tests are exempt through clippy.toml.
@@ -506,7 +513,7 @@ struct Sipnab {
 
 impl Sipnab {
     fn new() -> Result<Self> {
-        let base = env::var("SIPNAB_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+        let base = env::var("SIPNAB_URL").unwrap_or_else(|_| "https://localhost:8080".into());
         let key = env::var("SIPNAB_API_KEY").map_err(|_| anyhow!("SIPNAB_API_KEY not set"))?;
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
@@ -608,7 +615,7 @@ SIPNAB_API_KEY=my-secret-token cargo run
 // Command sipnab-client lists every failed dialog, a page at a time, and
 // prints the post-dial delay and NAT diagnosis of the first five.
 //
-// SIPNAB_URL sets the API base URL (default http://localhost:8080) and
+// SIPNAB_URL sets the API base URL (default https://localhost:8080) and
 // SIPNAB_API_KEY the bearer token, which is required.
 package main
 
@@ -665,7 +672,7 @@ type Sipnab struct {
 func newSipnab() (*Sipnab, error) {
 	base := os.Getenv("SIPNAB_URL")
 	if base == "" {
-		base = "http://localhost:8080"
+		base = "https://localhost:8080"
 	}
 	token := os.Getenv("SIPNAB_API_KEY")
 	if token == "" {
@@ -798,7 +805,7 @@ import time
 
 import requests
 
-API = os.environ.get("SIPNAB_URL", "http://127.0.0.1:8080")
+API = os.environ.get("SIPNAB_URL", "https://127.0.0.1:8080")
 KEY = os.environ["SIPNAB_API_KEY"]
 HEADERS = {"Authorization": f"Bearer {KEY}"}
 
@@ -819,7 +826,7 @@ while True:
 
 ```bash
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs?limit=1000" | \
+  "https://127.0.0.1:8080/v1/dialogs?limit=1000" | \
   jq -r '.dialogs[] | [.call_id, .method, .state, .from_user, .to_user, .duration_sec] | @csv'
 ```
 
@@ -827,7 +834,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 
 ```bash
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/streams?mos_below=3.0" | \
+  "https://127.0.0.1:8080/v1/streams?mos_below=3.0" | \
   jq -r '.streams[] | "LOW MOS: SSRC=\(.ssrc) MOS=\(.mos) call=\(.associated_dialog)"'
 ```
 
@@ -854,7 +861,7 @@ import os
 
 import requests
 
-API = os.environ.get("SIPNAB_URL", "http://127.0.0.1:8080")
+API = os.environ.get("SIPNAB_URL", "https://127.0.0.1:8080")
 HEADERS = {"Authorization": f"Bearer {os.environ['SIPNAB_API_KEY']}"}
 
 offset = 0

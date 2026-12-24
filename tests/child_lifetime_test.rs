@@ -243,6 +243,7 @@ fn start_center(dir: &Path) -> Result<fleet_center::Center, TestError> {
     fleet_center::Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",

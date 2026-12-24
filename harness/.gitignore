@@ -30,6 +30,7 @@ secrets/*.key
 secrets/*.token
 secrets/*.token.*
 secrets/mcp.signing-key*
+secrets/tls/
 
 # Run artefacts: timestamped output of a local end-to-end run, not source.
 results/

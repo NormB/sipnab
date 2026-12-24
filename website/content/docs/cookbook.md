@@ -664,7 +664,7 @@ Confirm the HEP feed is producing dialogs:
 ```bash
 # Run all of these, in order.
 export TOKEN=$(sudo sipnab --mint-token --api-signing-key-file /etc/sipnab/signing.key)
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:9100/v1/stats | jq
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $TOKEN" https://localhost:9100/v1/stats | jq
 ```
 
 The listener above takes signed tokens only, so a request without one gets `401`.
@@ -672,7 +672,7 @@ The listener above takes signed tokens only, so a request without one gets `401`
 Watch dialogs accumulate live, in the same shell:
 
 ```bash
-watch -n 1 'curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:9100/v1/dialogs?limit=5" | jq ".dialogs[] | {call_id, state}"'
+watch -n 1 'curl --cacert tls/ca.pem -s -H "Authorization: Bearer $TOKEN" "https://localhost:9100/v1/dialogs?limit=5" | jq ".dialogs[] | {call_id, state}"'
 ```
 
 ### Take signaling from HEP and media off the wire, in one process
@@ -816,7 +816,7 @@ sipnab -N -L 0.0.0.0:9060 --hep-auth-file /etc/sipnab/hep.key --duration 600 --h
 While a server runs, from the REST API or the MCP `hep_senders` tool:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://localhost:9100/v1/hep/senders \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://localhost:9100/v1/hep/senders \
   | jq '.senders[] | {source, packets, idle_seconds, silent}'
 ```
 
@@ -1446,7 +1446,7 @@ These tools still appear in `tools/list` when you omit those flags.
 - Stdout is the JSON-RPC wire in stdio mode.
   - Use `--quiet`.
   - Don't combine with `--json`/`--report`/etc. sipnab refuses to start.
-- sipnab refuses a non-loopback bind without a token or without a certificate at startup. A loopback bind needs neither.
+- sipnab refuses every bind without a certificate at startup, and a non-loopback bind without a token.
 - Pass `--mcp-allowed-host` when the client connects via the actual hostname.
   - The default Host allowlist is `localhost`, `127.0.0.1`, `::1` and the bound address.
 - The agent must trust the CA that issued the certificate: see [MCP TLS](@/docs/mcp-deploy.md#mcp-tls).
@@ -1640,14 +1640,19 @@ The end-of-run summary says it again:
 2026-10-18T16:12:53.956077Z  INFO sipnab::app::batch: sipnab: scanner detection was detect-only: no scanner was answered and nothing was transmitted
 ```
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 With `--api`, `GET /v1/security/findings` reports `"scanner_response": "detect_only"`, and so does the MCP `security_findings` tool. A program reading `armed_kinds: ["scanner"]` can use it to tell that sipnab detected the scanners and did not answer them. Start the run with the REST API (it keeps serving until you stop it), then ask it from a second terminal:
 
 ```bash
-sipnab -N -I capture.pcap --kill-scanner-detect-only --no-cli-print --api 127.0.0.1:8080
+sipnab -N -I capture.pcap --kill-scanner-detect-only --no-cli-print --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/security/findings | jq '{armed_kinds, scanner_response}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/security/findings | jq '{armed_kinds, scanner_response}'
 ```
 
 ```json
@@ -2129,11 +2134,12 @@ A server started with `--retain-audio` returns a call's audio from
 `GET /v1/dialogs/{call_id}/audio`:
 
 ```bash
-sipnab -N -I capture.pcap --api 127.0.0.1:8080 --retain-audio --no-cli-print
+sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --retain-audio --no-cli-print
 ```
 
 ```bash
-curl -s -o call.wav -w '%{http_code} %{content_type}\n' 'http://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio'
+curl --cacert tls/ca.pem -s -o call.wav -w '%{http_code} %{content_type}\n' 'https://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio'
 ```
 
 ```text
@@ -2671,7 +2677,8 @@ sipnab -N -I capture.pcap --report          # named separately, each with its ow
 ```
 
 ```bash
-sipnab -N -d eth0 --metrics 127.0.0.1:9100  # sipnab_capture_kernel_dropped_packets_total
+sipnab -N -d eth0 --metrics 127.0.0.1:9100 \
+  --metrics-tls-cert tls/cert.pem --metrics-tls-key tls/key.pem  # sipnab_capture_kernel_dropped_packets_total
                                             # sipnab_capture_interface_dropped_packets_total
 ```
 
@@ -3067,6 +3074,11 @@ For an install from the installer or a tarball, create the user first:
 sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin sipnab
 ```
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Then write the unit. This one captures `eth0` as the `sipnab` user:
 
 ```ini
@@ -3080,6 +3092,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/bin/sipnab -N -d eth0 --syslog \
   --metrics 127.0.0.1:9100 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
   --alert-json
 User=sipnab
 Group=sipnab

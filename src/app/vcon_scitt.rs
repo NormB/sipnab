@@ -834,8 +834,13 @@ pub fn receipt_endpoint(service: &Endpoint, location: &str) -> Result<Endpoint, 
              {origin}{why}"
         )
     };
-    let at = Endpoint::parse(&absolute, crate::app::https_client::UrlUse::DOWNLOAD)
-        .map_err(|e| refuse(&format!(" ({e})")))?;
+    // `http://` only from a service that is itself on it.
+    let at = Endpoint::parse(
+        &absolute,
+        crate::app::https_client::UrlUse::DOWNLOAD,
+        !service.tls,
+    )
+    .map_err(|e| refuse(&format!(" ({e})")))?;
     if at.tls != service.tls
         || !at.host.eq_ignore_ascii_case(&service.host)
         || at.port != service.port
@@ -1071,7 +1076,8 @@ mod tests {
             assert_eq!(
                 entries(&Endpoint::parse(
                     base,
-                    crate::app::https_client::UrlUse::FORWARDER_SCITT
+                    crate::app::https_client::UrlUse::FORWARDER_SCITT,
+                    true
                 )?)
                 .target,
                 target,
@@ -1134,6 +1140,7 @@ mod tests {
         let service = Endpoint::parse(
             "https://ts.example:8443/scitt",
             crate::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
         for good in [
             "https://ts.example:8443/scitt/entries/1",
@@ -1147,6 +1154,7 @@ mod tests {
         let plain = Endpoint::parse(
             "http://ts.example/scitt",
             crate::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
         assert_eq!(
             receipt_endpoint(&plain, "http://ts.example:80/e/1")?.target,
@@ -1171,6 +1179,7 @@ mod tests {
         Endpoint::parse(
             "https://ts.example:8443/scitt",
             crate::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )
     }
 

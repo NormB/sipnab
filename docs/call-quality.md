@@ -155,14 +155,19 @@ the stream.
 
 ## Find the bad streams over REST
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 `GET /v1/streams?mos_below=` returns the streams scored below a MOS:
 
 ```bash
-sipnab -N -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --api 127.0.0.1:8080 --no-cli-print
+sipnab -N -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print
 ```
 
 ```bash
-curl -s 'http://127.0.0.1:8080/v1/streams?mos_below=3.0' \
+curl --cacert tls/ca.pem -s 'https://127.0.0.1:8080/v1/streams?mos_below=3.0' \
   | jq -c '{total, ungrounded_excluded, streams: [.streams[] | {ssrc, codec, mos: (.mos*100|round/100), loss_pct: (.loss_pct*100|round/100), r_factor: (.r_factor*10|round/10)}]}'
 ```
 
@@ -291,11 +296,13 @@ buckets. `--api` keeps a file run serving after it has read the file:
 
 ```bash
 sipnab -N -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --mos-warn 4.0 --mos-bad 3.2 \
-  --metrics 127.0.0.1:9090 --api 127.0.0.1:8080 --no-cli-print
+  --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert tls/cert.pem --metrics-tls-key tls/key.pem --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print
 ```
 
 ```bash
-curl -s http://127.0.0.1:9090/metrics | grep '^sipnab_mos_bucket'
+curl --cacert tls/ca.pem -s https://127.0.0.1:9090/metrics | grep '^sipnab_mos_bucket'
 ```
 
 ```text
@@ -407,11 +414,12 @@ packets. A server needs `--retain-audio`. Nothing changes on other systems.
    selector as query parameters:
 
    ```bash
-   sipnab -N -I capture.pcap --api 127.0.0.1:8080 --retain-audio --no-cli-print
+   sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+     --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --retain-audio --no-cli-print
    ```
 
    ```bash
-   curl -s -o stream.wav -w '%{http_code}\n' 'http://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio?ssrc=0x343DA99B'
+   curl --cacert tls/ca.pem -s -o stream.wav -w '%{http_code}\n' 'https://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio?ssrc=0x343DA99B'
    ```
 
    Over MCP, pass `ssrc` to `export_audio` beside `call_id` and `filename`.

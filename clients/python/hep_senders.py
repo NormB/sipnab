@@ -12,7 +12,7 @@ dead or misconfigured agent shows up as a missing or refused line rather than
 as a quiet network. The capture id is the sender's claim; without --hep-auth
 nothing proves it.
 
-SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080) and
+SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080) and
 SIPNAB_API_KEY the bearer token (default my-secret-token); the route needs a
 full-scope token. Standard library only.
 """
@@ -23,7 +23,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE = os.environ.get("SIPNAB_URL") or "http://127.0.0.1:8080"
+BASE = os.environ.get("SIPNAB_URL") or "https://127.0.0.1:8080"
 TOKEN = os.environ.get("SIPNAB_API_KEY") or "my-secret-token"
 
 

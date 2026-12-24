@@ -385,9 +385,8 @@ pub fn parse_day(text: &str) -> Result<chrono::NaiveDate, String> {
 /// The flags of `sipnab fleet serve`.
 #[derive(clap::Args, Debug)]
 pub struct ServeFlags {
-    /// The address to serve on, `HOST:PORT`. Anything but loopback needs
-    /// `--tls-cert` and `--tls-key`, or
-    /// `--insecure-plain-http-on-network`.
+    /// The address to serve on, `HOST:PORT`. Needs `--tls-cert` and
+    /// `--tls-key`, or on a loopback address `--plain-http`.
     #[arg(long, value_name = "ADDR")]
     pub listen: String,
     /// The store file. Created with mode 0600; refused when other users
@@ -426,12 +425,21 @@ pub struct ServeFlags {
     /// account's group).
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<String>,
+    /// Serve plain HTTP on a loopback address, without `--tls-cert`: for a
+    /// TLS proxy on this machine. The center logs a warning at each start.
+    #[arg(long)]
+    pub plain_http: bool,
     /// Serve plain HTTP on an address that is not loopback, without
     /// `--tls-cert`: only for a TLS proxy in front, as in a container.
     /// Members' tokens and call data then cross that network in clear text,
     /// and the center logs a warning at each start.
     #[arg(long)]
     pub insecure_plain_http_on_network: bool,
+    /// Pull a member's calls at an `http://` URL, to this machine only: every
+    /// address its host resolves to must be loopback. For
+    /// `--drill-allow-loopback`.
+    #[arg(long)]
+    pub allow_http: bool,
     /// Require each member to present a TLS client certificate issued
     /// by a CA in this PEM file, as well as its token. Needs
     /// `--tls-cert`. Alone it means `--tls-client-auth required`.

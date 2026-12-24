@@ -88,7 +88,7 @@ generators and proxies — where operators most want to compare two captures.
 ### What the `-I` set actually gave us, and why it is not this
 
 `-I` now accepts a file, a directory, a glob, or a repeated set
-([`cli.rs:821-846`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L821-L846)<!-- "/// Read packets from a capture file" -->), resolves it into one chronologically
+([`cli.rs:822-847`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L822-L847)<!-- "/// Read packets from a capture file" -->), resolves it into one chronologically
 ordered list (`input_set::resolve`,
 [`input_set.rs:380`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L380)<!-- "/// resolves" -->), and streams every file
 into **one** `DialogStore` through one channel
@@ -165,7 +165,7 @@ retains no record of which capture anything came from.**
   `capture_mode` ([`tui/mod.rs:282`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L282)<!-- "/// Capture mode" -->), overwritten wholesale
   on each in-TUI open ([`file_open.rs:834`](https://github.com/NormB/sipnab/blob/main/src/tui/controllers/file_open.rs#L834)<!-- "app.set_capture_mode(outcome.capture_mode);" -->).
   The `-I` set never reaches the TUI: `plan.source` is consumed by
-  `bootstrap::launch` ([`main.rs:544-547`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L544-L547)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
+  `bootstrap::launch` ([`main.rs:568-571`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L568-L571)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
   ([`state.rs:218-229`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/tui/state.rs#L218-L229)) carries no path.
 - Opening a capture from inside the TUI **clears** both stores rather than
   merging — `reset_for_load`
@@ -548,7 +548,7 @@ with the reason stated above it: *"a HEP sender asserts the inner src/dst
 addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
-([`cli.rs:12586-12591`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12586-L12591)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
+([`cli.rs:12656-12661`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12656-L12661)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
@@ -695,7 +695,7 @@ Three things changed since [`mcp-tool-roadmap.md`](mcp-tool-roadmap.md) filed
 state — needs the same opt-in treatment as shutdown."*
 
 **The opt-in treatment now exists and is proven.** `shutdown_server` shipped with
-a flag ([`cli.rs:4554-4567`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4554-L4567)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
+a flag ([`cli.rs:4608-4621`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4608-L4621)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
 ([`server.rs:192`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L192)<!-- "allow_shutdown: bool, /// Where" -->), a builder
 ([`server.rs:1081`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1081)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
 ([`server.rs:9473`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9473)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
@@ -743,13 +743,13 @@ thread plus a progress-polling tool, which is the TUI's `pcap-load` design porte
 to MCP — the real cost of the feature, and it is not small.
 
 **The server's own idea of what it is holding is per-session and immutable.**
-`SipnabMcp` is cloned per HTTP session — [`transport.rs:653`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L653)<!-- "/// * `server` — the tool" -->
+`SipnabMcp` is cloned per HTTP session — [`transport.rs:652`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L652)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:810-811`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L810-L811)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:809-810`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L809-L810)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:663-688`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L663-L688)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
-argument ([`cli.rs:9109-9111`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9109-L9111)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
+argument ([`cli.rs:9178-9180`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9178-L9180)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming
 the old file, in the calling session as well as every other one, unless the
 field moves behind a shared lock. Two agents on one HTTP server would read the
@@ -779,7 +779,7 @@ worse version of something already free.
 
 That leaves persistent HTTP, where a restart is genuinely disruptive. But there
 `-I` now takes a whole directory, a glob, or a repeated set
-([`cli.rs:821-846`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L821-L846)<!-- "/// Read packets from a capture file" -->), so the corpus can be loaded at start —
+([`cli.rs:822-847`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L822-L847)<!-- "/// Read packets from a capture file" -->), so the corpus can be loaded at start —
 subject, and this is the honest caveat, to the finding in
 [section 1 (multi-capture comparison)](#1-tui-multi-session--multi-capture-comparison)
 that the load is a union

@@ -5,7 +5,7 @@
 // Command sipnab-client lists every failed dialog, a page at a time, and
 // prints the post-dial delay and NAT diagnosis of the first five.
 //
-// SIPNAB_URL sets the API base URL (default http://localhost:8080) and
+// SIPNAB_URL sets the API base URL (default https://localhost:8080) and
 // SIPNAB_API_KEY the bearer token, which is required.
 package main
 
@@ -62,7 +62,7 @@ type Sipnab struct {
 func newSipnab() (*Sipnab, error) {
 	base := os.Getenv("SIPNAB_URL")
 	if base == "" {
-		base = "http://localhost:8080"
+		base = "https://localhost:8080"
 	}
 	token := os.Getenv("SIPNAB_API_KEY")
 	if token == "" {

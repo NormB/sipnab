@@ -178,6 +178,9 @@ fn serve(listener: Listener, tls: bool) -> Result<Served, TestError> {
                 signing,
             ];
             args.extend(tls_args("--tls-cert", "--tls-key"));
+            if !tls {
+                args.push("--plain-http".to_string());
+            }
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
             let center = fleet_support::Center::start(&refs)?;
             let addr = center.addr.clone();

@@ -93,6 +93,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "history_hours",
             "drill_max_mib",
             "answer_asks",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -331,6 +332,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "plain_http",
             "insecure_plain_http_on_network",
         ]
         .as_slice(),
@@ -344,6 +346,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "plain_http",
             "insecure_plain_http_on_network",
         ]
         .as_slice(),
@@ -356,6 +359,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "allowed_hosts",
             "tls_cert",
             "tls_key",
+            "plain_http",
             "insecure_plain_http_on_network",
         ]
         .as_slice(),
@@ -401,6 +405,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "scitt_sign_cert",
             "scitt_issuer",
             "content_type",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -420,6 +425,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "timeout",
             "max_response_head",
             "max_size",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -755,9 +761,12 @@ pub struct Config {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FleetConfig {
-    /// The center's URL, `https://HOST:PORT`; `http://` only to loopback.
+    /// The center's URL, `https://HOST:PORT`.
     /// `--fleet-report-url` overrides it. Unset, the run reports nothing.
     pub report_url: Option<String>,
+    /// Take `http://` in `report_url` and `advertise_url`, to this machine
+    /// only (default: false). `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// A file holding this member's `fleet-report` token, readable by this
     /// user only. `--fleet-report-token-file` overrides it.
     pub report_token_file: Option<PathBuf>,
@@ -796,7 +805,7 @@ pub struct FleetConfig {
     /// in the center file.
     pub mcp_tools: bool,
     /// The URL of this member's REST API the center pulls drill-downs from,
-    /// `https://HOST:PORT` (`http://` only to loopback), sent in each
+    /// `https://HOST:PORT`, sent in each
     /// heartbeat. Unset, the center cannot pull from this member.
     pub advertise_url: Option<String>,
     /// Answer drill-downs from the capture files this run writes with `-O`
@@ -883,6 +892,9 @@ pub struct ApiConfig {
     /// certificate: only for a TLS proxy in front, as in a container
     /// (default: false). `--api-insecure-plain-http-on-network` turns it on.
     pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--api-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// When a listener that serves HTTPS asks the client for a certificate
@@ -1001,6 +1013,9 @@ pub struct MetricsConfig {
     /// (default: false). `--metrics-insecure-plain-http-on-network` turns it
     /// on.
     pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--metrics-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// `[tls]`: the TLS profile every TLS client and listener of this run uses.
@@ -1161,6 +1176,9 @@ pub struct VconForwardConfig {
     /// The URL template a `409` is PUT to, `{uuid}` filled in.
     /// `--vcon-forward-replace-url` overrides it.
     pub replace_url: Option<String>,
+    /// Take `http://` in `url`, `replace_url` and `scitt_url`, to this
+    /// machine only (default: false). `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// The file holding the one `Header-Name: value` line that authenticates
     /// the forwarder. `--vcon-forward-auth-file` overrides it;
     /// `--vcon-forward-auth` (or `SIPNAB_VCON_FORWARD_AUTH`) beside it is
@@ -1534,6 +1552,9 @@ pub struct VconFetchConfig {
     /// The store's base URL, or a URL template holding `{uuid}`.
     /// `--vcon-fetch-url` overrides it.
     pub url: Option<String>,
+    /// Take `http://` in `url`, to this machine only (default: false).
+    /// `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// The file holding the credential. `--vcon-fetch-auth-file` overrides
     /// it.
     pub auth_file: Option<PathBuf>,
@@ -1748,6 +1769,9 @@ pub struct McpConfig {
     /// certificate: only for a TLS proxy in front, as in a container
     /// (default: false). `--mcp-insecure-plain-http-on-network` turns it on.
     pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--mcp-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// `[actions]`: what may change another system, per target, as a list of the
@@ -2464,9 +2488,17 @@ pub struct VconEnrichConfig {
     /// The `[[vcon.rule]]` names whose calls it enriches.
     #[serde(default)]
     pub rules: Vec<String>,
-    /// An `http://` (loopback only) or `https://` URL the request is POSTed to.
+    /// The `https://` URL the request is POSTed to.
     #[serde(default)]
     pub url: Option<String>,
+    /// Take `http://` in `url`, to this machine only. Default `false`.
+    /// `--allow-http` turns it on.
+    #[serde(default)]
+    pub allow_http: Option<bool>,
+    /// The only CA file (PEM) trusted for an `https://` service. Default: the
+    /// host's CA bundle.
+    #[serde(default)]
+    pub ca: Option<std::path::PathBuf>,
     /// A program run per call, reading the request on stdin and answering on
     /// stdout. Exactly one of `url` and `command`.
     #[serde(default)]
@@ -4537,6 +4569,17 @@ pub struct ConfigOrigin {
 }
 
 impl Config {
+    /// Turn on every `allow_http` key, as `--allow-http` does: plain HTTP to
+    /// this machine for each destination of the run.
+    pub fn allow_http_everywhere(&mut self) {
+        self.fleet.allow_http = Some(true);
+        self.vcon_forward.allow_http = Some(true);
+        self.vcon_fetch.allow_http = Some(true);
+        for service in &mut self.vcon.enrich {
+            service.allow_http = Some(true);
+        }
+    }
+
     /// Reject a path-valued key set to the empty string.
     ///
     /// Each flag paired with one of these keys refuses an empty path, and an

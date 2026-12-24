@@ -58,6 +58,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
 use crate::crypto::{self, jose};
 
+use crate::tls_files::certificate_validity;
+
 /// JWE key encryption, the value core-05 section 6.3.3 names.
 pub const JWE_ALG: &str = "RSA-OAEP";
 /// JWE content encryption, the value core-05 section 6.3.1 names.
@@ -2247,56 +2249,6 @@ pub fn resign_at(
         })
         .ok_or("the vCon carries no uuid")?;
     sign(signed, &uuid, signer)
-}
-
-/// The validity period of a DER certificate
-/// ([RFC 5280 section 4.1.2.5](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5)),
-/// `notBefore` and `notAfter` in seconds since the Unix epoch.
-///
-/// # Errors
-///
-/// A certificate that is not DER X.509, or a time that does not parse.
-pub fn certificate_validity(certificate: &[u8]) -> Result<(u64, u64), String> {
-    const BAD: &str = "the certificate is not DER X.509";
-    let (0x30, body, _, _) = der_element(certificate).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let (0x30, tbs, _, _) = der_element(body).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let mut rest = tbs;
-    if rest.first() == Some(&0xA0) {
-        rest = der_element(rest).ok_or(BAD)?.3;
-    }
-    // serialNumber, signature, issuer
-    for _ in 0..3 {
-        rest = der_element(rest).ok_or(BAD)?.3;
-    }
-    let (0x30, validity, _, _) = der_element(rest).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let (tag, first, _, after) = der_element(validity).ok_or(BAD)?;
-    let (tag2, second, _, _) = der_element(after).ok_or(BAD)?;
-    Ok((x509_time(tag, first)?, x509_time(tag2, second)?))
-}
-
-/// A `UTCTime` (tag 0x17, `YYMMDDHHMMSSZ`, years 1950 to 2049) or
-/// `GeneralizedTime` (tag 0x18, `YYYYMMDDHHMMSSZ`) in seconds since the
-/// Unix epoch (RFC 5280 sections 4.1.2.5.1 and 4.1.2.5.2).
-fn x509_time(tag: u8, text: &[u8]) -> Result<u64, String> {
-    let text = std::str::from_utf8(text).map_err(|_| "a certificate time is not ASCII")?;
-    let full = match (tag, text.len()) {
-        (0x17, 13) => {
-            let year: u32 = text[..2].parse().map_err(|_| "a UTCTime year")?;
-            format!("{}{text}", if year >= 50 { "19" } else { "20" })
-        }
-        (0x18, 15) => text.to_owned(),
-        _ => return Err("a certificate time is neither UTCTime nor GeneralizedTime".into()),
-    };
-    let parsed = chrono::NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%SZ")
-        .map_err(|e| format!("a certificate time does not parse: {e}"))?;
-    u64::try_from(parsed.and_utc().timestamp())
-        .map_err(|_| "a certificate time is before 1970".to_owned())
 }
 
 /// Why an encrypted container was not opened: no decryption key was given.

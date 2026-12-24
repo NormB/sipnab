@@ -15,8 +15,9 @@ workspace = true
 # below is also shown at the top of src/main.rs's region, and
 # tests/client_snippets_test.rs holds the two to each other. reqwest's
 # `blocking` and `json` features are the ones jsonschema, a sipnab
-# dev-dependency, already enables, so this adds no crate to the lockfile.
+# dev-dependency, already enables. `rustls` is what lets it speak HTTPS, and
+# reads the certificates to trust from SSL_CERT_FILE or the host.
 [dependencies]
 anyhow = "1"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 serde = { version = "1", features = ["derive"] }

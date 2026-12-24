@@ -9,10 +9,10 @@
 //! endpoint (`--metrics-tls-cert`). One copy, so the three surfaces are
 //! tested against the same certificates and the same client.
 //!
-//! A CA plus a leaf rather than one self-signed certificate: webpki, which
-//! the rustls client verifies with, does not accept an end-entity
-//! certificate as its own trust anchor, and a leaf issued by a private CA is
-//! also what an operator hands sipnab in practice.
+//! A CA plus a leaf rather than one self-signed certificate: a leaf issued by
+//! a private CA is what an operator hands sipnab in practice.
+//! `tests/cert_command_test.rs` tests the one certificate that
+//! `sipnab cert create` makes.
 //!
 //! For client certificates (`--api-tls-client-ca`, `--mcp-tls-client-ca`)
 //! [`client_ca`] makes a second, separate CA and issues client certificates

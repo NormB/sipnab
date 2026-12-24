@@ -13,6 +13,7 @@ use clap::Parser;
 mod aggregate_args;
 pub mod argv_order;
 mod call_query_args;
+pub mod cert_args;
 mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
@@ -3422,10 +3423,17 @@ pub struct ListenerArgs {
     #[arg(help_heading = "Network listeners", long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
 
-    /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A
-    /// non-loopback bind (e.g. "0.0.0.0:9090") is refused unless
-    /// --metrics-auth / --metrics-auth-file is also set, and
-    /// --metrics-tls-cert with --metrics-tls-key.
+    /// Take `http://` in the URLs this run sends to, to this machine only:
+    /// every address the URL's host resolves to must be loopback. For
+    /// --vcon-forward-url, --vcon-fetch-url, --fleet-report-url and the
+    /// `[[vcon.enrich]]` services. Each has its own `allow_http` key.
+    #[arg(help_heading = "Network listeners", long)]
+    pub allow_http: bool,
+
+    /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). Needs
+    /// --metrics-tls-cert and --metrics-tls-key (`sipnab cert create` makes
+    /// both), or on loopback --metrics-plain-http. A non-loopback bind (e.g.
+    /// "0.0.0.0:9090") also needs --metrics-auth-file or --metrics-auth.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub metrics: Option<String>,
 
@@ -3458,7 +3466,7 @@ pub struct ListenerArgs {
     pub metrics_allowed_host: Vec<String>,
 
     /// Report this run's heartbeat to a fleet center (`sipnab fleet serve`)
-    /// at this URL: `https://HOST:PORT`, or `http://` to loopback only. Each
+    /// at this URL: `https://HOST:PORT`. Each
     /// heartbeat carries this run's inventory (`GET /v1/inventory`) and
     /// waits in --fleet-spool-dir until the center takes it. Overrides
     /// `[fleet] report_url`. See docs/fleet.md.
@@ -3508,6 +3516,21 @@ pub struct ListenerArgs {
     )]
     pub metrics_tls_key: Option<String>,
 
+    /// Serve the metrics endpoint over plain HTTP on a loopback address,
+    /// without --metrics-tls-cert. While sipnab is down, any local program
+    /// can take the port; sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "metrics-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "metrics"
+    )]
+    pub metrics_plain_http: Option<bool>,
+
     /// Serve the metrics endpoint over plain HTTP on an address that is not
     /// loopback, without --metrics-tls-cert: only for a TLS proxy in front,
     /// as in a container. The credential and the metrics then cross that
@@ -3524,9 +3547,10 @@ pub struct ListenerArgs {
     )]
     pub metrics_insecure_plain_http_on_network: Option<bool>,
 
-    /// Enable REST API endpoint (e.g., "127.0.0.1:8080"). A non-loopback
-    /// bind (e.g. "0.0.0.0:8443") is refused without a token, and without
-    /// --api-tls-cert and --api-tls-key.
+    /// Enable REST API endpoint (e.g., "127.0.0.1:8080"). Needs
+    /// --api-tls-cert and --api-tls-key (`sipnab cert create` makes both), or
+    /// on loopback --api-plain-http. A non-loopback bind (e.g.
+    /// "0.0.0.0:8443") also needs a token.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub api: Option<String>,
 
@@ -3621,6 +3645,21 @@ pub struct ListenerArgs {
     /// refused). Default: required with --api-tls-client-ca, else off.
     #[arg(help_heading = "Network listeners", long, value_name = "MODE")]
     pub api_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve the REST API over plain HTTP on a loopback address, without
+    /// --api-tls-cert. While sipnab is down, any local program can take the
+    /// port; sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "api-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "api"
+    )]
+    pub api_plain_http: Option<bool>,
 
     /// Serve the REST API over plain HTTP on an address that is not
     /// loopback, without --api-tls-cert: only for a TLS proxy in front, as in
@@ -3756,10 +3795,10 @@ pub struct ListenerArgs {
     pub api_file_root: Option<String>,
 
     /// Accept the `Sipnab-Archive-Password` request header from a client that
-    /// is not on this host. Without `--api-tls-cert` sipnab serves plain HTTP,
-    /// so a password from a remote client crosses the network in the clear
-    /// unless a TLS proxy in front terminates the connection: that is your job
-    /// when you pass this. Without it, only a loopback client (a local tool,
+    /// is not on this host. With `--api-insecure-plain-http-on-network`, a
+    /// password from a remote client crosses the network in the clear unless
+    /// a TLS proxy in front terminates the connection: that is your job when
+    /// you pass both. Without this flag, only a loopback client (a local tool,
     /// or a proxy on this host) may send one, and a remote one is answered
     /// 403, also over HTTPS.
     #[arg(
@@ -3815,9 +3854,10 @@ pub struct McpArgs {
     )]
     pub mcp_transport: McpTransport,
 
-    /// Bind address for the HTTP MCP transport (default 127.0.0.1:8731). A
-    /// non-loopback bind is refused without a token, and without
-    /// --mcp-tls-cert and --mcp-tls-key.
+    /// Bind address for the HTTP MCP transport (default 127.0.0.1:8731).
+    /// Needs --mcp-tls-cert and --mcp-tls-key (`sipnab cert create` makes
+    /// both), or on loopback --mcp-plain-http. A non-loopback bind also needs
+    /// a token.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-bind",
@@ -3886,6 +3926,20 @@ pub struct McpArgs {
         value_name = "MODE"
     )]
     pub mcp_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve MCP over plain HTTP on a loopback address, without
+    /// --mcp-tls-cert. While sipnab is down, any local program can take the
+    /// port; sipnab logs a warning at each start. Needs --mcp-transport http.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool)
+    )]
+    pub mcp_plain_http: Option<bool>,
 
     /// Serve MCP over plain HTTP on an address that is not loopback, without
     /// --mcp-tls-cert: only for a TLS proxy in front, as in a container.
@@ -5574,9 +5628,9 @@ pub struct VconForwardArgs {
     )]
     pub vcon_spool_status: Option<std::path::PathBuf>,
 
-    /// Where the forwarder POSTs each container, `http://` or `https://`,
+    /// Where the forwarder POSTs each container, `https://`,
     /// path and query included, for example
-    /// `http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab`.
+    /// `https://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab`.
     /// With a --vcon-forward-kind other than `generic`, a URL with no path is
     /// the store's base URL and the kind adds its ingest path. Overrides
     /// `[vcon_forward] url`.
@@ -6044,7 +6098,7 @@ pub struct VconFetchArgs {
     )]
     pub vcon_fetch: Vec<String>,
 
-    /// The store to read from, `http://` or `https://`. With a
+    /// The store to read from, `https://`. With a
     /// --vcon-fetch-kind other than `generic`, the store's base URL: the
     /// kind adds its read path after the URL's own path. A URL holding
     /// `{uuid}` is used as written, the uuid filled in, for any kind, and the
@@ -7780,29 +7834,44 @@ impl Cli {
         )
     }
 
-    /// The plain HTTP each listener may serve: allowed off loopback when
-    /// its `--*-insecure-plain-http-on-network` flag, else its
-    /// `insecure_plain_http_on_network` key, says so.
+    /// The plain HTTP each listener may serve: on loopback when its
+    /// `--*-plain-http` flag, else its `plain_http` key, says so; on any
+    /// address when its `--*-insecure-plain-http-on-network` flag, else its
+    /// `insecure_plain_http_on_network` key, does.
     #[must_use]
     pub fn plain_http(
         &self,
         config: &crate::config::Config,
     ) -> crate::plain_http::PlainHttpListeners {
-        let allowed = |flag: Option<bool>, key: Option<bool>| crate::plain_http::PlainHttp {
-            on_network: flag.or(key).unwrap_or(false),
+        let allowed = |loopback: [Option<bool>; 2], network: [Option<bool>; 2]| {
+            let on = |[flag, key]: [Option<bool>; 2]| flag.or(key).unwrap_or(false);
+            crate::plain_http::PlainHttp {
+                on_loopback: on(loopback),
+                on_network: on(network),
+            }
         };
+        let (l, m) = (&self.listener_args, &self.mcp_args);
         crate::plain_http::PlainHttpListeners {
             api: allowed(
-                self.listener_args.api_insecure_plain_http_on_network,
-                config.api.insecure_plain_http_on_network,
+                [l.api_plain_http, config.api.plain_http],
+                [
+                    l.api_insecure_plain_http_on_network,
+                    config.api.insecure_plain_http_on_network,
+                ],
             ),
             mcp: allowed(
-                self.mcp_args.mcp_insecure_plain_http_on_network,
-                config.mcp.insecure_plain_http_on_network,
+                [m.mcp_plain_http, config.mcp.plain_http],
+                [
+                    m.mcp_insecure_plain_http_on_network,
+                    config.mcp.insecure_plain_http_on_network,
+                ],
             ),
             metrics: allowed(
-                self.listener_args.metrics_insecure_plain_http_on_network,
-                config.metrics.insecure_plain_http_on_network,
+                [l.metrics_plain_http, config.metrics.plain_http],
+                [
+                    l.metrics_insecure_plain_http_on_network,
+                    config.metrics.insecure_plain_http_on_network,
+                ],
             ),
         }
     }
@@ -9878,12 +9947,13 @@ impl Cli {
                     .to_string(),
             ));
         }
-        if self.mcp_args.mcp_insecure_plain_http_on_network == Some(true)
+        if (self.mcp_args.mcp_plain_http == Some(true)
+            || self.mcp_args.mcp_insecure_plain_http_on_network == Some(true))
             && !(self.mcp_args.mcp && self.mcp_args.mcp_transport == McpTransport::Http)
         {
             return Err(crate::Error::CliValidation(
-                "--mcp-insecure-plain-http-on-network allows MCP over plain HTTP and does \
-                 nothing without --mcp --mcp-transport http"
+                "--mcp-plain-http/--mcp-insecure-plain-http-on-network allow MCP over plain \
+                 HTTP and do nothing without --mcp --mcp-transport http"
                     .to_string(),
             ));
         }
@@ -10981,7 +11051,7 @@ mod tests {
                     "--vcon-forward",
                     "/srv/spool",
                     "--vcon-forward-url",
-                    "http://127.0.0.1:8000/x",
+                    "https://127.0.0.1:8000/x",
                 ],
                 ["--vcon-forward-auth-file", "[vcon_forward] auth_file"],
             ),

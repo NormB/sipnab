@@ -79,6 +79,14 @@ fn clap_long_flags() -> BTreeSet<String> {
         }
     }
     flags.insert("fleet --help".into());
+    // `sipnab cert create`, keyed `cert `.
+    let cert = sipnab::cli::cert_args::CertCli::command();
+    for a in cert.get_subcommands().flat_map(|c| c.get_arguments()) {
+        if let Some(l) = a.get_long() {
+            flags.insert(format!("cert --{l}"));
+        }
+    }
+    flags.insert("cert --help".into());
     flags
 }
 
@@ -126,6 +134,9 @@ fn flags_in(text: &str) -> BTreeSet<String> {
             } else if tokens.peek() == Some(&"fleet") {
                 tokens.next();
                 "fleet "
+            } else if tokens.peek() == Some(&"cert") {
+                tokens.next();
+                "cert "
             } else {
                 ""
             };

@@ -536,6 +536,7 @@ fn center_args(scratch: &Scratch, store: &Path) -> Result<Vec<String>, TestError
         "serve",
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         text(store)?,
         "--store-key-file",
@@ -728,6 +729,7 @@ fn forward_args(
         "--no-config",
         "--vcon-forward",
         text(spool)?,
+        "--allow-http",
         "--vcon-forward-url",
         &format!("http://{addr}/vcon"),
         "--vcon-forward-auth-file",
@@ -833,6 +835,7 @@ fn fetch_args(
         "--no-config",
         "--vcon-fetch-kind",
         "conserver",
+        "--allow-http",
         "--vcon-fetch-url",
         &format!("http://{addr}/vcon/{{uuid}}"),
         "--vcon-fetch-auth-file",
@@ -953,7 +956,7 @@ fn an_inventory_started_as_root_asks_as_nobody() -> Result<(), TestError> {
     std::fs::write(
         &hosts,
         format!(
-            "[[host]]\nname = \"edge-a\"\nurl = \"http://{}\"\ntoken_file = {:?}\n",
+            "[[host]]\nname = \"edge-a\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = {:?}\n",
             instance.addr,
             text(&token)?
         ),

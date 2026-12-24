@@ -61,6 +61,11 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
    - For [the token shape](mcp-deploy.md#keep-a-capture-running-between-agent-sessions)
      instead, use its `--mcp-bind`/token/allowed-host lines:
 
+   The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+   starts. Without that unit, make it once with
+   `sudo sipnab cert create --dir /etc/sipnab/tls`:
+   [Make a certificate](auth.md#make-a-certificate).
+
    ```ini
    [Unit]
    Description=sipnab MCP server (HEP listener)
@@ -71,6 +76,7 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
    Type=simple
    ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
        --mcp-bind 127.0.0.1:8731 \
+       --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        -L 0.0.0.0:9063 --hep-allow 192.0.2.0/24
    User=sipnab
    Group=sipnab
@@ -168,14 +174,15 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
 
    ```bash
    # Run all of these, in order.
-   U=http://127.0.0.1:8731/mcp
+   U=https://127.0.0.1:8731/mcp
+   CA=/etc/sipnab/tls/ca.pem
    H='Accept: application/json, text/event-stream'
-   SID=$(curl -sS -D - -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" \
+   SID=$(curl -sS --cacert "$CA" -D - -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" \
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
      | tr -d '\r' | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}')
-   curl -sS -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
+   curl -sS --cacert "$CA" -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
      -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-   curl -sS "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
+   curl -sS --cacert "$CA" "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
      -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hep_senders","arguments":{}}}' \
      | sed -n 's/^data: //p' | jq -c '.result.structuredContent.senders[] | {source, packets, silent}'
    ```
@@ -278,6 +285,7 @@ option. Keep sipnab on loopback and let nginx own the public endpoint.
    ```ini
    ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
        --mcp-bind 127.0.0.1:8731 \
+       --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        --mcp-token-file /etc/sipnab/mcp.token \
        --mcp-allowed-host capture.example.com \
        -d eth0
@@ -313,7 +321,11 @@ option. Keep sipnab on loopback and let nginx own the public endpoint.
        ssl_certificate_key /etc/letsencrypt/live/capture.example.com/privkey.pem;
 
        location /mcp {
-           proxy_pass http://127.0.0.1:8731;
+           proxy_pass https://127.0.0.1:8731;
+           # The authority of sipnab's certificate, readable by the nginx user.
+           proxy_ssl_trusted_certificate /etc/sipnab/tls/ca.pem;
+           proxy_ssl_name localhost;
+           proxy_ssl_verify on;
            proxy_set_header Host $host;
            proxy_buffering off;          # SSE responses must stream
            proxy_read_timeout 3600s;
@@ -446,24 +458,35 @@ Open the tunnels in this order:
    ```
 
 The local port differs per node. The remote port does not, because each node
-binds its own loopback. Then register the three, in this order:
+binds its own loopback.
+
+Each node serves HTTPS with its own certificate, whose names are the loopback
+ones. Copy the three `ca.pem` files into one, and start the agent with it:
+
+```bash
+# Run all of these, in order.
+for h in sbc-edge-1 proxy-1 pbx-1; do ssh $h.example.net cat /etc/sipnab/tls/ca.pem; done > ~/.config/sipnab/nodes.pem
+export NODE_EXTRA_CA_CERTS=~/.config/sipnab/nodes.pem
+```
+
+Then register the three, in this order:
 
 - Register the SBC:
 
    ```bash
-   claude mcp add --transport http sipnab-sbc   http://127.0.0.1:8811/mcp
+   claude mcp add --transport http sipnab-sbc   https://127.0.0.1:8811/mcp
    ```
 
 - Register the proxy:
 
    ```bash
-   claude mcp add --transport http sipnab-proxy http://127.0.0.1:8812/mcp
+   claude mcp add --transport http sipnab-proxy https://127.0.0.1:8812/mcp
    ```
 
 - Register the PBX:
 
    ```bash
-   claude mcp add --transport http sipnab-pbx   http://127.0.0.1:8813/mcp
+   claude mcp add --transport http sipnab-pbx   https://127.0.0.1:8813/mcp
    ```
 
 Give each node a `--node-name` that matches how you think of it.
@@ -476,7 +499,8 @@ Give each node a `--node-name` that matches how you think of it.
 
 ```ini
 ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
-    --mcp-bind 127.0.0.1:8731 --node-name sbc-edge-1 -d eth0
+    --mcp-bind 127.0.0.1:8731 \
+    --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem --node-name sbc-edge-1 -d eth0
 ```
 
 **The nodes are behind NAT.** The tunnel commands above still work.
@@ -609,20 +633,25 @@ Both transcripts below come from the script in
 sipnab servers on one host reading
 [`tests/pcap-samples/`](https://github.com/NormB/sipnab/tree/main/tests/pcap-samples).
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 **The hop stayed a proxy.** This run adds a fourth server, a PBX node that
 holds the same call as the proxy node:
 
 ```bash
 ./target/debug/sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8824 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
     --node-name pbx-2 -I tests/pcap-samples/sip-proxy.pcap &
 ```
 
 Then query the proxy node and that PBX node for the same Call-ID:
 
 ```bash
-python3 contrib/mcp/trace-call.py \
-    --node proxy=http://127.0.0.1:8822 \
-    --node pbx=http://127.0.0.1:8824 \
+SSL_CERT_FILE=tls/ca.pem python3 contrib/mcp/trace-call.py \
+    --node proxy=https://127.0.0.1:8822 \
+    --node pbx=https://127.0.0.1:8824 \
     --call-id proxied-call-synth@192.0.2.101
 ```
 
@@ -641,10 +670,10 @@ That is proxy mode, not a lost call:
 **The hop went back-to-back.** The SBC node reads `b2bua-asterisk.pcapng`:
 
 ```bash
-python3 contrib/mcp/trace-call.py \
-    --node sbc=http://127.0.0.1:8811 \
-    --node proxy=http://127.0.0.1:8822 \
-    --node pbx=http://127.0.0.1:8823
+SSL_CERT_FILE=tls/ca.pem python3 contrib/mcp/trace-call.py \
+    --node sbc=https://127.0.0.1:8811 \
+    --node proxy=https://127.0.0.1:8822 \
+    --node pbx=https://127.0.0.1:8823
 ```
 
 A leg comes back. The strategy names a guess from a 3 ms gap and a shared
@@ -866,7 +895,8 @@ MCP client over HTTP can ask who the senders are. It uses the sample capture
 In one shell, start an MCP server with a HEP listener, both on loopback:
 
 ```bash
-sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 -L 127.0.0.1:9063
+sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem -L 127.0.0.1:9063
 ```
 
 In a second shell, send the sample capture to the listener as HEP, with
@@ -881,14 +911,15 @@ Then ask the server which senders it admitted:
 
 ```bash
 # Run all of these, in order.
-U=http://127.0.0.1:8731/mcp
+U=https://127.0.0.1:8731/mcp
+CA=tls/ca.pem
 H='Accept: application/json, text/event-stream'
-SID=$(curl -sS -D - -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" \
+SID=$(curl -sS --cacert "$CA" -D - -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}' \
   | tr -d '\r' | awk -F': ' 'tolower($1)=="mcp-session-id"{print $2}')
-curl -sS -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
+curl -sS --cacert "$CA" -o /dev/null "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-curl -sS "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
+curl -sS --cacert "$CA" "$U" -H 'Content-Type: application/json' -H "$H" -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hep_senders","arguments":{}}}' \
   | sed -n 's/^data: //p' | jq -c '.result.structuredContent.senders[] | {source, packets, silent}'
 ```

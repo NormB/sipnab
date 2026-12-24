@@ -110,8 +110,7 @@ pub struct MetricsAccess {
     /// ([`crate::host_allowlist`]: loopback names and the bound address by
     /// default); a literal `*` disables the check.
     pub allowed_hosts: Vec<String>,
-    /// The plain HTTP the endpoint may serve. The default allows it on
-    /// loopback only.
+    /// The plain HTTP the endpoint may serve; by default none.
     pub plain_http: crate::plain_http::PlainHttp,
 }
 
@@ -156,8 +155,7 @@ pub struct MetricsAccess {
 /// turn spawns one short-lived `metrics-conn` thread per accepted
 /// connection (bounded by the connection gate; excess connections get an
 /// immediate 503, or a closed connection over HTTPS), logs the bound address,
-/// and warns when plain HTTP is allowed off loopback. The
-/// loop exits on shutdown request.
+/// and warns when it serves plain HTTP. The loop exits on shutdown request.
 pub fn start_metrics_server(
     bind_addr: SocketAddr,
     dialog_store: Arc<RwLock<DialogStore>>,
@@ -959,6 +957,17 @@ mod tests {
         SocketAddr::from(([127, 0, 0, 1], 0))
     }
 
+    /// The access of `--metrics-plain-http`: no certificate, on loopback.
+    fn on_loopback() -> MetricsAccess {
+        MetricsAccess {
+            plain_http: crate::plain_http::PlainHttp {
+                on_loopback: true,
+                on_network: false,
+            },
+            ..MetricsAccess::default()
+        }
+    }
+
     /// Send a raw HTTP request and return the full response as a string.
     fn http_request(addr: SocketAddr, raw: &str) -> Result<String, TestError> {
         let mut stream = TcpStream::connect(addr)?;
@@ -1098,7 +1107,7 @@ mod tests {
             ephemeral(),
             populated_dialog_store()?,
             populated_stream_store(),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1123,7 +1132,7 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1145,7 +1154,7 @@ mod tests {
             Arc::new(RwLock::new(StreamStore::new(10))),
             MetricsAccess {
                 basic_auth: Some("user:pass".to_string()),
-                ..MetricsAccess::default()
+                ..on_loopback()
             },
             None,
             None,
@@ -1202,7 +1211,7 @@ mod tests {
     fn a_request_head_past_the_bound_is_refused() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
-            ..MetricsAccess::default()
+            ..on_loopback()
         })?;
         let bound = usize::try_from(MAX_REQUEST_HEAD_BYTES)?;
         let head = |pad: usize| {
@@ -1239,7 +1248,7 @@ mod tests {
     fn a_host_not_on_the_allowlist_is_refused_before_the_credential() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: Some("user:pass".to_string()),
-            ..MetricsAccess::default()
+            ..on_loopback()
         })?;
         let port = addr.port();
         let creds = "Authorization: Basic dXNlcjpwYXNz\r\n";
@@ -1293,7 +1302,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["prometheus-target.example".to_string()],
-            ..MetricsAccess::default()
+            ..on_loopback()
         })?;
         let resp = http_request(
             addr,
@@ -1307,7 +1316,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["*".to_string()],
-            ..MetricsAccess::default()
+            ..on_loopback()
         })?;
         let resp = http_request(
             addr,
@@ -1374,7 +1383,10 @@ mod tests {
                 Arc::new(RwLock::new(StreamStore::new(10))),
                 MetricsAccess {
                     basic_auth: Some("user:pass".to_string()),
-                    plain_http: crate::plain_http::PlainHttp { on_network },
+                    plain_http: crate::plain_http::PlainHttp {
+                        on_network,
+                        ..Default::default()
+                    },
                     ..MetricsAccess::default()
                 },
                 None,
@@ -1393,7 +1405,7 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,

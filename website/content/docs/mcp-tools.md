@@ -809,6 +809,10 @@ that has passed.
 
 ## Reproduce the examples
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Each tool section on a bundle page names the capture its example ran against.
 Start a server on that capture, then call the tool. These two cover most of
 the examples:
@@ -816,6 +820,7 @@ the examples:
 ```bash
 # The paging examples: 1334 dialogs, no RTP.
 sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --mcp-file-root tests/pcap-samples \
        -I tests/pcap-samples/sipp-branch-scenario.pcapng
 ```
@@ -823,12 +828,13 @@ sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
 ```bash
 # The media examples: two calls (one completed, one still in progress at the end of the file) and two RTP streams.
 sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --mcp-file-root tests/pcap-samples \
        -I tests/pcap-samples/sip-rtp-g711.pcap
 ```
 
 Drive either one with the [raw HTTP test](@/docs/mcp-deploy.md#test-the-http-wire-by-hand) on the deployment page, or point
-a client at `http://127.0.0.1:8731/mcp`. A loopback bind needs no token.
+a client at `https://127.0.0.1:8731/mcp`. A loopback bind needs no token.
 
 Numbers in the samples are what those captures produce. A file replay reads
 packet timestamps rather than arrival times, so jitter and MOS come out

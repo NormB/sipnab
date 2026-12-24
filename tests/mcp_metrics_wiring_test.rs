@@ -75,6 +75,7 @@ fn spawn() -> Result<McpWithMetrics, TestError> {
             "stdio",
             "--metrics",
             "127.0.0.1:0",
+            "--metrics-plain-http",
             "--quiet",
         ])
         // `--quiet` drops the default level to warn, and the bind line that

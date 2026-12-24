@@ -1358,7 +1358,7 @@ The example reads from a `generic` store on the local host, with this
 ```toml
 [vcon_fetch]
 kind = "generic"
-url = "http://127.0.0.1:8080/v/{uuid}"
+url = "https://127.0.0.1:8080/v/{uuid}"
 auth_file = "/etc/sipnab/vcon-store.key"
 ```
 

@@ -206,21 +206,28 @@ Start sipnab with the HTTP transport and without `-N`.
 - It names a port so that it does not collide with a headless MCP server
   already on the default `127.0.0.1:8731`:
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 ```bash
-sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735
+sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem
 ```
 
 The TUI opens as usual. The status line under the header says where MCP is
 listening:
 
 ```text
- MCP over HTTP at http://127.0.0.1:8735/mcp
+ MCP over HTTP at https://127.0.0.1:8735/mcp
 ```
 
 With `--mcp-bind 127.0.0.1:0` the kernel picks a free port, and the status line
 shows the port it picked.
 
-Point your agent at that URL. For Claude Code, use the `claude mcp add` command
+Point your agent at that URL. An agent on Node.js, such as Claude Code, trusts
+the certificate when it starts with `NODE_EXTRA_CA_CERTS=tls/ca.pem` in its
+environment. For Claude Code, use the `claude mcp add` command
 in [MCP deployment](mcp-deploy.md).
 
 To check the server from a second terminal with `curl` and `jq`:
@@ -231,13 +238,13 @@ To check the server from a second terminal with `curl` and `jq`:
 
 ```bash
 # Run all of these, in order.
-URL=http://127.0.0.1:8735/mcp
+URL=https://127.0.0.1:8735/mcp
 H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
-SID=$(curl -s -D - -o /dev/null "${H[@]}" "$URL" \
+SID=$(curl --cacert tls/ca.pem -s -D - -o /dev/null "${H[@]}" "$URL" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"0"}}}' \
   | tr -d '\r' | awk 'tolower($1) == "mcp-session-id:" {print $2}')
-curl -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-curl -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" \
+curl --cacert tls/ca.pem -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+curl --cacert tls/ca.pem -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_dialogs","arguments":{}}}' \
   | sed -n 's/^data: //p' | jq '.result.content[0].text | fromjson | {returned, source_exhausted, call_ids: [.dialogs[].call_id]}'
 ```
@@ -289,7 +296,8 @@ What differs from a headless MCP server:
   the server's log lines, send them to a file:
 
   ```bash
-  SIPNAB_LOG=info sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 2>sipnab.log
+  SIPNAB_LOG=info sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 \
+    --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem 2>sipnab.log
   ```
 
   `sipnab.log` then holds `MCP HTTP server listening on 127.0.0.1:8735` and
@@ -462,7 +470,7 @@ Start sipnab with the HTTP transport as [MCP deployment](mcp-deploy.md)
 describes, then give Inspector the URL rather than a command:
 
 ```bash
-npx @modelcontextprotocol/inspector --server-url http://127.0.0.1:8731/mcp --transport http
+npx @modelcontextprotocol/inspector --server-url https://127.0.0.1:8731/mcp --transport http
 ```
 
 A bind that is not loopback demands a bearer token, so send the header the
@@ -638,7 +646,7 @@ the fence above to the binary and reads the same two fields. On Ubuntu 24.04
 | A tool call answers `tool not found`, with `reason` `unknown_tool` | The server does not register that tool: the name has a spelling error, or the build or the loaded bundles leave the tool out. `valid_values` in the same answer lists the tools the server registers |
 | A tool call answers `call_id '<id>' not found`, with `reason` `not_found` | The capture holds no call with that Call-ID. Ask `list_dialogs` for the Call-IDs it holds |
 | `MCP HTTP refuses to start: --mcp-bind 192.0.2.1:8731 is non-loopback` and a list of token flags, exit 2 | An HTTP bind on an address other than loopback needs a token or a signing key. Bind `127.0.0.1`, or give one of the flags the message lists, as [MCP deployment](mcp-deploy.md) describes |
-| `MCP HTTP refuses to start: --mcp-bind 192.0.2.1:8731 is not a loopback address and has no certificate`, exit 2 | An HTTP bind on an address other than loopback needs HTTPS. Bind `127.0.0.1`, or add `--mcp-tls-cert` and `--mcp-tls-key`, as [MCP TLS](mcp-deploy.md#mcp-tls) describes |
+| `MCP HTTP refuses to start: --mcp-bind 127.0.0.1:8731 has no certificate`, exit 2 | MCP over HTTP serves HTTPS. Make a certificate and add `--mcp-tls-cert` and `--mcp-tls-key`, as [MCP TLS](mcp-deploy.md#mcp-tls) describes |
 | The client lists no sipnab tools, and sipnab works in a shell | Run the client's command by hand, with the arguments of its configuration. A live capture without capture rights stops at startup with a permission message: see [Install sipnab](install.md) |
 
 ## Where to go next

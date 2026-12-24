@@ -1997,7 +1997,7 @@ fn an_api_port_in_use_gives_the_message_and_status_both_pages_quote() -> Result<
     let held = std::net::TcpListener::bind("127.0.0.1:0")?;
     let address = held.local_addr()?.to_string();
     let sample = capture(SAMPLE_CALL)?.display().to_string();
-    let run = sipnab(&["-N", "-I", &sample, "--api", &address])?;
+    let run = sipnab(&["-N", "-I", &sample, "--api", &address, "--api-plain-http"])?;
     exited(&run, 2);
     printed(
         &stderr(&run),
@@ -2022,7 +2022,12 @@ fn the_rest_prerequisites_name_the_feature_the_tools_and_the_other_system() -> R
     ] {
         page_says(needs, named, "rest-api");
     }
-    for used in ["curl -s", "| jq ", "openssl rand -hex 32"] {
+    for used in [
+        "sipnab cert create --dir tls",
+        "curl --cacert tls/ca.pem -s",
+        "| jq ",
+        "openssl rand -hex 32",
+    ] {
         printed(REST, used);
     }
     let (listed, features) = version_lists("api")?;
@@ -2209,7 +2214,7 @@ fn the_auth_prerequisites_name_the_features_the_tools_and_the_other_system() -> 
     }
     for used in [
         "openssl rand -hex 32",
-        "curl -H \"Authorization: Bearer $TOKEN\"",
+        "curl --cacert tls/ca.pem -H \"Authorization: Bearer $TOKEN\"",
     ] {
         printed(AUTH, used);
     }
@@ -2466,6 +2471,7 @@ fn a_routable_mcp_bind_without_a_token_gives_the_message_the_mcp_page_quotes()
         "-N",
         "--mcp-transport",
         "http",
+        "--mcp-plain-http",
         "--mcp-bind",
         "192.0.2.1:8731",
         "-I",
@@ -2558,6 +2564,7 @@ impl CaptureHost {
                 "-N",
                 "--mcp-transport",
                 "http",
+                "--mcp-plain-http",
                 "--mcp-bind",
                 "127.0.0.1:0",
                 "-L",
@@ -2625,7 +2632,7 @@ impl CaptureHost {
 fn the_estate_check_lists_the_sender_the_page_quotes() -> Result<(), TestError> {
     let check = from_heading(MCP_ESTATE, CHECK)?;
     for quoted in [
-        "sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 -L 127.0.0.1:9063",
+        "--mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem -L 127.0.0.1:9063",
         "sipnab -N --no-cli-print --quiet -I sip-problem-call.pcap --hep-send 127.0.0.1:9063 --hep-id 102",
         "{\"name\":\"hep_senders\",\"arguments\":{}}",
         "{\"source\":\"hep:102@127.0.0.1\",\"packets\":23,\"silent\":false}",
@@ -4238,6 +4245,7 @@ fn forward_to_store(dir: &Path, url: &str, extra: &[&str]) -> Result<Output, Tes
         "spool",
         "--vcon-forward-kind",
         "vcon-store",
+        "--allow-http",
         "--vcon-forward-url",
         url,
         "--vcon-forward-auth-file",
@@ -4423,6 +4431,7 @@ fn a_422_from_vcon_server_is_the_refusal_the_page_describes() -> Result<(), Test
             &[
                 "--vcon-forward",
                 "spool",
+                "--allow-http",
                 "--vcon-forward-url",
                 &url,
                 "--vcon-forward-auth-file",
@@ -4602,6 +4611,7 @@ fn the_fetcher_writes_the_container_alone_as_the_page_says() -> Result<(), TestE
             &uuid,
             "--vcon-fetch-kind",
             "vcon-store",
+            "--allow-http",
             "--vcon-fetch-url",
             &store.url(),
             "--vcon-fetch-auth-file",
@@ -4763,6 +4773,7 @@ fn the_conserver_kind_sends_what_the_vcon_sipnab_page_describes() -> Result<(), 
             "spool",
             "--vcon-forward-kind",
             "conserver",
+            "--allow-http",
             "--vcon-forward-url",
             &store.url(),
             "--vcon-forward-auth-file",
@@ -4801,6 +4812,7 @@ fn the_whole_url_and_a_header_line_send_the_same_request() -> Result<(), TestErr
         &[
             "--vcon-forward",
             "spool",
+            "--allow-http",
             "--vcon-forward-url",
             &url,
             "--vcon-forward-auth-file",
@@ -4844,6 +4856,7 @@ fn the_key_in_the_environment_works_and_is_refused_beside_a_file() -> Result<(),
         "spool",
         "--vcon-forward-kind",
         "conserver",
+        "--allow-http",
         "--vcon-forward-url",
         url.as_str(),
         "--vcon-forward-once",
@@ -4874,7 +4887,7 @@ fn the_settings_in_a_config_file_send_the_same_request() -> Result<(), TestError
     std::fs::write(
         dir.path().join("forward.toml"),
         format!(
-            "[vcon_forward]\nkind = \"conserver\"\nurl = \"{}\"\nauth_file = \"{}\"\n",
+            "[vcon_forward]\nallow_http = true\nkind = \"conserver\"\nurl = \"{}\"\nauth_file = \"{}\"\n",
             store.url(),
             dir.path().join("conserver.key").display()
         ),
@@ -4916,6 +4929,7 @@ fn a_403_from_the_vcon_server_stops_the_forwarder_as_the_page_says() -> Result<(
             "spool",
             "--vcon-forward-kind",
             "conserver",
+            "--allow-http",
             "--vcon-forward-url",
             &store.url(),
             "--vcon-forward-auth-file",
@@ -4950,6 +4964,7 @@ fn a_url_nothing_listens_at_gives_the_lines_the_vcon_sipnab_page_quotes() -> Res
             "spool",
             "--vcon-forward-kind",
             "conserver",
+            "--allow-http",
             "--vcon-forward-url",
             &format!("http://{}", closed.addr()),
             "--vcon-forward-auth-file",
@@ -4986,6 +5001,7 @@ fn a_422_from_the_vcon_server_lands_in_failed_as_the_page_says() -> Result<(), T
             "spool",
             "--vcon-forward-kind",
             "conserver",
+            "--allow-http",
             "--vcon-forward-url",
             &store.url(),
             "--vcon-forward-auth-file",
@@ -5238,6 +5254,7 @@ fn a_center_without_the_history_store_logs_and_answers_what_the_fleet_page_shows
     let center = fleet_center::Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -6874,6 +6891,7 @@ fn a_run_with_metrics_logs_the_line_the_prometheus_page_quotes() -> Result<(), T
         "127.0.0.1:0",
         "--metrics",
         "127.0.0.1:0",
+        "--metrics-plain-http",
         "--duration",
         "1",
     ])?;
@@ -6908,8 +6926,15 @@ fn a_metrics_port_another_process_holds_gives_the_message_the_prometheus_page_qu
     );
     let held = std::net::TcpListener::bind("127.0.0.1:0")?;
     let addr = held.local_addr()?.to_string();
-    let done =
-        fake_relay::run_to_exit(&["-L", "127.0.0.1:0", "--metrics", &addr, "--duration", "1"])?;
+    let done = fake_relay::run_to_exit(&[
+        "-L",
+        "127.0.0.1:0",
+        "--metrics",
+        &addr,
+        "--metrics-plain-http",
+        "--duration",
+        "1",
+    ])?;
     assert_ne!(
         done.code,
         Some(0),

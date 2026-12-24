@@ -343,7 +343,8 @@ impl Rig {
             done_dir: spool.join("delivered"),
             failed_dir: spool.join("failed"),
             spool,
-            url: Endpoint::parse(url, UrlUse::FORWARDER)?,
+            url: Endpoint::parse(url, UrlUse::FORWARDER, true)?,
+            allow_http: true,
             replace_url: None,
             auth: AuthHeader::read_file(&auth_file)?,
             timeout: Duration::from_secs(5),
@@ -1637,6 +1638,7 @@ fn forward_args(rig: &Rig, url: &str) -> Vec<String> {
     vec![
         "--vcon-forward".into(),
         rig.spool().display().to_string(),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         url.into(),
         "--vcon-forward-auth-file".into(),
@@ -2132,7 +2134,10 @@ fn a_capture_run_ignores_an_exported_credential() -> Result<(), TestError> {
 /// A `sipnab.toml` holding `[vcon_forward]` with `body`, in `rig`'s directory.
 fn write_forward_config(rig: &Rig, body: &str) -> Result<PathBuf, TestError> {
     let path = rig.dir.path().join("sipnab.toml");
-    std::fs::write(&path, format!("[vcon_forward]\n{body}\n"))?;
+    std::fs::write(
+        &path,
+        format!("[vcon_forward]\nallow_http = true\n{body}\n"),
+    )?;
     Ok(path)
 }
 
@@ -2221,6 +2226,7 @@ fn a_flag_overrides_its_sipnab_toml_key() -> Result<(), TestError> {
         &spool,
         "--config",
         &config,
+        "--allow-http",
         "--vcon-forward-url",
         &url,
         "--vcon-forward-auth-file",
@@ -2389,6 +2395,7 @@ fn the_vcon_store_kind_sends_the_container_unchanged_by_default() -> Result<(), 
             "--no-config",
             "--vcon-forward-kind",
             "vcon-store",
+            "--allow-http",
             "--vcon-forward-url",
             &base,
             "--vcon-forward-once",
@@ -2434,6 +2441,7 @@ fn the_2026_10_07_stand_in_refuses_the_default_copy() -> Result<(), TestError> {
             "--no-config",
             "--vcon-forward-kind",
             "vcon-store",
+            "--allow-http",
             "--vcon-forward-url",
             &base,
             "--vcon-forward-once",
@@ -2516,6 +2524,7 @@ fn vcon_store_args<'a>(spool: &'a str, base: &'a str, more: &[&'a str]) -> Vec<&
         "--no-config",
         "--vcon-forward-kind",
         "vcon-store",
+        "--allow-http",
         "--vcon-forward-url",
         base,
         "--vcon-forward-once",
@@ -2713,6 +2722,7 @@ fn two_chained_forwarders_deliver_to_two_stores() -> Result<(), TestError> {
         "--vcon-forward",
         &spool,
         "--no-config",
+        "--allow-http",
         "--vcon-forward-url",
         &first_url,
         "--vcon-forward-auth-file",
@@ -2726,6 +2736,7 @@ fn two_chained_forwarders_deliver_to_two_stores() -> Result<(), TestError> {
         "--vcon-forward",
         &delivered_text,
         "--no-config",
+        "--allow-http",
         "--vcon-forward-url",
         &second_url,
         "--vcon-forward-auth-file",
@@ -2937,6 +2948,77 @@ fn an_unredacted_spool_keeps_its_call_id_name() -> Result<(), TestError> {
 /// An HTTPS store whose certificate `pki`'s CA issued, accepting every
 /// container.
 fn tls_store(pki: &tls_pki::TestPki) -> Result<FakeStore, TestError> {
+    tls_store_answering(pki, |_, _| Reply::Status(201, String::new()))
+}
+
+/// A redirect from an HTTPS store to `http://` is not followed: the
+/// credential and the container reach the store that was named and no other,
+/// although `--allow-http` is set and the redirect stays on this machine.
+#[test]
+fn a_redirect_to_plain_http_is_not_followed() -> Result<(), TestError> {
+    let pki = tls_pki::test_pki("vcon-forward-redirect")?;
+    let plain = FakeStore::start(|_, _| Reply::Status(201, String::new()))?;
+    for status in [301, 302, 307, 308] {
+        let to = plain.url("/v1/vcons");
+        let store = tls_store_answering(&pki, move |_, _| {
+            Reply::Raw(format!(
+                "HTTP/1.1 {status} Moved\r\nLocation: {to}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            ))
+        })?;
+        let mut rig = Rig::new(&format!("https://{}/v1/vcons", store.addr), "Authorization")?;
+        rig.settings.ca = Some(PathBuf::from(&pki.ca_file));
+        rig.drop_in("r.vcon.json", &container("018bcfe5-99", RECORDING))?;
+        let report = rig.forwarder()?.pass(Instant::now(), &never);
+        assert!(report.delivered.is_empty(), "{status}: {report:?}");
+        assert_eq!(store.requests().len(), 1, "{status}: the store was asked");
+        assert!(plain.requests().is_empty(), "{status} was followed");
+    }
+    Ok(())
+}
+
+/// The binary takes `http://` with `--allow-http` alone, and then to this
+/// machine only: another address, by number or by a name that resolves to it,
+/// is refused at the start.
+#[test]
+fn the_binary_sends_plain_http_to_this_machine_only() -> Result<(), TestError> {
+    for (url, allow, says) in [
+        ("http://127.0.0.1:9/v1/vcons", false, "--allow-http"),
+        (
+            "http://10.0.0.1:9/v1/vcons",
+            true,
+            "10.0.0.1, which is not loopback",
+        ),
+        // A resolver reads `10.1` as 10.0.0.1, so it stands for a name that
+        // resolves to another machine.
+        (
+            "http://10.1:9/v1/vcons",
+            true,
+            "10.0.0.1, which is not loopback",
+        ),
+        ("http://120.0.0.1:9/v1/vcons", true, "not loopback"),
+    ] {
+        let rig = Rig::new("https://127.0.0.1:9/v1/vcons", "Authorization")?;
+        let mut args = forward_args(&rig, url);
+        if !allow {
+            args.retain(|a| a != "--allow-http");
+        }
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
+            .args(&args)
+            .output()?;
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{url}: {err}");
+        assert!(err.contains(says), "{url}: {err}");
+    }
+    Ok(())
+}
+
+/// An HTTPS store whose certificate `pki`'s CA issued, answering by
+/// `script`.
+fn tls_store_answering(
+    pki: &tls_pki::TestPki,
+    script: impl Fn(&Recorded, usize) -> Reply + Send + Sync + 'static,
+) -> Result<FakeStore, TestError> {
     use rustls::pki_types::pem::PemObject;
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2945,10 +3027,7 @@ fn tls_store(pki: &tls_pki::TestPki) -> Result<FakeStore, TestError> {
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(chain, key)?;
-    FakeStore::start_with(
-        Arc::new(|_: &Recorded, _| Reply::Status(201, String::new())),
-        Some(Arc::new(server)),
-    )
+    FakeStore::start_with(Arc::new(script), Some(Arc::new(server)))
 }
 
 /// `--vcon-forward-extra-ca` adds its CA to the host's bundle: a store its

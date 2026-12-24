@@ -139,7 +139,15 @@ impl ApiServer {
         };
 
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_sipnab"));
-        cmd.args(["-N", "-I", &pcap, "--api", bind, "--quiet"]);
+        cmd.args([
+            "-N",
+            "-I",
+            &pcap,
+            "--api",
+            bind,
+            "--api-plain-http",
+            "--quiet",
+        ]);
         cmd.args(extra_args);
         // --quiet sets the default level to warn; force info so the
         // "REST API listening on" line (which carries the bound port) appears.
@@ -524,7 +532,15 @@ pub fn run_and_capture_stderr(extra_args: &[&str], wait: Duration) -> Result<Str
     let pcap = format!("{manifest}/tests/fixtures/sip_call.pcap");
 
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sipnab"));
-    cmd.args(["-N", "-I", &pcap, "--api", "127.0.0.1:0", "--quiet"]);
+    cmd.args([
+        "-N",
+        "-I",
+        &pcap,
+        "--api",
+        "127.0.0.1:0",
+        "--api-plain-http",
+        "--quiet",
+    ]);
     cmd.args(extra_args);
     cmd.env("SIPNAB_LOG", "info");
     cmd.env("NO_COLOR", "1");

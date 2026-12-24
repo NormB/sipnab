@@ -938,7 +938,14 @@ const ENTER_ALTERNATE_SCREEN: &[u8] = b"\x1b[?1049h";
 fn spawn_with_api(extra: &[&str]) -> Result<PtyRun, TestError> {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_sipnab"));
     cmd.current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures"))
-        .args(["--no-config", "-I", "sip_call.pcap", "--api", "127.0.0.1:0"])
+        .args([
+            "--no-config",
+            "-I",
+            "sip_call.pcap",
+            "--api",
+            "127.0.0.1:0",
+            "--api-plain-http",
+        ])
         .args(extra)
         .env("SIPNAB_LOG", "info")
         .env("NO_COLOR", "1")

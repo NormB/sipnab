@@ -241,7 +241,7 @@ run_sipnab() {
   # allow-* opt-in is passed, so the surface is read-only counters.
   SIPNAB_LOG=info "$RESOLVED" -N -d "$IFACE" \
       --autostop "duration:$((SECONDS_PER_RUN + 120))" \
-      --mcp --mcp-transport http --mcp-bind "127.0.0.1:${PORT}" \
+      --mcp --mcp-transport http --mcp-bind "127.0.0.1:${PORT}" --mcp-plain-http \
       "$@" \
       > "$log" 2>&1 &
   pid=$!

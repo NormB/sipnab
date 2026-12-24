@@ -172,6 +172,10 @@ for engine A and `127.0.0.3:2223` for engine B. Every later output on this
 page that names those two addresses came from the same engines and a
 development build of 2026-11-05 or 2026-11-06, after 0.5.234 or 0.5.235.
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 Start a server that sees the SIP, with the map and the REST opt-in:
 
 ```bash
@@ -179,14 +183,15 @@ sudo sipnab -N -d eth0 \
   --rtpengine-control 192.0.2.5:2223 \
   --rtpengine-engine '203.0.113.5 30000-39999 192.0.2.5:2223' \
   --rtpengine-engine '203.0.113.5 40000-49999 192.0.2.6:2223' \
-  --api 127.0.0.1:18764 --api-allow-relay-query
+  --api 127.0.0.1:18764 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 Ask for one call's counters. The relay label says which engine answered and
 which row chose it:
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/stats/call/moved-1@192.0.2.21" | jq '{outcome, relay}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/stats/call/moved-1@192.0.2.21" | jq '{outcome, relay}'
 ```
 
 ```json
@@ -307,7 +312,8 @@ per engine, each headed by its engine:
 ```bash
 sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.5:2223 \
   --rtpengine-ng-engine 192.0.2.6:2223 --relay-stats \
-  --api 127.0.0.1:18764 --api-allow-relay-query
+  --api 127.0.0.1:18764 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 ```text
@@ -320,7 +326,7 @@ of the answer is `--rtpengine-control`'s answer, as with one engine, and
 `engines` holds each engine's own answer, `--rtpengine-control` first:
 
 ```bash
-curl -s http://127.0.0.1:18764/v1/relay/stats | jq '{outcome, relay, engines: [.engines[] | {relay, outcome}]}'
+curl --cacert tls/ca.pem -s https://127.0.0.1:18764/v1/relay/stats | jq '{outcome, relay, engines: [.engines[] | {relay, outcome}]}'
 ```
 
 ```json
@@ -440,7 +446,7 @@ question about one call asks every listed engine for its `list` and asks the
 engine whose list names the call:
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/stats/call/only-b-1@192.0.2.21" | jq '{outcome, relay}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/stats/call/only-b-1@192.0.2.21" | jq '{outcome, relay}'
 ```
 
 ```json
@@ -532,11 +538,12 @@ sudo sipnab -N -d eth0 \
   --rtpengine-engine '203.0.113.5 30000-39999 192.0.2.5:2223' \
   --rtpengine-engine '203.0.113.5 40000-49999 192.0.2.6:2223' \
   --relay-previous-engine \
-  --api 127.0.0.1:18764 --api-allow-relay-query
+  --api 127.0.0.1:18764 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/sessions?call_id=moved-1@192.0.2.21" | jq '.calls[0].engine'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/sessions?call_id=moved-1@192.0.2.21" | jq '.calls[0].engine'
 ```
 
 ```json
@@ -685,7 +692,8 @@ your Homer.
      --rtpengine-ng-engine 192.0.2.6 \
      --rtpengine-ng-engine 198.51.100.2 \
      --relay-previous-engine \
-     --api 127.0.0.1:18764 --api-allow-relay-query \
+     --api 127.0.0.1:18764 \
+     --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query \
      'udp port 5060 or tcp port 5060 or tcp port 5061 or udp port 2223'
    ```
 
@@ -702,7 +710,7 @@ your Homer.
 3. Place a call. Ask about it:
 
    ```bash
-   curl -s "http://127.0.0.1:18764/v1/relay/stats/call/cap-1@192.0.2.21" | jq -r '.outcome, .relay'
+   curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/stats/call/cap-1@192.0.2.21" | jq -r '.outcome, .relay'
    ```
 
 Measured on 2026-11-06, with a development build after 0.5.235 and two
@@ -843,7 +851,8 @@ sudo sipnab -N -d any -L 192.0.2.40:9060 \
   --rtpengine-ng-engine '2001 192.0.2.5:2223' \
   --rtpengine-ng-engine '2002 192.0.2.6:2223' \
   --relay-previous-engine \
-  --api 127.0.0.1:18764 --api-allow-relay-query
+  --api 127.0.0.1:18764 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 Measured on 2026-11-06, with a development build after 0.5.235 and two
@@ -852,7 +861,7 @@ rtpengine 12.5.1 engines, `homer-id` 2001 on
 `127.0.0.1:49060`, and a call offered to 2001 and then to 2002:
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/stats/call/moved-1@192.0.2.21" | jq -r .relay
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/stats/call/moved-1@192.0.2.21" | jq -r .relay
 ```
 
 ```text
@@ -899,11 +908,12 @@ network, `homer-id` 2009 on `192.0.2.5:2223` with no row and
 sipnab -N -L 192.0.2.1:9060 --hep-allow 192.0.2.0/24 \
   --rtpengine-control 192.0.2.6:2223 \
   --rtpengine-ng-engine '2010 192.0.2.6:2223' \
-  --api 127.0.0.1:18764 --api-allow-relay-query
+  --api 127.0.0.1:18764 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/stats/call/unl-1@192.0.2.21" | jq '{outcome, detail}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/stats/call/unl-1@192.0.2.21" | jq '{outcome, detail}'
 ```
 
 ```json
@@ -930,7 +940,7 @@ With `--relay-previous-engine`, the sessions view asks each leftover engine
 you listed whether it still holds the call:
 
 ```bash
-curl -s "http://127.0.0.1:18764/v1/relay/sessions?call_id=moved-1@192.0.2.21" | jq '.calls[0].engine'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18764/v1/relay/sessions?call_id=moved-1@192.0.2.21" | jq '.calls[0].engine'
 ```
 
 Measured on the two engines above, before any `delete`:

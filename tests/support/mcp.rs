@@ -101,6 +101,7 @@ pub fn spawn_http(extra_args: &[&str]) -> Result<Option<(HttpServer, String)>, T
         "--mcp",
         "--mcp-transport",
         "http",
+        "--mcp-plain-http",
         "--quiet",
     ]);
     for a in extra_args {

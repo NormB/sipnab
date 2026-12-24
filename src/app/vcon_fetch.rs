@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use crate::app::vcon_forward::{
     AuthHeader, Endpoint, Envelope, MAX_AUTH_FILE, Members, StoreKind, client_config, exchange,
-    header_value, is_path_uuid, plaintext_warning, read_body_parts, read_head, read_quoted_body,
-    request_head, status_of,
+    header_value, is_path_uuid, read_body_parts, read_head, read_quoted_body, request_head,
+    status_of,
 };
 
 /// What one fetched container's file is named after its uuid.
@@ -329,9 +329,13 @@ impl FetchPlan {
             )
         })?;
         let url_origin = Origin::of(args.vcon_fetch_url.is_some());
-        let url = Endpoint::parse(url_text, crate::app::https_client::UrlUse::FETCHER)
-            .and_then(|url| read_url(&url, kind))
-            .map_err(|e| (url_origin, format!("{url_from} {e}")))?;
+        let url = Endpoint::parse(
+            url_text,
+            crate::app::https_client::UrlUse::FETCHER,
+            keys.allow_http.unwrap_or(false),
+        )
+        .and_then(|url| read_url(&url, kind))
+        .map_err(|e| (url_origin, format!("{url_from} {e}")))?;
         let auth = match (&args.vcon_fetch_auth_file, &keys.auth_file) {
             (Some(path), _) => AuthSource {
                 path: path.clone(),
@@ -1529,9 +1533,6 @@ pub fn run_confined(
     stop: &dyn Fn() -> bool,
     confine: &dyn Fn(&FetchSettings) -> Result<(), String>,
 ) -> i32 {
-    if let Some(warning) = plaintext_warning(&settings.url) {
-        tracing::warn!("{warning}");
-    }
     let fetcher = match Fetcher::reader(settings).and_then(|fetcher| {
         confine(&fetcher.settings)?;
         prepare_out_dir(&fetcher.settings.out_dir, "--vcon-fetch-out")?;
@@ -1734,7 +1735,7 @@ mod tests {
     fn without_a_flag_or_key_each_setting_has_its_default() -> TestResult {
         use crate::config::{FETCH_MAX_RESPONSE_HEAD, FETCH_MAX_SIZE, FETCH_TIMEOUT};
         let args = flags(&[
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/etc/a",
         ])?;
         let plan = FetchPlan::resolve(&args, &keys("")?)?;
@@ -1808,7 +1809,7 @@ mod tests {
             "{e}"
         );
         let no_auth = FetchPlan::resolve(
-            &flags(&["--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}"])?,
+            &flags(&["--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}"])?,
             &keys("")?,
         );
         let e = no_auth.err().ok_or("no credential was accepted")?;
@@ -1821,7 +1822,7 @@ mod tests {
             "sipnab",
             "--vcon-fetch",
             "../etc/passwd",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -1847,7 +1848,7 @@ mod tests {
             "-",
             "aaaa-1",
             "bbbb-2",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -1881,7 +1882,7 @@ mod tests {
     fn each_kind_supplies_its_read_path() -> TestResult {
         let at = |url: &str, kind: StoreKind| -> Result<String, String> {
             read_url(
-                &Endpoint::parse(url, crate::app::https_client::UrlUse::FETCHER)?,
+                &Endpoint::parse(url, crate::app::https_client::UrlUse::FETCHER, true)?,
                 kind,
             )
             .map(|e| e.to_string())
@@ -1982,7 +1983,7 @@ mod tests {
         // that standard input was not read on the way.
         let _ = prepare(
             &flags(&[
-                "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+                "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
                 "--vcon-fetch-auth-file=/nonexistent/auth",
             ])?,
             &keys("")?,
@@ -1998,7 +1999,7 @@ mod tests {
             "--vcon-fetch",
             "aaaa-1",
             "-",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -2036,7 +2037,7 @@ mod tests {
             "--vcon-fetch".into(),
             "aaaa-1".into(),
             "-".into(),
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}".into(),
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}".into(),
             format!("--vcon-fetch-auth-file={}", auth.display()),
         ])?
         .vcon_fetch_args;
@@ -2069,7 +2070,7 @@ mod tests {
         }
         let missing = dir.path().join("missing.key");
         let auth_flag = format!("--vcon-fetch-auth-file={}", auth.display());
-        let url = "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}";
+        let url = "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}";
         let by_flag = FetchPlan::resolve(
             &flags(&[
                 url,
@@ -2159,7 +2160,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let auth = stub_store::private_file(dir.path(), "auth", &stub_store::secret())?;
         let store = keys(&format!(
-            "kind = \"conserver\"\nurl = \"http://127.0.0.1:9\"\nauth_file = {:?}",
+            "kind = \"conserver\"\nurl = \"https://127.0.0.1:9\"\nauth_file = {:?}",
             auth.display().to_string()
         ))?;
         let flag = "--mcp-allow-vcon-fetch";
@@ -2168,7 +2169,7 @@ mod tests {
             Access::resolve(flag, true, &keys("")?)?,
             Access::NotConfigured
         ));
-        let e = Access::resolve(flag, true, &keys("url = \"http://127.0.0.1:9/v/{uuid}\"")?)
+        let e = Access::resolve(flag, true, &keys("url = \"https://127.0.0.1:9/v/{uuid}\"")?)
             .err()
             .ok_or("a store with no credential was accepted")?;
         assert!(
@@ -2318,7 +2319,7 @@ mod tests {
         let pin = stub_store::fixture_fingerprint()?;
         for (pinned, verified) in [(pin.as_str(), true), (&"ab".repeat(32)[..], false)] {
             let store = keys(&format!(
-                "kind = \"conserver\"\nurl = \"{}\"\nauth_file = {:?}\nsigner_sha256 = \"{pinned}\"",
+                "kind = \"conserver\"\nallow_http = true\nurl = \"{}\"\nauth_file = {:?}\nsigner_sha256 = \"{pinned}\"",
                 stub.url,
                 auth.display().to_string()
             ))?;
@@ -2389,7 +2390,7 @@ pub(crate) mod stub_store {
         };
         let settings = super::FetchSettings {
             url: super::read_url(
-                &Endpoint::parse(&stub.url, crate::app::https_client::UrlUse::FETCHER)?,
+                &Endpoint::parse(&stub.url, crate::app::https_client::UrlUse::FETCHER, true)?,
                 StoreKind::Conserver,
             )?,
             kind: StoreKind::Conserver,

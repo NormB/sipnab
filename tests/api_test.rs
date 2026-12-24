@@ -1302,27 +1302,41 @@ fn a_silent_client_does_not_block_other_handshakes() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Off loopback the API does not start without a certificate, although it has
-/// a key, and the refusal holds the two commands that start it.
+/// The API does not start without a certificate, on loopback or off it and
+/// although it has a key, and the refusal holds the commands that start it.
+/// `--api-plain-http` does not count off loopback.
 #[test]
-fn plain_http_off_loopback_is_refused_with_both_commands() -> Result<(), TestError> {
+fn plain_http_is_refused_with_the_commands_that_start_it() -> Result<(), TestError> {
     let pcap = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sip_call.pcap");
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
-        .args(["-N", "-I", pcap, "--api", "0.0.0.0:0", "--api-key", "k"])
-        .output()?;
-    let log = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{log}");
-    for command in [
-        "--api 0.0.0.0:0 --api-tls-cert cert.pem --api-tls-key key.pem",
-        "--api 0.0.0.0:0 --api-insecure-plain-http-on-network",
+    for (bind, more, option) in [
+        ("127.0.0.1:0", None, "--api-plain-http"),
+        ("[::1]:0", None, "--api-plain-http"),
+        ("0.0.0.0:0", None, "--api-insecure-plain-http-on-network"),
+        (
+            "0.0.0.0:0",
+            Some("--api-plain-http"),
+            "--api-insecure-plain-http-on-network",
+        ),
     ] {
-        assert!(log.contains(command), "missing {command:?}:\n{log}");
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
+            .args(["-N", "-I", pcap, "--api", bind, "--api-key", "k"])
+            .args(more)
+            .output()?;
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{bind} {more:?}: {log}");
+        for command in [
+            "sipnab cert create --dir tls".to_string(),
+            format!("--api {bind} --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem"),
+            format!("--api {bind} {option}"),
+        ] {
+            assert!(log.contains(&command), "missing {command:?}:\n{log}");
+        }
     }
     Ok(())
 }
 
-/// The option for plain HTTP off loopback warns at the start, from the flag
-/// and from the config key, and a TLS bind does not warn.
+/// The options for plain HTTP warn at each start, on loopback and off it,
+/// from the flag and from the config key, and a TLS bind does not warn.
 #[test]
 fn the_plain_http_option_warns_at_the_start() -> Result<(), TestError> {
     const WARNING: &str = "INSECURE: REST API serves plain HTTP";
@@ -1331,6 +1345,15 @@ fn the_plain_http_option_warns_at_the_start() -> Result<(), TestError> {
     let config = dir.path().join("sipnab.toml");
     std::fs::write(&config, "[api]\ninsecure_plain_http_on_network = true\n")?;
     let config = config.to_str().ok_or("utf-8 path")?;
+    // The harness starts every loopback server with `--api-plain-http`.
+    let loopback = ApiServer::spawn_unsettled(&[])?;
+    assert!(
+        loopback
+            .startup_log
+            .contains("REST API serves plain HTTP on 127.0.0.1"),
+        "--api-plain-http must warn:\n{}",
+        loopback.startup_log
+    );
     for allow in [
         &["--api-insecure-plain-http-on-network"][..],
         &["--config", config],

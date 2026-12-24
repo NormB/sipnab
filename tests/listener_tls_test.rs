@@ -124,6 +124,7 @@ mod mcp {
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             bind,
             "--quiet",
@@ -476,6 +477,7 @@ mod metrics {
             "127.0.0.1:0",
             "--metrics",
             "127.0.0.1:0",
+            "--metrics-plain-http",
             "--quiet",
         ]
         .iter()
@@ -964,6 +966,7 @@ mod config_keys {
                 "--mcp",
                 "--mcp-transport",
                 "http",
+                "--mcp-plain-http",
                 "--mcp-bind",
                 "127.0.0.1:0",
                 "--config",
@@ -1468,6 +1471,7 @@ mod client_certs {
             fixture.as_str(),
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--quiet",
         ];
         let tls = pki.args("--api-tls-cert", "--api-tls-key");
@@ -1761,6 +1765,7 @@ mod client_certs {
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--quiet",

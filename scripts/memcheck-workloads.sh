@@ -81,7 +81,7 @@ echo "mcp-stdio: exit $?"
 # REST API over a capture. With -I the API keeps serving after the file is
 # read and --duration does not end it, so the run is stopped as an operator
 # would stop it: SIGINT.
-timeout 1800 "${VG[@]}" --log-file="$OUT/rest-api.log" "$BIN" -N -I "$P/sip-problem-call.pcap" --api 127.0.0.1:19961 >/dev/null 2>&1 &
+timeout 1800 "${VG[@]}" --log-file="$OUT/rest-api.log" "$BIN" -N -I "$P/sip-problem-call.pcap" --api 127.0.0.1:19961 --api-plain-http >/dev/null 2>&1 &
 vpid=$!
 sleep 45
 for path in /v1/dialogs /v1/stats /v1/streams /v1/runtime /metrics; do

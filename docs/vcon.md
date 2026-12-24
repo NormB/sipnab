@@ -715,7 +715,8 @@ audio = "inline"
 [[vcon.enrich]]
 name  = "transcribe"
 rules = ["support"]
-url   = "http://127.0.0.1:9000/transcribe"
+url   = "https://127.0.0.1:9000/transcribe"
+ca    = "/etc/sipnab/transcribe-ca.pem"
 timeout_secs = 120
 
 [[vcon.enrich]]
@@ -1010,11 +1011,11 @@ A service that does not succeed never loses the call:
 - an unusable or repeated name
 - no `rules`, or a rule name no `[[vcon.rule]]` defines
 - both or neither of `url` and `command`
-- an `http://` URL to anything but a loopback address (sipnab does not send
-  call audio in the clear across a network)
+- an `http://` URL without `allow_http = true`, or with it to anything but
+  this machine (sipnab does not send call audio in the clear across a network)
 - a `send` value other than `audio` and `signaling`
 - a `timeout_secs` outside 1 to 3600
-- an `auth_file` that does not load
+- an `auth_file` or `ca` that does not load
 
 sipnab also refuses a run with `--redact` and any `[[vcon.enrich]]`.
 
@@ -1089,6 +1090,10 @@ So the transcript is in the call's container.
 a capture onto it, so it needs root for the capture and for `tcpreplay`. The
 client needs Python 3 and the `websockets` package (`pip install websockets`).
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 Write the rule and the directories. sipnab drops to the `nobody` user after it
 opens the capture, so the directories must be writable by that user:
 
@@ -1097,7 +1102,8 @@ opens the capture, so the directories must be writable by that user:
 printf '[[vcon.rule]]\nname = "support"\nwhen = "method == %s"\ndir = "support"\naudio = "inline"\nlive_audio = true\n' "'INVITE'" > sipnab.toml
 mkdir -m 777 support
 sudo sipnab -N --no-cli-print -d lo --config sipnab.toml \
-  --api 127.0.0.1:18080 &
+  --api 127.0.0.1:18080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem &
 SIPNAB_PID=$!
 ```
 
@@ -1109,7 +1115,8 @@ printf '[[vcon.rule]]\nname = "support"\nwhen = "method == %s"\ndir = "support"\
 mkdir -m 777 support extra
 sudo sipnab -N --no-cli-print -d lo --config sipnab.toml \
   --export-vcon-when "method == 'INVITE'" --export-vcon-dir extra \
-  --api 127.0.0.1:18080 &
+  --api 127.0.0.1:18080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem &
 SIPNAB_PID=$!
 ```
 
@@ -1125,7 +1132,7 @@ BASE = "127.0.0.1:18080"
 
 async def hear(call_id, audio_path):
     samples = {}
-    async with websockets.connect(f"ws://{BASE}{audio_path}") as ws:
+    async with websockets.connect(f"wss://{BASE}{audio_path}") as ws:
         async for msg in ws:
             if isinstance(msg, bytes):
                 samples[msg[0]] = samples.get(msg[0], 0) + (len(msg) - 1) // 2
@@ -1135,7 +1142,7 @@ async def hear(call_id, audio_path):
         print(call_id, f"stream {stream}: {n} samples", flush=True)
 
 async def main():
-    events = urllib.request.urlopen(f"http://{BASE}/v1/calls/live/events")
+    events = urllib.request.urlopen(f"https://{BASE}/v1/calls/live/events")
     tasks = []
     while True:
         line = (await asyncio.to_thread(events.readline)).decode().strip()
@@ -1152,7 +1159,7 @@ interface:
 
 ```sh
 # Run all of these, in order.
-python3 listen.py &
+SSL_CERT_FILE=tls/ca.pem python3 listen.py &
 LISTEN_PID=$!
 sudo tcpreplay -q -i lo tests/pcap-samples/sip-rtp-g711.pcap
 ```
@@ -1174,7 +1181,7 @@ call 1-1968@10.0.2.20 InCall
   container, `1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json`. With the
   workaround on 0.5.232, `extra` also held it; on a release before 0.5.232,
   only `extra` did.
-- `curl -s 127.0.0.1:18080/v1/persistence` answers
+- `curl --cacert tls/ca.pem -s https://127.0.0.1:18080/v1/persistence` answers
   `{"authorized":true,"enabled":true}`: the rule may write.
 
 These results are from sipnab 0.5.299 with `tcpreplay` 4.4.4, on 2026-12-18.
@@ -2268,10 +2275,11 @@ send it:
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
 sipnab -N --no-cli-print -L 127.0.0.1:19060 \
   --export-vcon-when "state == 'Completed'" --export-vcon-dir live-spool \
-  -O live.pcap --api 127.0.0.1:18080 &
+  -O live.pcap --api 127.0.0.1:18080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem &
 sleep 2
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H 'Content-Type: application/json' \
-  -d '{"enabled":false}' http://127.0.0.1:18080/v1/persistence
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"enabled":false}' https://127.0.0.1:18080/v1/persistence
 ```
 
 ```json
@@ -2292,8 +2300,8 @@ empty, and `GET /v1/persistence` answered
 To start writing again:
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H 'Content-Type: application/json' \
-  -d '{"enabled":true}' http://127.0.0.1:18080/v1/persistence
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"enabled":true}' https://127.0.0.1:18080/v1/persistence
 ```
 
 What happened to the call that ended while writing was off:
@@ -2552,6 +2560,7 @@ Every forwarder flag has a key in the `[vcon_forward]` section of the
 ```toml
 [vcon_forward]
 kind = "conserver"
+allow_http = true
 url = "http://127.0.0.1:8000"
 auth_file = "/etc/sipnab/conserver.key"
 done = "/var/spool/sipnab-vcon-sent"
@@ -2590,7 +2599,7 @@ The first delivers to a conserver:
 
 ```sh
 sipnab --vcon-forward ./spool --vcon-forward-kind conserver \
-  --vcon-forward-url http://127.0.0.1:8000 --vcon-forward-auth-file conserver.key \
+  --allow-http --vcon-forward-url http://127.0.0.1:8000 --vcon-forward-auth-file conserver.key \
   --vcon-forward-done ./spool/delivered
 ```
 
@@ -3090,7 +3099,7 @@ by you. The fetcher writes each container to `<uuid>.vcon.json` in
 umask 077
 printf '%s\n' "$KEY" > conserver.key
 sipnab --vcon-fetch 018bcfe5-6800-8a6b-a667-78f1c5213800 \
-  --vcon-fetch-kind conserver --vcon-fetch-url http://127.0.0.1:8000 \
+  --vcon-fetch-kind conserver --allow-http --vcon-fetch-url http://127.0.0.1:8000 \
   --vcon-fetch-auth-file conserver.key --vcon-fetch-out fetched
 echo "exit $?"
 ```
@@ -3099,7 +3108,7 @@ echo "exit $?"
 Or give `-` to read them from standard input, one per line:
 
 ```sh
-sipnab --vcon-fetch - --vcon-fetch-kind conserver --vcon-fetch-url http://127.0.0.1:8000 --vcon-fetch-auth-file conserver.key --vcon-fetch-out fetched < uuids.txt
+sipnab --vcon-fetch - --vcon-fetch-kind conserver --allow-http --vcon-fetch-url http://127.0.0.1:8000 --vcon-fetch-auth-file conserver.key --vcon-fetch-out fetched < uuids.txt
 ```
 
 `SIGTERM`, `SIGINT` and `SIGHUP` stop a fetch. While sipnab waits for the
@@ -3125,7 +3134,7 @@ Each fetcher flag has a key in the `[vcon_fetch]` section of the
 
 A URL that names a path keeps it. The kind's read path follows it.
 
-- For example, for a conserver served under `/api`, give `--vcon-fetch-url http://127.0.0.1:8000/api`.
+- For example, for a conserver served under `/api`, give `--allow-http --vcon-fetch-url http://127.0.0.1:8000/api`.
 - The fetcher takes a URL holding `{uuid}` as written, for any kind.
 
 ### What it does with each answer
@@ -3183,7 +3192,7 @@ only, and it writes the vCon inside:
 
 ```sh
 sipnab --vcon-fetch 0158a120-0392-81a5-a0a3-98c35ae1193c \
-  --vcon-fetch-kind conserver --vcon-fetch-url http://127.0.0.1:8000 \
+  --vcon-fetch-kind conserver --allow-http --vcon-fetch-url http://127.0.0.1:8000 \
   --vcon-fetch-auth-file conserver.key --vcon-fetch-out fetched \
   --vcon-fetch-decrypt-key /etc/sipnab/vcon-recipient.key
 ```
@@ -3232,7 +3241,7 @@ signer is out of reach, and the fetcher writes nothing for it and names the flag
 
 ```sh
 sipnab --vcon-fetch 0158a120-0392-81a5-a0a3-98c35ae1193c \
-  --vcon-fetch-kind conserver --vcon-fetch-url http://127.0.0.1:8000 \
+  --vcon-fetch-kind conserver --allow-http --vcon-fetch-url http://127.0.0.1:8000 \
   --vcon-fetch-auth-file conserver.key --vcon-fetch-out fetched \
   --vcon-fetch-decrypt-key /etc/sipnab/vcon-recipient.key \
   --vcon-fetch-signer-ca /etc/sipnab/vcon-signing-ca.pem
@@ -3309,17 +3318,20 @@ read stops the run at startup, naming the flag.
 ```toml
 [vcon_fetch]
 kind = "conserver"
+allow_http = true
 url = "http://127.0.0.1:8765"
 auth_file = "store.key"
 ```
 
 ```sh
-sipnab -N -I sip-rtp-g711.pcap --config sipnab.toml --api 127.0.0.1:18080 --api-key "$SIPNAB_API_KEY" --api-allow-vcon-fetch
+sipnab -N -I sip-rtp-g711.pcap --config sipnab.toml --api 127.0.0.1:18080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  --api-key "$SIPNAB_API_KEY" --api-allow-vcon-fetch
 ```
 
 ```sh
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:18080/v1/vcon/fetch/0158a120-0392-8751-9a04-9decf1485b22 \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:18080/v1/vcon/fetch/0158a120-0392-8751-9a04-9decf1485b22 \
   | jq -c 'del(.container)'
 ```
 

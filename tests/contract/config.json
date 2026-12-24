@@ -37,6 +37,10 @@
       "default": "`false`",
       "type": "boolean"
     },
+    "api.plain_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "api.tls_cert": {
       "default": null,
       "type": "string"
@@ -228,6 +232,10 @@
     "fleet.advertise_url": {
       "default": null,
       "type": "string"
+    },
+    "fleet.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
     },
     "fleet.answer_asks": {
       "default": "`false`",
@@ -541,6 +549,10 @@
       "default": "`false`",
       "type": "boolean"
     },
+    "mcp.plain_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "mcp.tls_cert": {
       "default": null,
       "type": "string"
@@ -578,6 +590,10 @@
       "type": "array of strings"
     },
     "metrics.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "metrics.plain_http": {
       "default": "`false`",
       "type": "boolean"
     },
@@ -909,6 +925,10 @@
       "default": null,
       "type": "string"
     },
+    "vcon_fetch.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "vcon_fetch.auth_file": {
       "default": null,
       "type": "string"
@@ -952,6 +972,10 @@
     "vcon_fetch.url": {
       "default": null,
       "type": "string"
+    },
+    "vcon_forward.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
     },
     "vcon_forward.auth_file": {
       "default": null,

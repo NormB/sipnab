@@ -22,7 +22,7 @@ flowchart LR
     OS -->|"relayed call"| UAS
 
     LAPTOP["your laptop<br/>Claude agent: list_dialogs,<br/>find_problems, rtp_stats, ..."]
-    SNB -->|"MCP HTTP :8731<br/>Bearer token"| LAPTOP
+    SNB -->|"MCP HTTPS :8731<br/>Bearer token"| LAPTOP
 
     NS -.- PORTS["published on the host:<br/>:5060/udp · :8731/tcp · :30000-30050/udp"]
 ```
@@ -143,9 +143,17 @@ make mcp-test  # initialize + tools/list + stats + list_dialogs, using the token
 `make laptop` prints ready-to-paste config. In short, on the laptop:
 
 ```bash
-claude mcp add --transport http sipnab "http://<HOST_IP>:8731/mcp" \
+# Run all of these, in order.
+export NODE_EXTRA_CA_CERTS=~/sipnab-harness.pem
+claude mcp add --transport http sipnab "https://<HOST_IP>:8731/mcp" \
     --header "Authorization: Bearer <TOKEN>"
 ```
+
+The harness serves HTTPS with a certificate of its own, which the first start
+makes in `secrets/tls`. Copy `secrets/tls/ca.pem` to the laptop as
+`~/sipnab-harness.pem`. The certificate must name what the laptop puts in the
+URL: set `HARNESS_TLS_NAMES=<HOST_IP>` in `.env` before the first `make up`, or
+delete `secrets/tls` and restart.
 
 Then ask the agent to diagnose `opensips-1`:
 
@@ -312,8 +320,8 @@ your `.git` into the build context.)
 ## Security notes
 
 - MCP is **read-only** by design; no tool sends SIP or mutates state.
-- The non-loopback MCP bind **requires** auth (sipnab refuses to start
-  otherwise). The harness uses an HMAC **signing key** (`secrets/mcp.signing-key`)
+- The non-loopback MCP bind **requires** auth and a certificate (sipnab refuses
+  to start otherwise). The harness uses an HMAC **signing key** (`secrets/mcp.signing-key`)
   and serves rotating short-lived bearer tokens minted from it — see *Token
   rotation* below. Keep `secrets/mcp.signing-key` secret; both it and the rotated
   `secrets/mcp.token` are git-ignored.

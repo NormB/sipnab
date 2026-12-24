@@ -32,11 +32,13 @@ pub enum Subcommand {
     G729,
     /// `sipnab fleet`: the inventory of many instances, and a fleet center.
     Fleet,
+    /// `sipnab cert`: a certificate for the HTTPS listeners.
+    Cert,
 }
 
 impl Subcommand {
     /// Every subcommand, in the order the help names them.
-    pub const ALL: [Self; 2] = [Self::G729, Self::Fleet];
+    pub const ALL: [Self; 3] = [Self::G729, Self::Fleet, Self::Cert];
 
     /// The word an operator types for it.
     #[must_use]
@@ -44,6 +46,7 @@ impl Subcommand {
         match self {
             Self::G729 => "g729",
             Self::Fleet => "fleet",
+            Self::Cert => "cert",
         }
     }
 
@@ -60,6 +63,7 @@ impl Subcommand {
         match self {
             Self::G729 => super::g729_args::G729Cli::command(),
             Self::Fleet => super::fleet_args::FleetCli::command(),
+            Self::Cert => super::cert_args::CertCli::command(),
         }
     }
 }

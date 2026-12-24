@@ -65,6 +65,7 @@ The REST API takes `--api-signing-key`:
 
 ```bash
 sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
   --api-signing-key "$(openssl rand -hex 32)"
 ```
 
@@ -73,6 +74,7 @@ unrelated keys. That is deliberate, since a token binds to one audience anyway:
 
 ```bash
 sipnab -N -I capture.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
   --mcp-signing-key "$(openssl rand -hex 32)"
 ```
 
@@ -184,7 +186,7 @@ The signature covers the claim.
 ## Use a token
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
 ```
 
 That returns `200` when both of these hold:
@@ -263,7 +265,9 @@ Both steps matter. An id in a file no server reads revokes nothing:
 - Start the server with the denylist file:
 
    ```bash
-   sipnab -N -I capture.pcap --api 127.0.0.1:8080 --api-signing-key "$KEY" --api-revoked-file /etc/sipnab/revoked.txt
+   sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+     --api-tls-cert /etc/sipnab/tls/cert.pem --api-tls-key /etc/sipnab/tls/key.pem \
+     --api-signing-key "$KEY" --api-revoked-file /etc/sipnab/revoked.txt
    ```
 
 The HTTP MCP server takes `--mcp-revoked-file` the same way. This run minted
@@ -272,6 +276,7 @@ denylist, and appended the id while the server ran:
 
 ```bash
 sipnab -N -I capture.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
   --mcp-signing-key-file /etc/sipnab/mcp-signing.key --mcp-revoked-file /etc/sipnab/revoked.txt
 ```
 
@@ -348,7 +353,7 @@ sipnab runs as, `sipnab` below.
 # Run all of these, in order.
 TOKEN="$(sipnab --mint-token --token-id revocation-test --api-token-ttl 600 --api-signing-key-file /etc/sipnab/api-signing.key)"
 printf '\nrevocation-test\n' >> /etc/sipnab/revoked.txt
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
 ```
 
 `401` means that the list is in force. `200` means that the server accepts
@@ -367,7 +372,8 @@ one request with the token and one without. Run the server in one shell:
 ```bash
 # Run all of these, in order.
 export KEY="$(openssl rand -hex 32)"
-sipnab -N -I capture.pcap --api 127.0.0.1:8080 --api-signing-key "$KEY"
+sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-signing-key "$KEY"
 ```
 
 In a second shell that holds the same `KEY`:
@@ -376,9 +382,9 @@ In a second shell that holds the same `KEY`:
 # Run all of these, in order.
 TOKEN="$(sipnab --mint-token --api-signing-key "$KEY")"
 echo "$TOKEN" | cut -c1-3
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/dialogs
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/health
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8080/health
 ```
 
 Expect four lines:
@@ -409,6 +415,30 @@ sends its requests from Rust, not with `curl`.
 
 ## Secure every listener
 
+The REST API, MCP over HTTP, the metrics endpoint and the fleet center serve
+HTTPS. Without a certificate they do not start, and the message names the
+commands that start them.
+
+Plain HTTP is off by default, on this machine too: while the server is down,
+any local program can take its port and answer in its place. A container
+network or an SSH tunnel can also make another machine look like this one.
+
+Two options allow plain HTTP, and sipnab logs a warning at each start:
+
+| Option | Where it counts | For |
+|---|---|---|
+| `--api-plain-http`, `--mcp-plain-http`, `--metrics-plain-http`; `--plain-http` of `sipnab fleet serve` | a loopback address only | a TLS proxy on this machine |
+| `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network`, `--metrics-insecure-plain-http-on-network`; `--insecure-plain-http-on-network` of `sipnab fleet serve` | any address | a TLS proxy in another container |
+
+In `sipnab.toml` they are `plain_http = true` and
+`insecure_plain_http_on_network = true` in `[api]`, `[mcp]` and `[metrics]`.
+
+What sipnab sends goes over HTTPS too: vCon delivery and fetches, reports to a
+fleet center, and enrichment services. `--allow-http`, or `allow_http = true`
+beside the URL in the config file, allows `http://` to this machine only.
+sipnab looks the host up, refuses it unless every address it has is loopback,
+and connects to the address it checked.
+
 A sipnab run has four network listeners. Each takes its own credential and
 its own certificate, and each refuses a routable bind that has no credential:
 
@@ -424,8 +454,8 @@ start](@/docs/run-as-a-service.md#when-the-service-does-not-start).
 
 The fleet center, `sipnab fleet serve`, is a listener in a command of its own
 ([Run a fleet center](@/docs/fleet.md#run-a-fleet-center)). It always has a
-credential, because it needs `--signing-key-file`, and it refuses a routable
-`--listen` without `--tls-cert` and `--tls-key`, with exit status 2.
+credential, because it needs `--signing-key-file`, and it refuses to start
+without `--tls-cert` and `--tls-key`, with exit status 2.
 
 TLS encrypts the path, and the credential in the second column says who the
 client is. The REST API, MCP over HTTP and the fleet center can also ask each
@@ -447,8 +477,60 @@ drops X25519 alone and becomes the default in a later release
 
 ### Make a certificate
 
-Clients check the certificate against the name they connect to. For a private
-deployment, make a small CA and sign one certificate for the capture host:
+For a first try or a private network, one command makes a certificate and its
+key:
+
+```bash
+sipnab cert create --dir tls
+```
+
+```text
+certificate  tls/cert.pem
+private key  tls/key.pem (mode 0600; keep it on this machine)
+for clients  tls/ca.pem
+names        localhost, 127.0.0.1, ::1
+expires      2027-12-23 00:00 UTC
+
+serve:  sipnab -N -d any --api 127.0.0.1:8443 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
+trust:  curl --cacert tls/ca.pem https://localhost:8443/health
+renew:  delete the three files, run this command again, restart sipnab, and give the clients the new ca.pem
+```
+
+- Clients check the certificate against the name they connect to. When they
+  connect from another machine, give each name and address they use:
+  `sipnab cert create --name capture01.example.net --name 192.0.2.10 --dir tls`.
+- `--days N` sets the lifetime, 1 to 3650 days. The default is 365.
+- The command overwrites nothing. It exits with status 2 when a file exists.
+- The keys are ECDSA on P-256. The key that signed `cert.pem` is not kept, so
+  a client that trusts `ca.pem` trusts this one certificate. Whoever gets hold
+  of `key.pem` can stand in for its names, and for no other host.
+- A listener logs a warning at its start when its certificate has expired, or
+  expires within 14 days.
+
+#### Trust the certificate in a client
+
+Copy `ca.pem` to the client, over a path you trust such as `scp`, and name
+it. Never copy `key.pem`.
+
+| Client | How it trusts the file |
+|---|---|
+| `curl` | `--cacert tls/ca.pem` |
+| Python (`urllib`, `httpx`), Go, Rust `reqwest` | `SSL_CERT_FILE=tls/ca.pem` in the environment |
+| Python `requests` | `REQUESTS_CA_BUNDLE=tls/ca.pem` |
+| Node.js, Claude Code and other MCP clients on Node.js | `NODE_EXTRA_CA_CERTS=tls/ca.pem` |
+| Prometheus | `tls_config: ca_file:` in the scrape job, with `scheme: https` |
+| A browser | import the file as a certificate authority, or accept its warning after you compare the fingerprint |
+| `sipnab --fleet-report-url` | `--fleet-report-ca-file tls/ca.pem` |
+| `sipnab fleet inventory`, `members` and the other queries | `ca_file` of the `[[host]]` |
+| `--vcon-forward`, `--vcon-fetch` | `--vcon-forward-ca`, `--vcon-fetch-ca`, for a store that has such a certificate |
+
+`SSL_CERT_FILE` replaces the system's list of authorities for that process.
+Set it for the one command, not for the whole shell.
+
+#### Use a CA for more than one host
+
+With several hosts, make a small CA, so that clients trust one file, and sign
+one certificate for each capture host:
 
 - Make the CA:
 

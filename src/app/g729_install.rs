@@ -859,6 +859,12 @@ pub fn internal_fetch(
 /// No connection, a refused certificate, an answer other than 200, or more
 /// bytes than the package holds.
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
+    download_from(url, false)
+}
+
+/// [`download`], or with `allow_http` from an `http://` URL on this machine,
+/// which the tests serve.
+fn download_from(url: &str, allow_http: bool) -> Result<Vec<u8>, String> {
     use crate::app::https_client::{
         Endpoint, client_config, exchange, read_body, read_head, status_of,
     };
@@ -871,7 +877,7 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
     // credentials in the URL are refused precisely so they never reach the
     // log.
     let shown = crate::app::run_provenance::redact_url_userinfo(url);
-    let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD)
+    let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD, allow_http)
         .map_err(|e| format!("{shown}: {e}"))?;
     let config = client_config(None, None, &TRUST)?;
     let request = format!(
@@ -960,7 +966,7 @@ mod tests {
             format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
         answer.extend_from_slice(&body);
         let url = serve_once(answer)?;
-        assert_eq!(download(&url)?, body);
+        assert_eq!(download_from(&url, true)?, body);
         Ok(())
     }
 
@@ -969,7 +975,7 @@ mod tests {
     #[test]
     fn a_download_answered_other_than_200_is_refused() -> Result<(), TestError> {
         let url = serve_once(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec())?;
-        let err = download(&url).err().ok_or("a 404 is refused")?;
+        let err = download_from(&url, true).err().ok_or("a 404 is refused")?;
         assert!(err.contains("404"), "{err}");
         Ok(())
     }

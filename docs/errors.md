@@ -3228,11 +3228,11 @@ sipnab could not open the file named by `--mcp-audit-file` for appending.
 
 **Exit code:** 2.
 
-### `--mcp-insecure-plain-http-on-network allows MCP over plain HTTP and does nothing without --mcp --mcp-transport http`
+### `--mcp-plain-http/--mcp-insecure-plain-http-on-network allow MCP over plain HTTP and do nothing without --mcp --mcp-transport http`
 
-`--mcp-insecure-plain-http-on-network` lets the MCP server serve plain HTTP on an address that is not loopback. The run does not serve MCP over HTTP. Either `--mcp` is absent, or `--mcp-transport` is not `http` (the default is `stdio`).
+`--mcp-plain-http` lets the MCP server serve plain HTTP on a loopback address, and `--mcp-insecure-plain-http-on-network` on any address. The run does not serve MCP over HTTP. Either `--mcp` is absent, or `--mcp-transport` is not `http` (the default is `stdio`).
 
-**What to do:** Remove `--mcp-insecure-plain-http-on-network`, or add `--mcp --mcp-transport http`.
+**What to do:** Remove the option, or add `--mcp --mcp-transport http`.
 
 **Exit code:** 2.
 
@@ -4732,14 +4732,6 @@ A whole-number setting of the vCon forwarder or fetcher is outside its range.
 
 **Exit code:** 2 for a flag, and 1 for a `[vcon_forward]` or `[vcon_fetch]` key.
 
-### `{endpoint} is plain http to another machine: the auth header and every container cross the network unencrypted. Use https:// for anything but loopback`
-
-The store URL `{endpoint}` uses plain `http` to a host that is not this machine. So the auth header and every container cross the network unencrypted.
-
-**What to do:** Use an `https://` URL for anything but loopback.
-
-**Exit code:** None. This is a warning, and the run continues.
-
 ### `{flag} '{}' is the spool itself`
 
 The delivered or failed directory is the spool directory itself. `{flag}` is `--vcon-forward-done ([vcon_forward] done)` or `--vcon-forward-failed ([vcon_forward] failed)`, and `{}` is the directory.
@@ -4838,7 +4830,7 @@ The POST of container `{name}` to the store failed before the forwarder could re
 **What to do:**
 
 - Check that the store's host and port are reachable from this machine.
-- Check that the scheme (`http://` or `https://`) matches the store.
+- Check that the store serves HTTPS.
 - If `{e}` names the header limit, raise `--vcon-forward-max-response-head`.
 
 **Exit code:** None. This is a warning. The container stays in the spool, and the forwarder retries it with a delay that doubles each time. With `--vcon-forward-once`, the run exits 1.
@@ -5107,11 +5099,43 @@ sipnab built the vCon for the named Call-ID but could not turn it into JSON. `{w
 
 **Exit code:** 1.
 
-### `'{shown}': {client} speaks http:// and https:// only`
+### `'{shown}' is plain HTTP: use https://, or allow plain HTTP to this machine with {setting}`
 
-The URL does not start with `http://` or `https://`, the only two schemes sipnab can send to. The line starts with the setting the URL came from, for example `--vcon-forward-url` or `[vcon_fetch] url`. `{shown}` is the URL as written, with any `user:password@` part replaced by `[redacted]`. `{client}` names the part of sipnab that reads the URL: `the forwarder`, `the fetcher`, `the enricher`, or `sipnab` for a URL named inside a vCon.
+The URL starts with `http://`. sipnab sends over HTTPS. The line starts with the setting the URL came from, for example `--vcon-forward-url`, `--fleet-report-url` or `[vcon_fetch] url`. `{setting}` is the option that allows `http://` for this destination.
 
-**What to do:** Write the URL with `http://` or `https://` in front, for example `https://store.example.com/v1/vcons`.
+**What to do:** Write the URL with `https://`, and give the CA file when the server's certificate is from your own CA. For a server on this machine that has no HTTPS, add `--allow-http`, or `allow_http = true` beside the URL in the config file.
+
+**Exit code:** 2 when the URL came from a flag, 1 when it came from the config file.
+
+### `'{shown}' is plain HTTP: use https://`
+
+The URL starts with `http://`, and no option allows that here: the URL of the certificate chain of a signed vCon (`x5u`), or of a recording a vCon names.
+
+**What to do:** Read the file from a copy, as `--vcon-audio-fetch-local` does for a recording, or have the server publish an `https://` URL.
+
+**Exit code:** 1.
+
+### `'{}' has the address {}, which is not loopback; sipnab sends plain HTTP to this machine only. Use https://`
+
+`--allow-http` (or `allow_http = true`) allows `http://` to this machine only. The first `{}` is the host of the URL, and the second an address it has. sipnab refuses the host unless every address it has is loopback: `127.0.0.0/8`, `::1` or `::ffff:127.0.0.0/104`. It checks at the start, and again each time it connects, so the log of a running forwarder can hold this line too.
+
+**What to do:** Use `https://`. For a server on this machine, write `127.0.0.1` in the URL, or correct the name's entry in `/etc/hosts`.
+
+**Exit code:** 2 when the URL came from a flag, 1 when it came from the config file.
+
+### `--name '{name}' is not a host name or an IP address: give what stands between https:// and the port, such as capture.example.net or 192.0.2.10`
+
+`sipnab cert create` takes in `--name` what a client puts in a URL between `https://` and the port. `{name}` is something else, such as a whole URL or a name with its port. The command writes no file.
+
+**What to do:** Give the host name or the address alone, for example `--name capture.example.net`.
+
+**Exit code:** 2.
+
+### `'{shown}': {client} speaks https:// only`
+
+The URL does not start with `https://`. The line starts with the setting the URL came from, for example `--vcon-forward-url` or `[vcon_fetch] url`. `{shown}` is the URL as written, with any `user:password@` part replaced by `[redacted]`. `{client}` names the part of sipnab that reads the URL: `the forwarder`, `the fetcher`, `the enricher`, or `sipnab` for a URL named inside a vCon.
+
+**What to do:** Write the URL with `https://` in front, for example `https://store.example.com/v1/vcons`.
 
 **Exit code:**
 
@@ -5343,9 +5367,9 @@ With `--vcon-audio-fetch-local`, sipnab reads the file named by the last segment
 
 **Exit code:** 1.
 
-### `url {url:?} is not https://, and draft-ietf-vcon-vcon-core-05 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
+### `url {e}. draft-ietf-vcon-vcon-core-05 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
 
-The recording's `url` is not an `https://` URL. sipnab does not connect. A `[[vcon.rule]]` with `audio = "url"` refuses an `audio_url_base` that is not `https://`, so sipnab writes no such URL itself.
+The recording's `url` is not an `https://` URL, or sipnab cannot read it. `{e}` says which. sipnab does not connect. A `[[vcon.rule]]` with `audio = "url"` refuses an `audio_url_base` that is not `https://`, so sipnab writes no such URL itself.
 
 **What to do:** If the file is beside the container, read it with `--vcon-audio-fetch-local`. Otherwise fetch it from the URL some other way, and check its SHA-512 against the `content_hash`.
 
@@ -5871,17 +5895,6 @@ describes it. A setting the run cannot use stops it before any capture, with
 exit code 2 for a flag and 1 for a config key. A problem after the start only
 stops the reporting: the capture goes on.
 
-### `{url_from} {url}: plain HTTP is refused except to loopback, because the member's token and inventory would cross the network unencrypted; use https://`
-
-The center's URL is `http://` to another machine. The message starts with the
-setting that named it, `--fleet-report-url` or `[fleet] report_url`.
-
-**What to do:** Serve the center over HTTPS (`sipnab fleet serve --tls-cert
---tls-key`) and give an `https://` URL, with `report_ca_file` when the
-center's certificate is from your own CA.
-
-**Exit code:** 2 for the flag, 1 for the key.
-
 ### `[fleet] heartbeat_secs {heartbeat_secs} is outside {} to {}`
 
 `[fleet] heartbeat_secs` is under 1 or over 3600.
@@ -6162,16 +6175,6 @@ From 0.5.303 on. `[fleet] advertise_url` holds more than 2048 bytes.
 
 **What to do:** Give the URL of the member's REST API alone, with no path or
 query.
-
-**Exit code:** 1.
-
-### `[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the center's drill token and the calls it asks for would cross the network unencrypted; use https://`
-
-From 0.5.303 on. `[fleet] advertise_url` is `http://` to another machine. A center refuses a
-heartbeat that advertises such a URL for the same reason.
-
-**What to do:** Serve the member's REST API over TLS (`--api-tls-cert`,
-`--api-tls-key`) and give an `https://` URL.
 
 **Exit code:** 1.
 
@@ -7554,14 +7557,6 @@ longer than 31 days, so a stolen center would reach the member for longer.
 
 **What to do:** Mint a token with the `--api-token-ttl` the message names or
 less, and replace the file before it expires.
-
-### `its URL {url} is plain HTTP off loopback; the center sends no token there`
-
-From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.url` is
-`http://` to another machine.
-
-**What to do:** Serve the member's REST API over TLS and write its
-`https://` URL in `<member>.url`.
 
 ### `its answer is larger than the {} bytes a drill answer may be; it was refused`
 

@@ -79,6 +79,7 @@ fn center_args(dir: &Path, more: &[&str]) -> Result<Vec<String>, TestError> {
     let mut args: Vec<String> = vec![
         "--listen".to_string(),
         "127.0.0.1:0".to_string(),
+        "--plain-http".to_string(),
         "--store".to_string(),
         store.to_str().ok_or("utf-8")?.to_string(),
         "--store-key-file".to_string(),
@@ -257,6 +258,7 @@ fn retention_and_flush_values_outside_their_range_are_refused() -> Result<(), Te
             "serve",
             "--listen",
             "127.0.0.1:0",
+            "--plain-http",
             "--store",
             "/nonexistent/center.store",
             "--signing-key-file",
@@ -1171,6 +1173,7 @@ mod with_the_store {
             let mut args = vec![
                 "--listen".to_string(),
                 "127.0.0.1:0".to_string(),
+                "--plain-http".to_string(),
                 "--store".to_string(),
                 store.display().to_string(),
                 "--store-key-file".to_string(),
@@ -1941,7 +1944,7 @@ mod with_the_store {
         std::fs::write(
             &cfg,
             format!(
-                "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+                "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
                  spool_dir = {:?}\nheartbeat_secs = 1\n",
                 tok.to_str().ok_or("utf-8")?,
                 spool.to_str().ok_or("utf-8")?,

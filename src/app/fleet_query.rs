@@ -1026,7 +1026,7 @@ mod tests {
         std::fs::write(
             &path,
             format!(
-                "[[host]]\nname = \"c\"\nurl = \"http://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
+                "[[host]]\nname = \"c\"\nurl = \"https://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
                 dir.path().join("absent.token").display()
             ),
         )?;

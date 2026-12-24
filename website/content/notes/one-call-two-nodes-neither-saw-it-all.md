@@ -204,7 +204,8 @@ call from one box to the next, either by hand or through an AI agent.
    same flag:
 
    ```bash
-   sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 --node-name sbc-edge-1 -d eth0
+   sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+     --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem --node-name sbc-edge-1 -d eth0
    ```
 
    Capturing on `eth0` needs capture privileges: root, or the capabilities
@@ -212,7 +213,9 @@ call from one box to the next, either by hand or through an AI agent.
    `-d eth0` with `-I` and a capture. This example also uses another port:
 
    ```bash
-   sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:28731 --node-name sbc-edge-1 -I tests/pcap-samples/b2bua-asterisk.pcapng
+   sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:28731 \
+     --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
+     --node-name sbc-edge-1 -I tests/pcap-samples/b2bua-asterisk.pcapng
    ```
 
    It logs this line when it is ready, and runs until you press Ctrl-C:

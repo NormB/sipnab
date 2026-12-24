@@ -133,8 +133,8 @@ class Mcp:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--proxy", default="http://127.0.0.1:8731")
-    ap.add_argument("--relay", default="http://127.0.0.1:8732")
+    ap.add_argument("--proxy", default="https://127.0.0.1:8731")
+    ap.add_argument("--relay", default="https://127.0.0.1:8732")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 

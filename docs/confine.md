@@ -73,6 +73,11 @@ Leave `--sandbox` off on a run that needs one of them.
 
 ### The file sandbox
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](auth.md#make-a-certificate).
+
 Add a drop-in that repeats the packaged command with `--sandbox required`:
 
 ```sh
@@ -81,7 +86,8 @@ sudo mkdir -p /etc/systemd/system/sipnab.service.d
 sudo tee /etc/systemd/system/sipnab.service.d/confine.conf <<'EOF'
 [Service]
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 --sandbox required
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem --sandbox required
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab
@@ -121,7 +127,9 @@ sudo tee /etc/systemd/system/sipnab.service.d/confine.conf <<'EOF'
 [Service]
 Environment=SIPNAB_SECCOMP_ALLOWLIST=/etc/sipnab/seccomp.allow
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 --sandbox required --seccomp enforce
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
+  --sandbox required --seccomp enforce
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab

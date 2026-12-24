@@ -53,22 +53,28 @@ lines on stdin, the way a client does.
   - Every rejected token produces the same challenge. The header does not say
     whether sipnab rejected a token as expired, revoked or forged.
 
+  The server here presents the certificate that `sipnab cert create --dir tls`
+  makes, and its clients trust `tls/ca.pem`. Make it once:
+  [Make a certificate](@/docs/auth.md#make-a-certificate).
+
   To see the challenge, start a server that requires a token. `mcp.token` is
   a file holding the shared secret:
 
   ```bash
-  sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:18720 --mcp-token-file mcp.token --mcp-resource-url http://127.0.0.1:18720/mcp -I sip-problem-call.pcap
+  sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:18720 \
+    --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
+    --mcp-token-file mcp.token --mcp-resource-url https://127.0.0.1:18720/mcp -I sip-problem-call.pcap
   ```
 
   Send a request with no token:
 
   ```bash
-  curl -si http://127.0.0.1:18720/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"0"}}}'
+  curl --cacert tls/ca.pem -si https://127.0.0.1:18720/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"0"}}}'
   ```
 
   ```text
   HTTP/1.1 401 Unauthorized
-  www-authenticate: Bearer realm="sipnab", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  www-authenticate: Bearer realm="sipnab", resource_metadata="https://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
   connection: close
   content-length: 0
   date: Fri, 18 Dec 2026 14:25:31 GMT
@@ -78,7 +84,7 @@ lines on stdin, the way a client does.
 
   ```text
   HTTP/1.1 401 Unauthorized
-  www-authenticate: Bearer realm="sipnab", error="invalid_token", error_description="The access token is invalid or has expired", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  www-authenticate: Bearer realm="sipnab", error="invalid_token", error_description="The access token is invalid or has expired", resource_metadata="https://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
   connection: close
   content-length: 0
   date: Fri, 18 Dec 2026 14:25:31 GMT
@@ -96,7 +102,7 @@ lines on stdin, the way a client does.
   Fetch the document from the server started above:
 
   ```bash
-  curl -s http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp | jq .
+  curl --cacert tls/ca.pem -s https://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp | jq .
   ```
 
   ```json
@@ -104,7 +110,7 @@ lines on stdin, the way a client does.
     "bearer_methods_supported": [
       "header"
     ],
-    "resource": "http://127.0.0.1:18720/mcp",
+    "resource": "https://127.0.0.1:18720/mcp",
     "resource_documentation": "https://sipnab.com/docs/mcp-deploy/",
     "resource_name": "sipnab MCP server",
     "scopes_supported": [
@@ -165,7 +171,9 @@ lines on stdin, the way a client does.
     address shares one allowance.
 
   ```bash
-  sudo sipnab -N -d eth0 --mcp --mcp-transport http --mcp-max-concurrent 8 --mcp-rate-limit-per-peer 20
+  sudo sipnab -N -d eth0 --mcp --mcp-transport http \
+    --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
+    --mcp-max-concurrent 8 --mcp-rate-limit-per-peer 20
   ```
 
 - **No prompt-injection cooperation.** Tool descriptions never

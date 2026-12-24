@@ -83,6 +83,7 @@ fn center(dir: &Path, listen: &str) -> Result<Center, TestError> {
     Center::start(&[
         "--listen",
         listen,
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -118,7 +119,7 @@ fn member(
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\nspool_key_file = {:?}\n{calls}\n",
             tok.to_str().ok_or("utf-8")?,
             spool.to_str().ok_or("utf-8")?,

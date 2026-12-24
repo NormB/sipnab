@@ -7,9 +7,9 @@
 // markers; this file adds where the inputs come from and what a failure
 // prints. Node.js 18 or later (global fetch); no dependencies.
 //
-// SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080).
+// SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080).
 
-const base = process.env.SIPNAB_URL || "http://127.0.0.1:8080";
+const base = process.env.SIPNAB_URL || "https://127.0.0.1:8080";
 
 async function main() {
   // snippet:start health

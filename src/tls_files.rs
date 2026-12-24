@@ -275,6 +275,105 @@ pub(crate) fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     Some((tag, contents, rest))
 }
 
+/// The validity period of a DER certificate
+/// ([RFC 5280 section 4.1.2.5](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5)),
+/// `notBefore` and `notAfter` in seconds since the Unix epoch.
+///
+/// # Errors
+///
+/// A certificate that is not DER X.509, or a time that does not parse.
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+pub(crate) fn certificate_validity(certificate: &[u8]) -> std::result::Result<(u64, u64), String> {
+    const BAD: &str = "the certificate is not DER X.509";
+    let (0x30, body, _) = der_tlv(certificate).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let (0x30, tbs, _) = der_tlv(body).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let mut rest = tbs;
+    if rest.first() == Some(&0xA0) {
+        rest = der_tlv(rest).ok_or(BAD)?.2;
+    }
+    // serialNumber, signature, issuer
+    for _ in 0..3 {
+        rest = der_tlv(rest).ok_or(BAD)?.2;
+    }
+    let (0x30, validity, _) = der_tlv(rest).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let (tag, first, after) = der_tlv(validity).ok_or(BAD)?;
+    let (tag2, second, _) = der_tlv(after).ok_or(BAD)?;
+    Ok((x509_time(tag, first)?, x509_time(tag2, second)?))
+}
+
+/// A `UTCTime` (tag 0x17, `YYMMDDHHMMSSZ`, years 1950 to 2049) or
+/// `GeneralizedTime` (tag 0x18, `YYYYMMDDHHMMSSZ`) in seconds since the
+/// Unix epoch (RFC 5280 sections 4.1.2.5.1 and 4.1.2.5.2).
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+fn x509_time(tag: u8, text: &[u8]) -> std::result::Result<u64, String> {
+    let text = std::str::from_utf8(text).map_err(|_| "a certificate time is not ASCII")?;
+    let full = match (tag, text.len()) {
+        (0x17, 13) => {
+            let year: u32 = text[..2].parse().map_err(|_| "a UTCTime year")?;
+            format!("{}{text}", if year >= 50 { "19" } else { "20" })
+        }
+        (0x18, 15) => text.to_owned(),
+        _ => return Err("a certificate time is neither UTCTime nor GeneralizedTime".into()),
+    };
+    let parsed = chrono::NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%SZ")
+        .map_err(|e| format!("a certificate time does not parse: {e}"))?;
+    u64::try_from(parsed.and_utc().timestamp())
+        .map_err(|_| "a certificate time is before 1970".to_owned())
+}
+
+/// How long before a listener's certificate expires its start warns.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+const EXPIRY_NOTICE: chrono::Duration = chrono::Duration::days(14);
+
+/// The warning a listener logs when it starts with a certificate that has
+/// expired, is not valid yet, or expires within [`EXPIRY_NOTICE`]: clients
+/// refuse it outside its validity period, and their message names neither
+/// the file nor this host.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+fn expiry_notice(
+    surface: &str,
+    cert: &std::path::Path,
+    validity: (u64, u64),
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<String> {
+    let at = |secs: u64| {
+        i64::try_from(secs)
+            .ok()
+            .and_then(|s| chrono::DateTime::from_timestamp(s, 0))
+    };
+    let (from, until) = (at(validity.0)?, at(validity.1)?);
+    let when = if now < from {
+        format!("is not valid before {from}")
+    } else if until < now {
+        format!("expired at {until}")
+    } else if until - now <= EXPIRY_NOTICE {
+        format!("expires at {until}")
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{surface}: the certificate {} {when}, and clients refuse it outside its validity \
+         period. Renew it and restart sipnab",
+        cert.display()
+    ))
+}
+
 /// CA bundles a host may keep, tried in order when no CA file is named
 /// (`--hep-tls-ca`, `--vcon-forward-ca`).
 ///
@@ -561,6 +660,13 @@ pub(crate) fn server_config_for(
     let provider = provider_for(profile);
     check_own_chain(profile, &chain)
         .map_err(|e| named_by(settings.0, &e.context(cert.display().to_string())))?;
+    // A date that does not parse is left to rustls, which reads the pair next.
+    if let Some(leaf) = chain.first()
+        && let Ok(validity) = certificate_validity(leaf)
+        && let Some(notice) = expiry_notice(surface, cert, validity, chrono::Utc::now())
+    {
+        tracing::warn!("{notice}");
+    }
     if profile == TlsProfile::Cnsa2 {
         // The profile's own key rule, named by the key's setting; under the
         // others rustls's pairing check below keeps its message. The
@@ -843,6 +949,43 @@ pub(crate) fn self_signed_pair(
 
 #[cfg(test)]
 mod tests {
+    /// A listener's start warns of a certificate that has expired, is not
+    /// valid yet or expires within 14 days, and of no other.
+    #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+    #[test]
+    fn the_start_warns_of_a_certificate_near_its_end() {
+        const DAY: i64 = 86_400;
+        let (from, until) = (1_800_000_000_i64, 1_800_000_000 + 365 * DAY);
+        let notice = |now: i64| {
+            super::expiry_notice(
+                "API TLS",
+                std::path::Path::new("tls/cert.pem"),
+                (from.unsigned_abs(), until.unsigned_abs()),
+                chrono::DateTime::from_timestamp(now, 0).unwrap_or_default(),
+            )
+        };
+        for (now, said) in [
+            (from - 1, Some("is not valid before 2027-01-15")),
+            (from, None),
+            (until - 14 * DAY - 1, None),
+            (until - 14 * DAY, Some("expires at 2028-01-15")),
+            (until, Some("expires at 2028-01-15")),
+            (until + 1, Some("expired at 2028-01-15")),
+        ] {
+            let got = notice(now);
+            match said {
+                None => assert_eq!(got, None, "at {now}"),
+                Some(said) => assert!(
+                    got.as_deref().is_some_and(|line| {
+                        line.starts_with("API TLS: the certificate tls/cert.pem ")
+                            && line.contains(said)
+                    }),
+                    "at {now}: {got:?}"
+                ),
+            }
+        }
+    }
+
     /// After `--chroot`, the bundle found before it is the answer, though
     /// no candidate path exists inside the new root.
     #[cfg(any(feature = "hep", feature = "vcon", feature = "g729", feature = "api"))]

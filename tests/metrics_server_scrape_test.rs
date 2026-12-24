@@ -26,6 +26,17 @@ use sipnab::sip::dialog_store::DialogStore;
 /// I/O, parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
+/// The access of `--metrics-plain-http`: no certificate, on loopback.
+fn on_loopback() -> MetricsAccess {
+    MetricsAccess {
+        plain_http: sipnab::plain_http::PlainHttp {
+            on_loopback: true,
+            on_network: false,
+        },
+        ..MetricsAccess::default()
+    }
+}
+
 /// Where every server here is bound: loopback, port 0, so the kernel chooses
 /// and the address the server reports back is the one to scrape.
 ///
@@ -123,7 +134,7 @@ fn standalone_scrape_publishes_wired_counters() -> Result<(), TestError> {
         EPHEMERAL,
         answered_call()?,
         Arc::new(RwLock::new(StreamStore::new(100))),
-        MetricsAccess::default(),
+        on_loopback(),
         None,
         None,
         sipnab::output::prometheus_server::DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -187,7 +198,7 @@ fn standalone_scrape_publishes_the_undecodable_series() -> Result<(), TestError>
         EPHEMERAL,
         answered_call()?,
         Arc::new(RwLock::new(StreamStore::new(100))),
-        MetricsAccess::default(),
+        on_loopback(),
         None,
         None,
         sipnab::output::prometheus_server::DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -234,6 +245,7 @@ fn a_metrics_allowed_host_from_the_command_line_is_served_and_another_is_refused
         "sipnab",
         "--metrics",
         "127.0.0.1:0",
+        "--metrics-plain-http",
         "--metrics-allowed-host",
         "prom.example",
     ])?;
@@ -244,7 +256,7 @@ fn a_metrics_allowed_host_from_the_command_line_is_served_and_another_is_refused
         MetricsAccess {
             basic_auth: None,
             allowed_hosts: cli.listener_args.metrics_allowed_host.clone(),
-            ..MetricsAccess::default()
+            ..on_loopback()
         },
         None,
         None,

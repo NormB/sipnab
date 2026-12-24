@@ -173,7 +173,7 @@ logs-sipnab: ## Follow sipnab logs only
 
 .PHONY: mcp-test
 mcp-test: wait-token ## Call the MCP endpoint locally (initialize + tools/list + list_dialogs)
-	@./scripts/mcp-smoke.sh "http://127.0.0.1:$(MCP_PORT)/mcp" "$$(cat $(TOKEN_FILE))"
+	@./scripts/mcp-smoke.sh "https://127.0.0.1:$(MCP_PORT)/mcp" "$$(cat $(TOKEN_FILE))"
 
 .PHONY: laptop
 laptop: wait-token ## Print MCP client config + connection details for your laptop

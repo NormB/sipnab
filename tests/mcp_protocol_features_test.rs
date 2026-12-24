@@ -466,7 +466,7 @@ fn vcon_spool_args(fake: &tempfile::TempDir) -> Result<Vec<String>, TestError> {
     let config = fake.path().join("sipnab.toml");
     let mut text = std::fs::read_to_string(&config).map_err(|e| format!("config: {e:?}"))?;
     text.push_str(&format!(
-        "\n[vcon_fetch]\nkind = \"conserver\"\nurl = \"{store}\"\nauth_file = {:?}\n",
+        "\n[vcon_fetch]\nallow_http = true\nkind = \"conserver\"\nurl = \"{store}\"\nauth_file = {:?}\n",
         key.display().to_string()
     ));
     std::fs::write(&config, text).map_err(|e| format!("config: {e:?}"))?;

@@ -290,7 +290,7 @@ Terms used on this page:
   - dialog and message counts,
   - MOS, jitter, loss and post-dial delay histograms,
   - and capture drop counters.
-  - Basic authentication is optional (`--metrics-auth-file`). So is HTTPS (`--metrics-tls-cert`).
+  - It serves HTTPS (`--metrics-tls-cert`). Basic authentication is optional on loopback (`--metrics-auth-file`).
   - [Scrape Prometheus metrics](/docs/metrics/)
 - **Grafana dashboard.** An importable dashboard ships in the repository's `contrib` directory. [Add sipnab's metrics to Prometheus](/docs/prometheus-sipnab/)
 - **Forward vCons to a vCon server.**
@@ -328,7 +328,7 @@ Terms used on this page:
 - **Remappable keys and colors.** The `[keybindings]` and `[theme]` sections of the config file change the key bindings and the colors of the terminal UI. [Change the terminal UI colors](/docs/theme/)
 - **REST API.** `--api <addr>` serves dialogs, streams and statistics over HTTP.
   - Authentication is by API key or signed bearer token.
-  - HTTPS is optional (`--api-tls-cert`).
+  - It serves HTTPS, on loopback too. `sipnab cert create` makes a certificate for a first try.
   - sipnab generates its OpenAPI 3.1 document from the request handlers.
   - [Query the REST API](/docs/api/), [OpenAPI reference](/api-reference/)
 - **MCP server for AI agents.**

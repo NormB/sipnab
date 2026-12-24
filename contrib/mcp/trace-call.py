@@ -12,9 +12,9 @@ Usage
 Ask the edge node first and follow what it names::
 
     ./trace-call.py \\
-        --node sbc=http://127.0.0.1:8811 \\
-        --node proxy=http://127.0.0.1:8822 \\
-        --node pbx=http://127.0.0.1:8823 \\
+        --node sbc=https://127.0.0.1:8811 \\
+        --node proxy=https://127.0.0.1:8822 \\
+        --node pbx=https://127.0.0.1:8823 \\
         --call-id 'abc123@10.0.0.1'
 
 Omit ``--call-id`` and the first node's newest INVITE dialog is used, which
@@ -22,6 +22,9 @@ is enough to prove the wiring before you have a complaint to chase.
 
 For a token-protected node (``--mcp-token-file`` on the server), add
 ``--token-file ~/.config/sipnab/prod01.token``. Loopback binds need no token.
+
+The nodes serve HTTPS. Python trusts the certificate file that
+``SSL_CERT_FILE`` names: ``SSL_CERT_FILE=tls/ca.pem ./trace-call.py ...``.
 
 What it prints, and why
 -----------------------

@@ -243,7 +243,7 @@ impl Rig {
         std::fs::write(&auth_file, line)?;
         std::fs::set_permissions(&auth_file, std::fs::Permissions::from_mode(0o600))?;
         let settings = FetchSettings {
-            url: read_url(&Endpoint::parse(base, UrlUse::FETCHER)?, kind)?,
+            url: read_url(&Endpoint::parse(base, UrlUse::FETCHER, true)?, kind)?,
             kind,
             auth: AuthHeader::read_file_for(&auth_file, "--vcon-fetch-auth-file", kind)?,
             ca: None,
@@ -877,6 +877,7 @@ fn fetch_args(rig: &Rig, url: &str, uuids: &[&str]) -> Vec<String> {
         "--no-config".to_string(),
         "--vcon-fetch-kind".into(),
         "conserver".into(),
+        "--allow-http".into(),
         "--vcon-fetch-url".into(),
         url.into(),
         "--vcon-fetch-auth-file".into(),

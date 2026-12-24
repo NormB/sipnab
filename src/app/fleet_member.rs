@@ -96,30 +96,34 @@ const PRUNE_EVERY: Duration = Duration::from_secs(60);
 /// The longest `[fleet] advertise_url`, in bytes.
 pub const MAX_ADVERTISE_URL_BYTES: usize = 2048;
 
-/// `[fleet] advertise_url`, checked: an `http://` or `https://` URL of at
-/// most [`MAX_ADVERTISE_URL_BYTES`], plain HTTP to loopback only.
+/// `[fleet] advertise_url`, checked: an `https://` URL of at most
+/// [`MAX_ADVERTISE_URL_BYTES`], or with `allow_http` an `http://` URL to this
+/// machine.
 ///
 /// # Errors
 ///
-/// The URL is too long, does not parse, or is plain HTTP to another
-/// machine. The message names the key.
-pub fn advertise_url(url: &str) -> Result<String, String> {
+/// The URL is too long, does not parse, or is plain HTTP without
+/// `allow_http` or to another machine. The message names the key.
+pub fn advertise_url(url: &str, allow_http: bool) -> Result<String, String> {
     use super::https_client::{Endpoint, UrlUse};
+    advertise_url_length(url)?;
+    Endpoint::parse(url, UrlUse::FLEET_REPORT, allow_http)
+        .map_err(|e| format!("[fleet] advertise_url {e}"))?;
+    Ok(url.to_string())
+}
+
+/// Refuse a `[fleet] advertise_url` over [`MAX_ADVERTISE_URL_BYTES`].
+///
+/// # Errors
+///
+/// The URL is too long.
+pub fn advertise_url_length(url: &str) -> Result<(), String> {
     if url.len() > MAX_ADVERTISE_URL_BYTES {
         return Err(format!(
             "[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes"
         ));
     }
-    let endpoint =
-        Endpoint::parse(url, UrlUse::FLEET).map_err(|e| format!("[fleet] advertise_url {e}"))?;
-    if !endpoint.tls && !endpoint.is_loopback() {
-        return Err(format!(
-            "[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the \
-             center's drill token and the calls it asks for would cross the network \
-             unencrypted; use https://"
-        ));
-    }
-    Ok(url.to_string())
+    Ok(())
 }
 
 /// How a member pushes its ended calls.
@@ -224,10 +228,11 @@ impl MemberPlan {
         }
         let rollup_secs = rollup_secs(keys)?;
         let calls = call_plan(keys)?;
+        let allow_http = keys.allow_http.unwrap_or(false);
         let advertise = keys
             .advertise_url
             .as_deref()
-            .map(advertise_url)
+            .map(|url| advertise_url(url, allow_http))
             .transpose()?;
         let history = super::fleet_drill::HistoryPlan::resolve(
             keys,
@@ -261,15 +266,8 @@ impl MemberPlan {
             }
             (None, None) => return Ok(None),
         };
-        let endpoint =
-            Endpoint::parse(&url, UrlUse::FLEET_REPORT).map_err(|e| format!("{url_from} {e}"))?;
-        if !endpoint.tls && !endpoint.is_loopback() {
-            return Err(format!(
-                "{url_from} {url}: plain HTTP is refused except to loopback, because the \
-                 member's token and inventory would cross the network unencrypted; use \
-                 https://"
-            ));
-        }
+        let endpoint = Endpoint::parse(&url, UrlUse::FLEET_REPORT, allow_http)
+            .map_err(|e| format!("{url_from} {e}"))?;
         let token_file = args
             .fleet_report_token_file
             .clone()
@@ -2413,6 +2411,7 @@ mod tests {
         // The keys alone plan the same, and a flag overrides its key.
         let mut keyed = crate::config::Config::default();
         keyed.fleet.report_url = Some("http://127.0.0.1:8444".into());
+        keyed.fleet.allow_http = Some(true);
         keyed.fleet.report_token_file = Some(token.clone());
         keyed.fleet.spool_dir = Some(spool.clone());
         keyed.fleet.heartbeat_secs = Some(5);
@@ -2641,6 +2640,7 @@ mod behavior_tests {
     fn fleet_config(url: &str) -> crate::config::Config {
         let mut c = crate::config::Config::default();
         c.fleet.report_url = Some(url.to_string());
+        c.fleet.allow_http = Some(true);
         c.fleet.report_token_file = Some(PathBuf::from("/run/example/member.token"));
         c.fleet.spool_dir = Some(PathBuf::from("/run/example/spool"));
         c
@@ -2684,6 +2684,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         Ok((url, handle))
     }
@@ -3082,10 +3083,12 @@ mod behavior_tests {
         Ok(())
     }
 
-    /// Plain HTTP to a host name that is not this machine is refused.
+    /// Plain HTTP is refused without `allow_http`.
     #[test]
     fn failure_plain_http_to_a_host_name_is_refused() -> Result<(), TestError> {
-        let got = MemberPlan::resolve(&cli(&[])?, &fleet_config("http://center.example.net:8444"));
+        let mut c = fleet_config("http://center.example.net:8444");
+        c.fleet.allow_http = None;
+        let got = MemberPlan::resolve(&cli(&[])?, &c);
         assert!(
             got.is_err_and(|e| e.contains("plain HTTP")),
             "failure plain http to a host name is refused"
@@ -3322,6 +3325,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         assert!(
             post(&url, None, "s2.x.y", b"hb\n").is_err(),
@@ -3753,6 +3757,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         let dir = spool_with(2)?;
         let pass = deliver(dir.path(), None, |body| post(&url, None, "s2.x.y", body));
@@ -4852,6 +4857,7 @@ mod operation_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         let mut link = Link::default();
         for n in 0..3 {

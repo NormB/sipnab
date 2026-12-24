@@ -423,12 +423,12 @@ The shape, by file:
 | [`dialog_store.rs:125`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L125)<!-- "pub enum CorrelationReason" --> | Two new `CorrelationReason` variants, each with the doc comment explaining its survival properties that the existing five carry |
 | [`dialog_store.rs:1034-1058`](https://github.com/NormB/sipnab/blob/04869cf6b999741dec5d7eff8d1d0b10a6f84eee/src/sip/dialog_store.rs#L1034-L1058) | Two new candidate blocks between `sdp_origin` and `via_branch`, following the established pattern: hoist the source dialog's values into a `HashSet` once before the candidate loop (as `src_origins` does at [`:964`](https://github.com/NormB/sipnab/blob/04869cf6b999741dec5d7eff8d1d0b10a6f84eee/src/sip/dialog_store.rs#L964)), parse the candidate side lazily inside the loop |
 | [`server.rs:4501`](https://github.com/NormB/sipnab/blob/04869cf6b999741dec5d7eff8d1d0b10a6f84eee/src/mcp/server.rs#L4501) | Two new arms. **This is a compile error until written**, by design |
-| [`mcp-tools-signaling.md:821-831`](https://github.com/NormB/sipnab/blob/main/docs/mcp-tools-signaling.md#L821-L831)<!-- "Survives a B2BUA?" -->, [`mcp-estate.md:558-568`](https://github.com/NormB/sipnab/blob/main/docs/mcp-estate.md#L558-L568)<!-- "What a match is worth" -->, [`domain-primer.md:299-310`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L299-L310)<!-- "[`dialog_store.rs`](../../src/sip/dialog_store.rs)" --> | Strategy tables and the "correlates legs five ways" sentence |
+| [`mcp-tools-signaling.md:821-831`](https://github.com/NormB/sipnab/blob/main/docs/mcp-tools-signaling.md#L821-L831)<!-- "Survives a B2BUA?" -->, [`mcp-estate.md:582-592`](https://github.com/NormB/sipnab/blob/main/docs/mcp-estate.md#L582-L592)<!-- "What a match is worth" -->, [`domain-primer.md:299-310`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L299-L310)<!-- "[`dialog_store.rs`](../../src/sip/dialog_store.rs)" --> | Strategy tables and the "correlates legs five ways" sentence |
 
 Three code-level facts that a naive implementation would get wrong:
 
 **The existing `xcid_headers` knob cannot be repurposed for this.** It is
-tempting: [`config.rs:1824`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1824)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
+tempting: [`config.rs:1848`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1848)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
 [`with_xcid_headers`](../../src/sip/dialog_store.rs) at
 [`:1481`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1481)<!-- "pub fn with_xcid_headers(mut self" --> accepts any header name, so
 `xcid_headers = ["P-Charging-Vector"]` looks like a zero-code answer. It is not.

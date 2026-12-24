@@ -251,6 +251,7 @@ fn center(dir: &std::path::Path, extra: &[&str]) -> Result<Center, TestError> {
     let mut args = vec![
         "--listen".to_string(),
         "127.0.0.1:0".to_string(),
+        "--plain-http".to_string(),
         "--store".to_string(),
         store.to_string_lossy().into_owned(),
         "--store-key-file".to_string(),
@@ -650,6 +651,7 @@ fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
     let (code, log) = refused(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -664,6 +666,7 @@ fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         fresh.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -700,7 +703,7 @@ fn plain_http_is_refused_off_loopback_and_https_serves() -> Result<(), TestError
     ])?;
     assert_eq!(code, 2, "{log}");
     for command in [
-        "--listen 0.0.0.0:0 --tls-cert cert.pem --tls-key key.pem",
+        "--listen 0.0.0.0:0 --tls-cert tls/cert.pem --tls-key tls/key.pem",
         "--listen 0.0.0.0:0 --insecure-plain-http-on-network",
     ] {
         assert!(log.contains(command), "missing {command:?}: {log}");
@@ -711,6 +714,7 @@ fn plain_http_is_refused_off_loopback_and_https_serves() -> Result<(), TestError
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -765,6 +769,7 @@ fn a_client_ca_makes_the_center_require_a_member_certificate() -> Result<(), Tes
     let base = [
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store_arg,
         "--store-key-file",
@@ -857,6 +862,7 @@ fn an_optional_center_serves_no_certificate_but_refuses_a_bad_one() -> Result<()
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -961,6 +967,7 @@ fn serve_args(
     let mut args = vec![
         "--listen".to_string(),
         "127.0.0.1:0".to_string(),
+        "--plain-http".to_string(),
         "--store".to_string(),
         store.to_string_lossy().into_owned(),
         "--signing-key-file".to_string(),

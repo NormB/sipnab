@@ -652,20 +652,6 @@ pub struct FailureRecord {
     pub url: Option<String>,
 }
 
-/// A warning when the auth header would cross a network in clear text:
-/// `http://` to a host that is not this machine. `None` for HTTPS and for
-/// loopback.
-#[must_use]
-pub fn plaintext_warning(endpoint: &Endpoint) -> Option<String> {
-    if endpoint.tls || endpoint.is_loopback() {
-        return None;
-    }
-    Some(format!(
-        "{endpoint} is plain http to another machine: the auth header and every container \
-         cross the network unencrypted. Use https:// for anything but loopback"
-    ))
-}
-
 /// How a container's retries are spaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackoffPolicy {
@@ -728,6 +714,8 @@ pub struct ForwardSettings {
     pub spool: PathBuf,
     /// Where it POSTs each container.
     pub url: Endpoint,
+    /// Whether `replace_url` may be `http://`, to this machine only.
+    pub allow_http: bool,
     /// The URL template a `409` is PUT to, `{uuid}` filled in.
     pub replace_url: Option<String>,
     /// The one authentication header.
@@ -798,6 +786,8 @@ pub struct ForwardPlan {
     pub kind: StoreKind,
     /// Where each container is POSTed.
     pub url: Endpoint,
+    /// Whether an `http://` URL to this machine is allowed.
+    pub allow_http: bool,
     /// The URL template a `409` is PUT to.
     pub replace_url: Option<String>,
     /// Where the credential comes from.
@@ -942,8 +932,12 @@ fn scitt_plan(
             None => Ok(None),
         };
     };
-    let url = Endpoint::parse(url_text, UrlUse::FORWARDER_SCITT)
-        .map_err(|e| format!("{url_from} {e}"))?;
+    let url = Endpoint::parse(
+        url_text,
+        UrlUse::FORWARDER_SCITT,
+        keys.allow_http.unwrap_or(false),
+    )
+    .map_err(|e| format!("{url_from} {e}"))?;
     let need = |what: &str, flag: &str| {
         format!(
             "{url_from} needs {flag} ([vcon_forward] {what}): the lifecycle statements are \
@@ -1169,7 +1163,8 @@ impl ForwardPlan {
                     .to_string(),
             )
         })?;
-        let mut url = Endpoint::parse(url_text, UrlUse::FORWARDER)
+        let allow_http = keys.allow_http.unwrap_or(false);
+        let mut url = Endpoint::parse(url_text, UrlUse::FORWARDER, allow_http)
             .map_err(|e| (ResolveStep::Url, format!("{url_from} {e}")))?;
         if let Some(path) = facts.ingest_path
             && url.target == "/"
@@ -1183,7 +1178,7 @@ impl ForwardPlan {
             "[vcon_forward] replace_url",
         );
         if let Some((template, from)) = replace {
-            replace_endpoint(template, "0")
+            replace_endpoint(template, "0", allow_http)
                 .map_err(|e| (ResolveStep::ReplaceUrl, format!("{from} {e}")))?;
         }
         let credential = credential(args, keys, kind).map_err(other)?;
@@ -1195,7 +1190,7 @@ impl ForwardPlan {
             keys.scitt_url.as_deref(),
             "[vcon_forward] scitt_url",
         ) {
-            Endpoint::parse(text, UrlUse::FORWARDER_SCITT)
+            Endpoint::parse(text, UrlUse::FORWARDER_SCITT, allow_http)
                 .map_err(|e| (ResolveStep::ScittUrl, format!("{from} {e}")))?;
         }
         let scitt = scitt_plan(args, keys).map_err(other)?;
@@ -1258,6 +1253,7 @@ impl ForwardPlan {
                 .unwrap_or_else(|| default_failed_dir(&spool)),
             ca,
             extra_ca,
+            allow_http,
             replace_url: replace.map(|(t, _)| t.to_string()),
             spool,
             kind,
@@ -1302,6 +1298,7 @@ impl ForwardPlan {
             ForwardSettings {
                 spool: self.spool,
                 url: self.url,
+                allow_http: self.allow_http,
                 replace_url: self.replace_url,
                 auth,
                 done_dir: self.done_dir,
@@ -1513,7 +1510,7 @@ impl Forwarder {
         }
         let mut needs_tls = settings.url.tls;
         if let Some(template) = &settings.replace_url {
-            needs_tls |= replace_endpoint(template, "0")
+            needs_tls |= replace_endpoint(template, "0", settings.allow_http)
                 .map_err(|e| format!("the replace URL {e}"))?
                 .tls;
         }
@@ -1747,7 +1744,7 @@ impl Forwarder {
             .settings
             .replace_url
             .as_deref()
-            .map(|template| replace_endpoint(template, uuid));
+            .map(|template| replace_endpoint(template, uuid, self.settings.allow_http));
         let target = match &replace_url {
             Some(Ok(endpoint)) => Some(endpoint.clone()),
             Some(Err(e)) => return refuse(&format!("409, and the replace URL {e}")),
@@ -1913,7 +1910,7 @@ impl Forwarder {
     /// kind's read path, or below the URL containers are sent to.
     fn read_endpoint(&self, uuid: &str) -> Option<Endpoint> {
         if let Some(template) = &self.settings.replace_url {
-            return replace_endpoint(template, uuid).ok();
+            return replace_endpoint(template, uuid, self.settings.allow_http).ok();
         }
         let url = &self.settings.url;
         let target = match self.settings.kind.facts().read_path {
@@ -1937,7 +1934,7 @@ impl Forwarder {
                 ..url.clone()
             }
         } else {
-            Endpoint::parse(location, UrlUse::FORWARDER).ok()?
+            Endpoint::parse_text(location, UrlUse::FORWARDER, self.settings.allow_http).ok()?
         };
         let same_server =
             (named.tls, named.host.as_str(), named.port) == (url.tls, url.host.as_str(), url.port);
@@ -2334,16 +2331,20 @@ pub(crate) fn request_head_typed(
 ///
 /// # Errors
 ///
-/// The template has no `{uuid}`, or does not parse. The caller names the
-/// setting the template came from.
-fn replace_endpoint(template: &str, uuid: &str) -> Result<Endpoint, String> {
+/// The template has no `{uuid}`, or does not parse, or is `http://` without
+/// `allow_http`. The caller names the setting the template came from.
+fn replace_endpoint(template: &str, uuid: &str, allow_http: bool) -> Result<Endpoint, String> {
     if !template.contains("{uuid}") {
         return Err(format!(
             "'{}' has no {{uuid}} to fill in",
             crate::app::run_provenance::redact_url_userinfo(template)
         ));
     }
-    Endpoint::parse(&template.replace("{uuid}", uuid), UrlUse::FORWARDER)
+    Endpoint::parse(
+        &template.replace("{uuid}", uuid),
+        UrlUse::FORWARDER,
+        allow_http,
+    )
 }
 
 /// Read a container without following a symbolic link, with the identity of
@@ -2634,9 +2635,6 @@ fn start(
     settings: ForwardSettings,
     confine: &dyn Fn(&ForwardSettings) -> Result<(), String>,
 ) -> Option<Forwarder> {
-    if let Some(warning) = plaintext_warning(&settings.url) {
-        tracing::warn!("{warning}");
-    }
     let spool = settings.spool.display().to_string();
     let url = settings.url.to_string();
     match Forwarder::new_confined(settings, confine) {
@@ -2704,6 +2702,7 @@ mod tests {
         let e = Endpoint::parse(
             "http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab",
             UrlUse::FORWARDER,
+            true,
         )?;
         assert_eq!(
             e,
@@ -2714,13 +2713,17 @@ mod tests {
                 target: "/vcon/external-ingress?ingress_list=sipnab".into(),
             }
         );
-        let e = Endpoint::parse("https://api.vcon.store/v1/vcons", UrlUse::FORWARDER)?;
+        let e = Endpoint::parse("https://api.vcon.store/v1/vcons", UrlUse::FORWARDER, true)?;
         assert_eq!((e.tls, e.port, e.target.as_str()), (true, 443, "/v1/vcons"));
-        let e = Endpoint::parse("https://store.example.com/v1?mail=a@b", UrlUse::FORWARDER)?;
+        let e = Endpoint::parse(
+            "https://store.example.com/v1?mail=a@b",
+            UrlUse::FORWARDER,
+            true,
+        )?;
         assert_eq!(e.target, "/v1?mail=a@b");
-        let e = Endpoint::parse("http://store.example.com", UrlUse::FORWARDER)?;
+        let e = Endpoint::parse("http://127.0.0.1", UrlUse::FORWARDER, true)?;
         assert_eq!((e.port, e.target.as_str()), (80, "/"));
-        let e = Endpoint::parse("https://[2001:db8::1]:8443/x", UrlUse::FORWARDER)?;
+        let e = Endpoint::parse("https://[2001:db8::1]:8443/x", UrlUse::FORWARDER, true)?;
         assert_eq!((e.host.as_str(), e.port), ("2001:db8::1", 8443));
         assert_eq!(e.to_string(), "https://[2001:db8::1]:8443/x");
         Ok(())
@@ -2743,7 +2746,7 @@ mod tests {
             "https://store.example.com /v1",
         ] {
             assert!(
-                Endpoint::parse(bad, UrlUse::FORWARDER).is_err(),
+                Endpoint::parse(bad, UrlUse::FORWARDER, true).is_err(),
                 "{bad} accepted"
             );
         }
@@ -2774,13 +2777,13 @@ mod tests {
                 "a URL sipnab reads cannot hold credentials",
             ),
         ] {
-            let e = Endpoint::parse(cred, user).err().unwrap_or_default();
+            let e = Endpoint::parse(cred, user, true).err().unwrap_or_default();
             assert!(e.contains(want), "{user:?}: {e}");
         }
-        let e = Endpoint::parse("ftp://store.example.com/", UrlUse::DOWNLOAD)
+        let e = Endpoint::parse("ftp://store.example.com/", UrlUse::DOWNLOAD, true)
             .err()
             .unwrap_or_default();
-        assert!(e.contains("sipnab speaks http:// and https:// only"), "{e}");
+        assert!(e.contains("sipnab speaks https:// only"), "{e}");
     }
 
     /// A refused URL is quoted in the message with its userinfo replaced by
@@ -2799,7 +2802,7 @@ mod tests {
             "https://user:planted-pw#x@store.example.com/v1",
             "https://user:planted-pw?x@store.example.com/v1",
         ] {
-            let message = Endpoint::parse(bad, UrlUse::FORWARDER)
+            let message = Endpoint::parse(bad, UrlUse::FORWARDER, true)
                 .err()
                 .unwrap_or_default();
             assert!(!message.is_empty(), "{bad} accepted");
@@ -2807,7 +2810,7 @@ mod tests {
             assert!(!message.contains("user:"), "{bad}: {message}");
             assert!(message.contains("[redacted]@"), "{bad}: {message}");
         }
-        let message = replace_endpoint("https://user:planted-pw@store.example.com/v1", "0")
+        let message = replace_endpoint("https://user:planted-pw@store.example.com/v1", "0", false)
             .err()
             .unwrap_or_default();
         assert!(!message.contains("planted-pw"), "{message}");
@@ -3064,7 +3067,7 @@ mod tests {
             FORWARD_MAX_RESPONSE_HEAD, FORWARD_TIMEOUT,
         };
         let args = flags(&[
-            "--vcon-forward-url=http://127.0.0.1:9/x",
+            "--vcon-forward-url=https://127.0.0.1:9/x",
             "--vcon-forward-auth-file=/etc/a",
         ])?;
         let plan = ForwardPlan::resolve(&args, &keys("")?)?;
@@ -3098,7 +3101,7 @@ mod tests {
     #[test]
     fn the_credential_has_one_source() -> TestResult {
         let inline = "--vcon-forward-auth=Authorization: Bearer s3cr3t-value";
-        let url = "--vcon-forward-url=http://127.0.0.1:9/x";
+        let url = "--vcon-forward-url=https://127.0.0.1:9/x";
         let both = ForwardPlan::resolve(&flags(&[url, inline])?, &keys("auth_file = \"/etc/a\"")?);
         let e = both.err().ok_or("inline beside the key was accepted")?;
         assert!(
@@ -3152,7 +3155,7 @@ mod tests {
     #[test]
     fn a_first_delay_longer_than_the_cap_is_refused() -> TestResult {
         let base = [
-            "--vcon-forward-url=http://127.0.0.1:9/x",
+            "--vcon-forward-url=https://127.0.0.1:9/x",
             "--vcon-forward-auth-file=/etc/a",
         ];
         let mut args = base.to_vec();
@@ -3239,11 +3242,11 @@ mod tests {
     fn the_conserver_kind_supplies_its_path_and_header() -> TestResult {
         let plan = ForwardPlan::resolve(
             &flags(&["--vcon-forward-auth=k3y-0123456789"])?,
-            &keys("kind = \"conserver\"\nurl = \"http://127.0.0.1:8000\"")?,
+            &keys("kind = \"conserver\"\nurl = \"https://127.0.0.1:8000\"")?,
         )?;
         assert_eq!(
             plan.url.to_string(),
-            "http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab"
+            "https://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab"
         );
         let Credential::Header(h) = &plan.credential else {
             return Err("inline credential expected".into());
@@ -3291,7 +3294,7 @@ mod tests {
     fn the_generic_kind_needs_a_full_header_line() -> TestResult {
         let e = ForwardPlan::resolve(
             &flags(&[
-                "--vcon-forward-url=http://127.0.0.1:9/x",
+                "--vcon-forward-url=https://127.0.0.1:9/x",
                 "--vcon-forward-auth=s3cr3t-bare-key",
             ])?,
             &keys("")?,
@@ -3309,7 +3312,7 @@ mod tests {
     /// The kind key supplies the kind, and the flag overrides it.
     #[test]
     fn the_kind_flag_overrides_the_kind_key() -> TestResult {
-        let k = keys("kind = \"conserver\"\nurl = \"http://127.0.0.1:8000\"")?;
+        let k = keys("kind = \"conserver\"\nurl = \"https://127.0.0.1:8000\"")?;
         let by_key = ForwardPlan::resolve(&flags(&["--vcon-forward-auth=A: b"])?, &k)?;
         assert_eq!(by_key.kind, StoreKind::Conserver);
         let by_flag = ForwardPlan::resolve(
@@ -3317,7 +3320,7 @@ mod tests {
             &k,
         )?;
         assert_eq!(by_flag.kind, StoreKind::Generic);
-        assert_eq!(by_flag.url.to_string(), "http://127.0.0.1:8000/");
+        assert_eq!(by_flag.url.to_string(), "https://127.0.0.1:8000/");
         Ok(())
     }
 
@@ -3341,49 +3344,6 @@ mod tests {
                 facts.name
             );
         }
-    }
-
-    /// A credential over plain HTTP to anything but loopback draws a
-    /// warning; HTTPS, and plain HTTP on loopback, do not.
-    #[test]
-    fn plain_http_off_loopback_is_warned_about() -> TestResult {
-        assert!(
-            plaintext_warning(&Endpoint::parse(
-                "http://192.0.2.10:8000/x",
-                UrlUse::FORWARDER
-            )?)
-            .is_some()
-        );
-        assert!(
-            plaintext_warning(&Endpoint::parse(
-                "http://store.example.com/x",
-                UrlUse::FORWARDER
-            )?)
-            .is_some()
-        );
-        assert!(
-            plaintext_warning(&Endpoint::parse(
-                "http://127.0.0.1:8000/x",
-                UrlUse::FORWARDER
-            )?)
-            .is_none()
-        );
-        assert!(
-            plaintext_warning(&Endpoint::parse(
-                "http://localhost:8000/x",
-                UrlUse::FORWARDER
-            )?)
-            .is_none()
-        );
-        assert!(
-            plaintext_warning(&Endpoint::parse("http://[::1]:8000/x", UrlUse::FORWARDER)?)
-                .is_none()
-        );
-        assert!(
-            plaintext_warning(&Endpoint::parse("https://192.0.2.10/x", UrlUse::FORWARDER)?)
-                .is_none()
-        );
-        Ok(())
     }
 
     /// The uuid comes from the container, and only a uuid's characters may go

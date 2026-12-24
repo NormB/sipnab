@@ -6485,6 +6485,7 @@ mod behavior_tests {
                     timeout: std::time::Duration::from_secs(2),
                     max_members: 2,
                     allow_loopback: true,
+                    allow_http: true,
                     ask_ttl: std::time::Duration::from_secs(
                         crate::app::fleet_asks::DEFAULT_ASK_TTL_SECS,
                     ),
@@ -12147,7 +12148,13 @@ mod rebuild_window_tests {
         let listener = crate::output::api::prepare_listener(
             std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
             &verifier,
-            &crate::output::api::ApiServerConfig::default(),
+            &crate::output::api::ApiServerConfig {
+                plain_http: crate::plain_http::PlainHttp {
+                    on_loopback: true,
+                    on_network: false,
+                },
+                ..Default::default()
+            },
         )?;
         let addr = listener.local_addr()?.to_string();
         Ok((listener, addr))

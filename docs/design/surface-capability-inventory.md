@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 432, TUI 25, REST 54, MCP 82.
+Totals: CLI 436, TUI 25, REST 54, MCP 82.
 
-## CLI flags (432)
+## CLI flags (436)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -23,6 +23,7 @@ Totals: CLI 432, TUI 25, REST 54, MCP 82.
 - `--alert-json`
 - `--allow-action`
 - `--allow-coredump`
+- `--allow-http`
 - `--analyze`
 - `--api`
 - `--api-accept-archive-passwords`
@@ -35,6 +36,7 @@ Totals: CLI 432, TUI 25, REST 54, MCP 82.
 - `--api-key`
 - `--api-max-conn`
 - `--api-max-rows`
+- `--api-plain-http`
 - `--api-rate-limit-per-peer`
 - `--api-revoked-file`
 - `--api-signing-key`
@@ -213,6 +215,7 @@ Totals: CLI 432, TUI 25, REST 54, MCP 82.
 - `--mcp-max-rows`
 - `--mcp-max-wait-seconds`
 - `--mcp-output-schemas`
+- `--mcp-plain-http`
 - `--mcp-rate-limit-per-peer`
 - `--mcp-resource-url`
 - `--mcp-revoked-file`
@@ -239,6 +242,7 @@ Totals: CLI 432, TUI 25, REST 54, MCP 82.
 - `--metrics-auth-file`
 - `--metrics-insecure-plain-http-on-network`
 - `--metrics-max-conn`
+- `--metrics-plain-http`
 - `--metrics-tls-cert`
 - `--metrics-tls-key`
 - `--min-free-disk`

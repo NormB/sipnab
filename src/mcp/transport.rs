@@ -625,8 +625,7 @@ mod http {
     ///
     /// # Side effects
     ///
-    /// Binds a TCP listener; logs a warning when plain HTTP is allowed off
-    /// loopback.
+    /// Binds a TCP listener; logs a warning when it serves plain HTTP.
     pub fn bind_http(
         bind: SocketAddr,
         auth_config: &VerifierConfig,
@@ -747,7 +746,7 @@ mod http {
     ///
     /// # Side effects
     ///
-    /// Logs a warning when plain HTTP is allowed off loopback.
+    /// Logs a warning when the listener serves plain HTTP.
     fn refuse_unsafe_bind(
         bind: SocketAddr,
         auth_config: &VerifierConfig,
