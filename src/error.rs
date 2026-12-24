@@ -34,7 +34,8 @@ pub enum Error {
     ConfigParse {
         /// The file that failed to parse (`"<inline>"` for string input).
         path: String,
-        /// The TOML error (also reachable via `source()`).
+        /// The TOML error (also reachable via `source()`), with the line and
+        /// the column.
         #[source]
         source: toml::de::Error,
     },

@@ -139,6 +139,8 @@ entry that carries them.
 
 ### Fixed
 
+- **An error in a configuration, hosts or expectations file names its line, column and key.**
+  - Effect: each message has the same form: the file, the place, then what is wrong.
 - **The vCon forwarder registers SCITT statements for signed and encrypted containers.**
   - Was: it registered none, and the record said that the container has no uuid.
   - Limit: an encrypted container gets `vcon_sent` alone, because its creation date is inside the encryption.

@@ -1210,6 +1210,7 @@ fn check_x5u(url: &str) -> Result<(), String> {
     if lower.starts_with("https://") && url.len() > "https://".len() {
         Ok(())
     } else {
+        let url = crate::app::run_provenance::redact_url_userinfo(url);
         Err(format!(
             "x5u {url:?} is not an https URL, which draft-ietf-vcon-vcon-core-05 section \
              6.2.2 requires"

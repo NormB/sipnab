@@ -551,10 +551,10 @@ fn log_unreadable(path: &std::path::Path, why: &str, kept: bool) {
 /// Parse a revocation file ([`RevocationList`]), ignoring blank lines and
 /// lines whose first non-whitespace character is `#`. A `not-before` that
 /// is not an RFC 3339 time refuses every token of its id, with a warning
-/// naming `shown`, the file.
+/// naming `shown`, the file, and the number of the line.
 fn parse_revocation_file(contents: &str, shown: &dyn std::fmt::Display) -> Revoked {
     let mut out = Revoked::default();
-    for line in contents.lines().map(str::trim) {
+    for (at, line) in contents.lines().map(str::trim).enumerate() {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -580,8 +580,10 @@ fn parse_revocation_file(contents: &str, shown: &dyn std::fmt::Display) -> Revok
             }
             None => {
                 tracing::warn!(
-                    "the revocation file '{shown}': {line:?} is not `<id>`, `jti:<jti>` or \
-                     `<id> not-before=<RFC 3339 time>`; every token of '{id}' is refused"
+                    "the revocation file '{shown}': line {} is not `<id>`, `jti:<jti>` or \
+                     `<id> not-before=<RFC 3339 time>`; every token of the id it begins with is \
+                     refused",
+                    at + 1
                 );
                 out.ids.insert(id);
             }

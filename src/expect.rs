@@ -191,9 +191,9 @@ impl Suite {
     ///
     /// # Errors
     ///
-    /// The TOML parse error, unchanged — it names the line.
+    /// The TOML parse error: it names the line and the column.
     pub fn from_toml_str(text: &str) -> Result<Self, toml::de::Error> {
-        toml::from_str(text)
+        toml::from_str(text).map_err(|e| crate::config::toml_error(text, e))
     }
 }
 

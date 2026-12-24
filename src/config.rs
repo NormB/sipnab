@@ -4993,7 +4993,7 @@ impl Config {
         let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: "<inline>".to_string(),
-                source: e,
+                source: toml_error(content, e),
             })?;
         // An old name of a renamed key is read, so it is not unknown.
         migrate_aliases(&mut value, KEY_ALIASES);
@@ -5125,7 +5125,7 @@ impl Config {
         let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: display.clone(),
-                source: e,
+                source: toml_error(content, e),
             })?;
 
         for warning in migrate_aliases(&mut value, aliases) {
@@ -5144,7 +5144,7 @@ impl Config {
         // rather than re-parsing the string a second time.
         value.try_into().map_err(|e| crate::Error::ConfigParse {
             path: display,
-            source: e,
+            source: toml_error(content, e),
         })
     }
 
@@ -5157,6 +5157,56 @@ impl Config {
     pub fn dump(&self) -> Result<String, crate::Error> {
         toml::to_string_pretty(self).map_err(|e| crate::Error::ConfigSerialize(e.to_string()))
     }
+}
+
+/// What is wrong with the TOML text `input`: the line and the column of
+/// `span`, and `message` with "a string" for each string it quotes.
+fn toml_problem(input: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
+    let place = span
+        .and_then(|span| input.get(..span.start))
+        .map_or_else(String::new, |before| {
+            let line = before.matches('\n').count() + 1;
+            let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+            format!("line {line}, column {column}: ")
+        });
+    // serde quotes the value it found as `string "..."`, escaped.
+    let mut said = String::new();
+    let mut rest = message;
+    while let Some((before, quoted)) = rest.split_once("string \"") {
+        said.push_str(before);
+        said.push_str("a string");
+        let mut escaped = false;
+        let end = quoted.find(|c: char| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        });
+        rest = end.map_or("", |end| &quoted[end + 1..]);
+    }
+    format!("{place}{said}{rest}")
+}
+
+/// `e`, an error in the TOML text `input`, as an error that names the line,
+/// the column and the key ([`toml_problem`]): one form for every TOML file.
+pub(crate) fn toml_error(input: &str, mut e: toml::de::Error) -> toml::de::Error {
+    use serde::de::Error as _;
+    // Without its input the error adds the key instead of the line.
+    let span = e.span();
+    e.set_input(None);
+    let said = e.to_string().trim_end().replace('\n', " ");
+    toml::de::Error::custom(toml_problem(input, span, &said))
+}
+
+/// Read the text of a sipnabrc document that a save adds to.
+///
+/// # Errors
+///
+/// `crate::Error::ConfigInvalid` when it is not valid TOML.
+fn sipnabrc_document(existing: &str) -> Result<toml_edit::DocumentMut, crate::Error> {
+    existing.parse().map_err(|e: toml_edit::TomlError| {
+        let e = toml_problem(existing, e.span(), e.message());
+        crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}"))
+    })
 }
 
 /// Surgically update the `[names.manual]` table of a sipnabrc document.
@@ -5177,11 +5227,9 @@ pub fn upsert_manual_mappings(
     existing: &str,
     entries: &[(String, String)],
 ) -> Result<String, crate::Error> {
-    use toml_edit::{DocumentMut, Item, Table, value};
+    use toml_edit::{Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
 
     // Ensure [names] exists and is a table.
     if doc.get("names").is_none() {
@@ -5212,11 +5260,9 @@ pub fn upsert_manual_mappings(
 /// `crate::Error::ConfigInvalid` when `existing` is not valid TOML or
 /// `[display]` exists but is not a table. Pure — no filesystem access.
 pub fn upsert_display_columns(existing: &str, columns: &[String]) -> Result<String, crate::Error> {
-    use toml_edit::{Array, DocumentMut, Item, Table, value};
+    use toml_edit::{Array, Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
 
     if doc.get("display").is_none() {
         doc["display"] = Item::Table(Table::new());
@@ -5250,11 +5296,9 @@ pub fn upsert_named_filter(
     name: &str,
     definition: &str,
 ) -> Result<String, crate::Error> {
-    use toml_edit::{DocumentMut, Item, Table, value};
+    use toml_edit::{Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
     if doc.get("filters").is_none() {
         doc["filters"] = Item::Table(Table::new());
     }
@@ -5748,6 +5792,34 @@ mod tests {
             ..VconConfig::default()
         };
         assert!(good.validate().is_ok());
+    }
+
+    /// An error in a file names the line, the column and what is wrong, and a
+    /// value of the wrong type is named by its key.
+    #[test]
+    fn a_toml_error_names_the_place_and_not_the_text() -> Result<(), TestError> {
+        for (text, says) in [
+            ("[capture]\nsnaplen = = 5\n", "line 2, column "),
+            ("[capture]\n\n  device = \"eth0\n", "column "),
+            (
+                "[capture]\nsnaplen = \"many \\\"x\\\" y\"\n",
+                "in `capture.snaplen`",
+            ),
+        ] {
+            let e = Config::parse_toml_with_env(text, None, &|_| None)
+                .err()
+                .ok_or("it parsed")?;
+            for said in [format!("{e}"), format!("{e:?}")] {
+                assert!(said.contains(says), "{says}: {said}");
+                for part in ["eth0", "many", "= 5"] {
+                    assert!(!said.contains(part), "{part}: {said}");
+                }
+            }
+        }
+        let e = upsert_display_columns("[display]\ncolor = \"auto\n", &[]);
+        let e = e.err().ok_or("it was read")?.to_string();
+        assert!(e.contains("column ") && !e.contains("auto"), "{e}");
+        Ok(())
     }
 
     // ── parse_portrange ────────────────────────────────────────────────

@@ -27647,7 +27647,7 @@ A name in the `[names.manual]` table is not usable. So sipnab skips the entry.
 
 The config file at `{path}` is not valid TOML. Or a value has the wrong type for its key, for example text where the key needs a number.
 
-- `{source}` is the TOML parser's description of the problem.
+- `{source}` is the line and the column, then the TOML parser's description of the problem.
 - `<inline>` appears instead of a path when the text did not come from a file.
 
 **What to do:** Correct the TOML syntax or the value type that `{source}` describes, or start with `-F`/`--no-config` to skip the file.

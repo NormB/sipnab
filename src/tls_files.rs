@@ -1077,7 +1077,7 @@ pub(crate) fn pem_blocks(pem: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
             {
                 let der = base64::engine::general_purpose::STANDARD
                     .decode(body.as_bytes())
-                    .with_context(|| format!("PEM block '{open}' is not valid base64"))?;
+                    .map_err(|_| anyhow::anyhow!("PEM block '{open}' is not valid base64"))?;
                 out.push((open, der));
             }
             body.clear();

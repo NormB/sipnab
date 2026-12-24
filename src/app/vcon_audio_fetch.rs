@@ -158,6 +158,7 @@ pub fn local_name(url: &str) -> Result<&str, String> {
     if safe {
         Ok(name)
     } else {
+        let url = super::run_provenance::redact_url_userinfo(url);
         Err(format!(
             "url {url:?} ends in no file name sipnab reads beside the container"
         ))
@@ -406,6 +407,7 @@ fn fetch_one(
             )?
         }
     };
+    let url = super::run_provenance::redact_url_userinfo(url);
     check_content_hash(&body, &recording.content_hash)
         .map_err(|e| format!("{url}: {e}; nothing was written"))?;
     let audio = audio_of(&body, mediatype, extension, opener)

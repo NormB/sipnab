@@ -81,9 +81,10 @@ pub struct HostEntry {
 /// # Errors
 ///
 /// Not TOML, an unknown key, no `[[host]]` table, an empty or repeated
-/// name, or an empty URL. The message names the problem.
+/// name, or an empty URL. The message names the problem and its place.
 pub fn parse_hosts(text: &str) -> Result<Vec<HostEntry>, String> {
-    let file: HostsFile = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    let file: HostsFile = toml::from_str(text)
+        .map_err(|e| crate::config::toml_error(text, e).message().to_string())?;
     if file.host.is_empty() {
         return Err("the hosts file names no [[host]]".to_string());
     }
@@ -404,6 +405,12 @@ pub fn fetch(entry: &HostEntry, timeout: std::time::Duration) -> HostResult {
     fetch_with(entry, read_files(entry), timeout)
 }
 
+/// The URL of `entry` as the report shows it: one with credentials in it is
+/// refused, and is still in the report.
+fn shown_url(entry: &HostEntry) -> String {
+    super::run_provenance::redact_url_userinfo(&entry.url)
+}
+
 /// [`fetch`], with the files of `entry` already read by [`read_files`].
 /// Reads no file: this is the part that uses the network.
 #[must_use]
@@ -431,7 +438,7 @@ pub fn fetch_with(
     .unwrap_or_else(Answer::Unreachable);
     HostResult {
         name: entry.name.clone(),
-        url: entry.url.clone(),
+        url: shown_url(entry),
         addresses,
         answer,
     }
@@ -891,7 +898,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             results.extend(handles.into_iter().zip(batch).map(|(h, e)| {
                 h.join().unwrap_or_else(|_| HostResult {
                     name: e.name.clone(),
-                    url: e.url.clone(),
+                    url: shown_url(e),
                     addresses: Vec::new(),
                     answer: Answer::Unreachable("the request thread failed".to_string()),
                 })
@@ -919,6 +926,23 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A URL with credentials in it is refused, and the report shows the
+    /// instance without them.
+    #[test]
+    fn the_report_shows_a_refused_url_without_its_credentials() -> Result<(), String> {
+        let hosts = parse_hosts(
+            "[[host]]\nname = \"a\"\nurl = \"https://user:pw@a.example.net\"\ntoken_file = \"t\"\n",
+        )?;
+        let results = hosts
+            .iter()
+            .map(|entry| fetch_with(entry, read_files(entry), std::time::Duration::ZERO))
+            .collect();
+        let said = serde_json::to_string(&merge(results)).map_err(|e| e.to_string())?;
+        assert!(said.contains("@a.example.net"), "{said}");
+        assert!(!said.contains("pw"), "{said}");
+        Ok(())
+    }
 
     /// An inventory answer read from `wire`, as `ask` reads one.
     fn inventory_of(wire: &[u8]) -> Result<Answer, String> {
