@@ -1957,7 +1957,7 @@ impl TuiMedia {
         #[cfg(feature = "tls")]
         {
             let srtp = {
-                let backend = crate::crypto::default_backend();
+                let backend = crate::analysis_crypto::default_backend();
                 match cli.tls_args.srtp_keys.as_deref() {
                     Some(keyfile) => crate::rtp::srtp::SrtpContext::from_key_file(
                         std::path::Path::new(keyfile),
@@ -1972,7 +1972,7 @@ impl TuiMedia {
             let dtls = cli.tls_args.dtls_keylog.as_deref().and_then(|keylog| {
                 crate::capture::dtls::DtlsSrtpExtractor::from_keylog_file(
                     std::path::Path::new(keylog),
-                    crate::crypto::default_backend(),
+                    crate::analysis_crypto::default_backend(),
                 )
                 .map_err(|e| tracing::error!("Failed to load --dtls-keylog {keylog}: {e:#}"))
                 .ok()

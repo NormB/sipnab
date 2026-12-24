@@ -10,8 +10,29 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Deprecated
+
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a later release.**
+  - Effect: Nothing changes yet. The log names each peer that used one of the two; `GET /metrics` says when.
+  - Do: Try `--tls-profile approved`, which leaves both out, or set `hybrid` to keep them after the change.
+  - Limit: Only a peer without secp256r1, secp384r1 and X25519MLKEM768, or without AES-GCM, loses its connection.
+  - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
+
+### Added
+
+- **`--tls-profile approved` offers only TLS algorithms that a NIST standard approves.**
+  - Effect: X25519MLKEM768, secp256r1 and secp384r1 with AES-GCM, on every TLS listener and client, `[tls] profile` included.
+  - Effect: `sipnab_tls_unapproved_last_use_timestamp_seconds` shows when a connection last used an algorithm the profile leaves out.
+  - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
+
 ### Changed
 
+- **One cryptographic library, aws-lc-rs, protects all of sipnab's own data.**
+  - Effect: Tokens, HEP authentication, redaction, vCon signing and encryption keep their formats; older files and tokens still work.
+  - Effect: In the library crate, capture decryption moved from `sipnab::crypto` and `sipnab::capture::rsa_key` to `sipnab::analysis_crypto`.
+  - Do: Encrypt vCons to an RSA key of 2048 bits or more, or to an EC P-256 key.
+  - Limit: `--vcon-key` and `--vcon-fetch-decrypt-key` no longer take an RSA key under 2048 bits.
+  - Docs: [Legacy Cryptography in Captured Traffic](SECURITY.md#legacy-cryptography-in-captured-traffic)
 - **The Rust library's fleet modules `fleet_seal` and `fleet_positions` move to the new crate `sipnab-common`.**
   - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
   - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.

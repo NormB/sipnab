@@ -3202,13 +3202,12 @@ async fn get_captures_compare(
 /// fingerprint of its bearer token, or its address when it sent none. Never
 /// the token itself.
 fn archive_principal(headers: &HeaderMap, ip: IpAddr) -> String {
-    use sha2::Digest as _;
     match headers
         .get("authorization")
         .map(axum::http::HeaderValue::as_bytes)
     {
         Some(token) => {
-            let digest = sha2::Sha256::digest(token);
+            let digest = crate::crypto::sha256(token);
             let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
             format!("token:{hex}")
         }

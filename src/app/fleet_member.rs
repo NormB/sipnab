@@ -427,10 +427,7 @@ impl SpoolStream {
 
 /// A new stream id: 32 random hex digits.
 fn new_stream_id() -> std::io::Result<String> {
-    use aws_lc_rs::rand::SecureRandom as _;
-    let mut bytes = [0u8; 16];
-    aws_lc_rs::rand::SystemRandom::new()
-        .fill(&mut bytes)
+    let bytes: [u8; 16] = crate::crypto::random()
         .map_err(|_| std::io::Error::other("no random bytes for a stream id"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -1244,13 +1241,8 @@ fn deliver_loop(
 
 /// A uniformly random number for the retry spacing's spread.
 fn system_draw() -> u32 {
-    use aws_lc_rs::rand::SecureRandom as _;
-    let mut bytes = [0u8; 4];
     // No randomness leaves the spacing as it is: the middle of the spread.
-    match aws_lc_rs::rand::SystemRandom::new().fill(&mut bytes) {
-        Ok(()) => u32::from_le_bytes(bytes),
-        Err(_) => super::spool::JITTER_MIDDLE,
-    }
+    crate::crypto::random().map_or(super::spool::JITTER_MIDDLE, u32::from_le_bytes)
 }
 
 /// Publish the member's delivery state for the inventory, the heartbeat and

@@ -4,14 +4,15 @@
 #![cfg(unix)]
 //! `--tls-profile` and `[tls] profile` through the real binary.
 //!
-//! `src/tls_files/cnsa2_tests.rs` tests the profile's algorithms in memory.
+//! `src/tls_files/cnsa2_tests.rs` and `src/tls_files/approved_tests.rs` test
+//! the profiles' algorithms in memory.
 //! This file tests the wiring the unit tests cannot see: that `main`, `sipnab
 //! fleet serve` and the HEP sender install the profile before they build an
 //! endpoint, that the flag and the configuration key reach it, that the flag
 //! overrides the key, and that a refusal reaches the operator with the
 //! requirement named.
 //!
-//! Counts: success 5, failure 16, edge 3.
+//! Counts: success 6, failure 17, edge 3.
 
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 #[path = "support/tls_pki.rs"]
@@ -296,6 +297,54 @@ mod hep_listener {
         assert_eq!(
             agreed.group,
             Some(rustls::NamedGroup::X25519MLKEM768),
+            "{agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// S6. The default listener serves a client with X25519 alone and names
+    /// it in the log, because the coming default will refuse it.
+    #[test]
+    fn s_the_default_listener_names_a_client_with_x25519_alone() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-x25519")?;
+        let (mut run, addr) = listener(&pki, &[])?;
+        let agreed =
+            tls_pki::handshake_only(&addr, tls_pki::x25519_provider(), &pki.ca, test_timeout(10))?;
+        assert_eq!(agreed.group, Some(rustls::NamedGroup::X25519), "{agreed:?}");
+        let line = run.line_with("--tls-profile approved", test_timeout(10))?;
+        assert!(
+            line.contains("WARN")
+                && line.contains("127.0.0.1")
+                && line.contains("inbound")
+                && line.contains("X25519"),
+            "{line}"
+        );
+        Ok(())
+    }
+
+    /// F17. An approved listener refuses that client, its log says what it
+    /// needs, and it serves a client that has secp256r1 as well.
+    #[test]
+    fn f_an_approved_listener_refuses_x25519_alone_and_says_why() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-approved")?;
+        let cfg = config_file(pki.dir.path(), "[tls]\nprofile = \"approved\"\n")?;
+        let (mut run, addr) = listener(&pki, &["--config", &cfg])?;
+        let refused =
+            tls_pki::handshake_only(&addr, tls_pki::x25519_provider(), &pki.ca, test_timeout(10));
+        assert!(refused.is_err(), "X25519 alone is refused: {refused:?}");
+        run.line_with(
+            "--tls-profile approved requires the key-exchange group",
+            test_timeout(10),
+        )?;
+        let agreed = tls_pki::handshake_only(
+            &addr,
+            tls_pki::classical_provider(),
+            &pki.ca,
+            test_timeout(10),
+        )?;
+        assert_eq!(
+            agreed.group,
+            Some(rustls::NamedGroup::secp256r1),
             "{agreed:?}"
         );
         Ok(())

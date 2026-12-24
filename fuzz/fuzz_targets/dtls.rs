@@ -6,9 +6,9 @@
 //! random is provided, so a fuzzer-built ClientHello can reach it).
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+use sipnab::analysis_crypto::default_backend;
 use sipnab::capture::dtls::DtlsSrtpExtractor;
 use sipnab::capture::tls::KeyLogEntry;
-use sipnab::crypto::default_backend;
 
 fuzz_target!(|data: &[u8]| {
     let entries = vec![KeyLogEntry {

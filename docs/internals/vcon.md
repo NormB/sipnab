@@ -445,8 +445,8 @@ host name alone, and the default does not.
 
 **`[vcon] uuid_domain` follows the draft's form.**
 
-- `UuidDomain` holds the name and the high 62 bits of SHA-1 over it, from
-  the `sha1` crate the `vcon` feature already carries for RSA-OAEP.
+- `UuidDomain` holds the name and the high 62 bits of SHA-1 over it. The
+  draft names SHA-1 for this, and here it protects nothing.
 - `bootstrap::declare_process_globals` declares it once, so every door mints
   the same uuid for one dialog.
 - `rand_b` is the domain's 62 bits. `rand_a` keeps the default's seed.

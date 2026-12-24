@@ -555,6 +555,44 @@ mod metrics {
         Ok(())
     }
 
+    /// A scrape over plain X25519 shows in the gauge of the algorithms the
+    /// coming default drops, and the gauge names no client.
+    #[test]
+    fn metrics_tls_shows_the_use_of_x25519_alone() -> Result<(), TestError> {
+        let pki = test_pki("metrics-x25519")?;
+        let run = spawn_tls(&pki, &[])?;
+        // The endpoint notes the handshake before it answers, so this scrape
+        // shows its own.
+        let got = super::tls_pki::https_exchange_on(
+            &run.addr,
+            super::tls_pki::Exchange {
+                request_line: "GET /metrics HTTP/1.1",
+                headers: &[],
+                body: &[],
+                ca: &pki.ca,
+                client: None,
+                tls12_only: false,
+                classical: true,
+                timeout: test_timeout(10),
+            },
+        )?;
+        assert_eq!(
+            got.kx_group,
+            Some(rustls::NamedGroup::X25519),
+            "the client's first group"
+        );
+        assert!(
+            got.body.contains(
+                "sipnab_tls_unapproved_last_use_timestamp_seconds{direction=\"inbound\",\
+                 algorithm=\"X25519\"} "
+            ),
+            "{}",
+            got.body
+        );
+        stop(run);
+        Ok(())
+    }
+
     /// A TLS 1.2 client gets a classical group from the metrics endpoint:
     /// the hybrid group is TLS 1.3 only.
     #[test]

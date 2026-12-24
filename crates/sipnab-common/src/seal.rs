@@ -59,7 +59,6 @@ use std::path::Path;
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use base64::Engine as _;
-use sha2::Digest as _;
 use zeroize::Zeroizing;
 
 /// Bytes in a master key and in a data key.
@@ -285,12 +284,11 @@ impl Kind {
 
 /// The public name of the key `bytes`.
 fn key_id(bytes: &[u8; KEY_BYTES]) -> KeyId {
-    let digest = sha2::Sha256::new()
-        .chain_update(ID_DOMAIN)
-        .chain_update(bytes)
-        .finalize();
+    let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
+    hash.update(ID_DOMAIN);
+    hash.update(bytes);
     let mut id = [0u8; 8];
-    id.copy_from_slice(&digest[..8]);
+    id.copy_from_slice(&hash.finish().as_ref()[..8]);
     KeyId(id)
 }
 

@@ -927,7 +927,7 @@ fn the_matcher_reports_byte_strings_and_const_declarations() -> Result<(), TestE
 /// test existed, the last of them alert 465, `let master_key = vec![0x11u8; 16];`
 /// in `src/app/batch.rs`: a BYTE ARRAY, which no string-literal rule sees.
 /// The helper signatures at the end are the parameters the literals reach,
-/// as they are declared in the crate (`src/crypto.rs`, `src/rtp/srtp.rs`,
+/// as they are declared in the crate (`src/analysis_crypto.rs`, `src/rtp/srtp.rs`,
 /// `src/capture/hep.rs`).
 #[test]
 fn the_matcher_reports_every_shape_codeql_flagged_in_tests() -> Result<(), TestError> {

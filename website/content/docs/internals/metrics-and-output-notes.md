@@ -80,6 +80,9 @@ describe the estate, and a `metrics`-scoped token must not read what the
 full-scope `GET /v1/hep/senders` withholds from it. A spoofed flood would also
 set the label cardinality.
 
+`sipnab_tls_unapproved_last_use_timestamp_seconds` follows the same rule: it
+gives the direction and the algorithm, and only the log names the peer.
+
 ### MCP families
 
 The tool name in `sipnab_mcp_tool_calls_total` comes from the client, so a

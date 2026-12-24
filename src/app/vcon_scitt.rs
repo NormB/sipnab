@@ -791,10 +791,7 @@ fn poll(link: &Link<'_>, at: &Endpoint, first: Option<Duration>, out: &mut Regis
 /// A random byte, the jitter of [`poll_wait`]; 255 (no jitter) when the
 /// system has none to give.
 fn jitter() -> u8 {
-    use aws_lc_rs::rand::SecureRandom as _;
-    let mut byte = [u8::MAX];
-    let _ = aws_lc_rs::rand::SystemRandom::new().fill(&mut byte);
-    byte[0]
+    crate::crypto::random().map_or(u8::MAX, |[byte]| byte)
 }
 
 /// The wait before poll number `attempt` (0 for the first): `retry_after`

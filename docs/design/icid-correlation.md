@@ -399,7 +399,7 @@ Three concrete follow-ons:
   file on 2026-09-17 (`75c01a974`). PA5 shipped on 2026-08-28 as
   [`src/output/redact.rs`](../../src/output/redact.rs), and its header table
   replaces `P-Charging-Vector` at
-  [`redact.rs:1271`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs#L1271)<!-- ""p-charging-vector" => HeaderAction::Replace(self.charging_vector(value))," -->.
+  [`redact.rs:1237`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs#L1237)<!-- ""p-charging-vector" => HeaderAction::Replace(self.charging_vector(value))," -->.
 - **A conformance lint is not proposed.** `Session-ID` earned one because
   malformedness there explains a *failed* correlation
   ([`session_id.rs:53-68`](https://github.com/NormB/sipnab/blob/main/src/sip/session_id.rs#L53-L68)<!-- "//! # Where the deviations come out" -->). An icid has no
@@ -428,7 +428,7 @@ The shape, by file:
 Three code-level facts that a naive implementation would get wrong:
 
 **The existing `xcid_headers` knob cannot be repurposed for this.** It is
-tempting: [`config.rs:1797`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1797)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
+tempting: [`config.rs:1803`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1803)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
 [`with_xcid_headers`](../../src/sip/dialog_store.rs) at
 [`:1481`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1481)<!-- "pub fn with_xcid_headers(mut self" --> accepts any header name, so
 `xcid_headers = ["P-Charging-Vector"]` looks like a zero-code answer. It is not.

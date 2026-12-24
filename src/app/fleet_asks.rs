@@ -241,12 +241,9 @@ impl Drop for HeldCheckIn<'_> {
 
 /// A fresh random id: 16 bytes in lowercase hex.
 fn new_id() -> Result<String, String> {
-    use aws_lc_rs::rand::SecureRandom as _;
     use std::fmt::Write as _;
-    let mut bytes = [0u8; 16];
-    aws_lc_rs::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "no random bytes for an ask id".to_string())?;
+    let bytes: [u8; 16] =
+        crate::crypto::random().map_err(|_| "no random bytes for an ask id".to_string())?;
     Ok(bytes.iter().fold(String::with_capacity(32), |mut s, b| {
         let _ = write!(s, "{b:02x}");
         s

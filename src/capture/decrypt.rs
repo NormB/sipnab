@@ -20,8 +20,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::tls::{KeyLogEntry, TlsContentType, TlsRecord, parse_keylog_file};
 use super::tls_account::{OpenedRecord, UnreadRecords};
-use crate::capture::rsa_key::RsaKey;
-use crate::crypto::{CryptoBackend, HashAlg};
+use crate::analysis_crypto::rsa_key::RsaKey;
+use crate::analysis_crypto::{CryptoBackend, HashAlg, digest, hmac_hash};
 
 /// The `--tls-key` private key and the TLS 1.2 handshakes it is waiting on.
 struct RsaHandshakes {
@@ -429,48 +429,20 @@ pub(crate) fn tls12_prf(
     let mut result = Vec::with_capacity(output_len);
 
     // A(0) = seed (which is label + seed)
-    let mut a = hmac_hash(secret, &label_seed, hash)?;
+    let mut a = hmac_hash(secret, &label_seed, hash);
 
     while result.len() < output_len {
         // HMAC(secret, A(i) + seed)
         let input = [a.as_slice(), label_seed.as_slice()].concat();
-        let p = hmac_hash(secret, &input, hash)?;
+        let p = hmac_hash(secret, &input, hash);
         result.extend_from_slice(&p);
 
         // A(i+1) = HMAC(secret, A(i))
-        a = hmac_hash(secret, &a, hash)?;
+        a = hmac_hash(secret, &a, hash);
     }
 
     result.truncate(output_len);
     Ok(result)
-}
-
-/// HMAC under `hash`, using aws-lc-rs directly (the `hmac_sha1` method on
-/// `CryptoBackend` is SHA-1 only).
-///
-/// `hash` comes from the cipher suite, never from a constant. This was fixed at
-/// SHA-256, which silently derived the wrong key block for every `..._SHA384`
-/// suite — including `ECDHE-RSA-AES256-GCM-SHA384`, OpenSSL's default for
-/// TLS 1.2.
-fn hmac_hash(key: &[u8], data: &[u8], hash: HashAlg) -> Result<Vec<u8>> {
-    use aws_lc_rs::hmac;
-    let algorithm = match hash {
-        HashAlg::Sha256 => hmac::HMAC_SHA256,
-        HashAlg::Sha384 => hmac::HMAC_SHA384,
-    };
-    let signing_key = hmac::Key::new(algorithm, key);
-    let tag = hmac::sign(&signing_key, data);
-    Ok(tag.as_ref().to_vec())
-}
-
-/// Hash `data` under `hash`.
-fn digest(data: &[u8], hash: HashAlg) -> Vec<u8> {
-    use aws_lc_rs::digest;
-    let algorithm = match hash {
-        HashAlg::Sha256 => &digest::SHA256,
-        HashAlg::Sha384 => &digest::SHA384,
-    };
-    digest::digest(algorithm, data).as_ref().to_vec()
 }
 
 /// Derived TLS 1.2 key block: (client_write_key, server_write_key, client_write_iv, server_write_iv).
@@ -3289,7 +3261,7 @@ mod tests {
                 },
             ]),
             sessions: HashMap::new(),
-            crypto: crate::crypto::default_backend(),
+            crypto: crate::analysis_crypto::default_backend(),
             decrypted_count: 0,
             keylog_path: None,
             keylog_source: None,
@@ -3639,7 +3611,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn tls_key_rsa_handshake_decrypts_tls12_gcm_appdata() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         use ring::aead;
 
         let client_random = [0xAAu8; 32];
@@ -3696,7 +3668,7 @@ mod tests {
         };
 
         // Build the decryptor with the RSA private key and feed the handshake.
-        let mut d = TlsDecryptor::new(None, crate::crypto::default_backend())?;
+        let mut d = TlsDecryptor::new(None, crate::analysis_crypto::default_backend())?;
         d.set_rsa_key(RsaKey::from_pem(RSA_KEY_PEM)?);
         assert!(d.has_rsa_key());
 
@@ -3795,7 +3767,7 @@ mod tests {
     /// together with the client write key and IV those secrets derive to.
     #[cfg(feature = "tls")]
     fn tls13_decryptor_and_client_keys() -> Result<(TlsDecryptor, Vec<u8>, Vec<u8>), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -3963,7 +3935,7 @@ mod tests {
 
         // Two generations of the same label for one client_random.
         let logged = capture(|| {
-            let mut d = TlsDecryptor::new(None, crate::crypto::default_backend())?;
+            let mut d = TlsDecryptor::new(None, crate::analysis_crypto::default_backend())?;
             d.keylog = keylog_of(vec![
                 entry("CLIENT_TRAFFIC_SECRET_0", &cr, "keylog-generation-one"),
                 entry("SERVER_TRAFFIC_SECRET_0", &cr, "keylog-server-generation"),
@@ -3980,7 +3952,7 @@ mod tests {
         // NEGATIVE CONTROL: one generation must stay quiet, or the warning
         // fires on every ordinary capture and stops meaning anything.
         let quiet = capture(|| {
-            let mut d = TlsDecryptor::new(None, crate::crypto::default_backend())?;
+            let mut d = TlsDecryptor::new(None, crate::analysis_crypto::default_backend())?;
             d.keylog = keylog_of(vec![
                 entry("CLIENT_TRAFFIC_SECRET_0", &cr, "keylog-generation-one"),
                 entry("SERVER_TRAFFIC_SECRET_0", &cr, "keylog-server-generation"),
@@ -4046,7 +4018,7 @@ mod tests {
     #[cfg(all(feature = "tls", feature = "native"))]
     #[test]
     fn a_keylog_on_disk_opens_a_connection_that_predates_the_capture() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         use std::io::Write;
 
         // Secrets an extractor would have logged for a live connection.
@@ -4203,7 +4175,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn a_key_update_ratchets_the_secret_and_resets_the_counter() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (mut d, key, iv) = tls13_decryptor_and_client_keys()?;
         let client: IpAddr = "10.0.0.1".parse()?;
@@ -4389,7 +4361,7 @@ mod tests {
     #[test]
     fn both_directions_decrypt_when_the_addresses_cannot_tell_them_apart() -> Result<(), TestError>
     {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (mut d, client_key, client_iv) = tls13_decryptor_and_client_keys()?;
         let (server_key, server_iv) = derive_key_iv(
@@ -4444,7 +4416,7 @@ mod tests {
     #[test]
     fn a_record_that_arrived_before_its_keys_is_decrypted_once_they_load() -> Result<(), TestError>
     {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -4495,7 +4467,7 @@ mod tests {
     #[test]
     fn a_record_that_still_has_no_key_stays_held_rather_than_being_dropped() -> Result<(), TestError>
     {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -4559,7 +4531,7 @@ mod tests {
     #[test]
     fn a_replay_that_cannot_open_does_not_bury_the_record_it_was_written_to_recover()
     -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -4630,7 +4602,7 @@ mod tests {
     #[test]
     fn handshake_epoch_junk_does_not_bury_seq_zero_when_the_handshake_was_seen()
     -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -4683,7 +4655,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn the_rewind_hold_is_bounded_in_bytes_and_counts_what_it_dropped() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
@@ -4729,7 +4701,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn undecryptable_application_data_is_counted_not_silently_dropped() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
             &AwsLcCryptoBackend,
@@ -4790,7 +4762,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn a_key_log_of_another_connection_matches_no_client_hello_seen() -> Result<(), TestError> {
-        let mut d = decryptor_with(Box::new(crate::crypto::AwsLcCryptoBackend));
+        let mut d = decryptor_with(Box::new(crate::analysis_crypto::AwsLcCryptoBackend));
         d.keylog = keylog_of(make_keylog_entries()); // client random 0xAA
         offer_handshake_and_one_sealed_record(&mut d, &[0x11; 32])?;
 
@@ -4816,7 +4788,7 @@ mod tests {
     #[test]
     fn one_line_of_another_connection_builds_no_session_and_matches_none() -> Result<(), TestError>
     {
-        let mut d = decryptor_with(Box::new(crate::crypto::AwsLcCryptoBackend));
+        let mut d = decryptor_with(Box::new(crate::analysis_crypto::AwsLcCryptoBackend));
         let added = d.add_keylog_text(&format!(
             "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
             "11".repeat(32),
@@ -5373,7 +5345,7 @@ mod tests {
     /// Vectors computed independently from [RFC 8446 section 7.1](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.1) HKDF-Expand-Label.
     #[test]
     fn derive_key_iv_uses_the_hash_the_suite_names() -> Result<(), TestError> {
-        let crypto = crate::crypto::default_backend();
+        let crypto = crate::analysis_crypto::default_backend();
 
         // SHA-384 suite: 48-byte traffic secret 0x00..0x2f.
         let secret384: Vec<u8> = (0u8..48).collect();

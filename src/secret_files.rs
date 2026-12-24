@@ -600,7 +600,7 @@ mod tests {
             "/tests/fixtures/tls_rsa/key.pem"
         ))?;
         let path = installed_then_removed(dir.path(), "rsa.pem", &pem, 0o600)?;
-        let loaded = crate::capture::rsa_key::RsaKey::from_pem_file(&path);
+        let loaded = crate::analysis_crypto::rsa_key::RsaKey::from_pem_file(&path);
         assert!(
             loaded.is_ok(),
             "the key read before the drop loads: {:?}",

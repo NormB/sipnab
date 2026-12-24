@@ -27,6 +27,7 @@ On this page:
 - [Certificates and compatible peers](#certificates-and-compatible-peers)
 - [CNSA 2.0](#cnsa-2-0)
 - [What each connection uses](#what-each-connection-uses)
+- [The coming default](#the-coming-default)
 - [Before you start](#before-you-start)
 - [Check a listener](#check-a-listener)
 - [Check that a connection agreed on the hybrid group](#check-that-a-connection-agreed-on-the-hybrid-group)
@@ -209,7 +210,8 @@ The project records two more options and has built neither:
 ## What each connection uses
 
 The table is for the default `hybrid` profile. Under `--tls-profile cnsa2`
-every row offers and accepts ML-KEM-1024 alone.
+every row offers and accepts ML-KEM-1024 alone. Under `--tls-profile
+approved` every row takes [that profile's algorithms](#the-coming-default).
 
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
@@ -227,6 +229,66 @@ first gets it, and one that ranks a classical group first gets that group.
 sipnab as a client sends its hybrid share and an X25519 share in the first
 ClientHello. A server without the hybrid group agrees on a classical
 group, with no extra round trip when that group is X25519.
+
+## The coming default
+
+`hybrid` offers two algorithms that no NIST standard approves: X25519 on
+its own, and the cipher ChaCha20-Poly1305. X25519 inside X25519MLKEM768
+stays, since NIST approves that hybrid for its ML-KEM half. From 0.6.0 on, the
+profile `--tls-profile approved` (or `[tls] profile = "approved"`) leaves the
+two out, and it becomes the default in a release after 0.6.0. Until then
+nothing changes unless you set it.
+
+| What | `hybrid`, the default today | `approved`, the coming default |
+|---|---|---|
+| Key exchange | X25519MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, secp256r1, secp384r1 |
+| Cipher suites | AES-GCM and ChaCha20-Poly1305 | AES-GCM |
+| Versions, certificates | TLS 1.3 and 1.2; any certificate sipnab took before | the same |
+
+**Who has to act.** A peer keeps its connection when it has secp256r1 or
+secp384r1 and AES-GCM as well. It then uses those. Every complete TLS 1.3
+implementation has both: AES-128-GCM and secp256r1 are the two it must have
+([RFC 9846, section 9.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-9.1)).
+A peer configured for X25519 alone or ChaCha20 alone, as some small devices
+are, gets no connection any more. A server with X25519 and secp256r1 and no
+hybrid group costs each new connection from sipnab one more round trip.
+
+**Which peers used one of the two.** From 0.6.0 on, sipnab logs one warning for
+each peer and algorithm, with the peer's address or name:
+
+```text
+WARN sipnab::tls_files::unapproved: a TLS connection used an algorithm that --tls-profile approved, the default of a coming release, does not offer: see https://sipnab.com/docs/post-quantum-tls/#the-coming-default peer=192.0.2.7 direction="inbound" algorithm="X25519"
+```
+
+`GET /metrics` says when each algorithm was last used, and names no peer: a
+token with the `metrics` scope must not read the addresses of your systems.
+
+```text
+sipnab_tls_unapproved_last_use_timestamp_seconds{direction="inbound",algorithm="X25519"} 1798012800
+```
+
+- `inbound` is a client of a listener. `outbound` is a server sipnab
+  connects to: a HEP collector, a vCon store, a fleet center.
+- The log names the first 100 pairs of peer and algorithm. One more line,
+  with `peer=other`, stands for the rest.
+- A named peer used one of the two. It may have others too, and then it
+  changes over by itself.
+- The vCon forwarder is a process of its own. What it used is in the log,
+  not in the scrape.
+
+**Try it.** Set `profile = "approved"` in `[tls]`, restart, and watch the log
+for a day with `SIPNAB_LOG=debug`. A handshake a listener refuses for it ends
+with one of these texts, and a client's error holds the same text:
+
+```text
+--tls-profile approved requires the key-exchange group X25519MLKEM768, secp256r1 or secp384r1
+--tls-profile approved requires a cipher suite with AES-GCM
+--tls-profile approved requires AES-GCM and one of X25519MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake
+```
+
+To go back, set `profile = "hybrid"`. That value keeps its meaning after the
+default changes, so a run that needs the two algorithms can set it today and
+is not touched by the change.
 
 ## Before you start
 

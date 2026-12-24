@@ -163,7 +163,7 @@ They test `dialog.method` as well as the state.
 Also affected: `Result: Trying` in the text report
 ([`call_report.rs:404-411`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L404-L411)<!-- "let result_str =" -->); a dialog counted
 in none of the three outcome buckets in every machine-readable summary
-([`api.rs:6329-6331`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6329-L6331)<!-- "DialogState::Failed => failed_count += 1," -->); an empty result set for
+([`api.rs:6328-6330`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6328-L6330)<!-- "DialogState::Failed => failed_count += 1," -->); an empty result set for
 `state == "Canceled"` in the filter DSL
 ([`dsl.rs:1374-1378`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dsl.rs#L1374-L1378)); and an ended call rendering amber
 "in setup" indefinitely in the TUI, where `Trying` shares an arm with `Ringing`
@@ -560,7 +560,7 @@ machine sees the messages."*
   detectors quietly ignore the calls it fixed would recreate the shape
   `15b6337` warned about, one layer out.
 - **`DialogState` is public API.** It is re-exported at
-  [`lib.rs:516`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L516)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
+  [`lib.rs:517`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L517)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
   is a semver event. `#[non_exhaustive]` leaves room to add one;
   [section 7, "Open questions"](#7-open-questions) has the question of whether
   one is needed.

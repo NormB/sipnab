@@ -66,12 +66,13 @@ pub(crate) fn active_profile() -> TlsProfile {
 }
 
 /// The TLS versions a listener under `profile` serves, as its startup line
-/// names them: `hybrid` keeps rustls's TLS 1.2 and 1.3; `cnsa2` has a TLS
-/// 1.3 suite only, so it serves TLS 1.3 alone.
+/// names them: `hybrid` and `approved` keep rustls's TLS 1.2 and 1.3;
+/// `cnsa2` has a TLS 1.3 suite only, so it serves TLS 1.3 alone.
 #[cfg(any(feature = "api", feature = "metrics"))]
 pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
     match profile {
         TlsProfile::Hybrid => "TLS 1.2/1.3",
+        TlsProfile::Approved => "TLS 1.2/1.3, approved profile",
         TlsProfile::Cnsa2 => "TLS 1.3, CNSA 2.0 profile",
     }
 }
@@ -81,6 +82,7 @@ pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
 pub(crate) fn provider_for(profile: TlsProfile) -> std::sync::Arc<rustls::crypto::CryptoProvider> {
     std::sync::Arc::new(match profile {
         TlsProfile::Hybrid => hybrid_provider(),
+        TlsProfile::Approved => approved_provider(),
         TlsProfile::Cnsa2 => cnsa2::provider(),
     })
 }
@@ -118,6 +120,31 @@ fn hybrid_provider() -> rustls::crypto::CryptoProvider {
     }
 }
 
+/// The `approved` profile's provider: X25519MLKEM768, secp256r1 and
+/// secp384r1 with AES-GCM.
+///
+/// Written out, so that a suite or group a later aws-lc-rs adds is not taken
+/// before someone has looked for its standard.
+fn approved_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
+    rustls::crypto::CryptoProvider {
+        cipher_suites: vec![
+            cipher_suite::TLS13_AES_256_GCM_SHA384,
+            cipher_suite::TLS13_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ],
+        kx_groups: vec![
+            kx_group::X25519MLKEM768,
+            kx_group::SECP256R1,
+            kx_group::SECP384R1,
+        ],
+        ..default_provider()
+    }
+}
+
 /// The groups of `available` that `order` names, in `order`'s order.
 ///
 /// # Errors
@@ -144,7 +171,32 @@ fn ordered_kx_groups(
 pub(crate) fn refusal_reason(profile: TlsProfile, e: &rustls::Error) -> Option<&'static str> {
     match profile {
         TlsProfile::Hybrid => None,
+        TlsProfile::Approved => approved_reason(e),
         TlsProfile::Cnsa2 => cnsa2::reason(e),
+    }
+}
+
+/// The requirement of the `approved` profile a rustls error `e` is the
+/// refusal of, if any.
+fn approved_reason(e: &rustls::Error) -> Option<&'static str> {
+    use rustls::{
+        AlertDescription as Alert, Error, PeerIncompatible as Peer, PeerMisbehaved as Misbehaved,
+    };
+    match e {
+        Error::PeerIncompatible(Peer::NoKxGroupsInCommon)
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => Some(
+            "--tls-profile approved requires the key-exchange group X25519MLKEM768, secp256r1 \
+             or secp384r1",
+        ),
+        Error::PeerIncompatible(Peer::NoCipherSuitesInCommon)
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedCipherSuite) => {
+            Some("--tls-profile approved requires a cipher suite with AES-GCM")
+        }
+        Error::AlertReceived(Alert::HandshakeFailure) => Some(
+            "--tls-profile approved requires AES-GCM and one of X25519MLKEM768, secp256r1 and \
+             secp384r1, and the peer refused the handshake",
+        ),
+        _ => None,
     }
 }
 
@@ -190,12 +242,13 @@ pub(crate) fn check_own_chain(
     chain: &[rustls::pki_types::CertificateDer<'_>],
 ) -> Result<()> {
     match profile {
-        TlsProfile::Hybrid => Ok(()),
+        TlsProfile::Hybrid | TlsProfile::Approved => Ok(()),
         TlsProfile::Cnsa2 => cnsa2::check_chain(chain),
     }
 }
 
 mod cnsa2;
+pub(crate) mod unapproved;
 
 /// One DER TLV at the start of `input`: `(tag, contents, the rest)`; `None`
 /// when it is truncated, uses a high tag number, or a length past four bytes.
@@ -508,9 +561,9 @@ pub(crate) fn server_config_for(
     let provider = provider_for(profile);
     check_own_chain(profile, &chain)
         .map_err(|e| named_by(settings.0, &e.context(cert.display().to_string())))?;
-    if profile != TlsProfile::Hybrid {
-        // The profile's own key rule, named by the key's setting; under
-        // `hybrid` rustls's pairing check below keeps its message. The
+    if profile == TlsProfile::Cnsa2 {
+        // The profile's own key rule, named by the key's setting; under the
+        // others rustls's pairing check below keeps its message. The
         // profile's refusal is a `General` error, whose Display adds
         // "unexpected error: "; it is expected, so its text goes out alone.
         provider
@@ -937,6 +990,9 @@ pub(crate) mod tls_pki;
 
 #[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
 mod cnsa2_tests;
+
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+mod approved_tests;
 
 /// Post-quantum key exchange: every TLS configuration sipnab builds offers and
 /// prefers the hybrid group X25519MLKEM768, and still agrees on a classical

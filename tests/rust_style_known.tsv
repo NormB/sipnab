@@ -13,6 +13,8 @@ AssertWithoutMessage	crates/g729/tests/tables.rs	22
 AssertWithoutMessage	crates/sipnab-bpf-types/src/lib.rs	36
 AssertWithoutMessage	src/analysis.rs	114
 AssertWithoutMessage	src/analysis/yang.rs	19
+AssertWithoutMessage	src/analysis_crypto.rs	16
+AssertWithoutMessage	src/analysis_crypto/rsa_key.rs	3
 AssertWithoutMessage	src/annotate/copy.rs	1
 AssertWithoutMessage	src/annotate/mod.rs	27
 AssertWithoutMessage	src/annotate/pcapng.rs	4
@@ -75,7 +77,6 @@ AssertWithoutMessage	src/capture/reassembly.rs	105
 AssertWithoutMessage	src/capture/reconfigure.rs	7
 AssertWithoutMessage	src/capture/replay.rs	7
 AssertWithoutMessage	src/capture/resolve.rs	7
-AssertWithoutMessage	src/capture/rsa_key.rs	3
 AssertWithoutMessage	src/capture/session.rs	7
 AssertWithoutMessage	src/capture/tls.rs	47
 AssertWithoutMessage	src/capture/tunnel/l2.rs	33
@@ -99,7 +100,6 @@ AssertWithoutMessage	src/cli/one_shot.rs	6
 AssertWithoutMessage	src/config.rs	199
 AssertWithoutMessage	src/crash.rs	42
 AssertWithoutMessage	src/crash/frames.rs	15
-AssertWithoutMessage	src/crypto.rs	16
 AssertWithoutMessage	src/cursor.rs	15
 AssertWithoutMessage	src/expect.rs	87
 AssertWithoutMessage	src/host_allowlist.rs	19

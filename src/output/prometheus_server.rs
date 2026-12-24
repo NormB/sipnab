@@ -286,10 +286,7 @@ pub fn start_metrics_server(
                                 let Ok(conn) = rustls::ServerConnection::new(config) else {
                                     return;
                                 };
-                                let peer = stream.peer_addr().map_or_else(
-                                    |_| "an unknown peer".to_string(),
-                                    |a| a.ip().to_string(),
-                                );
+                                let peer = stream.peer_addr().ok().map(|a| a.ip());
                                 let mut tls = rustls::StreamOwned::new(conn, stream);
                                 // The handshake runs here rather than inside
                                 // the first read, so a refused one is logged
@@ -299,6 +296,10 @@ pub fn start_metrics_server(
                                         Ok((0, 0)) => return,
                                         Ok(_) => {}
                                         Err(e) => {
+                                            let peer = peer.map_or_else(
+                                                || "an unknown peer".to_string(),
+                                                |ip| ip.to_string(),
+                                            );
                                             tracing::debug!(
                                                 "Metrics TLS handshake with {peer} failed: {}",
                                                 crate::tls_files::describe(&e)
@@ -307,6 +308,7 @@ pub fn start_metrics_server(
                                         }
                                     }
                                 }
+                                crate::tls_files::unapproved::accepted(peer, &tls.conn);
                                 let after = serve(&mut tls);
                                 tls.conn.send_close_notify();
                                 let _ = tls.flush();
@@ -702,27 +704,7 @@ fn check_basic_auth(auth_value: &str, expected_creds: &str) -> bool {
     };
 
     // Constant-time comparison to prevent timing attacks
-    constant_time_eq(decoded.as_bytes(), expected_creds.as_bytes())
-}
-
-/// Constant-time byte comparison to prevent timing side-channel attacks.
-/// Returns `true` iff `a` and `b` have equal length and contents; always
-/// scans `max(len)` bytes regardless of where they differ.
-///
-/// `#[inline(never)]` prevents the optimizer from rewriting the loop into
-/// a short-circuiting form. `black_box` on the accumulator forces the
-/// compiler to materialize it, blocking dead-store elimination.
-#[inline(never)]
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let len_match = a.len() == b.len();
-    let max_len = a.len().max(b.len());
-    let mut byte_diff = 0u8;
-    for i in 0..max_len {
-        let x = a.get(i).copied().unwrap_or(0);
-        let y = b.get(i).copied().unwrap_or(0);
-        byte_diff |= x ^ y;
-    }
-    len_match && std::hint::black_box(byte_diff) == 0
+    crate::crypto::constant_time_eq(decoded.as_bytes(), expected_creds.as_bytes())
 }
 
 /// Parse a bind address string into a `SocketAddr`.

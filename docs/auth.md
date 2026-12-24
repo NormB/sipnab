@@ -435,7 +435,9 @@ listeners agree on it with a client that lists it first, and a peer without
 it gets a classical group. See
 [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 Under `--tls-profile cnsa2` it is ML-KEM-1024 alone
-([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
+([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)). `--tls-profile approved`
+drops X25519 alone and becomes the default in a later release
+([The coming default](post-quantum-tls.md#the-coming-default)).
 
 ### Make a certificate
 

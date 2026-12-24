@@ -701,8 +701,8 @@ Pass this variable of sipnab's environment to the hook commands (repeatable, or 
 .SS Network listeners
 .TP
 \fB\-\-tls\-profile\fR \fIPROFILE\fR
-TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, X25519MLKEM768 first with classical fallback) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML\-KEM\-1024 and ML\-DSA\-87 only; anything else is refused). Overrides \fB[tls] profile\fR.
-Values: \fBhybrid\fR, \fBcnsa2\fR.
+TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, X25519MLKEM768 first with classical fallback), approved (the same without X25519 alone and ChaCha20\-Poly1305; the coming default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML\-KEM\-1024 and ML\-DSA\-87 only; anything else is refused). Overrides \fB[tls] profile\fR.
+Values: \fBhybrid\fR, \fBapproved\fR, \fBcnsa2\fR.
 .TP
 \fB\-\-metrics\fR \fIADDR\fR
 Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A non\-loopback bind (e.g. "0.0.0.0:9090") is refused unless \-\-metrics\-auth / \-\-metrics\-auth\-file is also set.
@@ -1430,7 +1430,7 @@ Print whether the table file holds the tables, the path it read and the hash of 
 For both commands, \fB\-\-g729\-tables\fR names the table file, as for a capture run; without it, \fB[g729] tables\fR, else \fBg729\-tables.bin\fR in the directory of the user config file. \fB\-f\fR and \fB\-\-no\-config\fR choose the config file as for a run. See docs/g729.md.
 .TP
 \fBsipnab fleet inventory\fR \fB\-\-hosts\fR \fIFILE\fR [\fB\-\-json\fR] [\fB\-\-timeout\fR \fISECS\fR] [\fB\-\-tls\-profile\fR \fIPROFILE\fR] [\fB\-\-user\fR \fIUSER\fR] [\fB\-\-no\-priv\-drop\fR]
-Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. \fB\-\-tls\-profile\fR is \fBhybrid\fR (the default) or \fBcnsa2\fR, for the connections to the instances. Started as root, it reads the hosts file and the token files as root and asks the instances as \fB\-\-user\fR, else nobody; \fB\-\-no\-priv\-drop\fR keeps root. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
+Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. \fB\-\-tls\-profile\fR is \fBhybrid\fR (the default), \fBapproved\fR or \fBcnsa2\fR, for the connections to the instances. Started as root, it reads the hosts file and the token files as root and asks the instances as \fB\-\-user\fR, else nobody; \fB\-\-no\-priv\-drop\fR keeps root. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
 .TP
 \fBsipnab fleet keygen\fR \fB\-\-out\fR \fIFILE\fR
 Create the key a fleet center encrypts its store under, in a new file that this user alone can read, and print the key's id. Exit 2 when the file exists or cannot be written.

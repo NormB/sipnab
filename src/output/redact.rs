@@ -68,24 +68,12 @@ use std::cell::RefCell;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 
-use hmac::{Hmac, Mac};
 use serde::{Serialize, Serializer};
-use sha2::{Digest, Sha256, digest::KeyInit};
 
-/// HMAC-SHA256, the keyed pseudorandom function every token derives from.
-type HmacSha256 = Hmac<Sha256>;
+use crate::crypto::{Sha256, hmac_sha256};
 
 /// Length of a redaction key, in bytes.
 pub const KEY_BYTES: usize = 32;
-
-/// The file every ephemeral key is drawn from.
-///
-/// Named as a constant so the one place that reads entropy is greppable. There
-/// is no fallback: a run that cannot read it fails rather than pseudonymizing
-/// under a key an attacker could guess, because a weak key here does not
-/// degrade the output gracefully — it makes every token in the export
-/// reversible by anyone holding a phone book.
-const ENTROPY_SOURCE: &str = "/dev/urandom";
 
 // ── Domain separation ────────────────────────────────────────────────────
 //
@@ -352,14 +340,12 @@ impl RedactionKey {
     ///
     /// # Errors
     ///
-    /// Propagates the read failure. There is no fallback to a weaker source:
-    /// see `ENTROPY_SOURCE`.
+    /// The generator gave no numbers. There is no fallback to a weaker source:
+    /// a weak key here does not degrade the output gracefully, it makes every
+    /// token in the export reversible by anyone holding a phone book.
     pub fn ephemeral() -> std::io::Result<Self> {
-        use std::io::Read;
-        let mut bytes = [0u8; KEY_BYTES];
-        std::fs::File::open(ENTROPY_SOURCE)?.read_exact(&mut bytes)?;
         Ok(Self {
-            bytes,
+            bytes: crate::crypto::random().map_err(std::io::Error::other)?,
             mode: KeyMode::Ephemeral,
         })
     }
@@ -375,7 +361,7 @@ impl RedactionKey {
         hasher.update([DOMAIN_KEY]);
         hasher.update(secret);
         Self {
-            bytes: hasher.finalize().into(),
+            bytes: hasher.finish(),
             mode: KeyMode::Supplied,
         }
     }
@@ -710,27 +696,7 @@ impl<'a> Redactor<'a> {
 
     /// The keyed pseudorandom function every token derives from.
     fn prf(&self, domain: u8, input: &[u8]) -> [u8; 32] {
-        let mut message = Vec::with_capacity(input.len() + 1);
-        message.push(domain);
-        message.extend_from_slice(input);
-        match HmacSha256::new_from_slice(&self.policy.key.bytes) {
-            Ok(mut mac) => {
-                mac.update(&message);
-                mac.finalize().into_bytes().into()
-            }
-            // Unreachable: HMAC accepts a key of any length and this one is a
-            // fixed 32 bytes. The fallback is still input-dependent on purpose.
-            // A branch returning a constant would map every identity in the
-            // capture onto ONE token, which is not a weaker pseudonym but a
-            // false one — the export would assert a correlation that the
-            // traffic never contained.
-            Err(_) => {
-                let mut hasher = Sha256::new();
-                hasher.update(self.policy.key.bytes);
-                hasher.update(&message);
-                hasher.finalize().into()
-            }
-        }
+        hmac_sha256(&self.policy.key.bytes, &[&[domain], input])
     }
 
     /// Lowercase hexadecimal, `width` characters, from a PRF output.

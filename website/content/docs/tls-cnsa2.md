@@ -47,6 +47,10 @@ The profile applies to every TLS endpoint sipnab has:
   fetch, enrich and `x5u` fetch, fleet members, `sipnab fleet inventory` and
   `sipnab g729 install`.
 
+From 0.6.0 on there is a third profile, `approved`: `hybrid` without X25519
+alone and ChaCha20-Poly1305. It has no CNSA 2.0 requirement of its own. See
+[The coming default](@/docs/post-quantum-tls.md#the-coming-default).
+
 A run has one profile. sipnab sets it once at startup, before it builds any
 endpoint.
 

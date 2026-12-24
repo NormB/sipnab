@@ -99,7 +99,13 @@ whatever algorithms those systems used:
 - TLS 1.2 CBC suites and RSA key exchange (`--tls-key`),
 - HMAC-SHA1 in SRTP `AES_CM_128_HMAC_SHA1_*` suites.
 
-sipnab never selects these for its own protection. Its own endpoints use
+sipnab never selects these for its own protection. The code that computes them
+is one module, [`src/analysis_crypto.rs`](src/analysis_crypto.rs), which only
+reads captured traffic and protects nothing. What protects sipnab's own data
+(API tokens, HEP authentication, redaction, signed and encrypted vCons, hashes
+and random numbers) is in [`src/crypto.rs`](src/crypto.rs), on one library,
+aws-lc-rs. [`tests/crypto_seam_test.rs`](tests/crypto_seam_test.rs) fails when
+another file names a cryptographic crate. Its own endpoints use
 rustls (TLS 1.2/1.3, AEAD only), with the key exchange described in
 [Post-quantum key exchange](#post-quantum-key-exchange).
 
@@ -134,6 +140,11 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
   group.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
+
+The cipher suites under `hybrid` are AES-GCM and ChaCha20-Poly1305.
+`--tls-profile approved` leaves out X25519 alone and ChaCha20-Poly1305, which
+no NIST standard approves. It becomes the default in a later release
+([The coming default](docs/post-quantum-tls.md#the-coming-default)).
 
 The hybrid group protects the confidentiality of a connection that agrees on
 it, recorded today, against a future quantum computer ("harvest now, decrypt
@@ -252,7 +263,7 @@ OpenVEX form.
   accepts, with the reason: `not_affected`, or `affected` with what to do.
 - RUSTSEC-2023-0071 (the `rsa` crate) affects releases through 0.5.247, at
   low risk; [the vCon guide](docs/vcon.md) says what to do on those. Later
-  releases use `rsa` 0.10.0, which fixes it, so the document no longer lists
+  releases use `rsa` 0.10.0 or later, which fixes it, so the document no longer lists
   it.
 - [`deny.toml`](deny.toml) and [`osv-scanner.toml`](osv-scanner.toml)
   configure the same exceptions with the same reasons.

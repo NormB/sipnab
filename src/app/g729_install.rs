@@ -384,8 +384,7 @@ pub fn consent(yes: bool, io: &mut Io<'_>) -> Result<bool, String> {
 
 /// sha256 of `bytes`, lowercase hex.
 fn sha256(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    hex(&Sha256::digest(bytes))
+    hex(&crate::crypto::sha256(bytes))
 }
 
 /// The refusal for a package whose hash is not the pinned one.

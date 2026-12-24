@@ -205,18 +205,13 @@ unicode-width = { version = "0.2", optional = true }
 # Phase 5: STIR/SHAKEN & analysis
 base64 = { version = "0.23", optional = true }
 
-# Auth: HMAC self-describing bearer tokens (pure-Rust RustCrypto). Available
-# whenever `api` OR `mcp` is enabled; deliberately NOT tied to the `tls`
-# feature (no `ring`).
-hmac = { version = "0.13", optional = true }
-sha2 = { version = "0.11", optional = true }
-
 # Phase 5: TLS/Crypto (feature-gated)
 zeroize = { version = "1", features = ["derive"], optional = true }
 # The one crypto library of the shipped build. It is the TLS provider below,
 # the library rustls-webpki checks certificates with, and the crypto sipnab
-# calls directly (vCon JOSE, the fleet seal, capture decryption, random
-# numbers, the WebSocket handshake's SHA-1). Those calls used ring until
+# calls directly: src/crypto.rs for its own data (tokens, HEP authentication,
+# redaction, vCon JOSE, hashes, random numbers), the fleet seal, and part of
+# the capture decryption. Those calls used ring until
 # rustls moved to aws-lc-rs for X25519MLKEM768; with both, the binary carried
 # two crypto libraries and the x86_64 musl release binary passed its size
 # ceiling. The features are the ones rustls turns on (`aws_lc_rs`), so this
@@ -230,6 +225,8 @@ aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sy
 # enabling aws_lc_rs. ring has no post-quantum group. Default features OFF so
 # the list is explicit.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "logging", "std", "tls12"], optional = true }
+# AES in the forms captured SRTP and the old TLS CBC suites need, with `cbc`
+# below: src/analysis_crypto.rs only.
 aes = { version = "0.9", optional = true }
 # The fleet center's history store (feature `fleet-store`): the column writer
 # and reader, and one compression codec, zstd, which every history file is
@@ -243,20 +240,11 @@ parquet = { version = "=60.2.0", default-features = false, features = ["zstd"], 
 cbc = { version = "0.2", features = ["alloc"], optional = true }
 # RSA private-key (`--tls-key`) decryption of the TLS 1.2 RSA-kx pre-master
 # secret. PKCS#1 v1.5; PEM parsing for PKCS#1/#8 private keys.
-#
-# Also JWE `RSA-OAEP` (RFC 7518 section 4.3) for the encrypted vCon form.
-# `encoding` is the PKCS#1/PKCS#8/SPKI and PEM parsing, `pkcs1v15` the TLS
-# key-transport padding, and `getrandom` the system randomness that blinds
-# each private-key operation.
+# For captured traffic only (src/analysis_crypto.rs): aws-lc-rs refuses keys
+# under 2048 bits, which old captures have. `encoding` is the PKCS#1/PKCS#8 and
+# PEM parsing, `pkcs1v15` the TLS key-transport padding, and `getrandom` the
+# system randomness that blinds each private-key operation.
 rsa = { version = "0.10", default-features = false, features = ["std", "encoding", "getrandom", "pkcs1v15"], optional = true }
-# SHA-1 over the `uuid_domain` name for a vCon uuid (core-05 section 4.1.2),
-# and the hash of JWE `RSA-OAEP`. tests/digest_010_confinement_test.rs holds
-# that no SHA-1 of the older `digest` 0.10 line comes back.
-sha1 = { version = "0.11", optional = true }
-# P-256 key agreement with a STATIC private key, for decrypting a JWE
-# `ECDH-ES+A256KW` recipient (RFC 7518 section 4.6). aws-lc-rs agrees with
-# an ephemeral key, which covers encrypting, and signs ES256 itself.
-p256 = { version = "0.14", default-features = false, features = ["ecdh", "pkcs8", "std"], optional = true }
 # X.509 path validation of a fetched vCon's signer (`--vcon-fetch-signer-ca`),
 # and the subject alternative names of a verified client certificate on the
 # REST and MCP HTTPS listeners (`--api-tls-client-ca`). rustls already builds
@@ -453,7 +441,7 @@ tls = ["dep:zeroize", "dep:aws-lc-rs", "dep:rustls", "dep:aes", "dep:cbc", "dep:
 # other features; declaring them here is what lets a `--features hep` build
 # compile the TLS transports rather than a sibling feature supplying them by
 # accident (see scripts/check-feature-deps.py).
-hep = ["native", "dep:hmac", "dep:sha2", "dep:rustls", "dep:base64"]
+hep = ["native", "dep:rustls", "dep:base64", "dep:aws-lc-rs"]
 # Standalone Prometheus /metrics server (raw TCP + threads; no axum/tokio,
 # so it is independent of the `api` feature). Needs base64 for Basic-auth and
 # rustls for HTTPS (`--metrics-tls-cert`), served with rustls's blocking
@@ -466,8 +454,8 @@ audio = ["dep:libloading", "dep:libc"]
 # (src/output/websocket.rs); rustls already builds it, so it adds no crate.
 # `webpki` reads a verified client certificate's names
 # (`--api-tls-client-ca`); rustls already builds it too.
-api = ["native", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:hmac", "dep:sha2", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
-mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:hmac", "dep:sha2"]
+api = ["native", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
+mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:aws-lc-rs"]
 mcp-http = ["mcp", "api", "rmcp/transport-streamable-http-server"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:console_error_panic_hook"]
 # WASM plugin host. NON-DEFAULT on purpose: someone who does not want an
@@ -487,13 +475,14 @@ bpf = ["native", "dep:aya", "sipnab-bpf-types/pod"]
 # asked for a conversation container from should not carry one -- and IN
 # `full`, so the pre-commit hook's `cargo test --features full` covers it.
 # Needs `native` for the JSON projection and the capture analysis the container
-# reuses, sha2 for the UUIDv8 derivation and the media content_hash, and base64
+# reuses, aws-lc-rs for the UUIDv8 derivation, the media content_hash and the
+# signed and encrypted forms, and base64
 # because media travels INLINE as base64url: the draft requires HTTPS for a
 # by-reference url and sipnab hosts nothing.
 # `rustls` is HTTPS for the forwarder (`--vcon-forward`), the separate process
 # that delivers the spool to a vCon store; the capture process never connects
 # anywhere for a container.
-vcon = ["native", "dep:sha2", "dep:hmac", "dep:base64", "dep:rustls", "dep:rsa", "dep:aws-lc-rs", "dep:aes", "dep:cbc", "dep:sha1", "dep:webpki", "dep:p256"]
+vcon = ["native", "dep:base64", "dep:rustls", "dep:aws-lc-rs", "dep:webpki"]
 # Password-protected capture archives: ZIP (none, ZipCrypto, WinZip AES)
 # opened in memory with a password the operator supplies. NON-DEFAULT, and IN
 # `full`, so the pre-commit hook's `cargo test --features full` covers it.
@@ -511,8 +500,8 @@ opus = ["vcon", "dep:opus"]
 # measurement. The codebook tables are not compiled in; `sipnab g729 install`
 # installs them on each host (docs/g729.md). Pure Rust, so IN `full` and in the
 # release no-audio set: every release binary, musl included, decodes G.729.
-# `sha2` checks the downloaded package's pinned hash.
-g729 = ["native", "dep:g729", "dep:sha2", "dep:rustls", "dep:base64"]
+# `aws-lc-rs` checks the downloaded package's pinned hash.
+g729 = ["native", "dep:g729", "dep:rustls", "dep:base64", "dep:aws-lc-rs"]
 # The fleet center's history store: `sipnab fleet serve` files the call
 # records it acknowledged into sealed Parquet files and answers
 # `GET /v1/fleet/calls` from them. IN `full`, so the gnu, macOS and Docker
@@ -560,9 +549,9 @@ wasm-opt = false
 [profile.dev]
 debug = "line-tables-only"
 
-# SHA-256 at opt-level 0 is slow enough to fail a test: `/v1/inventory` and
-# `fleet_inventory` hash the running binary on first use, and a debug sipnab
-# is about 200 MB. Measured on the aarch64 build host: the first request took
+# SHA-256 at opt-level 0 is slow enough to fail a test: the inventory tests
+# hash the sipnab binary with this crate, to compare it with sipnab's own
+# hash, and a debug sipnab is about 200 MB. Measured on the aarch64 build host:
 # 1.97 s unoptimized; on CI's ubuntu runner it outlasted the tests' 10 s read
 # timeout. Only sha2 is raised; tests/config_wiring_test.rs holds the setting.
 [profile.dev.package.sha2]

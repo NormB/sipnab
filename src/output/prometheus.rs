@@ -429,6 +429,23 @@ pub struct PrometheusMetrics {
     /// The fleet member's delivery to its center, when this run is a member.
     #[cfg(any(feature = "api", feature = "mcp"))]
     pub fleet_report: Option<crate::output::inventory::FleetReportInfo>,
+    /// When a TLS connection of sipnab's own last used an algorithm
+    /// `--tls-profile approved` does not offer. No series names a peer, for
+    /// the reason [`Self::hep_listener`] gives; the log does.
+    pub tls_unapproved: Vec<TlsUnapprovedUse>,
+}
+
+/// An algorithm that `--tls-profile approved` does not offer and a TLS
+/// connection of sipnab's own used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsUnapprovedUse {
+    /// `inbound` for a client of a listener, `outbound` for a server sipnab
+    /// connects to.
+    pub direction: &'static str,
+    /// `X25519` or `ChaCha20-Poly1305`.
+    pub algorithm: &'static str,
+    /// When it was last used, in seconds since 1970.
+    pub last_use: i64,
 }
 
 impl PrometheusMetrics {
@@ -697,6 +714,14 @@ impl PrometheusMetrics {
             vcon_spools: crate::app::vcon_spool::watched_counts(),
             #[cfg(any(feature = "api", feature = "mcp"))]
             fleet_report: crate::output::inventory::fleet_report(),
+            #[cfg(any(
+                feature = "hep",
+                feature = "api",
+                feature = "metrics",
+                feature = "vcon",
+                feature = "g729"
+            ))]
+            tls_unapproved: crate::tls_files::unapproved::uses(),
             ..Self::default()
         };
         for t in &undecodable.reasons {
@@ -1096,6 +1121,8 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     if let Some(report) = &metrics.fleet_report {
         write_fleet_report(&mut out, report);
     }
+
+    write_tls_unapproved(&mut out, &metrics.tls_unapproved);
 
     // The `--hep-send` exporter, when this run has one: what it delivered and
     // every kind of failure, zeros included. Over UDP "sent" means handed to
@@ -1542,6 +1569,30 @@ fn write_fleet_report(out: &mut String, report: &crate::output::inventory::Fleet
         "sipnab_fleet_report_waiting {}",
         u8::from(report.state == "waiting")
     );
+    out.push('\n');
+}
+
+/// The algorithms `--tls-profile approved` does not offer that sipnab's own
+/// TLS connections used. Nothing when there is none.
+fn write_tls_unapproved(out: &mut String, uses: &[TlsUnapprovedUse]) {
+    if uses.is_empty() {
+        return;
+    }
+    write_help_type(
+        out,
+        "sipnab_tls_unapproved_last_use_timestamp_seconds",
+        "When a TLS connection last used an algorithm that --tls-profile approved does not \
+         offer, Unix seconds",
+        "gauge",
+    );
+    for u in uses {
+        let _ = writeln!(
+            out,
+            "sipnab_tls_unapproved_last_use_timestamp_seconds{{direction=\"{}\",\
+             algorithm=\"{}\"}} {}",
+            u.direction, u.algorithm, u.last_use
+        );
+    }
     out.push('\n');
 }
 
@@ -2154,6 +2205,32 @@ mod tests {
         m.apply_meter(&rx.meter());
         assert!(!format_metrics(&m).contains("sipnab_hep_export_"));
         Ok(())
+    }
+
+    /// The gauge of the algorithms the coming TLS default drops: a series for
+    /// each one used, no family while there is none, and no peer named.
+    #[test]
+    fn an_unapproved_tls_algorithm_scrapes_its_last_use() {
+        const NAME: &str = "sipnab_tls_unapproved_last_use_timestamp_seconds";
+        assert!(
+            !format_metrics(&PrometheusMetrics::default()).contains(NAME),
+            "no connection used one"
+        );
+        let out = format_metrics(&PrometheusMetrics {
+            tls_unapproved: vec![TlsUnapprovedUse {
+                direction: "inbound",
+                algorithm: "X25519",
+                last_use: 1_798_012_800,
+            }],
+            ..PrometheusMetrics::default()
+        });
+        assert!(
+            out.contains(&format!(
+                "# TYPE {NAME} gauge\n{NAME}{{direction=\"inbound\",algorithm=\"X25519\"}} \
+                 1798012800\n"
+            )),
+            "{out}"
+        );
     }
 
     /// A fleet member scrapes what waits in its spool, what failed, when the

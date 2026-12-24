@@ -374,8 +374,51 @@ fn session(
     let config = tls.cloned().ok_or("no TLS configuration")?;
     let name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
         .map_err(|e| format!("'{}' is not a certificate name: {e}", endpoint.host))?;
-    let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-    Ok(Box::new(rustls::StreamOwned::new(conn, sock)))
+    let conn = rustls::ClientConnection::new(config, name.clone()).map_err(|e| e.to_string())?;
+    Ok(Box::new(TlsSession {
+        stream: rustls::StreamOwned::new(conn, sock),
+        server: Some(name),
+    }))
+}
+
+/// A TLS connection to a server. Its handshake runs inside the first read or
+/// write, so what it agreed is noted after the call that finished it.
+struct TlsSession {
+    /// The connection.
+    stream: rustls::StreamOwned<rustls::ClientConnection, Socket>,
+    /// The server's name, until the handshake has been noted.
+    server: Option<rustls::pki_types::ServerName<'static>>,
+}
+
+impl TlsSession {
+    /// Note the handshake, once it is done.
+    fn note(&mut self) {
+        if !self.stream.conn.is_handshaking()
+            && let Some(server) = self.server.take()
+        {
+            crate::tls_files::unapproved::connected(&server, &self.stream.conn);
+        }
+    }
+}
+
+impl Read for TlsSession {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let got = self.stream.read(buf);
+        self.note();
+        got
+    }
+}
+
+impl Write for TlsSession {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let put = self.stream.write(buf);
+        self.note();
+        put
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 
 /// [`exchange`] over one connection.

@@ -1590,15 +1590,18 @@ beside the container as its own JWE:
 - A reader verifies a signature with the algorithm of the certificate's key.
   sipnab refuses an `alg` that is not that algorithm.
 - `--vcon-key` and `--vcon-fetch-decrypt-key` take an RSA or an EC P-256
-  private key, and open the entry for that key.
+  private key, and open the entry for that key. From 0.6.0 on, an RSA key
+  has to have 2048 to 8192 bits, as for `encrypt_to`. Earlier releases also
+  open a container with a key of 1024 bits or more.
 - **On sipnab 0.5.247 or earlier, use an EC P-256 key for `encrypt_to`.** An
   RSA recipient key works, but sipnab opens a container with its private key
   (`--vcon-key`, `--vcon-fetch-decrypt-key`) through the `rsa` crate, in
   [`src/output/vcon_jose.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs).
   - Releases through 0.5.247 use `rsa` 0.9, which has the advisory
-    RUSTSEC-2023-0071, a timing side channel in RSA decryption. Later
-    releases use `rsa` 0.10.0, the release that fixes it, and the rest of
-    this list does not apply to them.
+    RUSTSEC-2023-0071, a timing side channel in RSA decryption. The
+    releases after it to 0.5.304 use `rsa` 0.10.0, the release that fixes it,
+    and from 0.6.0 on sipnab uses `aws-lc-rs`. The rest of this list does
+    not apply to them.
   - The attack needs the attacker to choose the ciphertext of many
     decryption calls and time each one. A file read with `-I` gives nobody that, and a store read by
     `--vcon-fetch` sees only when the next request comes.
@@ -1615,7 +1618,7 @@ beside the container as its own JWE:
     `aws-lc-rs` crate. An EC P-256 `sign_key` signs `ES256`; see the note on
     section 6.2.2 above.
   - sipnab's only other `rsa` private-key use is `--tls-key`, in
-    [`src/capture/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/rsa_key.rs).
+    [`src/analysis_crypto/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/analysis_crypto/rsa_key.rs).
 - sipnab does not check who issued either certificate or when it expires.
   - Whoever decrypts a container decides whether to trust the signer's chain.
   - The fetcher checks it with `--vcon-fetch-signer-ca` and

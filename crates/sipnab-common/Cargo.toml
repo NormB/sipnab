@@ -26,7 +26,7 @@ workspace = true
 [features]
 # What a fleet center and its members share: the sealed file format and the
 # positions of a member's delivery streams.
-fleet = ["dep:aws-lc-rs", "dep:base64", "dep:chrono", "dep:serde", "dep:sha2", "dep:zeroize"]
+fleet = ["dep:aws-lc-rs", "dep:base64", "dep:chrono", "dep:serde", "dep:zeroize"]
 # Writers of old file formats, for the tests of the programs that read them.
 test-support = ["fleet"]
 
@@ -38,7 +38,6 @@ aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sy
 base64 = { version = "0.23", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
-sha2 = { version = "0.11", optional = true }
 zeroize = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]

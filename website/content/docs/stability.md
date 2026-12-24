@@ -246,6 +246,19 @@ The script follows only references inside a document, those that start with
 sipnab also reads a notes file back (`--notes`), and the script reads the
 notes schema as output only.
 
+## Changes announced
+
+This table announces a change that breaks an older peer on purpose, one
+release before sipnab makes it, with a way to try it and a way to keep what
+was.
+
+| Surface | What changes | When | Who may break | To try it | To keep what was |
+|---|---|---|---|---|---|
+| Command line and configuration file | the default of `--tls-profile` and `[tls] profile`, from `hybrid` to `approved` | announced in 0.6.0, made in a release after it | A TLS peer that has only X25519, or only ChaCha20-Poly1305: a client of a listener, or a server sipnab connects to. It gets no connection. A peer that also has secp256r1 or secp384r1 and AES-GCM changes over by itself | `--tls-profile approved` | `--tls-profile hybrid`. It works today and keeps its meaning |
+
+The log and `GET /metrics` say what to look at first: see
+[The coming default](@/docs/post-quantum-tls.md#the-coming-default).
+
 ## Before you start
 
 - **A clone of the repository with its tags.** A clone made before the newer

@@ -42,9 +42,10 @@ const MLDSA87: u16 = 0x0906;
 /// TLS 1.3 alone.
 const TLS13: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
 /// TLS 1.2 alone.
-const TLS12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
+pub(super) const TLS12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
 /// TLS 1.3 and 1.2.
-const BOTH: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
+pub(super) const BOTH: &[&SupportedProtocolVersion] =
+    &[&rustls::version::TLS13, &rustls::version::TLS12];
 
 // ---- Certificates ----
 
@@ -54,7 +55,7 @@ fn mldsa87() -> &'static rcgen::SignatureAlgorithm {
 }
 
 /// A CA, a server certificate and a client certificate, as files in `dir`.
-struct Pki {
+pub(super) struct Pki {
     /// Holds the files; removed on drop.
     dir: tempfile::TempDir,
     /// The CA certificate (DER).
@@ -99,7 +100,7 @@ impl Pki {
 
 /// Issue a [`Pki`]: a CA keyed with `ca_alg`, and a server and a client
 /// certificate keyed with `leaf_alg`, both signed by the CA.
-fn pki(
+pub(super) fn pki(
     ca_alg: &'static rcgen::SignatureAlgorithm,
     leaf_alg: &'static rcgen::SignatureAlgorithm,
 ) -> Result<Pki, TestError> {
@@ -192,7 +193,7 @@ fn good() -> Result<Pki, TestError> {
 // ---- Configurations ----
 
 /// sipnab's server configuration under `profile`, from `pki`'s files.
-fn sipnab_server(profile: TlsProfile, pki: &Pki) -> anyhow::Result<Arc<ServerConfig>> {
+pub(super) fn sipnab_server(profile: TlsProfile, pki: &Pki) -> anyhow::Result<Arc<ServerConfig>> {
     super::server_config_for(
         profile,
         &pki.cert,
@@ -249,7 +250,10 @@ fn sipnab_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, Te
 
 /// sipnab's client configuration under `profile`, built the way every
 /// sipnab client builds it, trusting only `pki`'s CA.
-fn profile_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, TestError> {
+pub(super) fn profile_client(
+    profile: TlsProfile,
+    pki: &Pki,
+) -> Result<Arc<ClientConfig>, TestError> {
     Ok(Arc::new(
         ClientConfig::builder_with_provider(super::provider_for(profile))
             .with_safe_default_protocol_versions()?
@@ -260,7 +264,7 @@ fn profile_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, T
 
 /// A peer's provider: aws-lc-rs with these groups and suites, verifying
 /// every signature algorithm it knows.
-fn peer_provider(
+pub(super) fn peer_provider(
     groups: &[&'static dyn SupportedKxGroup],
     suites: &[SupportedCipherSuite],
 ) -> Arc<CryptoProvider> {
@@ -280,7 +284,7 @@ fn cnsa_peer() -> Arc<CryptoProvider> {
 }
 
 /// A peer client on `provider` and `versions`, trusting `pki`'s CA.
-fn peer_client(
+pub(super) fn peer_client(
     provider: Arc<CryptoProvider>,
     versions: &[&'static SupportedProtocolVersion],
     pki: &Pki,
@@ -310,7 +314,7 @@ fn peer_client_with_cert(
 }
 
 /// A peer server on `provider` and `versions`, presenting `pki`'s chain.
-fn peer_server(
+pub(super) fn peer_server(
     provider: Arc<CryptoProvider>,
     versions: &[&'static SupportedProtocolVersion],
     pki: &Pki,
@@ -327,7 +331,7 @@ fn peer_server(
 
 /// Which end refused a handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum End {
+pub(super) enum End {
     /// The server.
     Server,
     /// The client.
@@ -336,11 +340,11 @@ enum End {
 
 /// What one completed handshake agreed, as the client saw it.
 #[derive(Debug)]
-struct Agreed {
+pub(super) struct Agreed {
     /// The key-exchange group, as each end saw it.
-    groups: (Option<u16>, Option<u16>),
+    pub(super) groups: (Option<u16>, Option<u16>),
     /// The cipher suite, as each end saw it.
-    suites: (Option<u16>, Option<u16>),
+    pub(super) suites: (Option<u16>, Option<u16>),
     /// The protocol version.
     version: Option<ProtocolVersion>,
     /// Full, full after a HelloRetryRequest, or resumed.
@@ -353,7 +357,7 @@ struct Agreed {
 
 /// Move every record `from` wants to write into `to`, and let `to` process
 /// them; an error is `to`'s.
-fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::Error> {
+pub(super) fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::Error> {
     let mut wire = Vec::new();
     while from.wants_write() {
         if from.write_tls(&mut wire).is_err() {
@@ -372,7 +376,7 @@ fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::E
 
 /// One handshake in memory. A refusal names the end that refused and its
 /// rustls error.
-fn handshake(
+pub(super) fn handshake(
     server: Arc<ServerConfig>,
     client: Arc<ClientConfig>,
 ) -> Result<Agreed, (End, rustls::Error)> {
@@ -1610,12 +1614,16 @@ fn e_hybrid_checks_no_chain() -> Result<(), TestError> {
     Ok(())
 }
 
-/// E18. The profile names: `hybrid` and `cnsa2`, in that order, the same
+/// E18. The profile names: `hybrid`, `approved` and `cnsa2`, in that order, the same
 /// in the flag, the key and Display.
 #[test]
 fn e_the_profile_names() -> Result<(), TestError> {
     let names: Vec<&str> = TlsProfile::ALL.iter().map(|p| p.name()).collect();
-    assert_eq!(names, vec!["hybrid", "cnsa2"], "names and order");
+    assert_eq!(
+        names,
+        vec!["hybrid", "approved", "cnsa2"],
+        "names and order"
+    );
     for p in TlsProfile::ALL {
         assert_eq!(p.to_string(), p.name(), "Display is the name");
         let text = format!("[tls]\nprofile = \"{}\"\n", p.name());

@@ -236,6 +236,7 @@ Terms used on this page:
   - Under the default TLS profile, `hybrid`, its clients offer the hybrid post-quantum group X25519MLKEM768 first, and its listeners agree on it with a client that lists it first.
   - A peer without it gets a classical group.
   - [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange)
+  - `--tls-profile approved` leaves out X25519 alone and ChaCha20-Poly1305, which no NIST standard approves. It becomes the default in a later release. [The coming default](/docs/post-quantum-tls/#the-coming-default)
   - `--tls-profile cnsa2` limits every TLS listener and client to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 (CNSA 2.0). [Use the CNSA 2.0 TLS profile](/docs/tls-cnsa2/)
 - **Private keys checked at startup.**
   - sipnab refuses to start with a TLS listener's private key that every user can read, and names the file.

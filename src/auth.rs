@@ -56,13 +56,10 @@ use std::time::SystemTime;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use hmac::{Hmac, KeyInit, Mac};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 
-/// HMAC-SHA256 keyed hash used to sign and verify token payloads.
-type HmacSha256 = Hmac<Sha256>;
+use crate::crypto::hmac_sha256;
 
 /// The only accepted token version. `s2` tokens carry an `aud` claim binding
 /// them to one surface. The pre-`aud` `s1` format is no longer minted *or*
@@ -331,7 +328,7 @@ pub fn mint_claims(signing_key: &[u8], claims: &MintClaims<'_>) -> String {
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let seed = format!("jti\0{id}\0{nanos}\0{count}\0{}", std::process::id());
     let jti = URL_SAFE_NO_PAD.encode(
-        hmac_sha256(signing_key, seed.as_bytes())
+        hmac_sha256(signing_key, &[seed.as_bytes()])
             .get(..16)
             .unwrap_or_default(),
     );
@@ -360,7 +357,7 @@ pub fn mint_claims(signing_key: &[u8], claims: &MintClaims<'_>) -> String {
     let payload_json = serde_json::to_string(&payload).unwrap_or_default();
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
     let signing_input = format!("{VERSION}.{payload_b64}");
-    let sig = hmac_sha256(signing_key, signing_input.as_bytes());
+    let sig = hmac_sha256(signing_key, &[signing_input.as_bytes()]);
     let sig_b64 = URL_SAFE_NO_PAD.encode(sig);
     format!("{signing_input}.{sig_b64}")
 }
@@ -409,22 +406,6 @@ pub fn claimed_scope_and_expiry(token: &str) -> Option<(String, i64)> {
         payload.scope.unwrap_or_else(|| SCOPE_FULL.to_string()),
         payload.exp,
     ))
-}
-
-/// Compute HMAC-SHA256 over `msg` with `key`. Never fails (HMAC accepts keys
-/// of any length).
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
-    // HMAC accepts keys of any length, so `new_from_slice` cannot fail here.
-    // Handle the Result without panicking (production code forbids unwrap/
-    // expect); on the impossible error path return an empty MAC, which compares
-    // unequal to any real signature — i.e. fails closed.
-    match HmacSha256::new_from_slice(key) {
-        Ok(mut mac) => {
-            mac.update(msg);
-            mac.finalize().into_bytes().to_vec()
-        }
-        Err(_) => Vec::new(),
-    }
 }
 
 /// Revocation denylist backed by a text file, one entry per line:
@@ -948,7 +929,7 @@ impl TokenVerifier {
         let signing_input = format!("{version}.{payload_b64}");
         let mut sig_ok = false;
         for key in &self.signing_keys {
-            let expected = hmac_sha256(key, signing_input.as_bytes());
+            let expected = hmac_sha256(key, &[signing_input.as_bytes()]);
             // OR rather than early-return so the comparison cost does not leak
             // which key (if any) matched.
             sig_ok |= constant_time_eq(&presented_sig, &expected);
@@ -1684,7 +1665,7 @@ mod tests {
     /// `iat` or `jti` minted it.
     fn signed_payload(payload: &str) -> String {
         let input = format!("{VERSION}.{}", URL_SAFE_NO_PAD.encode(payload));
-        let sig = URL_SAFE_NO_PAD.encode(hmac_sha256(key_a(), input.as_bytes()));
+        let sig = URL_SAFE_NO_PAD.encode(hmac_sha256(key_a(), &[input.as_bytes()]));
         format!("{input}.{sig}")
     }
 
@@ -1923,7 +1904,7 @@ mod tests {
         let payload = r#"{"id":"legacy-1","exp":1000000}"#;
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         let signing_input = format!("s1.{payload_b64}");
-        let sig = hmac_sha256(key_a(), signing_input.as_bytes());
+        let sig = hmac_sha256(key_a(), &[signing_input.as_bytes()]);
         let token = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig));
 
         for aud in [AUDIENCE_API, AUDIENCE_MCP] {
@@ -1948,7 +1929,7 @@ mod tests {
         let payload = r#"{"id":"legacy-2","exp":1000000}"#;
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         let signing_input = format!("s1.{payload_b64}");
-        let sig = hmac_sha256(key_a(), signing_input.as_bytes());
+        let sig = hmac_sha256(key_a(), &[signing_input.as_bytes()]);
         let token = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig));
 
         let v = verifier(VerifierConfig {
@@ -2036,7 +2017,7 @@ mod tests {
         let payload = r#"{"id":"legacy","exp":2000,"aud":"api"}"#;
         let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
         let signing_input = format!("{VERSION}.{payload_b64}");
-        let sig = hmac_sha256(key_a(), signing_input.as_bytes());
+        let sig = hmac_sha256(key_a(), &[signing_input.as_bytes()]);
         let token = format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(sig));
 
         let v = verifier(VerifierConfig {

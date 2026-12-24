@@ -53,11 +53,10 @@
 //! whoever reads the container, which [`SignerTrust`] makes for
 //! [`Opener::open`].
 
-use aws_lc_rs::rand::SecureRandom as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use rsa::pkcs8::DecodePublicKey as _;
-use rsa::traits::PublicKeyParts as _;
+
+use crate::crypto::{self, jose};
 
 /// JWE key encryption, the value core-05 section 6.3.3 names.
 pub const JWE_ALG: &str = "RSA-OAEP";
@@ -192,9 +191,9 @@ impl Compression {
 /// The private key a signature is made with.
 enum SigningKey {
     /// An RSA key: `RS256`.
-    Rsa(aws_lc_rs::signature::RsaKeyPair),
+    Rsa(jose::RsaSigningKey),
     /// An EC P-256 key: `ES256`.
-    Es256(aws_lc_rs::signature::EcdsaKeyPair),
+    Es256(jose::P256SigningKey),
 }
 
 /// The key and certificate chain a container is signed with.
@@ -233,38 +232,32 @@ impl Signer {
         };
         let key = match label.as_str() {
             "RSA PRIVATE KEY" => SigningKey::Rsa(
-                aws_lc_rs::signature::RsaKeyPair::from_der(&der)
+                jose::RsaSigningKey::from_pkcs1(&der)
                     .map_err(|e| rsa_too_small(&der).unwrap_or_else(|| not_usable(&e)))?,
             ),
-            "EC PRIVATE KEY" => SigningKey::Es256(es256_from_sec1(&der)?),
-            _ => match aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der) {
+            "EC PRIVATE KEY" => SigningKey::Es256(
+                jose::P256SigningKey::from_der(&der)
+                    .map_err(|e| format!("the signing key is not an EC P-256 key: {e}"))?,
+            ),
+            _ => match jose::RsaSigningKey::from_pkcs8(&der) {
                 Ok(rsa) => SigningKey::Rsa(rsa),
-                Err(rsa_error) => SigningKey::Es256(
-                    aws_lc_rs::signature::EcdsaKeyPair::from_pkcs8(
-                        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-                        &der,
-                    )
-                    .map_err(|_| rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error)))?,
-                ),
+                Err(rsa_error) => {
+                    SigningKey::Es256(jose::P256SigningKey::from_der(&der).map_err(|_| {
+                        rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error))
+                    })?)
+                }
             },
         };
         if let SigningKey::Rsa(rsa) = &key {
-            use aws_lc_rs::signature::KeyPair as _;
-            check_rsa_signing_exponent(rsa.public_key().as_ref()).map_err(|e| not_usable(&e))?;
+            check_rsa_signing_exponent(rsa.public_key()).map_err(|e| not_usable(&e))?;
         }
         let chain = certificates(chain_pem);
         let leaf = chain
             .first()
             .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
         let matches = match (&key, public_key(subject_public_key_info(leaf)?)?) {
-            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => {
-                use aws_lc_rs::signature::KeyPair as _;
-                public == rsa.public_key().as_ref()
-            }
-            (SigningKey::Es256(ec), PublicKey::P256(point)) => {
-                use aws_lc_rs::signature::KeyPair as _;
-                point == ec.public_key().as_ref()
-            }
+            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => public == rsa.public_key(),
+            (SigningKey::Es256(ec), PublicKey::P256(point)) => point == ec.public_key(),
             _ => false,
         };
         if !matches {
@@ -305,25 +298,11 @@ impl Signer {
     /// SHA-256) for an RSA key, `ES256` (ECDSA P-256 with SHA-256, the
     /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key.
     pub fn sign_input(&self, input: &[u8]) -> Result<Vec<u8>, String> {
-        let random = aws_lc_rs::rand::SystemRandom::new();
         match &self.key {
-            SigningKey::Rsa(key) => {
-                let mut signature = vec![0; key.public_modulus_len()];
-                key.sign(
-                    &aws_lc_rs::signature::RSA_PKCS1_SHA256,
-                    &random,
-                    input,
-                    &mut signature,
-                )
-                .map_err(|_| "RS256 signing failed".to_owned())?;
-                Ok(signature)
-            }
-            SigningKey::Es256(key) => Ok(key
-                .sign(&random, input)
-                .map_err(|_| "ES256 signing failed".to_owned())?
-                .as_ref()
-                .to_vec()),
+            SigningKey::Rsa(key) => key.sign(input),
+            SigningKey::Es256(key) => key.sign(input),
         }
+        .map_err(|e| e.to_string())
     }
 
     /// [`Self::sign_input`] for an RSA signer.
@@ -334,16 +313,11 @@ impl Signer {
 
 /// The refusal of the RSA signing key `der` (PKCS #8 or PKCS #1) when it is
 /// under [`MIN_RSA_BITS`], naming its size; `None` for any other key, whose
-/// refusal is the general one. aws-lc-rs refuses such a key without saying
+/// refusal is the general one. The library refuses such a key without saying
 /// why, so the size is read here.
 fn rsa_too_small(der: &[u8]) -> Option<String> {
-    use rsa::pkcs1::DecodeRsaPrivateKey as _;
-    use rsa::pkcs8::DecodePrivateKey as _;
-    let key = rsa::PrivateKey::from_pkcs8_der(der)
-        .or_else(|_| rsa::PrivateKey::from_pkcs1_der(der))
-        .ok()?;
-    let bits = key.n().bit_width();
-    (usize::try_from(bits).ok()? < MIN_RSA_BITS).then(|| {
+    let bits = rsa_private_key_bits(der)?;
+    (bits < MIN_RSA_BITS).then(|| {
         format!(
             "the signing key is an RSA key of {bits} bits; {JWS_ALG} needs one of at least \
              {MIN_RSA_BITS} bits"
@@ -351,36 +325,68 @@ fn rsa_too_small(der: &[u8]) -> Option<String> {
     })
 }
 
-/// An `ES256` key pair from a SEC1 `EC PRIVATE KEY`
-/// ([RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html)): p256 reads
-/// it, and aws-lc-rs takes the scalar and the point.
-fn es256_from_sec1(der: &[u8]) -> Result<aws_lc_rs::signature::EcdsaKeyPair, String> {
-    let secret = p256::SecretKey::from_sec1_der(der)
-        .map_err(|e| format!("the signing key is not an EC P-256 key: {e}"))?;
-    let point = secret.public_key().to_sec1_bytes();
-    aws_lc_rs::signature::EcdsaKeyPair::from_private_key_and_public_key(
-        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-        secret.to_bytes().as_slice(),
-        &point,
-    )
-    .map_err(|e| format!("the signing key is not an EC P-256 key that can sign: {e}"))
+/// The modulus size of the RSA private key `der`, a PKCS #8 `PrivateKeyInfo`
+/// or a PKCS #1 `RSAPrivateKey`: `None` when it is neither.
+fn rsa_private_key_bits(der: &[u8]) -> Option<usize> {
+    let (0x30, key, _, _) = der_element(der)? else {
+        return None;
+    };
+    // Both start with a version. PKCS #1 has the modulus next; PKCS #8 has the
+    // algorithm, and the PKCS #1 key inside an OCTET STRING.
+    let (0x02, _, _, rest) = der_element(key)? else {
+        return None;
+    };
+    match der_element(rest)? {
+        (0x02, modulus, _, _) => Some(integer_bits(modulus)),
+        (0x30, algorithm, _, rest) if algorithm.starts_with(RSA_ENCRYPTION_OID) => {
+            match der_element(rest)? {
+                (0x04, inner, _, _) => rsa_private_key_bits(inner),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The size in bits of the non-negative DER INTEGER with `contents`.
+fn integer_bits(contents: &[u8]) -> usize {
+    let digits = contents
+        .iter()
+        .position(|b| *b != 0)
+        .map_or(&[][..], |first| &contents[first..]);
+    digits.first().map_or(0, |top| {
+        digits.len() * 8 - usize::try_from(top.leading_zeros()).unwrap_or(0)
+    })
+}
+
+/// The modulus and the public exponent, as DER INTEGER contents, of the
+/// PKCS #1 `RSAPublicKey` `der`.
+fn rsa_public_parts(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (0x30, key, _, _) = der_element(der)? else {
+        return None;
+    };
+    let (0x02, modulus, _, rest) = der_element(key)? else {
+        return None;
+    };
+    let (0x02, exponent, _, _) = der_element(rest)? else {
+        return None;
+    };
+    Some((modulus, exponent))
 }
 
 /// The smallest public exponent an RSA signing key may have: 65537, the
 /// first value of 17 bits that an RSA exponent can take (65536 is even).
 /// ring, the library sipnab signed with through 0.5.282, refused a key
 /// under it; aws-lc-rs does not, so the rule is kept here.
-const MIN_RSA_SIGNING_EXPONENT_BITS: u32 = 17;
+const MIN_RSA_SIGNING_EXPONENT_BITS: usize = 17;
 
 /// Refuses an RSA signing key whose public exponent, read from its PKCS#1
 /// `RSAPublicKey` DER, is under 65537. Under 17 bits is the same test: the
 /// one 17-bit value under 65537 is 65536, and no RSA key has an even
 /// exponent, since it must be coprime to the even phi(n).
 fn check_rsa_signing_exponent(public_der: &[u8]) -> Result<(), String> {
-    use rsa::pkcs1::DecodeRsaPublicKey as _;
-    let key = rsa::PublicKey::from_pkcs1_der(public_der)
-        .map_err(|e| format!("its public key does not parse: {e}"))?;
-    if key.e().bit_width() < MIN_RSA_SIGNING_EXPONENT_BITS {
+    let (_, exponent) = rsa_public_parts(public_der).ok_or("its public key does not parse")?;
+    if integer_bits(exponent) < MIN_RSA_SIGNING_EXPONENT_BITS {
         return Err("its public exponent is under 65537".into());
     }
     Ok(())
@@ -389,7 +395,7 @@ fn check_rsa_signing_exponent(public_der: &[u8]) -> Result<(), String> {
 /// The certificate a container is encrypted to.
 pub enum Recipient {
     /// An RSA key: the content key is encrypted `RSA-OAEP`.
-    Rsa(rsa::PublicKey),
+    Rsa(jose::RsaEncryptionKey),
     /// An EC P-256 key, as the uncompressed point: the content key is
     /// wrapped under a key agreed `ECDH-ES+A256KW`.
     P256(Vec<u8>),
@@ -405,20 +411,27 @@ impl Recipient {
             .first()
             .ok_or("the recipient file holds no certificate (PEM `CERTIFICATE`)")?;
         let spki = subject_public_key_info(leaf)?;
-        if let PublicKey::P256(point) = public_key(spki)? {
-            p256::PublicKey::from_sec1_bytes(point)
-                .map_err(|e| format!("the recipient certificate's EC key does not parse: {e}"))?;
-            return Ok(Self::P256(point.to_vec()));
-        }
-        let key = rsa::PublicKey::from_public_key_der(spki)
-            .map_err(|e| format!("the recipient certificate's RSA key does not parse: {e}"))?;
-        let bits = key.size().saturating_mul(8);
+        let public = match public_key(spki)? {
+            PublicKey::P256(point) => {
+                // An agreement is what shows that the point is on the curve.
+                jose::p256_ephemeral(point).map_err(|e| {
+                    format!("the recipient certificate's EC key does not parse: {e}")
+                })?;
+                return Ok(Self::P256(point.to_vec()));
+            }
+            PublicKey::Rsa(public) => public,
+        };
+        let bits = rsa_public_parts(public)
+            .map(|(modulus, _)| integer_bits(modulus))
+            .ok_or("the recipient certificate's RSA key does not parse")?;
         if bits < MIN_RSA_BITS {
             return Err(format!(
                 "the recipient certificate's RSA key is {bits} bits; at least {MIN_RSA_BITS} are required"
             ));
         }
-        Ok(Self::Rsa(key))
+        jose::RsaEncryptionKey::from_spki(spki)
+            .map(Self::Rsa)
+            .map_err(|e| format!("the recipient certificate's RSA key does not parse: {e}"))
     }
 }
 
@@ -432,15 +445,10 @@ pub fn a256cbc_hs512_seal(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Result<(Vec<u8>, [u8; 32]), String> {
-    use cbc::cipher::{BlockModeEncrypt as _, KeyIvInit as _};
-    use hmac::Mac as _;
-    let (mac_key, enc_key) = key.split_at(32);
-    let ciphertext = cbc::Encryptor::<aes::Aes256>::new_from_slices(enc_key, iv)
-        .map_err(|e| format!("AES-256-CBC key: {e}"))?
-        .encrypt_padded_vec::<cbc::cipher::block_padding::Pkcs7>(plaintext);
-    let mac = cbc_hs512_mac(mac_key, iv, aad, &ciphertext)?;
-    let mut tag = [0; 32];
-    tag.copy_from_slice(&mac.finalize().into_bytes()[..32]);
+    let (mac_key, enc_key) = split_key(key);
+    let ciphertext =
+        jose::aes256_cbc_encrypt(&enc_key, iv, plaintext).map_err(|e| e.to_string())?;
+    let tag = cbc_hs512_tag(&mac_key, iv, aad, &ciphertext)?;
     Ok((ciphertext, tag))
 }
 
@@ -453,39 +461,38 @@ pub fn a256cbc_hs512_open(
     ciphertext: &[u8],
     tag: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
-    use cbc::cipher::{BlockModeDecrypt as _, KeyIvInit as _};
-    use hmac::Mac as _;
-    let (mac_key, enc_key) = key.split_at(32);
-    cbc_hs512_mac(mac_key, iv, aad, ciphertext)?
-        .verify_truncated_left(tag)
-        .map_err(|_| "the authentication tag does not match".to_owned())?;
-    let mut buf = ciphertext.to_vec();
-    let plaintext = cbc::Decryptor::<aes::Aes256>::new_from_slices(enc_key, iv)
-        .map_err(|e| format!("AES-256-CBC key: {e}"))?
-        .decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut buf)
-        .map_err(|e| format!("AES-256-CBC: {e}"))?;
-    Ok(plaintext.to_vec())
+    let (mac_key, enc_key) = split_key(key);
+    if !crypto::constant_time_eq(&cbc_hs512_tag(&mac_key, iv, aad, ciphertext)?, tag) {
+        return Err("the authentication tag does not match".to_owned());
+    }
+    jose::aes256_cbc_decrypt(&enc_key, iv, ciphertext).map_err(|e| e.to_string())
 }
 
-/// The HMAC-SHA-512 of [RFC 7518 section 5.2.2.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-5.2.2.1), before truncation.
-fn cbc_hs512_mac(
+/// The MAC key and the encryption key, the two halves of an `A256CBC-HS512`
+/// key.
+fn split_key(key: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
+    let (mut mac, mut enc) = ([0; 32], [0; 32]);
+    mac.copy_from_slice(&key[..32]);
+    enc.copy_from_slice(&key[32..]);
+    (mac, enc)
+}
+
+/// The authentication tag of [RFC 7518 section 5.2.2.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-5.2.2.1):
+/// the first half of the HMAC-SHA-512.
+fn cbc_hs512_tag(
     mac_key: &[u8],
     iv: &[u8],
     aad: &[u8],
     ciphertext: &[u8],
-) -> Result<hmac::Hmac<sha2::Sha512>, String> {
-    use hmac::{KeyInit as _, Mac as _};
+) -> Result<[u8; 32], String> {
     let aad_bits = u64::try_from(aad.len())
         .ok()
         .and_then(|n| n.checked_mul(8))
         .ok_or("the AAD is too long")?;
-    let mut mac = hmac::Hmac::<sha2::Sha512>::new_from_slice(mac_key)
-        .map_err(|e| format!("HMAC-SHA-512 key: {e}"))?;
-    mac.update(aad);
-    mac.update(iv);
-    mac.update(ciphertext);
-    mac.update(&aad_bits.to_be_bytes());
-    Ok(mac)
+    let mac = crypto::hmac_sha512(mac_key, &[aad, iv, ciphertext, &aad_bits.to_be_bytes()]);
+    let mut tag = [0; 32];
+    tag.copy_from_slice(&mac[..32]);
+    Ok(tag)
 }
 
 /// The signed form of `unsigned`: a General JWS JSON Serialization.
@@ -597,14 +604,8 @@ fn encrypt_under(
     if recipients.is_empty() {
         return Err("the container has no recipient to encrypt to".into());
     }
-    let random = aws_lc_rs::rand::SystemRandom::new();
-    let fresh = || "the system random source failed".to_owned();
-    let cek: [u8; 64] = aws_lc_rs::rand::generate(&random)
-        .map_err(|_| fresh())?
-        .expose();
-    let iv: [u8; 16] = aws_lc_rs::rand::generate(&random)
-        .map_err(|_| fresh())?
-        .expose();
+    let cek: [u8; 64] = crypto::random().map_err(|e| e.to_string())?;
+    let iv: [u8; 16] = crypto::random().map_err(|e| e.to_string())?;
     let protected = headers
         .protected
         .as_ref()
@@ -615,15 +616,11 @@ fn encrypt_under(
     for recipient in recipients {
         let (header, encrypted_key) = match recipient {
             Recipient::Rsa(key) => {
-                let mut seed = Prefilled::new(&random)?;
-                let encrypted_key = key
-                    .encrypt(&mut seed, rsa::Oaep::<sha1::Sha1>::new(), &cek)
-                    .map_err(|e| format!("RSA-OAEP: {e}"))?;
-                seed.finish()?;
+                let encrypted_key = key.encrypt(&cek).map_err(|e| e.to_string())?;
                 (headers.recipient.clone(), encrypted_key)
             }
             Recipient::P256(point) => {
-                let (epk, kek) = ecdh_es_kek_for(point, &random)?;
+                let (epk, kek) = ecdh_es_kek_for(point)?;
                 (
                     Some(serde_json::json!({ "alg": JWE_ALG_ECDH, "epk": epk })),
                     aes_key_wrap(&kek, &cek)?,
@@ -1019,9 +1016,7 @@ fn decrypt_layer(
         }
         let encrypted_key = b64u_field(recipient, "encrypted_key")?;
         let opened = match (&key, alg.as_deref()) {
-            (DecryptionKey::Rsa(rsa), Some(JWE_ALG)) => rsa
-                .decrypt(rsa::Oaep::<sha1::Sha1>::new(), &encrypted_key)
-                .ok(),
+            (DecryptionKey::Rsa(rsa), Some(JWE_ALG)) => rsa.decrypt(&encrypted_key),
             (DecryptionKey::P256(secret), Some(agreement)) if agreement != JWE_ALG => {
                 content_key_by_ecdh(secret, &headers, agreement, &encrypted_key)?
             }
@@ -1306,26 +1301,24 @@ fn verify_layer(
             .ok_or("a signature carries no `x5c` certificate")?;
         // The algorithm the key's type allows, and the `alg` must agree:
         // a changed `alg` cannot pick another verification.
-        let (algorithm, public): (&dyn aws_lc_rs::signature::VerificationAlgorithm, &[u8]) =
+        type Verify = fn(&[u8], &[u8], &[u8]) -> bool;
+        let (verify, public): (Verify, &[u8]) =
             match (public_key(subject_public_key_info(leaf)?)?, alg.as_deref()) {
-                (PublicKey::Rsa(key), Some(JWS_ALG)) => {
-                    (&aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256, key)
-                }
-                (PublicKey::P256(point), Some(JWS_ALG_ES256)) => {
-                    (&aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED, point)
-                }
+                (PublicKey::Rsa(key), Some(JWS_ALG)) => (jose::verify_rs256, key),
+                (PublicKey::P256(point), Some(JWS_ALG_ES256)) => (jose::verify_es256, point),
                 _ => {
                     return Err(format!(
                         "a signature's alg {alg:?} is not the algorithm of its certificate's key"
                     ));
                 }
             };
-        aws_lc_rs::signature::UnparsedPublicKey::new(algorithm, public)
-            .verify(
-                format!("{protected_b64}.{payload_b64}").as_bytes(),
-                &b64u_field(signature, "signature")?,
-            )
-            .map_err(|_| "a signature does not verify against its certificate".to_owned())?;
+        if !verify(
+            public,
+            format!("{protected_b64}.{payload_b64}").as_bytes(),
+            &b64u_field(signature, "signature")?,
+        ) {
+            return Err("a signature does not verify against its certificate".to_owned());
+        }
         named.extend(one_header(&headers, "uuid")?);
         signer.get_or_insert(chain);
     }
@@ -1490,31 +1483,38 @@ fn b64u_field(value: &serde_json::Value, name: &str) -> Result<Vec<u8>, String> 
 /// The private key an encrypted container is opened with.
 enum DecryptionKey {
     /// An RSA key, for an `RSA-OAEP` recipient.
-    Rsa(Box<rsa::PrivateKey>),
+    Rsa(jose::RsaDecryptionKey),
     /// An EC P-256 key, for an `ECDH-ES+A256KW` or `ECDH-ES` recipient.
-    P256(p256::SecretKey),
+    P256(jose::P256KeyAgreement),
 }
 
 /// A PEM private key: RSA (PKCS #8 or PKCS #1) or EC P-256 (PKCS #8 or
 /// SEC1 `EC PRIVATE KEY`).
 fn decryption_key(pem: &str) -> Result<DecryptionKey, String> {
-    // p256 and rsa implement the one `pkcs8` 0.11 trait.
-    use p256::pkcs8::DecodePrivateKey as _;
-    use rsa::pkcs1::DecodeRsaPrivateKey as _;
-    if let Ok(key) =
-        rsa::PrivateKey::from_pkcs8_pem(pem).or_else(|_| rsa::PrivateKey::from_pkcs1_pem(pem))
-    {
-        return Ok(DecryptionKey::Rsa(Box::new(key)));
-    }
-    pem_blocks(pem)
-        .into_iter()
+    let blocks = pem_blocks(pem);
+    let rsa = |key: Result<jose::RsaDecryptionKey, _>| key.ok().map(DecryptionKey::Rsa);
+    let ec = |der: &[u8]| {
+        jose::P256KeyAgreement::from_der(der)
+            .ok()
+            .map(DecryptionKey::P256)
+    };
+    blocks
+        .iter()
         .find_map(|(label, der)| match label.as_str() {
-            "PRIVATE KEY" => p256::SecretKey::from_pkcs8_der(&der).ok(),
-            "EC PRIVATE KEY" => p256::SecretKey::from_sec1_der(&der).ok(),
+            "PRIVATE KEY" => rsa(jose::RsaDecryptionKey::from_pkcs8(der)).or_else(|| ec(der)),
+            "RSA PRIVATE KEY" => rsa(jose::RsaDecryptionKey::from_pkcs1(der)),
+            "EC PRIVATE KEY" => ec(der),
             _ => None,
         })
-        .map(DecryptionKey::P256)
-        .ok_or_else(|| "the private key is neither a PEM RSA key nor a PEM EC P-256 key".into())
+        .ok_or_else(
+            || match blocks.iter().find_map(|(_, der)| rsa_private_key_bits(der)) {
+                Some(bits) if !(MIN_RSA_BITS..=8192).contains(&bits) => format!(
+                    "the private key is an RSA key of {bits} bits; sipnab opens a container with \
+                     one of {MIN_RSA_BITS} to 8192 bits"
+                ),
+                _ => "the private key is neither a PEM RSA key nor a PEM EC P-256 key".into(),
+            },
+        )
 }
 
 /// The content key of an ECDH-ES recipient whose headers are `headers`,
@@ -1527,7 +1527,7 @@ fn decryption_key(pem: &str) -> Result<DecryptionKey, String> {
 ///
 /// An `epk`, `apu` or `apv` that is not what [RFC 7518 section 4.6.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6.1) says.
 fn content_key_by_ecdh(
-    secret: &p256::SecretKey,
+    secret: &jose::P256KeyAgreement,
     headers: &[&serde_json::Value],
     alg: &str,
     encrypted_key: &[u8],
@@ -1546,7 +1546,8 @@ fn content_key_by_ecdh(
         }
     };
     let (apu, apv) = (party("apu")?, party("apv")?);
-    let Some(z) = ecdh_static(secret, &point) else {
+    // `None`: the point is not on the curve.
+    let Some(z) = secret.agree(&point) else {
         return Ok(None);
     };
     if alg == JWE_ALG_ECDH_DIRECT {
@@ -1561,37 +1562,14 @@ fn content_key_by_ecdh(
     Ok(aes_key_unwrap(&kek, encrypted_key).ok())
 }
 
-/// The ECDH shared secret `Z` of `secret` and the uncompressed P-256
-/// `point`, or `None` when the point is not on the curve.
-fn ecdh_static(secret: &p256::SecretKey, point: &[u8]) -> Option<Vec<u8>> {
-    let public = p256::PublicKey::from_sec1_bytes(point).ok()?;
-    let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), public.as_affine());
-    Some(shared.raw_secret_bytes().to_vec())
-}
-
 /// A fresh ephemeral key agreed with the recipient's uncompressed P-256
 /// `point`: the ephemeral public key as the JWK `epk`, and the
 /// `ECDH-ES+A256KW` key-encryption key derived from the agreement with no
 /// `apu` or `apv`.
-fn ecdh_es_kek_for(
-    point: &[u8],
-    random: &aws_lc_rs::rand::SystemRandom,
-) -> Result<(serde_json::Value, [u8; 32]), String> {
-    use aws_lc_rs::agreement;
-    let ephemeral = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, random)
-        .map_err(|_| "the system random source failed".to_owned())?;
-    let public = ephemeral
-        .compute_public_key()
-        .map_err(|_| "the ephemeral EC key has no public key".to_owned())?;
-    let epk = jwk_of_point(public.as_ref())?;
-    let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, point);
-    let kek = agreement::agree_ephemeral(
-        ephemeral,
-        peer,
-        "ECDH with the recipient's EC key failed".to_owned(),
-        |z| Ok(concat_kdf(z, JWE_ALG_ECDH, &[], &[], 32)),
-    )?;
-    let kek: [u8; 32] = kek
+fn ecdh_es_kek_for(point: &[u8]) -> Result<(serde_json::Value, [u8; 32]), String> {
+    let (public, z) = jose::p256_ephemeral(point).map_err(|e| e.to_string())?;
+    let epk = jwk_of_point(&public)?;
+    let kek: [u8; 32] = concat_kdf(&z, JWE_ALG_ECDH, &[], &[], 32)
         .try_into()
         .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
     Ok((epk, kek))
@@ -1639,7 +1617,6 @@ fn point_of_jwk(jwk: &serde_json::Value) -> Result<Vec<u8>, String> {
 /// `apv` and `SuppPubInfo` the key length in bits.
 #[must_use]
 pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Vec<u8> {
-    use sha2::Digest as _;
     let field = |bytes: &[u8]| {
         let mut out = u32::try_from(bytes.len())
             .unwrap_or(u32::MAX)
@@ -1656,23 +1633,16 @@ pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Ve
     let mut out = Vec::with_capacity(len + 32);
     let mut round: u32 = 1;
     while out.len() < len {
-        let mut hash = sha2::Sha256::new();
+        let mut hash = crypto::Sha256::new();
         hash.update(round.to_be_bytes());
         hash.update(z);
         hash.update(&other);
-        out.extend_from_slice(&hash.finalize());
+        out.extend_from_slice(&hash.finish());
         round = round.saturating_add(1);
     }
     out.truncate(len);
     out
 }
-
-/// The default initial value of AES key wrap
-/// ([RFC 3394 section 2.2.3.1](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.3.1)):
-/// the starting value of the integrity check register `A`, which unwrapping
-/// must reproduce. A public constant every implementation shares, not key
-/// material.
-const RFC3394_DEFAULT_A: [u8; 8] = [0xA6; 8];
 
 /// AES-256 key wrap ([RFC 3394 section 2.2.1](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.1))
 /// of `key`, a whole number of 64-bit blocks, at least two, under `kek`.
@@ -1681,35 +1651,10 @@ const RFC3394_DEFAULT_A: [u8; 8] = [0xA6; 8];
 ///
 /// A `key` that is not a whole number of at least two 64-bit blocks.
 pub fn aes_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, String> {
-    use aes::cipher::{BlockCipherEncrypt as _, KeyInit as _};
     if !key.len().is_multiple_of(8) || key.len() < 16 {
         return Err("AES key wrap takes a whole number of at least two 64-bit blocks".into());
     }
-    let cipher = aes::Aes256::new_from_slice(kek).map_err(|e| format!("AES-256 key: {e}"))?;
-    let mut check = RFC3394_DEFAULT_A;
-    let mut blocks: Vec<[u8; 8]> = key.as_chunks::<8>().0.to_vec();
-    let count = blocks.len() as u64;
-    for round in 0..6u64 {
-        for (index, block) in blocks.iter_mut().enumerate() {
-            let mut buffer = aes::Block::default();
-            buffer[..8].copy_from_slice(&check);
-            buffer[8..].copy_from_slice(block);
-            cipher.encrypt_block(&mut buffer);
-            let step = count * round + (index as u64) + 1;
-            for (out, (high, counter)) in check
-                .iter_mut()
-                .zip(buffer[..8].iter().zip(step.to_be_bytes()))
-            {
-                *out = high ^ counter;
-            }
-            block.copy_from_slice(&buffer[8..]);
-        }
-    }
-    let mut wrapped = check.to_vec();
-    for block in blocks {
-        wrapped.extend_from_slice(&block);
-    }
-    Ok(wrapped)
+    jose::aes256_key_wrap(kek, key).map_err(|e| e.to_string())
 }
 
 /// AES-256 key unwrap ([RFC 3394 section 2.2.2](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.2)):
@@ -1720,34 +1665,10 @@ pub fn aes_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, String> {
 /// A length that is not a wrapped key's, or an integrity check that fails:
 /// the wrong `kek`, or bytes changed.
 pub fn aes_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Vec<u8>, String> {
-    use aes::cipher::{BlockCipherDecrypt as _, KeyInit as _};
     if !wrapped.len().is_multiple_of(8) || wrapped.len() < 24 {
         return Err("a wrapped key is a whole number of at least three 64-bit blocks".into());
     }
-    let cipher = aes::Aes256::new_from_slice(kek).map_err(|e| format!("AES-256 key: {e}"))?;
-    let mut check: [u8; 8] = wrapped[..8].try_into().unwrap_or([0; 8]);
-    let mut blocks: Vec<[u8; 8]> = wrapped[8..].as_chunks::<8>().0.to_vec();
-    let count = blocks.len() as u64;
-    for round in (0..6u64).rev() {
-        for (index, block) in blocks.iter_mut().enumerate().rev() {
-            let step = count * round + (index as u64) + 1;
-            let mut buffer = aes::Block::default();
-            for (out, (high, counter)) in buffer[..8]
-                .iter_mut()
-                .zip(check.iter().zip(step.to_be_bytes()))
-            {
-                *out = high ^ counter;
-            }
-            buffer[8..].copy_from_slice(block);
-            cipher.decrypt_block(&mut buffer);
-            check.copy_from_slice(&buffer[..8]);
-            block.copy_from_slice(&buffer[8..]);
-        }
-    }
-    if check != RFC3394_DEFAULT_A {
-        return Err("the wrapped key's integrity check fails".into());
-    }
-    Ok(blocks.concat())
+    jose::aes256_key_unwrap(kek, wrapped).map_err(|e| e.to_string())
 }
 
 /// Every `-----BEGIN <label>-----` block in `text`, decoded.
@@ -1861,84 +1782,6 @@ fn public_key(spki: &[u8]) -> Result<PublicKey<'_>, String> {
         _ => Err(NOT_KNOWN.into()),
     }
 }
-
-/// Randomness drawn from the system source before RSA-OAEP runs, served to
-/// the `rsa` crate's infallible `fill_bytes`. A draw past the end is recorded
-/// and [`Prefilled::finish`] then refuses the result, so a short source never
-/// passes silently.
-struct Prefilled {
-    /// The randomness drawn before the encryption.
-    bytes: [u8; 128],
-    /// How many of `bytes` have been served.
-    used: usize,
-    /// Whether a draw asked for more than `bytes` held.
-    overrun: bool,
-}
-
-impl Prefilled {
-    /// Draw the randomness from `random`.
-    fn new(random: &aws_lc_rs::rand::SystemRandom) -> Result<Self, String> {
-        let mut bytes = [0u8; 128];
-        random
-            .fill(&mut bytes)
-            .map_err(|_| "the system random source failed".to_owned())?;
-        Ok(Self {
-            bytes,
-            used: 0,
-            overrun: false,
-        })
-    }
-
-    /// `Err` when a draw ran past the prepared bytes.
-    fn finish(self) -> Result<(), String> {
-        if self.overrun {
-            Err("RSA-OAEP drew more randomness than was prepared".into())
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Prefilled {
-    /// Serve the next `dest.len()` prepared bytes. A draw past the end fills
-    /// `dest` with zeros and records the overrun for [`Self::finish`].
-    fn fill(&mut self, dest: &mut [u8]) {
-        let end = self.used.saturating_add(dest.len());
-        match self.bytes.get(self.used..end) {
-            Some(src) => {
-                dest.copy_from_slice(src);
-                self.used = end;
-            }
-            None => {
-                dest.fill(0);
-                self.overrun = true;
-            }
-        }
-    }
-}
-
-impl rsa::rand_core::TryRng for Prefilled {
-    type Error = std::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut b = [0u8; 4];
-        self.fill(&mut b);
-        Ok(u32::from_le_bytes(b))
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut b = [0u8; 8];
-        self.fill(&mut b);
-        Ok(u64::from_le_bytes(b))
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
-        self.fill(dest);
-        Ok(())
-    }
-}
-
-impl rsa::rand_core::TryCryptoRng for Prefilled {}
 
 /// What a sealing `[[vcon.rule]]` seals its containers with: an encrypting
 /// rule signs and encrypts, a `sign_only` rule signs.
@@ -2149,16 +1992,15 @@ impl SignerTrust {
     /// chain does not lead to a trusted CA within every certificate's
     /// validity period.
     pub fn check(&self, chain: &[Vec<u8>], now: u64) -> Result<(), String> {
-        use sha2::Digest as _;
         let leaf = chain
             .first()
             .ok_or("the signature carries no certificate")?;
         if let Some(pin) = &self.sha256
-            && sha2::Sha256::digest(leaf).as_slice() != pin.as_slice()
+            && crypto::sha256(leaf).as_slice() != pin.as_slice()
         {
             return Err(format!(
                 "the signing certificate's SHA-256 fingerprint is {}, not the pinned {}",
-                colon_hex(&sha2::Sha256::digest(leaf)),
+                colon_hex(&crypto::sha256(leaf)),
                 colon_hex(pin)
             ));
         }
@@ -2331,13 +2173,12 @@ impl Opener {
     /// [`Self::open`] at `now`, in seconds since the Unix epoch: the time the
     /// signer's certificates must be valid at.
     pub fn open_at(&self, jwe: &[u8], max_unsigned: usize, now: u64) -> Result<Opened, String> {
-        use sha2::Digest as _;
         let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
         let signed = decrypt(jwe, key)?;
         let (unsigned, chain) = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
         self.trust.check(&chain, now)?;
         let signer = chain.first().cloned().unwrap_or_default();
-        let signer_sha256 = colon_hex(&sha2::Sha256::digest(&signer));
+        let signer_sha256 = colon_hex(&crypto::sha256(&signer));
         Ok(Opened {
             unsigned,
             signer_sha256,
@@ -2592,7 +2433,6 @@ impl Opener {
         now: u64,
         reporting: bool,
     ) -> Result<Reported, String> {
-        use sha2::Digest as _;
         let mut layers = Vec::new();
         let mut not_verified = Vec::new();
         let mut layout = Layout::default();
@@ -2665,7 +2505,7 @@ impl Opener {
                 self.trust.check(&chain, now)?;
             }
             let signer = chain.first().cloned().unwrap_or_default();
-            layers.push(Layer::Signed(colon_hex(&sha2::Sha256::digest(&signer))));
+            layers.push(Layer::Signed(colon_hex(&crypto::sha256(&signer))));
             current = unsigned;
         }
         // Every layer verified, so the vCon is the one the signers signed:
@@ -3059,10 +2899,9 @@ mod tests {
     /// CA.
     #[test]
     fn the_pin_compares_the_signing_certificate_fingerprint() -> TestResult {
-        use sha2::Digest as _;
         let pki = pki("pinned", 2040)?;
         let chain = x5c(&pki);
-        let right: [u8; 32] = sha2::Sha256::digest(&chain[0]).into();
+        let right: [u8; 32] = crypto::sha256(&chain[0]);
         let mut wrong = right;
         wrong[31] ^= 1;
         SignerTrust::default()
@@ -3077,7 +2916,7 @@ mod tests {
         let both = SignerTrust::from_ca_pem(&pki.ca, true)?.pinned(wrong);
         assert!(both.check(&chain, IN_2030).is_err());
         // The pin is of the signing certificate, not of the intermediate.
-        let mid: [u8; 32] = sha2::Sha256::digest(&chain[1]).into();
+        let mid: [u8; 32] = crypto::sha256(&chain[1]);
         assert!(
             SignerTrust::default()
                 .pinned(mid)
@@ -3338,13 +3177,15 @@ mod tests {
     #[test]
     fn ecdh_and_the_concat_kdf_match_rfc_7518_appendix_c() -> TestResult {
         let d = URL_SAFE_NO_PAD.decode("VEmDZpDXXK8p8N0Cndsxs924q6nS1RXFASRl6BfUqdw")?;
-        let bob = p256::SecretKey::from_slice(&d)?;
+        // The SEC1 `ECPrivateKey` of `d`: version 1 and the 32-byte scalar.
+        let sec1 = [&[0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20][..], &d].concat();
+        let bob = jose::P256KeyAgreement::from_der(&sec1)?;
         let alice = point_of_jwk(&serde_json::json!({
             "kty": "EC", "crv": "P-256",
             "x": "gI0GAILBdu7T53akrFmMyGcsF3n5dO7MmwNBHKW5SV0",
             "y": "SLW_xSffzlPWrHEVI30DHM_4egVwt3NQqeUD7nMFpps",
         }))?;
-        let z = ecdh_static(&bob, &alice).ok_or("not on the curve")?;
+        let z = bob.agree(&alice).ok_or("not on the curve")?;
         assert_eq!(
             z,
             [
@@ -3355,6 +3196,15 @@ mod tests {
         let key = concat_kdf(&z, "A128GCM", b"Alice", b"Bob", 16);
         assert_eq!(URL_SAFE_NO_PAD.encode(key), "VqqN6vgjbSBcIijNcacQGg");
         Ok(())
+    }
+
+    /// The key of its own format that the PKCS #8 `der` holds: an
+    /// `RSAPrivateKey` or an `ECPrivateKey`.
+    fn inside_pkcs8(der: &[u8]) -> Option<Vec<u8>> {
+        let (_, info, _, _) = der_element(der)?;
+        let after_version = der_element(info)?.3;
+        let after_algorithm = der_element(after_version)?.3;
+        Some(der_element(after_algorithm)?.1.to_vec())
     }
 
     /// A fresh EC P-256 key and its self-signed certificate, PEM.
@@ -3474,15 +3324,16 @@ mod tests {
     /// its size and the size `RS256` needs, in both PEM forms of the key.
     #[test]
     fn an_rsa_signing_key_under_2048_bits_is_refused_with_its_size() -> TestResult {
-        use rsa::pkcs1::EncodeRsaPrivateKey as _;
-        use rsa::pkcs8::DecodePrivateKey as _;
         let pkcs8 = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/tls_rsa/key_512.pem"
         ))?;
-        let pkcs1 = rsa::PrivateKey::from_pkcs8_pem(&pkcs8)?
-            .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)?
-            .to_string();
+        let (_, der) = pem_blocks(&pkcs8).pop().ok_or("the key's PEM block")?;
+        let inner = inside_pkcs8(&der).ok_or("the PKCS #1 key in the PKCS #8 key")?;
+        let pkcs1 = format!(
+            "-----BEGIN RSA PRIVATE KEY-----\n{}\n-----END RSA PRIVATE KEY-----\n",
+            STANDARD.encode(inner)
+        );
         for (form, key) in [("PKCS #8", pkcs8), ("PKCS #1", pkcs1)] {
             let err = Signer::from_pem(&key, &fixture("fake_grp.crt")?)
                 .err()
@@ -3545,11 +3396,10 @@ mod tests {
     /// recipient's key, and the signer is vcon-server's certificate.
     #[test]
     fn vcon_server_written_rs256_and_rsa_oaep_containers_open() -> TestResult {
-        use sha2::Digest as _;
         let dir = format!("{FIXTURES}/vcon-server");
         let read = |name: &str| std::fs::read(format!("{dir}/{name}"));
         let signer_cert = certificates(&std::fs::read_to_string(format!("{dir}/signer.crt"))?);
-        let fingerprint = colon_hex(&sha2::Sha256::digest(
+        let fingerprint = colon_hex(&crypto::sha256(
             signer_cert
                 .first()
                 .ok_or("signer.crt holds no certificate")?,
@@ -3641,17 +3491,13 @@ mod tests {
     /// from a PKCS#8 and from a SEC1 key, and sipnab verifies ring's.
     #[test]
     fn es256_agrees_with_an_independent_implementation() -> TestResult {
-        use p256::pkcs8::DecodePrivateKey as _;
         use ring::signature::KeyPair as _;
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let cert = rcgen::CertificateParams::default().self_signed(&key)?;
-        let sec1 = p256::SecretKey::from_pkcs8_der(&key.serialize_der())
-            .map_err(|e| e.to_string())?
-            .to_sec1_der()
-            .map_err(|e| e.to_string())?;
+        let sec1 = inside_pkcs8(&key.serialize_der()).ok_or("the SEC1 key in the PKCS #8 key")?;
         let sec1_pem = format!(
             "-----BEGIN EC PRIVATE KEY-----\n{}\n-----END EC PRIVATE KEY-----\n",
-            STANDARD.encode(&*sec1)
+            STANDARD.encode(&sec1)
         );
         let random = ring::rand::SystemRandom::new();
         let theirs = ring::signature::EcdsaKeyPair::from_pkcs8(

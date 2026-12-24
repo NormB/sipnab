@@ -414,6 +414,15 @@ pub fn classical_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
     })
 }
 
+/// A peer with X25519 alone for its key exchange, which the `approved`
+/// profile refuses.
+pub fn x25519_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::CryptoProvider {
+        kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519],
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    })
+}
+
 /// A peer offering only what the CNSA 2.0 profile allows: ML-KEM-1024 and
 /// TLS_AES_256_GCM_SHA384 (use it with TLS 1.3 only). It verifies every
 /// signature algorithm aws-lc-rs knows, so a refusal is sipnab's.

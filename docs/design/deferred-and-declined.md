@@ -548,7 +548,7 @@ with the reason stated above it: *"a HEP sender asserts the inner src/dst
 addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
-([`cli.rs:12497-12502`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12497-L12502)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
+([`cli.rs:12498-12503`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12498-L12503)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
@@ -615,10 +615,10 @@ the *action* — a `Finding` has no field saying whether a kill went out. The on
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
 ([`process_isolation.rs:386-398`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L386-L398)<!-- "/// The process-global send counters behind" -->,
-[`prometheus.rs:1353-1368`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1353-L1368)<!-- "let (raw, ephemeral)" -->), which count sends
+[`prometheus.rs:1380-1395`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1380-L1395)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
 ([`prometheus.rs:385`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L385)<!-- "pub security_alerts_total:" -->) and formatted
-([`:1342-1346`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1342-L1346)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
+([`:1369-1373`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1369-L1373)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
 own tests, so it renders empty in a live process.
 
 ### Why the ledger is deferred, which is not the same as "not now"
@@ -695,7 +695,7 @@ Three things changed since [`mcp-tool-roadmap.md`](mcp-tool-roadmap.md) filed
 state — needs the same opt-in treatment as shutdown."*
 
 **The opt-in treatment now exists and is proven.** `shutdown_server` shipped with
-a flag ([`cli.rs:4501-4514`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4501-L4514)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
+a flag ([`cli.rs:4502-4515`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4502-L4515)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
 ([`server.rs:192`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L192)<!-- "allow_shutdown: bool, /// Where" -->), a builder
 ([`server.rs:1081`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1081)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
 ([`server.rs:9473`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9473)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
@@ -749,7 +749,7 @@ documents *"the tool server; cloned per HTTP session"* and
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:659-684`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L659-L684)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
-argument ([`cli.rs:9029-9031`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9029-L9031)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
+argument ([`cli.rs:9030-9032`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9030-L9032)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming
 the old file, in the calling session as well as every other one, unless the
 field moves behind a shared lock. Two agents on one HTTP server would read the

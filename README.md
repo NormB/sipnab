@@ -277,7 +277,9 @@ Next:
   group. The hybrid group protects a connection that agrees on it against
   decryption later by a quantum computer, while certificates stay classical.
   The opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, uses ML-KEM-1024 alone
-  for key exchange and refuses a peer without it.
+  for key exchange and refuses a peer without it. `--tls-profile approved`,
+  the default of a later release, leaves out X25519 alone and
+  ChaCha20-Poly1305.
   [Post-quantum TLS](docs/post-quantum-tls.md) lists each connection and how
   to check the agreed group.
   [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) turns that profile on.

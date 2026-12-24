@@ -114,8 +114,6 @@ pub mod vcon_input;
 #[cfg(feature = "native")]
 pub mod resolve;
 #[cfg(feature = "tls")]
-pub mod rsa_key;
-#[cfg(feature = "tls")]
 pub mod tls;
 #[cfg(feature = "tls")]
 mod tls_account;

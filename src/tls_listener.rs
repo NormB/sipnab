@@ -554,6 +554,7 @@ async fn accept_tls(
         tokio::spawn(async move {
             match tokio::time::timeout(handshake_timeout, acceptor.accept(socket)).await {
                 Ok(Ok(stream)) => {
+                    crate::tls_files::unapproved::accepted(Some(peer.ip()), stream.get_ref().1);
                     if let Some(client) = verified_client(&stream) {
                         // Debug-formatted strings: a name in a certificate
                         // is the CA's to choose, and quoting and escaping it

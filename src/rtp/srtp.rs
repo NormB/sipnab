@@ -7,7 +7,7 @@
 //! (SDES key exchange, RFC 4568) and from a manual key file format used with
 //! the `--srtp-keys` CLI option. Also implements the RFC 3711 AES-CM key
 //! derivation, payload cipher, and stateful auth-tag verification;
-//! HMAC-SHA1 computation is deferred to a `crate::crypto::CryptoBackend`
+//! HMAC-SHA1 computation is deferred to a `crate::analysis_crypto::CryptoBackend`
 //! implementation.
 
 use std::path::Path;
@@ -16,6 +16,7 @@ use anyhow::{Context, Result};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use crate::analysis_crypto::aes_encrypt_blocks;
 use crate::sip::sdp::SdpCrypto;
 
 /// SRTP key material extracted from an SDP `a=crypto` line or manual key file.
@@ -439,8 +440,6 @@ fn aes_cm_prf(
     label: u8,
     output_len: usize,
 ) -> Result<Vec<u8>> {
-    use aes::cipher::{BlockCipherEncrypt, KeyInit};
-
     if master_salt.len() > 14 {
         anyhow::bail!(
             "SRTP master salt too long: {} bytes (max 14)",
@@ -454,32 +453,17 @@ fn aes_cm_prf(
     iv[..master_salt.len()].copy_from_slice(master_salt);
     iv[7] ^= label; // 2^48 ⇒ octet index 7 within the 14-byte salt
 
-    // Encrypt one counter block with the correctly-sized AES key.
-    let encrypt_block = |block: &mut [u8; 16]| -> Result<()> {
-        let mut b = aes::Block::from(*block);
-        match master_key.len() {
-            16 => aes::Aes128::new_from_slice(master_key)
-                .map_err(|e| anyhow::anyhow!("AES-128 key error: {e}"))?
-                .encrypt_block(&mut b),
-            32 => aes::Aes256::new_from_slice(master_key)
-                .map_err(|e| anyhow::anyhow!("AES-256 key error: {e}"))?
-                .encrypt_block(&mut b),
-            n => anyhow::bail!("SRTP master key must be 16 or 32 bytes, got {n}"),
-        }
-        block.copy_from_slice(b.as_slice());
-        Ok(())
-    };
-
-    let mut out = Vec::with_capacity(output_len + 16);
+    // Successive counter blocks, encrypted under the master key.
+    let mut blocks: Vec<[u8; 16]> = Vec::with_capacity(output_len.div_ceil(16));
     let mut counter: u16 = 0;
-    while out.len() < output_len {
+    for _ in 0..output_len.div_ceil(16) {
         let mut block = iv;
-        block[14] = (counter >> 8) as u8;
-        block[15] = (counter & 0xff) as u8;
-        encrypt_block(&mut block)?;
-        out.extend_from_slice(&block);
+        block[14..].copy_from_slice(&counter.to_be_bytes());
+        blocks.push(block);
         counter = counter.wrapping_add(1);
     }
+    aes_encrypt_blocks(master_key, &mut blocks)?;
+    let mut out = blocks.into_flattened();
     out.truncate(output_len);
     Ok(out)
 }
@@ -525,44 +509,16 @@ fn srtp_cipher_iv(session_salt: &[u8], ssrc: u32, packet_index: u64) -> [u8; 16]
 ///
 /// Fails if `session_key` is neither 16 nor 32 bytes.
 fn srtp_aes_cm_keystream(session_key: &[u8], iv: [u8; 16], len: usize) -> Result<Vec<u8>> {
-    use aes::cipher::{BlockCipherEncrypt, KeyInit};
-
     // Lay out successive counter blocks (iv, iv+1, iv+2, …), then encrypt each
     // in place. The block cipher is instantiated once for the whole keystream.
-    let block_count = len.div_ceil(16);
-    let mut out = vec![0u8; block_count * 16];
+    let mut blocks = vec![[0u8; 16]; len.div_ceil(16)];
     let mut counter = iv;
-    for chunk in out.chunks_mut(16) {
-        chunk.copy_from_slice(&counter);
+    for block in &mut blocks {
+        *block = counter;
         incr_be_128(&mut counter);
     }
-
-    let mut encrypt_all = |cipher_block: &mut dyn FnMut(&mut aes::Block)| {
-        // `out` is sized to a whole number of 16-byte blocks, so every chunk is
-        // exactly 16 bytes — copy into a fixed array (no fallible conversion).
-        for chunk in out.chunks_mut(16) {
-            let mut arr = [0u8; 16];
-            arr.copy_from_slice(chunk);
-            let mut b = aes::Block::from(arr);
-            cipher_block(&mut b);
-            chunk.copy_from_slice(b.as_slice());
-        }
-    };
-
-    match session_key.len() {
-        16 => {
-            let c = aes::Aes128::new_from_slice(session_key)
-                .map_err(|e| anyhow::anyhow!("AES-128 key error: {e}"))?;
-            encrypt_all(&mut |b| c.encrypt_block(b));
-        }
-        32 => {
-            let c = aes::Aes256::new_from_slice(session_key)
-                .map_err(|e| anyhow::anyhow!("AES-256 key error: {e}"))?;
-            encrypt_all(&mut |b| c.encrypt_block(b));
-        }
-        n => anyhow::bail!("SRTP session key must be 16 or 32 bytes, got {n}"),
-    }
-
+    aes_encrypt_blocks(session_key, &mut blocks)?;
+    let mut out = blocks.into_flattened();
     out.truncate(len);
     Ok(out)
 }
@@ -734,7 +690,7 @@ const SRTP_AUTH_KEY_LEN: usize = 20;
 pub fn verify_srtp_auth_tag(
     packet: &[u8],
     key_material: &SrtpKeyMaterial,
-    crypto: &dyn crate::crypto::CryptoBackend,
+    crypto: &dyn crate::analysis_crypto::CryptoBackend,
 ) -> Result<bool> {
     let tag_len = auth_tag_len(&key_material.suite);
     if packet.len() < 12 + tag_len {
@@ -803,7 +759,7 @@ fn srtp_tag_matches(
     session_auth_key: &[u8],
     roc: u32,
     tag_len: usize,
-    crypto: &dyn crate::crypto::CryptoBackend,
+    crypto: &dyn crate::analysis_crypto::CryptoBackend,
 ) -> Result<bool> {
     let mut hmac_input = auth_portion.to_vec();
     hmac_input.extend_from_slice(&roc.to_be_bytes());
@@ -879,7 +835,7 @@ impl SrtpRocTracker {
         &mut self,
         packet: &[u8],
         key_material: &SrtpKeyMaterial,
-        crypto: &dyn crate::crypto::CryptoBackend,
+        crypto: &dyn crate::analysis_crypto::CryptoBackend,
     ) -> Result<bool> {
         Ok(self.verify_roc(packet, key_material, crypto)?.is_some())
     }
@@ -910,7 +866,7 @@ impl SrtpRocTracker {
         &mut self,
         packet: &[u8],
         key_material: &SrtpKeyMaterial,
-        crypto: &dyn crate::crypto::CryptoBackend,
+        crypto: &dyn crate::analysis_crypto::CryptoBackend,
     ) -> Result<Option<u32>> {
         let tag_len = auth_tag_len(&key_material.suite);
         if packet.len() < 12 + tag_len {
@@ -945,7 +901,7 @@ impl SrtpRocTracker {
         packet: &[u8],
         tag_len: usize,
         session_auth_key: &[u8],
-        crypto: &dyn crate::crypto::CryptoBackend,
+        crypto: &dyn crate::analysis_crypto::CryptoBackend,
     ) -> Result<Option<u32>> {
         if packet.len() < 12 + tag_len {
             anyhow::bail!(
@@ -1143,7 +1099,7 @@ pub struct SrtpContext {
     /// Per-SSRC rollover-counter state shared across all candidate keys.
     tracker: SrtpRocTracker,
     /// Backend used for HMAC-SHA1 auth-tag verification.
-    crypto: Box<dyn crate::crypto::CryptoBackend>,
+    crypto: Box<dyn crate::analysis_crypto::CryptoBackend>,
     /// Memoized session keys per candidate key, so the AES-CM KDF runs once per
     /// key material instead of on every packet.
     session_cache: SessionKeyCache,
@@ -1153,7 +1109,10 @@ pub struct SrtpContext {
 
 impl SrtpContext {
     /// Create a context from pre-extracted key material.
-    pub fn new(keys: Vec<SrtpKeyMaterial>, crypto: Box<dyn crate::crypto::CryptoBackend>) -> Self {
+    pub fn new(
+        keys: Vec<SrtpKeyMaterial>,
+        crypto: Box<dyn crate::analysis_crypto::CryptoBackend>,
+    ) -> Self {
         Self {
             keys,
             tracker: SrtpRocTracker::new(),
@@ -1171,7 +1130,7 @@ impl SrtpContext {
     /// (see `parse_srtp_key_file`).
     pub fn from_key_file(
         path: &Path,
-        crypto: Box<dyn crate::crypto::CryptoBackend>,
+        crypto: Box<dyn crate::analysis_crypto::CryptoBackend>,
     ) -> Result<Self> {
         Ok(Self::new(parse_srtp_key_file(path)?, crypto))
     }
@@ -1287,7 +1246,7 @@ impl SrtpContext {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
-    use crate::crypto::{AwsLcCryptoBackend, CryptoBackend};
+    use crate::analysis_crypto::{AwsLcCryptoBackend, CryptoBackend};
 
     /// Any error a fixture builder can fail with; `?` converts into it.
     pub(crate) type TestError = Box<dyn std::error::Error>;
@@ -1353,7 +1312,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::CryptoBackend;
+    use crate::analysis_crypto::CryptoBackend;
     use std::io::Write;
 
     type TestError = Box<dyn std::error::Error>;
@@ -1838,7 +1797,7 @@ mod tests {
     /// tag, and counts the packet.
     #[test]
     fn srtp_context_authenticates_and_decrypts() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         let mk =
             crate::test_material::bytes_for("srtp-srtp-context-authenticates-and-decrypts-mk", 16);
         let ms = vec![0x44u8; 14];
@@ -1872,7 +1831,7 @@ mod tests {
     /// SrtpContext holding only an unrelated key never yields plaintext.
     #[test]
     fn srtp_context_rejects_wrong_key() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         let packet = build_valid_srtp_packet(
             &crate::test_material::array_for::<16>("srtp-srtp-context-rejects-wrong-key-arg"),
             &crate::test_material::array_for::<14>("srtp-srtp-context-rejects-wrong-key-arg-2"),
@@ -1907,7 +1866,7 @@ mod tests {
     /// matching packet.
     #[test]
     fn srtp_context_add_sdes_then_decrypts() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         // SDES inline key||salt for AES_CM_128_HMAC_SHA1_80.
         let mk = crate::test_material::bytes_for("srtp-srtp-context-add-sdes-then-decrypts-mk", 16);
         let ms = vec![0x02u8; 14];
@@ -1936,7 +1895,7 @@ mod tests {
     /// sequence wrap, and None for a forged tag.
     #[test]
     fn verify_roc_returns_authenticating_roc() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
         let mk =
             crate::test_material::bytes_for("srtp-verify-roc-returns-authenticating-roc-mk", 16);
         let ms = vec![0x44u8; 14];
@@ -1994,7 +1953,7 @@ mod tests {
     /// makes verification fail.
     #[test]
     fn verify_auth_tag_with_known_key() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-with-known-key-key", 16);
         let salt = crate::test_material::bytes_for("srtp-verify-auth-tag-with-known-key-salt", 14);
@@ -2047,7 +2006,7 @@ mod tests {
     /// A tag computed under a different master key does not verify.
     #[test]
     fn verify_auth_tag_wrong_key_fails() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-wrong-key-fails-key", 16);
         let wrong_key =
@@ -2101,7 +2060,7 @@ mod tests {
     /// rejects stale-ROC tags, and rejects tampered tags.
     #[test]
     fn roc_tracker_follows_sequence_rollover() -> Result<(), TestError> {
-        use crate::crypto::AwsLcCryptoBackend;
+        use crate::analysis_crypto::AwsLcCryptoBackend;
 
         let key =
             crate::test_material::bytes_for("srtp-roc-tracker-follows-sequence-rollover-key", 16);
@@ -2205,7 +2164,7 @@ mod tests {
             media_port: None,
         };
 
-        let stub = crate::crypto::StubCryptoBackend;
+        let stub = crate::analysis_crypto::StubCryptoBackend;
         let result = verify_srtp_auth_tag(&[0u8; 10], &material, &stub);
         assert!(result.is_err(), "Too-short packet should error");
         Ok(())
@@ -2270,7 +2229,7 @@ mod tests {
     /// end-to-end through verify_srtp_auth_tag.
     #[test]
     fn verify_auth_tag_with_derived_key() -> Result<(), TestError> {
-        use crate::crypto::{AwsLcCryptoBackend, CryptoBackend};
+        use crate::analysis_crypto::{AwsLcCryptoBackend, CryptoBackend};
 
         let crypto = AwsLcCryptoBackend;
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-with-derived-key-key", 16);

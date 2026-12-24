@@ -991,12 +991,13 @@ pub struct MetricsConfig {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct TlsConfig {
-    /// `hybrid` (the default) or `cnsa2`; see [`TlsProfile`].
+    /// `hybrid` (the default), `approved` or `cnsa2`; see [`TlsProfile`].
     pub profile: Option<TlsProfile>,
 }
 
 /// Which algorithms sipnab's TLS endpoints offer and accept
-/// (`--tls-profile`, `[tls] profile`). docs/tls-cnsa2.md.
+/// (`--tls-profile`, `[tls] profile`). docs/post-quantum-tls.md and
+/// docs/tls-cnsa2.md.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsProfile {
@@ -1004,6 +1005,10 @@ pub enum TlsProfile {
     /// secp256r1 and secp384r1; every certificate type rustls verifies.
     #[default]
     Hybrid,
+    /// `hybrid` without the two algorithms no NIST standard approves, plain
+    /// X25519 and ChaCha20-Poly1305: X25519MLKEM768, secp256r1 and secp384r1
+    /// with AES-GCM; TLS 1.3 and 1.2. The coming default.
+    Approved,
     /// The CNSA 2.0 profile (draft-becker-cnsa2-tls-profile-06): TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; any peer,
     /// certificate or key that does not meet it is refused.
@@ -1012,13 +1017,14 @@ pub enum TlsProfile {
 
 impl TlsProfile {
     /// Every profile, in the order `--help` lists them.
-    pub const ALL: [Self; 2] = [Self::Hybrid, Self::Cnsa2];
+    pub const ALL: [Self; 3] = [Self::Hybrid, Self::Approved, Self::Cnsa2];
 
     /// The name the flag and the config key take.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Hybrid => "hybrid",
+            Self::Approved => "approved",
             Self::Cnsa2 => "cnsa2",
         }
     }

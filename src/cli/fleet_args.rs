@@ -48,8 +48,9 @@ pub enum FleetCommand {
               value_parser = clap::value_parser!(u64).range(1..=300))]
         timeout: u64,
         /// TLS profile of the connections to the instances: hybrid
-        /// (default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024
-        /// and ML-DSA-87 only).
+        /// (default), approved (no X25519 alone, no ChaCha20-Poly1305) or
+        /// cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87
+        /// only).
         #[arg(long, value_name = "PROFILE")]
         tls_profile: Option<crate::config::TlsProfile>,
         /// The user to run as when started as root.
@@ -258,8 +259,8 @@ pub struct CenterFlags {
     #[arg(long, value_name = "SECS", default_value_t = 30,
           value_parser = clap::value_parser!(u64).range(1..=300))]
     pub timeout: u64,
-    /// TLS profile of the connection to the center: hybrid (default) or
-    /// cnsa2.
+    /// TLS profile of the connection to the center: hybrid (default),
+    /// approved or cnsa2.
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
     /// The user to run as when started as root.
@@ -439,7 +440,8 @@ pub struct ServeFlags {
     /// `--tls-client-auth required`. A `fleet-admin` token needs it always.
     #[arg(long, value_name = "NAME")]
     pub tls_bind_token_to_cert: Option<crate::config::CertBinding>,
-    /// TLS profile of the listener: hybrid (default) or cnsa2 (TLS 1.3,
+    /// TLS profile of the listener: hybrid (default), approved (no X25519
+    /// alone, no ChaCha20-Poly1305) or cnsa2 (TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; the
     /// certificate and key must be ML-DSA-87).
     #[arg(long, value_name = "PROFILE")]

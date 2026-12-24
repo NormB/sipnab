@@ -880,14 +880,15 @@ fn rule_written_containers_are_stored_in(bin: &Path, syntax: &str) -> Result<(),
 /// the form of vcon-server's `signatures.trusted_keys`.
 fn rsa_jwks(pem: &str) -> Result<String, TestError> {
     use base64::Engine as _;
-    use rsa::pkcs1::DecodeRsaPrivateKey as _;
-    use rsa::pkcs8::DecodePrivateKey as _;
-    use rsa::traits::PublicKeyParts as _;
-    let key =
-        rsa::PrivateKey::from_pkcs8_pem(pem).or_else(|_| rsa::PrivateKey::from_pkcs1_pem(pem))?;
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    let der = base64::engine::general_purpose::STANDARD.decode(body)?;
+    let key = ring::rsa::KeyPair::from_pkcs8(&der)
+        .or_else(|_| ring::rsa::KeyPair::from_der(&der))
+        .map_err(|e| e.to_string())?;
+    let public = ring::rsa::PublicKeyComponents::<Vec<u8>>::from(key.public());
     let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     Ok(serde_json::json!({
-        "keys": [{ "kty": "RSA", "n": b64(&key.n_bytes()), "e": b64(&key.e_bytes()) }]
+        "keys": [{ "kty": "RSA", "n": b64(&public.n), "e": b64(&public.e) }]
     })
     .to_string())
 }

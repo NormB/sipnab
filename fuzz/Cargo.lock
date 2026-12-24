@@ -1764,7 +1764,6 @@ dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.4",
  "glob",
- "hmac",
  "http-body",
  "hyper",
  "hyper-util",
@@ -1787,7 +1786,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
- "sha2",
  "sipnab-bpf-types",
  "sipnab-common",
  "smallvec",
@@ -1821,7 +1819,6 @@ dependencies = [
  "chrono",
  "libc",
  "serde",
- "sha2",
  "zeroize",
 ]
 
