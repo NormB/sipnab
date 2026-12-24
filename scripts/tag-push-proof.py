@@ -243,7 +243,7 @@ class Run:
     event: str
     head_sha: str
     # The workflow file, as GitHub's run record names it; `gh run list` has
-    # no such field, so `with_paths` reads it, for skipped runs only.
+    # no such field, so `with_paths` reads it, where it can matter.
     path: str | None = None
 
 
@@ -308,13 +308,40 @@ def skipped_by_design(r: Run) -> bool:
     )
 
 
+# Workflows that advise and do not gate: the file, the event of the run that is
+# set aside, and the workflow's name. Not one of their runs has to be green, on
+# a head or on a commit.
+# - contract.yml goes red on a breaking change of a surface
+#   (docs/stability.md). A release that makes one on purpose has that run on its
+#   pull request head, so the head proof failed and the tag waited for the whole
+#   CI of main, though branch protection does not require the check.
+# The path and the event decide. The name says only whose path `with_paths` asks
+# for. Each check main requires still has to pass on the head, whatever is here.
+ADVISORY = {".github/workflows/contract.yml": ("pull_request", "Contract")}
+
+
+def advisory(r: Run) -> bool:
+    """Whether `r` is a run of a workflow file in ADVISORY, from its event,
+    in any state."""
+    return r.path in ADVISORY and ADVISORY[r.path][0] == r.event
+
+
+def _path_matters(r: Run) -> bool:
+    """Whether the workflow file of `r` can set it aside: a run completed as
+    skipped, or one that has not passed under the name of an ADVISORY file."""
+    if r.status == "completed" and r.conclusion in ("skipped", "success"):
+        return r.conclusion == "skipped"
+    return any(r.name == name for _, name in ADVISORY.values())
+
+
 def runs_verdict(runs: list | None, sha: str) -> tuple[str, list[str]]:
     """("green" | "none" | "not_green" | "unreadable", one line per run).
-    A run skipped by design is set aside before the newest of each name is
-    picked, so it cannot hide an older run of the same name."""
+    A run skipped by design or of an advisory workflow is set aside before the
+    newest of each name is picked, so it cannot hide an older run of the same
+    name."""
     if runs is None:
         return "unreadable", []
-    mine = latest_runs([r for r in runs if not skipped_by_design(r)], sha)
+    mine = latest_runs([r for r in runs if not (skipped_by_design(r) or advisory(r))], sha)
     if not mine:
         return "none", []
     lines = [_describe(r) for r in mine]
@@ -381,7 +408,8 @@ def _head_refusal(commit, own, contains, required, heads, checks, head_runs):
         return "main's required checks could not be read"
     if not required:
         return "main requires no checks, so nothing proves the head"
-    red = [r for r in latest_runs(own or [], commit) if r.status == "completed" and r.conclusion in RED]
+    judged = [r for r in own or [] if not advisory(r)]
+    red = [r for r in latest_runs(judged, commit) if r.status == "completed" and r.conclusion in RED]
     if red:
         return f"red on {_short(commit)} itself: {', '.join(_describe(r) for r in red)}"
     if not heads:
@@ -562,14 +590,14 @@ def _read_runs(run_list, sha: str) -> list | None:
 
 
 def with_paths(repo: str, runs: list | None, gh) -> list | None:
-    """`runs` with the workflow file of each completed/skipped run filled in
-    from GitHub's run record; only such a run can be skipped by design. A run
-    whose record does not answer keeps no path, and so still counts."""
+    """`runs` with the workflow file of each run it can set aside
+    (`_path_matters`) filled in from GitHub's run record. A run whose record
+    does not answer keeps no path, and so still counts."""
     if runs is None:
         return None
     out = []
     for r in runs:
-        if r.status == "completed" and r.conclusion == "skipped" and r.id:
+        if _path_matters(r) and r.id:
             rc, text = gh(f"repos/{repo}/actions/runs/{r.id}", ".path")
             if rc == 0:
                 r = dataclasses.replace(r, path=text.strip())

@@ -2264,6 +2264,10 @@ A hook enforces this rather than merely advising it.
     record (`SKIPPED_BY_DESIGN`), not the name; any other skipped run, and a canceled, failed
     or pending run of those workflows, still blocks. Tested in
     [`test_tag_proof_skipped_by_design.py`](../../scripts/tests/test_tag_proof_skipped_by_design.py).
+  - A run of [`contract.yml`](../../.github/workflows/contract.yml) does not count, in any state: the workflow is
+    advisory ([the contract](../stability.md)), and a release that breaks a surface on purpose has it red.
+    The script reads the workflow file here too (`ADVISORY`). A check that `main` requires still has to pass.
+    Tested in [`test_tag_proof_advisory.py`](../../scripts/tests/test_tag_proof_advisory.py).
   - The hook prints the pull request and head it used.
   - The rule is `tag_ci` in [`scripts/tag-push-proof.py`](../../scripts/tag-push-proof.py),
     tested in [`test_tag_ci_proof.py`](../../scripts/tests/test_tag_ci_proof.py) and in the
