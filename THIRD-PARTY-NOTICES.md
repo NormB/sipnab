@@ -264,7 +264,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | mime | 0.3.17 | MIT OR Apache-2.0 |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
-| mio | 1.2.0 | MIT |
+| mio | 1.2.6 | MIT |
 | nix | 0.29.0 | MIT |
 | nix | 0.31.3 | MIT |
 | nom | 7.1.3 | MIT |
@@ -410,7 +410,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | time-macros | 0.2.27 | MIT OR Apache-2.0 |
 | tiny-keccak | 2.0.2 | CC0-1.0 |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT |
-| tokio | 1.54.2 | MIT |
+| tokio | 1.55.0 | MIT |
 | tokio-macros | 2.7.0 | MIT |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 |
 | tokio-stream | 0.1.18 | MIT |
