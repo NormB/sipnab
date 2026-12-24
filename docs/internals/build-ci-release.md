@@ -2875,6 +2875,7 @@ To close it by hand:
 
 - `no-pr`: GitHub lists no pull request for the branch `release/<version>`, or GitHub closed it without merging.
 - `ci-failed: <names>`: fix the checks, push, and run the train again.
+  A failed `Contract` check does not stop the train here: the workflow is advisory, by the rule of the tag proof (`ADVISORY` in [`scripts/tag-push-proof.py`](../../scripts/tag-push-proof.py)).
 - `awaits a re-run: <names>`: no hosted runner took those jobs, and `rerun-not-acquired.yml` runs them again when their run completes.
   The train keeps waiting and keeps the release window closed.
   When the re-run has not started 600 seconds after the run completed, the train stops at `ci-failed`: re-run the jobs by hand, then run the train again.

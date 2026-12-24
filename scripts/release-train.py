@@ -140,6 +140,13 @@ _rerun = importlib.util.module_from_spec(_rerun_spec)
 sys.modules[_rerun_spec.name] = _rerun
 _rerun_spec.loader.exec_module(_rerun)
 
+# The tag proof's rule: which workflow advises and does not gate (ADVISORY).
+# Read, not copied.
+_proof_spec = importlib.util.spec_from_file_location("tag_push_proof_for_train", SCRIPTS / "tag-push-proof.py")
+_proof = importlib.util.module_from_spec(_proof_spec)
+sys.modules[_proof_spec.name] = _proof
+_proof_spec.loader.exec_module(_proof)
+
 # GitHub's own conclusion values, compared in lowercase.
 BAD_CONCLUSIONS = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
 GOOD_CONCLUSIONS = {"success", "neutral", "skipped"}
@@ -546,6 +553,26 @@ def read_reruns(cfg: Config, run, items, now: float | None) -> tuple:
     return tuple(found)
 
 
+def without_advisory(cfg: Config, run, items) -> list:
+    """The items of a statusCheckRollup less each failed check of a workflow
+    that only advises (`advisory` in scripts/tag-push-proof.py). The rollup has
+    the workflow's name alone, which any workflow can take, so the run is read
+    for its file and event. A read that fails is a ReadError, never a guess.
+    One still running is waited for: it is over in minutes."""
+    names = {name for _, name in _proof.ADVISORY.values()}
+
+    def advises(c) -> bool:
+        ids = job_ids(c)
+        if c.get("workflowName") not in names or ids is None or check_state(c) != "failed":
+            return False
+        r = _read_json(run, ["gh", "api", f"repos/{cfg.repo}/actions/runs/{ids[0]}"])
+        return _proof.advisory(_proof.Run(id=ids[0], name=c["workflowName"], status=r.get("status", ""),
+                                          conclusion=r.get("conclusion"), event=r.get("event", ""),
+                                          head_sha=r.get("head_sha", ""), path=r.get("path")))
+
+    return [c for c in items if not advises(c)]
+
+
 def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
     """The release's facts. With `now`, the checks that wait for a runner are
     counted (`stuck_queued`) and the longest pending check is estimated
@@ -558,7 +585,7 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
     if state == "OPEN":
         rollup = _read_json(run, ["gh", "pr", "view", str(pr["number"]), "--repo", cfg.repo,
                                   "--json", "statusCheckRollup"])
-        items = without_superseded(rollup.get("statusCheckRollup") or [])
+        items = without_advisory(cfg, run, without_superseded(rollup.get("statusCheckRollup") or []))
         reruns = read_reruns(cfg, run, items, now)
         pending, failed, first = read_rollup(items, {url for url, _ in reruns})
         tiers = tier_states(items)
