@@ -4912,6 +4912,27 @@ mod tests {
     }
 
     #[test]
+    fn edge_a_number_of_many_digits_reads_back_as_filed() -> TestResult {
+        for text in [
+            "56666666666666666666666666666666666666666666666666666666666666603",
+            "9007199254740993.0000000001",
+            "0.1000000000000000055511151231257827021181583404541015625",
+            "2.2250738585072011e-308",
+        ] {
+            let mut filed = row("edge-a", 0, 1);
+            filed.call = serde_json::from_str(&format!("{{\"final_status\":{text}}}"))?;
+            assert_eq!(
+                filed.call["final_status"].as_f64(),
+                Some(text.parse::<f64>()?),
+                "{text} is read as the nearest float"
+            );
+            let read = decode(encode(std::slice::from_ref(&filed))?, &Query::all())?;
+            assert_eq!(read.rows, [filed], "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn success_rows_in_several_row_groups_read_back_in_order() -> TestResult {
         let written = rows(25);
         let decoded = decode(encode_grouped(&written, 10)?, &Query::all())?;

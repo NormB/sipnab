@@ -139,6 +139,8 @@ entry that carries them.
 
 ### Fixed
 
+- **A decimal number of many digits in JSON keeps its last digit.**
+  - Was: sipnab could read a neighboring number, and the fleet history then returned another one than it was sent.
 - **A run that dropped root, or is in its sandbox, still opens encrypted vCons.**
   - Was: `--vcon-key`, `--vcon-signer-ca` and `--vcon-x5u-ca` were read with the first container, when the run could no longer read them.
   - Docs: [vCon](docs/vcon.md)

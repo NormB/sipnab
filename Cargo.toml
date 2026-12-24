@@ -178,7 +178,9 @@ libc = { version = "0.2", optional = true }
 
 # Phase 2: SIP parsing & output
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# `float_roundtrip`: without it a float of many digits can read back with
+# another last digit, so what is filed, hashed or signed could change.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 toml = "1"
 # Format-preserving TOML editing for surgical writes to the user's sipnabrc
 # (updates the [names.manual] table without clobbering comments/other sections).
