@@ -169,7 +169,7 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 | A web page uses DNS rebinding to reach a loopback MCP server through a browser. | Requests must carry a `Host` header on the allowlist (`localhost`, `127.0.0.1`, `::1` and the bound address, plus `--mcp-allowed-host` entries), checked before the bearer guard by the same rule the REST API uses. | [`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs), [`src/mcp/transport.rs::host_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 | An agent replaces the capture, installs TLS probes, stops the server or writes findings. | Each of these tools refuses unless the operator started sipnab with its own opt-in flag: `--mcp-allow-open-capture`, `--mcp-allow-tls-capture`, `--mcp-allow-shutdown` and `--mcp-allow-save-findings`. | [`src/mcp/server.rs::open_capture`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) and the `allow_*` fields beside it |
 | An agent writes or reads outside a chosen directory. | File tools accept a bare file name only, resolve symlinks, and refuse any result outside `--mcp-file-root`. With no root set, the file tools refuse. | [`src/mcp/server.rs::resolve_in_root`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) |
-| A local user swaps a link into `--mcp-file-root` after a file tool checks the path, so the open lands outside it. | Each file tool opens the checked, canonical path through no symbolic link in any component, and reads through that descriptor. On Linux the kernel enforces it in the open (`openat2` with `RESOLVE_NO_SYMLINKS`). A write goes to the name in the root, never through a link at it. | [`src/no_links.rs::open`](https://github.com/NormB/sipnab/blob/main/src/no_links.rs) |
+| A local user swaps a link into `--mcp-file-root` after a file tool checks the path, so the open lands outside it. | Each file tool opens the checked, canonical path through no symbolic link in any component, and reads through that descriptor. The kernel enforces it in the open: on Linux `openat2` with `RESOLVE_NO_SYMLINKS`, on macOS `O_NOFOLLOW_ANY`. A write goes to the name in the root, never through a link at it. | [`src/no_links.rs::open`](https://github.com/NormB/sipnab/blob/main/src/no_links.rs) |
 | An attacker guesses a short static `--mcp-token`. | After 10 failed bearer logins from one client address, sipnab locks the address out for 1 second, and each further failure doubles the lockout, up to 5 minutes. During a lockout, every request from the address gets `429` with `Retry-After`, before sipnab reads the credential. A good login clears the count. An IPv6 client counts as its `/64`. Each lockout logs a warning naming the address. | [`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs), [`src/mcp/transport.rs::auth_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 | One agent monopolizes the server. | A per-caller cap on tool calls per second (`--mcp-rate-limit-per-peer`, default 100) and a 2 MiB request body cap. | [`src/mcp/server.rs::with_rate_limit_per_peer`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/mcp/transport.rs::serve_http`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 
@@ -417,10 +417,10 @@ Each item below is a threat the code does not fully answer today.
     drop.
   - The privilege drop and the opt-in sandbox limit the damage after that.
     Nothing removes the risk.
-- **Off Linux, a file tool's write can still escape through a swapped link.**
+- **Off Linux and macOS, a file tool's write can still escape through a swapped link.**
   - The MCP file tools open a checked path through no link. Linux 5.6 and
-    later refuses a link inside the open itself.
-  - Other systems, and Linux without `openat2`, check the path after the
+    later, and macOS 11 and later, refuse a link inside the open itself.
+  - Other systems, and older ones, check the path after the
     open. sipnab refuses a read that fails the check.
   - A new file is already created by then: a local user who swaps a
     directory for a link in that window can make sipnab create one file

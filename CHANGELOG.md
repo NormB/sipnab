@@ -93,8 +93,12 @@ entry that carries them.
 - **The files of the operations journal are opened through no link (GHSA-g2j2-4jgg-5j48).**
   - Was: a command run as root, such as `sipnab --revert-actions`, followed a link the service user had put there.
   - Effect: a journal file must be a regular file with one name; only a file sipnab has just created changes its owner.
+  - Effect: on macOS 11 and later the system refuses a link in the path while it opens a file, as Linux does.
   - Do: upgrade before you run `sipnab --revert-actions` as root again; the advisory has the conditions and a check.
   - Docs: [the revert command](docs/cli-reference.md#security)
+- **etherparse goes from 0.21.1 to 0.21.2 (RUSTSEC-2026-0720, RUSTSEC-2026-0721).**
+  - Was: it could hand out uninitialized bytes when it read an ARP packet or put IP fragments together.
+  - Effect: none seen in sipnab, which calls neither function.
 - **A fleet center counts and logs the records a member sends twice.**
   - Was: a repeated record was answered `200` and dropped with no trace on the center.
   - Effect: `verified.duplicates` in the members answer counts them; the center logs them, one line a minute per member.
