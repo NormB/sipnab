@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 442 | 370 | 26 | 46 | 0 |
+| CLI flags | 443 | 371 | 26 | 46 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -94,6 +94,7 @@ behind them.
 | `--vcon-key` |  | `FILE` | Capture | e2e | `tests/vcon_audio_fetch_test.rs`, `tests/vcon_directory_report_test.rs` +2 |  |  |
 | `--vcon-signer-ca` |  |  | Capture | e2e | `tests/vcon_reader_forms_test.rs`, `tests/vcon_resign_test.rs` |  |  |
 | `--vcon-signer-sha256` |  | `HEX` | Capture | e2e | `tests/vcon_reader_forms_test.rs` |  |  |
+| `--signature-algorithms` |  | `ALGS` | Capture | e2e | `tests/vcon_recipients_test.rs`, `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-x5u-ca` |  |  | Capture | e2e | `tests/vcon_x5u_test.rs` |  |  |
 | `--output` | `-O` | `FILE` | Capture | e2e | `src/app/tui_mode.rs`, `tests/archive_password_prompt_test.rs` +22 |  |  |
 | `--packet-buffered` | `-U` |  | Capture | e2e | `tests/capture_file_tail_test.rs` |  |  |
@@ -407,7 +408,7 @@ behind them.
 | `--hep-allow` |  | `ADDR` | HEP | e2e | `tests/config_wiring_test.rs`, `tests/doc_commands_run_test.rs` +4 |  |  |
 | `--hep-rate-limit` |  | `N` | HEP | e2e | `tests/hep_test.rs` |  |  |
 | `--hep-rate-limit-per-peer` |  |  | HEP | e2e | `tests/config_wiring_test.rs` |  |  |
-| `--tls-key` | `-k` | `FILE` | TLS / Decryption | e2e | `src/app/recording_law.rs`, `tests/batch_run_paths_test.rs` +6 | **behavior** | DECRYPTION MATERIAL. A real TLS 1.2 GCM record decrypts back to a REGISTER. The flag's file-load hop (RsaKey::from_pem_file) is untested |
+| `--tls-key` | `-k` | `FILE` | TLS / Decryption | e2e | `src/app/recording_law.rs`, `tests/batch_run_paths_test.rs` +7 | **behavior** | DECRYPTION MATERIAL. A real TLS 1.2 GCM record decrypts back to a REGISTER. The flag's file-load hop (RsaKey::from_pem_file) is untested |
 | `--keylog` |  | `FILE` | TLS / Decryption | e2e | `src/app/recording_law.rs`, `tests/batch_run_paths_test.rs` +9 |  |  |
 | `--keylog-fd` |  | `N` | TLS / Decryption | e2e | `src/app/recording_law.rs`, `tests/feature_gate_test.rs` |  |  |
 | `--keylog-watch` |  |  | TLS / Decryption | e2e | `tests/feature_gate_test.rs`, `tests/unread_input_test.rs` | **mention-only** | DECRYPTION. The live keylog poll and the late-decrypt hold have no test tying them to the flag. CHANGELOG records a prior regression here |
@@ -493,7 +494,7 @@ behind them.
 | `--vcon-resign-cert` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--vcon-resign-out` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--config` | `-f` | `FILE` | Config | e2e | `tests/actions_journal_mcp_test.rs`, `tests/actions_journal_rest_test.rs` +65 |  |  |
-| `--no-config` | `-F` |  | Config | e2e | `tests/annotate_cli_test.rs`, `tests/api_test.rs` +48 |  |  |
+| `--no-config` | `-F` |  | Config | e2e | `tests/annotate_cli_test.rs`, `tests/api_test.rs` +49 |  |  |
 | `--dump-config` | `-D` |  | Config | e2e | `tests/api_test.rs`, `tests/cli_flag_behavior_test.rs` +12 |  |  |
 | `--completions` |  | `SHELL` | Config | e2e | `tests/cli_help_test.rs`, `tests/stdout_unwritable_test.rs` | **behavior** | completions_emit_scripts_for_each_shell runs the real binary for bash/zsh/fish; unknown shell exits 2 |
 | `--timeline` |  |  | Queries | e2e | `tests/cli_timeline_test.rs` |  |  |

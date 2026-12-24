@@ -38,10 +38,36 @@ pub use aws_lc::{
 #[cfg(feature = "vcon")]
 pub mod jose {
     pub use super::aws_lc::jose::{
-        P256KeyAgreement, P256SigningKey, RsaDecryptionKey, RsaEncryptionKey, RsaSigningKey,
-        aes256_cbc_decrypt, aes256_cbc_encrypt, aes256_key_unwrap, aes256_key_wrap, p256_ephemeral,
-        verify_es256, verify_rs256,
+        MlDsaSigningKey, P256KeyAgreement, P256SigningKey, RsaDecryptionKey, RsaEncryptionKey,
+        RsaSigningKey, aes256_cbc_decrypt, aes256_cbc_encrypt, aes256_key_unwrap, aes256_key_wrap,
+        p256_ephemeral, verify_es256, verify_ml_dsa, verify_rs256,
     };
+
+    /// A parameter set of ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum MlDsa {
+        /// ML-DSA-44, security category 2.
+        MlDsa44,
+        /// ML-DSA-65, security category 3.
+        MlDsa65,
+        /// ML-DSA-87, security category 5.
+        MlDsa87,
+    }
+
+    impl MlDsa {
+        /// Every set, the smallest first.
+        pub const ALL: [Self; 3] = [Self::MlDsa44, Self::MlDsa65, Self::MlDsa87];
+
+        /// The bytes of a public key (FIPS 204, table 2).
+        #[must_use]
+        pub const fn public_len(self) -> usize {
+            match self {
+                Self::MlDsa44 => 1312,
+                Self::MlDsa65 => 1952,
+                Self::MlDsa87 => 2592,
+            }
+        }
+    }
 }
 
 /// Why an operation did not succeed: a key the library refuses, input that

@@ -946,6 +946,19 @@ pub struct CaptureArgs {
     )]
     pub vcon_signer_sha256: Option<String>,
 
+    /// The signature algorithms that count, comma-separated: RS256, ES256,
+    /// ML-DSA-44, ML-DSA-65, ML-DSA-87 (default: all). ML-DSA is post-quantum
+    /// (FIPS 204). A signed vCon whose signature uses another one is refused,
+    /// and so is a signing key of another one. Overrides
+    /// `[signatures] algorithms`.
+    #[arg(
+        help_heading = "Capture",
+        long = "signature-algorithms",
+        value_name = "ALGS",
+        value_delimiter = ','
+    )]
+    pub signature_algorithms: Option<Vec<crate::config::SignatureAlgorithm>>,
+
     /// Fetch the certificate chain of a signed vCon container that names it
     /// only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over
     /// https, trusting the server only when it chains to a CA in this PEM
@@ -5130,6 +5143,20 @@ impl clap::ValueEnum for crate::config::TlsProfile {
     }
 }
 
+/// `--signature-algorithms` takes the names in [`SignatureAlgorithm::ALL`],
+/// the names the `[signatures] algorithms` key takes.
+///
+/// [`SignatureAlgorithm::ALL`]: crate::config::SignatureAlgorithm::ALL
+impl clap::ValueEnum for crate::config::SignatureAlgorithm {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.name()))
+    }
+}
+
 /// `TLS / Decryption` flags.
 ///
 /// Split out of [`Cli`] so clap's generated parser builds this group in its
@@ -5895,8 +5922,8 @@ pub struct VconForwardArgs {
     /// `vcon_sent` for each container delivered, each a signed statement
     /// POSTed to `<URL>/entries` (draft-ietf-scitt-scrapi). A 202's
     /// `Location` is polled for the receipt within --vcon-forward-timeout,
-    /// only on this URL's scheme, host and port. Needs
-    /// --vcon-forward-scitt-sign-key, --vcon-forward-scitt-sign-cert and
+    /// only on this URL's scheme, host and port. A statement holds the hash of
+    /// what it says, not the text. Needs --vcon-forward-scitt-sign-key and
     /// --vcon-forward-scitt-issuer. Overrides `[vcon_forward] scitt_url`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5928,8 +5955,9 @@ pub struct VconForwardArgs {
     )]
     pub vcon_forward_scitt_ca: Option<std::path::PathBuf>,
 
-    /// The PEM private key the lifecycle statements are signed with: RSA
-    /// signs RS256, EC P-256 signs ES256. Refused when other users can read
+    /// The PEM private key the lifecycle statements are signed with: ML-DSA
+    /// (post-quantum, FIPS 204) signs ML-DSA-44, -65 or -87, RSA signs RS256,
+    /// EC P-256 signs ES256. Refused when other users can read
     /// it: chmod 600. Overrides `[vcon_forward] scitt_sign_key`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5941,6 +5969,8 @@ pub struct VconForwardArgs {
 
     /// The PEM certificate chain of the signing key, leaf first, carried in
     /// each statement's `x5chain`. Its first certificate must be the key's.
+    /// Without it each statement names the key by its thumbprint (`kid`,
+    /// RFC 9679), which the service has to know.
     /// Overrides `[vcon_forward] scitt_sign_cert`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -7957,6 +7987,20 @@ impl Cli {
     #[must_use]
     pub const fn tls_profile(&self, config: &crate::config::Config) -> crate::config::TlsProfile {
         crate::config::TlsProfile::effective(self.listener_args.tls_profile, config.tls.profile)
+    }
+
+    /// The signature algorithms that count in this run:
+    /// `--signature-algorithms`, else `[signatures] algorithms`; `None`
+    /// allows all.
+    #[must_use]
+    pub fn signature_algorithms(
+        &self,
+        config: &crate::config::Config,
+    ) -> Option<Vec<crate::config::SignatureAlgorithm>> {
+        self.capture_args
+            .signature_algorithms
+            .clone()
+            .or_else(|| config.signatures.algorithms.clone())
     }
 
     /// The REST API's client-certificate settings: each flag, else its

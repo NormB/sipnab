@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! What JWS and JWE need, on aws-lc-rs: `RS256`, `ES256`, `RSA-OAEP`, ECDH on
-//! P-256, AES-256 key wrap and AES-256-CBC.
+//! What JWS and JWE need, on aws-lc-rs: `RS256`, `ES256`, ML-DSA, `RSA-OAEP`,
+//! ECDH on P-256, AES-256 key wrap and AES-256-CBC.
 
 use aws_lc_rs::cipher::{
     AES_256, DecryptionContext, EncryptionContext, PaddedBlockDecryptingKey,
@@ -20,6 +20,7 @@ use aws_lc_rs::signature::{self, KeyPair as _};
 use aws_lc_rs::{agreement, key_wrap};
 
 use super::super::Failed;
+use super::super::jose::MlDsa;
 
 /// A refusal in the library's own words, which name no key material.
 fn refused(e: impl std::fmt::Display) -> Failed {
@@ -122,6 +123,66 @@ impl P256SigningKey {
     }
 }
 
+/// An ML-DSA key. It signs as RFC 9964 has it: the pure algorithm of FIPS 204
+/// with an empty context.
+pub struct MlDsaSigningKey {
+    /// The key pair.
+    key: signature::PqdsaKeyPair,
+    /// Its parameter set.
+    set: MlDsa,
+}
+
+impl MlDsaSigningKey {
+    /// The key in a PKCS #8 `PrivateKeyInfo`
+    /// ([RFC 9881 section 6](https://www.rfc-editor.org/rfc/rfc9881.html#section-6)),
+    /// whichever parameter set it is of.
+    ///
+    /// # Errors
+    ///
+    /// Not an ML-DSA key.
+    pub fn from_pkcs8(der: &[u8]) -> Result<Self, Failed> {
+        MlDsa::ALL
+            .into_iter()
+            .find_map(|set| {
+                let algorithm = match set {
+                    MlDsa::MlDsa44 => &signature::ML_DSA_44_SIGNING,
+                    MlDsa::MlDsa65 => &signature::ML_DSA_65_SIGNING,
+                    MlDsa::MlDsa87 => &signature::ML_DSA_87_SIGNING,
+                };
+                let key = signature::PqdsaKeyPair::from_pkcs8(algorithm, der).ok()?;
+                Some(Self { key, set })
+            })
+            .ok_or_else(|| failed("not an ML-DSA key"))
+    }
+
+    /// The key's parameter set.
+    #[must_use]
+    pub const fn set(&self) -> MlDsa {
+        self.set
+    }
+
+    /// The public key, as FIPS 204 encodes it.
+    #[must_use]
+    pub fn public_key(&self) -> &[u8] {
+        self.key.public_key().as_ref()
+    }
+
+    /// The signature over `message`.
+    ///
+    /// # Errors
+    ///
+    /// The library could not sign.
+    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Failed> {
+        let mut out = vec![0; self.key.algorithm().signature_len()];
+        let len = self
+            .key
+            .sign(message, &mut out)
+            .map_err(|_| failed("ML-DSA signing failed"))?;
+        out.truncate(len);
+        Ok(out)
+    }
+}
+
 /// Whether `signature` over `message` is of the key `public`.
 fn verify(
     algorithm: &'static dyn signature::VerificationAlgorithm,
@@ -156,6 +217,18 @@ pub fn verify_es256(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
         message,
         signature,
     )
+}
+
+/// Whether `signature` is the signature over `message` of the ML-DSA key
+/// `public` of `set`, as FIPS 204 encodes it.
+#[must_use]
+pub fn verify_ml_dsa(set: MlDsa, public: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    let algorithm = match set {
+        MlDsa::MlDsa44 => &signature::ML_DSA_44,
+        MlDsa::MlDsa65 => &signature::ML_DSA_65,
+        MlDsa::MlDsa87 => &signature::ML_DSA_87,
+    };
+    verify(algorithm, public, message, signature)
 }
 
 // ---- RSA-OAEP ----

@@ -383,7 +383,7 @@ and what they carry.
 | `live_rtp_allow_remote` | boolean | `false` | Let `live_rtp` name an address other than loopback. RTP has no encryption or authentication, so anyone on the path can hear the call |
 | `live` | boolean | `false` | On a live capture, write each matching call's container as the call starts and rewrite it in place, with `updated_at`, each time the call changes. No effect with `-I`. See [Follow a call while it is in progress](vcon.md#follow-a-call-while-it-is-in-progress) |
 | `encrypt_to` | string or array | -- | A PEM certificate, or a list of them, whose RSA or EC P-256 keys the rule encrypts its containers to: one container with one recipient entry per certificate. An RSA key takes `RSA-OAEP`, the algorithm core-05 recommends; an EC P-256 key takes `ECDH-ES+A256KW` and logs a startup warning. Set, the rule writes only the encrypted form of draft-ietf-vcon-vcon-core-05 section 6.3. Needs `sign_key` and `sign_cert`. sipnab refuses an empty list. See [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes) |
-| `sign_key` | string | -- | The PEM RSA or EC P-256 private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256` and logs a startup warning. See [Which key to choose](vcon.md#which-key-to-choose) |
+| `sign_key` | string | -- | The PEM RSA, EC P-256 or ML-DSA private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256`, and an ML-DSA key (from 0.6.0 on) signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which are post-quantum; both log a startup warning. See [Which key to choose](vcon.md#which-key-to-choose) |
 | `sign_cert` | string | -- | The PEM certificate chain of `sign_key`, leaf first, carried in each signature's `x5c` |
 | `sign_cert_url` | string | -- | An `https://` URL that serves the PEM chain of `sign_cert`. sipnab writes it as each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2), beside the `x5c`. Refused when it is not `https://`, and on a rule that does not sign. See [Name the chain by URL](vcon.md#name-the-chain-by-url) |
 | `sign_only` | boolean | `false` | `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section 6.2 alone, signed with `sign_key` and `sign_cert`, with no encryption. The rule takes `sign_key`, `sign_cert` and `compress` from `[vcon]`, and not `[vcon] encrypt_to`. Refused beside the rule's own `encrypt_to`, and without a signing key. See [Sign without encrypting](vcon.md#sign-without-encrypting) |
@@ -1056,6 +1056,21 @@ forwarder, `sipnab g729 install` and every other HTTPS client
 profile = "cnsa2"
 ```
 
+### [signatures]
+
+From 0.6.0 on: the signature algorithms that count, for the vCons sipnab reads
+and signs and the SCITT statements it signs
+([Which signature algorithms count](vcon.md#which-signature-algorithms-count)).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `algorithms` | array | every one | Any of `"RS256"`, `"ES256"`, `"ML-DSA-44"`, `"ML-DSA-65"` and `"ML-DSA-87"`. The ML-DSA ones are post-quantum (FIPS 204). sipnab refuses a signed vCon whose signature uses another one, and a signing key of another one. An empty list, or another name, stops sipnab at startup. Flag: `--signature-algorithms` |
+
+```toml
+[signatures]
+algorithms = ["ML-DSA-65", "ML-DSA-87"]
+```
+
 ### TLS files in the config file
 
 `[api]`, `[mcp]` and `[metrics]` each take a `tls_cert` and `tls_key`.
@@ -1180,11 +1195,11 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | `backoff_cap` | integer | `300` | The longest wait between tries, in seconds, 1 to 4294967295. `--vcon-forward-backoff-cap` overrides it |
 | `max_response_head` | integer | `65536` | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer and retries the container. `--vcon-forward-max-response-head` overrides it |
 | `max_error_body` | integer | `8192` | The most bytes of a refusal's body a `<name>.error.json` record keeps, 1 to 4294967295. `--vcon-forward-max-error-body` overrides it |
-| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key`, `scitt_sign_cert` and `scitt_issuer`. `--vcon-forward-scitt-url` overrides it |
+| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key` and `scitt_issuer`, and before 0.6.0 `scitt_sign_cert`. `--vcon-forward-scitt-url` overrides it |
 | `scitt_auth_file` | path | -- | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it. `--vcon-forward-scitt-auth-file` overrides it |
 | `scitt_ca` | path | host bundle | The only CA (PEM) trusted for an `https://` transparency service. `--vcon-forward-scitt-ca` overrides it |
-| `scitt_sign_key` | path | -- | The PEM private key that signs the statements: RSA signs RS256, EC P-256 signs ES256. Refused when other users can read it: a refusal from this key exits `1`, from the flag `2`. `--vcon-forward-scitt-sign-key` overrides it |
-| `scitt_sign_cert` | path | -- | The PEM certificate chain of `scitt_sign_key`, leaf first, carried in each statement's `x5chain`. sipnab refuses a first certificate that is not the key's. `--vcon-forward-scitt-sign-cert` overrides it |
+| `scitt_sign_key` | path | -- | The PEM private key that signs the statements: ML-DSA, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87, RSA signs RS256, EC P-256 signs ES256. Refused when other users can read it: a refusal from this key exits `1`, from the flag `2`. `--vcon-forward-scitt-sign-key` overrides it |
+| `scitt_sign_cert` | path | -- | The PEM certificate chain of `scitt_sign_key`, leaf first, carried in each statement's `x5chain`. Unset, from 0.6.0 on, each statement names the key by its [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html) thumbprint in `kid`. sipnab refuses a first certificate that is not the key's. `--vcon-forward-scitt-sign-cert` overrides it |
 | `scitt_issuer` | string | -- | The issuer each statement names (`iss`): a URI of 1 to 8192 characters. `--vcon-forward-scitt-issuer` overrides it |
 | `content_type` | string | `"application/json"` | The `Content-Type` of a JSON container: `application/json`, `application/vcon+json` or `application/vcon`. A gzip format container always goes as `application/vcon+gzip`. `--vcon-forward-content-type` overrides it |
 

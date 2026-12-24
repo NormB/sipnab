@@ -57,6 +57,17 @@ fn ec_identity(home: &Path, name: &str) -> Result<(PathBuf, PathBuf), TestError>
     Ok((key_path, cert_path))
 }
 
+/// A fresh ML-DSA-65 key and its self-signed certificate, as
+/// [`ec_identity`] writes them.
+fn ml_dsa_identity(home: &Path, name: &str) -> Result<(PathBuf, PathBuf), TestError> {
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ML_DSA_65)?;
+    let cert = rcgen::CertificateParams::default().self_signed(&key)?;
+    let key_path = private_file(home, &format!("{name}.key"), &key.serialize_pem())?;
+    let cert_path = home.join(format!("{name}.crt"));
+    std::fs::write(&cert_path, cert.pem())?;
+    Ok((key_path, cert_path))
+}
+
 /// The fixture RSA key, copied with mode 0600.
 fn rsa_key(home: &Path) -> Result<PathBuf, TestError> {
     private_file(
@@ -137,7 +148,7 @@ fn a_container_encrypted_to_an_rsa_and_an_ec_recipient_opens_with_either_key()
     assert!(
         stderr.contains("[[vcon.rule]] 'sealed' writes an algorithm")
             && stderr.contains("1 of its 2 encrypt_to certificates hold an EC P-256 key")
-            && !stderr.contains("with an EC P-256 sign_key"),
+            && !stderr.contains("its sign_key signs"),
         "{stderr}"
     );
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&sealed)?)?;
@@ -168,7 +179,7 @@ fn an_ec_signing_key_signs_es256() -> Result<(), TestError> {
     );
     let (sealed, stderr) = export(home.path(), &extra)?;
     assert!(
-        stderr.contains("it signs ES256 with an EC P-256 sign_key")
+        stderr.contains("its sign_key signs ES256")
             && stderr.contains("an RSA sign_key of 2048 bits or more signs RS256")
             && !stderr.contains("encrypt_to certificates hold"),
         "{stderr}"
@@ -187,6 +198,82 @@ fn an_ec_signing_key_signs_es256() -> Result<(), TestError> {
     let inner: serde_json::Value = serde_json::from_slice(&vcon_jose::verify(&signed)?)?;
     assert_eq!(vcon_jose::form_of(&inner), Form::Unsigned);
     assert!(reads_with(home.path(), &sealed, &rsa_key(home.path())?)?);
+    Ok(())
+}
+
+/// An ML-DSA-65 signing key signs `ML-DSA-65` (RFC 9964). Where
+/// `[signatures] algorithms` or `--signature-algorithms` allows it alone, the
+/// call is read; where the list leaves it out, reading refuses the container
+/// and an export refuses the key, and both name the setting. The list is in
+/// the log.
+#[test]
+fn an_ml_dsa_signature_counts_only_where_the_setting_allows_it() -> Result<(), TestError> {
+    let home = tempfile::tempdir()?;
+    let (sign_key, sign_cert) = ml_dsa_identity(home.path(), "pq-signer")?;
+    let extra = format!(
+        "encrypt_to = \"{FIXTURES}/fake_grp.crt\"\nsign_key = \"{}\"\nsign_cert = \"{}\"\n",
+        sign_key.display(),
+        sign_cert.display(),
+    );
+    let (sealed, stderr) = export(
+        home.path(),
+        &format!("{extra}\n[signatures]\nalgorithms = [\"ML-DSA-65\"]"),
+    )?;
+    assert!(
+        stderr.contains("its sign_key signs ML-DSA-65"),
+        "the rule says it is outside the algorithms core-05 recommends: {stderr}"
+    );
+    let rsa = rsa_key(home.path())?;
+    let signed = vcon_jose::decrypt(&std::fs::read(&sealed)?, &std::fs::read_to_string(&rsa)?)?;
+    let opened = vcon_jose::Opener::without_key().unwrap(&signed, usize::MAX)?;
+    assert!(
+        opened
+            .layers
+            .iter()
+            .any(|layer| layer.to_string().contains("ML-DSA-65")),
+        "the layers name the algorithm"
+    );
+
+    let read = |algorithms: &str| -> Result<(bool, String), TestError> {
+        let out = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["-N", "--json-dialogs", "--no-config", "-I"])
+            .arg(&sealed)
+            .arg("--vcon-key")
+            .arg(&rsa)
+            .args(["--signature-algorithms", algorithms])
+            .env("HOME", home.path())
+            .env("RUST_LOG", "info")
+            .output()?;
+        Ok((
+            out.status.success() && String::from_utf8(out.stdout)?.contains(CALL_ID),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ))
+    };
+    let (read_it, stderr) = read("ML-DSA-65,ML-DSA-87")?;
+    assert!(read_it, "{stderr}");
+    assert!(
+        stderr.contains("ML-DSA-65, ML-DSA-87"),
+        "the log names the list: {stderr}"
+    );
+    let (read_it, stderr) = read("RS256,ES256")?;
+    assert!(!read_it, "a disallowed signature was accepted: {stderr}");
+    assert!(
+        stderr.contains("signed ML-DSA-65") && stderr.contains("--signature-algorithms"),
+        "{stderr}"
+    );
+
+    let refused = export(
+        home.path(),
+        &format!("{extra}\n[signatures]\nalgorithms = [\"RS256\"]"),
+    )
+    .err()
+    .ok_or("a key the setting leaves out signed")?
+    .to_string();
+    assert!(
+        refused.contains("signs ML-DSA-65") && refused.contains("[signatures] algorithms"),
+        "{refused}"
+    );
     Ok(())
 }
 

@@ -691,7 +691,7 @@ impl SipnabMcp {
                        argument. An encrypted container is decrypted with \
                        [vcon_fetch] decrypt_key when one is set and its \
                        signature verified. Returns stored_form, decrypted, \
-                       signature_verified, signer_sha256, schema_findings \
+                       signature_verified, signature_algorithm, signer_sha256, schema_findings \
                        and container.",
         input_schema = schema_for_input::<FetchVconParams>(),
         output_schema = schema_for_output::<crate::app::vcon_fetch::InlineVcon>(),

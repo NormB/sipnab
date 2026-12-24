@@ -409,6 +409,14 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
         |loaded| cli.tls_profile(&loaded.config),
     ));
 
+    // 3a''. The signature algorithms that count, for the reason 3a' gives:
+    //       --vcon-forward, --vcon-fetch and --vcon-resign sign and verify
+    //       and exit before step 5.
+    bootstrap::install_signature_algorithms(read.as_ref().map_or_else(
+        |_| cli.signature_algorithms(&sipnab::config::Config::default()),
+        |loaded| cli.signature_algorithms(&loaded.config),
+    ));
+
     // 3b. Record how this run was invoked, when --run-provenance-file named a
     //     file. Here and not later: everything above this point either exits,
     //     is a decision about THIS argv, or read the config file without

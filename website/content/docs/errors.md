@@ -2063,6 +2063,14 @@ A whole-number `[vcon_fetch]` key is out of range. `{}` is the key (`timeout`, `
 
 **Exit code:** 1.
 
+### `[signatures] algorithms is empty, which allows no signature: name at least one algorithm, or leave the key out to allow all`
+
+From 0.6.0 on: the config file has `algorithms = []` in `[signatures]`. With an empty list, sipnab could neither read a signed vCon nor sign one. The printed line starts with `invalid config value: `.
+
+**What to do:** Name the algorithms you allow, such as `algorithms = ["ML-DSA-65", "ML-DSA-87"]`, or remove the key. See [Which signature algorithms count](@/docs/vcon.md#which-signature-algorithms-count).
+
+**Exit code:** 1.
+
 ### `[vcon_fetch] kind: {name:?} is not one of {}`
 
 `[vcon_fetch] kind` names a vCon store type sipnab does not know. A vCon is a standard JSON container for a conversation. `{name:?}` is the value in the file, and `{}` lists the accepted names: `generic`, `vcon-store`, `conserver` and `vcon-mcp`. The printed line starts with `invalid config value: `.
@@ -5280,7 +5288,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 `--vcon-resign` wrote nothing. `{message}` is the reason. It is one of these:
 
-- `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA or EC P-256, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
+- `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA, EC P-256 or ML-DSA, `[signatures] algorithms` leaves its algorithm out, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
 - a `[vcon_input]` or `--vcon-signer-ca` CA file that does not read. Exit code 2.
 - `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-05 section 6.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
 - `cannot read '{file}': {e}`, or the input is over the 64 MiB limit for one container. An input that does not exist reads `--vcon-resign: cannot read 'in.json': No such file or directory (os error 2)`. Exit code 1.
@@ -5290,11 +5298,11 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 **Exit code:** 1 or 2, as listed.
 
-### `--vcon-resign-key is an EC P-256 key, which signs ES256, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
+### `--vcon-resign-key signs {}, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
 
-`--vcon-resign` signs with an EC P-256 key. The new signature is `ES256`, which sipnab and vcon-server verify, but a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](@/docs/vcon.md#which-key-to-choose).
+`--vcon-resign` signs with an EC P-256 or ML-DSA key. The new signature is `ES256`, which sipnab and vcon-server verify, or, from 0.6.0 on, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which is post-quantum (FIPS 204). But a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](@/docs/vcon.md#which-key-to-choose).
 
-**What to do:** Nothing, if every reader of the archive verifies `ES256`. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
+**What to do:** Nothing, if every reader of the archive verifies the algorithm. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
 
 **Exit code:** None. This is a warning, and the run continues.
 

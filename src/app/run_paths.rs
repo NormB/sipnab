@@ -395,6 +395,7 @@ mod tests {
         "ADDR",
         "ADDR:PORT",
         "ADDR[:PORT-RANGE]",
+        "ALGS",
         "AUDIENCE",
         "B",
         "BOOL",

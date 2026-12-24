@@ -550,9 +550,16 @@
     {
       "file": "src/app/bootstrap.rs",
       "call": "PlanError { exit_code: 1, message: e.to_string(), }",
-      "count": 13,
+      "count": 14,
       "carries": [],
-      "why": "All 13 occurrences in src/app/bootstrap.rs::load_config carry crate::Error from Config::load and the [section] validate() methods in src/config.rs; those build text as Error::ConfigInvalid(format!(..)) (not an extracted kind) and Config::load also carries io and toml library Display (ConfigRead/ConfigParse)."
+      "why": "All 14 occurrences in src/app/bootstrap.rs::load_config carry crate::Error from Config::load and the [section] validate() methods in src/config.rs; those build text as Error::ConfigInvalid(format!(..)) (not an extracted kind) and Config::load also carries io and toml library Display (ConfigRead/ConfigParse)."
+    },
+    {
+      "file": "src/app/bootstrap.rs",
+      "call": "error!(\"{e}\")",
+      "count": 1,
+      "carries": [],
+      "why": "install_signature_algorithms: src/output/vcon_jose.rs::install_allowed_algorithms (out of scope) refuses a second, different list. main calls it once, so no run prints it."
     },
     {
       "file": "src/app/bootstrap.rs",
@@ -735,6 +742,13 @@
       "count": 1,
       "carries": [],
       "why": "Fetcher::new error includes vcon_forward.rs::client_config, which passes through src/tls_files pem_certificates and rustls error text verbatim."
+    },
+    {
+      "file": "src/app/vcon_fetch.rs",
+      "call": "warn!(\"{url}: {why}\")",
+      "count": 1,
+      "carries": [],
+      "why": "One entry of src/output/vcon_jose.rs::Unwrapped::not_verified (out of scope): which signature of a fetched container did not count, and why."
     },
     {
       "file": "src/app/vcon_forward.rs",

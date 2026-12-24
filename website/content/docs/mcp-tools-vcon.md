@@ -1337,6 +1337,7 @@ Returns:
 | `stored_form` | string | The form the store held the container in: `unsigned`, `signed` or `encrypted` |
 | `decrypted` | boolean | `true` when sipnab decrypted an encrypted container with `[vcon_fetch] decrypt_key` |
 | `signature_verified` | boolean | `true` when the container's signature verified, and passed `[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets them: the signed form inside a decrypted container, or a signed container that is not encrypted, which needs no key. sipnab refuses a signature that does not verify, as the readers do. `false` for an unsigned container and for one left encrypted |
+| `signature_algorithm` | string or null | From 0.6.0 on: the algorithm of the signature that verified, such as `RS256` or `ML-DSA-65`, which is post-quantum (FIPS 204). See [Which signature algorithms count](@/docs/vcon.md#which-signature-algorithms-count) |
 | `signer_sha256` | string or null | The SHA-256 fingerprint of the certificate the signature verified against, as `openssl x509 -noout -fingerprint -sha256` prints it |
 | `schema_findings` | array | Where the container fails the rules of the vCon version its `vcon` member names, one line each: the draft-ietf-vcon-vcon-core-04 schema for `0.4.0`, and what [`validate_vcon`](#validate-vcon) applies for any other. Empty for a valid container and for one left encrypted |
 | `container` | object | The vCon: the unsigned container when sipnab decrypted it, else as the store holds it, a signed container with its signature, without the store kind's envelope |
@@ -1380,6 +1381,7 @@ it unchanged as `container`. Its other members:
   "decrypted": false,
   "schema_findings": [],
   "schema_version": 1,
+  "signature_algorithm": null,
   "signature_verified": false,
   "signer_sha256": null,
   "stored_form": "unsigned",

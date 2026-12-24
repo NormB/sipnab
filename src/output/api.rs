@@ -4406,7 +4406,7 @@ async fn get_vcon_spool(
     ),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The container, `stored_form`, `decrypted`, `signature_verified`, `signer_sha256` and `schema_findings`.", body = crate::app::vcon_fetch::InlineVcon),
+        (status = 200, description = "The container, `stored_form`, `decrypted`, `signature_verified`, `signature_algorithm`, `signer_sha256` and `schema_findings`.", body = crate::app::vcon_fetch::InlineVcon),
         (status = 400, description = "The uuid is not one.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 404, description = "The store holds no vCon with this uuid.", body = schema::ProblemJson, content_type = "application/problem+json"),

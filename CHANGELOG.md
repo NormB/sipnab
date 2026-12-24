@@ -20,6 +20,15 @@ entry that carries them.
 
 ### Added
 
+- **sipnab signs and verifies vCons and SCITT statements with ML-DSA, a post-quantum signature.**
+  - Effect: An ML-DSA key in `sign_key`, `--vcon-resign-key` or `--vcon-forward-scitt-sign-key` signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` (FIPS 204, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
+  - Effect: scitt-server 0.2.0 registers the `ML-DSA-65` statements under its default policy.
+  - Limit: Encryption stays RSA or P-256: no final standard says how JOSE uses ML-KEM.
+  - Docs: [Sign with ML-DSA](docs/vcon.md#sign-with-ml-dsa)
+- **`--signature-algorithms` and `[signatures] algorithms` say which signatures count.**
+  - Effect: A vCon signed with another algorithm is refused, and so is a signing key of another one; without the setting all count.
+  - Effect: Logs, answers (`signature_algorithm`) and the SCITT record name the algorithm of each signature.
+  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
 - **sipnab's own HTTPS clients present a client certificate to a server that asks for one.**
   - Was: a center with `--tls-client-auth required` refused every member that runs sipnab, and every `sipnab fleet` command.
   - Effect: `--fleet-report-client-cert-file` and `--fleet-report-client-key-file` name a member's; `client_cert_file` and `client_key_file` a hosts file entry's.
@@ -44,6 +53,12 @@ entry that carries them.
 
 ### Changed
 
+- **A SCITT statement holds the hash of what it says, not the text (breaking).**
+  - Was: the payload was the JSON object itself, which a log for hashes alone, such as scitt-server, refuses.
+  - Effect: The payload is the SHA-512 of the JSON object ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)); `<name>.scitt` keeps the statement and the JSON.
+  - Effect: `--vcon-forward-scitt-sign-cert` is optional; without it the statement names the key by its thumbprint ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)).
+  - Do: Keep the `.scitt` files, and check your service's policy: it has to admit a hash envelope.
+  - Docs: [Register lifecycle statements](docs/vcon.md#register-lifecycle-statements-with-a-transparency-service)
 - **Breaking: the REST API, MCP over HTTP, metrics and the fleet center need HTTPS.**
   - Was: they served plain HTTP on loopback, and all but the center off loopback with a credential set.
   - Effect: without a certificate sipnab does not start, exit 2, and the message holds the commands to run.

@@ -809,6 +809,10 @@
       "default": "`5`",
       "type": "integer"
     },
+    "signatures.algorithms": {
+      "default": "every one",
+      "type": "array"
+    },
     "sip.active_idle_window_secs": {
       "default": "`3600`",
       "type": "integer"

@@ -65,9 +65,14 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "relay",
             "fleet",
             "tls",
+            "signatures",
         ]
         .as_slice(),
     );
+    // [signatures] says which signature algorithms count, for the vCons
+    // sipnab reads and signs and the statements it registers.
+    // docs/vcon.md, "Which signature algorithms count".
+    m.insert("signatures", ["algorithms"].as_slice());
     // [tls] chooses the TLS profile of every TLS client and listener.
     // docs/tls-cnsa2.md.
     m.insert("tls", ["profile"].as_slice());
@@ -760,6 +765,9 @@ pub struct Config {
     /// [`TlsConfig`].
     #[serde(default)]
     pub tls: TlsConfig,
+    /// The signature algorithms that count -- see [`SignaturesConfig`].
+    #[serde(default)]
+    pub signatures: SignaturesConfig,
 }
 
 /// `[fleet]`: report this run's heartbeat to a fleet center
@@ -1040,6 +1048,97 @@ pub struct TlsConfig {
     pub profile: Option<TlsProfile>,
 }
 
+/// `[signatures]`: the signature algorithms that count, for what sipnab
+/// verifies and for what it signs. `--signature-algorithms` replaces it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SignaturesConfig {
+    /// The algorithms allowed, by their JOSE names; unset allows every one of
+    /// [`SignatureAlgorithm::ALL`].
+    pub algorithms: Option<Vec<SignatureAlgorithm>>,
+}
+
+impl SignaturesConfig {
+    /// Refuse an empty list, which would refuse every signature.
+    ///
+    /// # Errors
+    /// `crate::Error::ConfigInvalid`, naming the key.
+    pub fn validate(&self) -> Result<(), crate::Error> {
+        if self.algorithms.as_ref().is_some_and(Vec::is_empty) {
+            return Err(crate::Error::ConfigInvalid(
+                "[signatures] algorithms is empty, which allows no signature: name at least \
+                 one algorithm, or leave the key out to allow all"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A signature algorithm sipnab signs and verifies with, by its JOSE name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SignatureAlgorithm {
+    /// RSASSA-PKCS1-v1_5 with SHA-256
+    /// ([RFC 7518 section 3.3](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3)).
+    #[serde(rename = "RS256")]
+    Rs256,
+    /// ECDSA on P-256 with SHA-256
+    /// ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
+    #[serde(rename = "ES256")]
+    Es256,
+    /// ML-DSA-44 of FIPS 204, by the names of
+    /// [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html).
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    /// ML-DSA-65 of FIPS 204.
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
+    /// ML-DSA-87 of FIPS 204.
+    #[serde(rename = "ML-DSA-87")]
+    MlDsa87,
+}
+
+impl SignatureAlgorithm {
+    /// Every algorithm, in the order `--help` lists them.
+    pub const ALL: [Self; 5] = [
+        Self::Rs256,
+        Self::Es256,
+        Self::MlDsa44,
+        Self::MlDsa65,
+        Self::MlDsa87,
+    ];
+
+    /// Its JOSE `alg`, the name the flag and the config key take.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Rs256 => "RS256",
+            Self::Es256 => "ES256",
+            Self::MlDsa44 => "ML-DSA-44",
+            Self::MlDsa65 => "ML-DSA-65",
+            Self::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    /// The algorithm whose JOSE `alg` is `name`, compared exactly.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// Whether it is post-quantum: ML-DSA of FIPS 204.
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
+    }
+}
+
+impl std::fmt::Display for SignatureAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
 /// Which algorithms sipnab's TLS endpoints offer and accept
 /// (`--tls-profile`, `[tls] profile`). docs/post-quantum-tls.md and
 /// docs/tls-cnsa2.md.
@@ -1242,11 +1341,12 @@ pub struct VconForwardConfig {
     /// The only CA file trusted for an `https://` transparency service.
     /// `--vcon-forward-scitt-ca` overrides it.
     pub scitt_ca: Option<PathBuf>,
-    /// The PEM private key the statements are signed with, RSA (RS256) or
-    /// EC P-256 (ES256), readable by its owner only.
+    /// The PEM private key the statements are signed with: ML-DSA, RSA
+    /// (RS256) or EC P-256 (ES256), readable by its owner only.
     /// `--vcon-forward-scitt-sign-key` overrides it.
     pub scitt_sign_key: Option<PathBuf>,
-    /// The PEM certificate chain of `scitt_sign_key`, leaf first.
+    /// The PEM certificate chain of `scitt_sign_key`, leaf first; unset, a
+    /// statement names the key by its thumbprint.
     /// `--vcon-forward-scitt-sign-cert` overrides it.
     pub scitt_sign_cert: Option<PathBuf>,
     /// The statements' issuer (CWT claim `iss`), a URI.

@@ -897,6 +897,7 @@ impl Fetcher {
                 bytes: container,
                 stored_form,
                 signer: None,
+                algorithm: None,
             });
         }
         let encrypted = stored_form == crate::output::vcon_jose::Form::Encrypted;
@@ -919,6 +920,7 @@ impl Fetcher {
                     bytes: container,
                     stored_form,
                     signer: None,
+                    algorithm: None,
                     findings: Vec::new(),
                 });
             }
@@ -945,10 +947,21 @@ impl Fetcher {
                 ));
             }
         };
+        for why in &unwrapped.not_verified {
+            tracing::warn!("{url}: {why}");
+        }
         let signer = unwrapped.layers.iter().find_map(|layer| match layer {
-            crate::output::vcon_jose::Layer::Signed(fingerprint) => Some(fingerprint.clone()),
+            crate::output::vcon_jose::Layer::Signed {
+                signer_sha256,
+                algorithm,
+            } => Some((signer_sha256.clone(), *algorithm)),
             _ => None,
         });
+        let (signer, algorithm) = signer.unzip();
+        let algorithm = algorithm.flatten();
+        if let Some(algorithm) = algorithm {
+            tracing::info!("{url}: the signature verified, {algorithm}");
+        }
         let inner: serde_json::Value = match serde_json::from_slice(&unwrapped.unsigned) {
             Ok(v) => v,
             Err(e) => {
@@ -977,6 +990,7 @@ impl Fetcher {
             },
             stored_form,
             signer,
+            algorithm,
         })
     }
 
@@ -1004,6 +1018,8 @@ pub struct Held {
     /// verified against: present when a signed container verified, or an
     /// encrypted one was decrypted and its signature verified.
     pub signer: Option<String>,
+    /// The algorithm of that signature.
+    pub algorithm: Option<crate::config::SignatureAlgorithm>,
     /// What the rules of the version the vCon names found in it
     /// ([`crate::output::vcon_schema::validate`]), one line each: in
     /// [`Self::bytes`], or for a signed container in the vCon it signs.
@@ -1133,7 +1149,7 @@ fn form_name(form: crate::output::vcon_jose::Form) -> &'static str {
 ///
 /// The checks are [`Fetcher::retrieve`]'s, the fetcher's own. The answer
 /// carries `stored_form` (`unsigned`, `signed`, `encrypted`), `decrypted`,
-/// `signature_verified` and `signer_sha256`, which are set only when an
+/// `signature_verified`, `signature_algorithm` and `signer_sha256`, which are set only when an
 /// encrypted container was decrypted with `[vcon_fetch] decrypt_key` and its
 /// signature verified, the schema findings, and `container`. It carries no
 /// key and no credential.
@@ -1164,6 +1180,7 @@ pub fn fetch_inline(access: &Access, uuid: &str) -> Result<InlineVcon, InlineRef
         decrypted: verified && held.stored_form == crate::output::vcon_jose::Form::Encrypted,
         schema_findings: held.findings,
         schema_version: 1,
+        signature_algorithm: held.algorithm.map(|a| a.name().to_string()),
         signature_verified: verified,
         signer_sha256: held.signer,
         stored_form: form_name(held.stored_form).to_string(),
@@ -1194,6 +1211,9 @@ pub struct InlineVcon {
     pub schema_findings: Vec<String>,
     /// The version of this answer's shape.
     pub schema_version: u32,
+    /// The algorithm of the signature that verified, by its JOSE name, such
+    /// as `RS256` or `ML-DSA-65`; `null` when `signature_verified` is `false`.
+    pub signature_algorithm: Option<String>,
     /// Whether the container's signature verified and passed
     /// `[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets
     /// them: the signed form inside a decrypted container, or a signed

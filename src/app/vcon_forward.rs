@@ -847,10 +847,11 @@ pub struct ScittPlan {
     pub auth_file: Option<NamedFile>,
     /// The only CA file trusted for an `https://` service.
     pub ca: Option<PathBuf>,
-    /// The PEM RSA private key.
+    /// The PEM private key.
     pub sign_key: NamedFile,
-    /// Its PEM certificate chain.
-    pub sign_cert: NamedFile,
+    /// Its PEM certificate chain; without one a statement names the key by
+    /// its thumbprint.
+    pub sign_cert: Option<NamedFile>,
     /// The statements' `iss`.
     pub issuer: String,
 }
@@ -957,8 +958,6 @@ fn scitt_plan(
     };
     let sign_key =
         sign_key.ok_or_else(|| need("scitt_sign_key", "--vcon-forward-scitt-sign-key"))?;
-    let sign_cert =
-        sign_cert.ok_or_else(|| need("scitt_sign_cert", "--vcon-forward-scitt-sign-cert"))?;
     let (issuer, issuer_from) = issuer.ok_or_else(|| {
         format!(
             "{url_from} needs --vcon-forward-scitt-issuer ([vcon_forward] scitt_issuer): the \
@@ -1003,19 +1002,29 @@ impl ScittPlan {
                 .map_err(|e| (f.origin, e))?;
             text
         };
-        let cert = &self.sign_cert;
-        let chain = std::fs::read_to_string(&cert.path).map_err(|e| {
-            (
-                cert.origin,
-                format!("{} '{}': {e}", cert.from, cert.path.display()),
-            )
-        })?;
-        let signer = crate::app::vcon_scitt::ScittSigner::from_pem(&key, &chain).map_err(|e| {
-            (
-                self.sign_key.origin,
-                format!("{} and {}: {e}", self.sign_key.from, self.sign_cert.from),
-            )
-        })?;
+        let signer = match &self.sign_cert {
+            Some(cert) => {
+                let chain = std::fs::read_to_string(&cert.path).map_err(|e| {
+                    (
+                        cert.origin,
+                        format!("{} '{}': {e}", cert.from, cert.path.display()),
+                    )
+                })?;
+                crate::app::vcon_scitt::ScittSigner::from_pem(&key, &chain).map_err(|e| {
+                    (
+                        self.sign_key.origin,
+                        format!("{} and {}: {e}", self.sign_key.from, cert.from),
+                    )
+                })?
+            }
+            None => crate::app::vcon_scitt::ScittSigner::from_key_pem(&key)
+                .map_err(|e| (self.sign_key.origin, format!("{}: {e}", self.sign_key.from)))?,
+        };
+        tracing::info!(
+            "SCITT statements are signed {} by the key with the thumbprint {}",
+            signer.algorithm(),
+            signer.thumbprint()
+        );
         let auth = self
             .auth_file
             .map(|f| {

@@ -9,9 +9,10 @@
 //!
 //! - the signed form ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)):
 //!   a General JWS JSON Serialization ([RFC 7515 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2.1))
-//!   whose payload is the unsigned container, signed `RS256` (an RSA key)
-//!   or `ES256` (an EC P-256 key) with the signer's certificate chain in
-//!   `x5c`;
+//!   whose payload is the unsigned container, signed `RS256` (an RSA key),
+//!   `ES256` (an EC P-256 key) or with ML-DSA (`ML-DSA-44`, `ML-DSA-65` or
+//!   `ML-DSA-87`, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)),
+//!   the signer's certificate chain in `x5c`;
 //! - the encrypted form: a General JWE JSON Serialization
 //!   ([RFC 7516 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7516.html#section-7.2.1))
 //!   whose plaintext is that signed form, with one content key encrypted to
@@ -56,6 +57,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 
+use crate::config::SignatureAlgorithm;
 use crate::crypto::{self, jose};
 
 use crate::tls_files::certificate_validity;
@@ -66,9 +68,6 @@ pub const JWE_ALG: &str = "RSA-OAEP";
 pub const JWE_ENC: &str = "A256CBC-HS512";
 /// JWS signature algorithm, the value core-05 section 6.2.2 names.
 pub const JWS_ALG: &str = "RS256";
-/// JWS signature algorithm of an EC P-256 signer: ECDSA with SHA-256
-/// ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
-pub const JWS_ALG_ES256: &str = "ES256";
 /// JWE key management for an EC P-256 recipient: ECDH-ES with the content
 /// key wrapped by AES-256 key wrap
 /// ([RFC 7518 section 4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6)),
@@ -100,6 +99,11 @@ const RSA_ENCRYPTION_OID: &[u8] = &[
 /// The DER of the `id-ecPublicKey` object identifier, 1.2.840.10045.2.1
 /// ([RFC 5480 section 2.1.1](https://www.rfc-editor.org/rfc/rfc5480.html#section-2.1.1)).
 const EC_PUBLIC_KEY_OID: &[u8] = &[0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
+
+/// The DER of the ML-DSA object identifiers, 2.16.840.1.101.3.4.3.17 to .19,
+/// up to the last octet
+/// ([RFC 9881 section 2](https://www.rfc-editor.org/rfc/rfc9881.html#section-2)).
+const ML_DSA_OID: &[u8] = &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03];
 
 /// The DER of the `secp256r1` (P-256) curve identifier, 1.2.840.10045.3.1.7.
 const P256_OID: &[u8] = &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
@@ -196,6 +200,52 @@ enum SigningKey {
     Rsa(jose::RsaSigningKey),
     /// An EC P-256 key: `ES256`.
     Es256(jose::P256SigningKey),
+    /// An ML-DSA key: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.
+    MlDsa(jose::MlDsaSigningKey),
+}
+
+/// The algorithms [`install_allowed_algorithms`] set for this run.
+static ALLOWED: std::sync::OnceLock<Vec<SignatureAlgorithm>> = std::sync::OnceLock::new();
+
+/// Set the signature algorithms that count in this run
+/// (`--signature-algorithms`, `[signatures] algorithms`), once, before
+/// anything is signed or verified. Never called, every one counts.
+///
+/// # Errors
+///
+/// Another list was installed before.
+pub fn install_allowed_algorithms(algorithms: Vec<SignatureAlgorithm>) -> Result<(), String> {
+    let set = ALLOWED.get_or_init(|| algorithms.clone());
+    if *set == algorithms {
+        Ok(())
+    } else {
+        Err("the allowed signature algorithms are already set for this run".into())
+    }
+}
+
+/// The signature algorithms that count in this run.
+fn allowed() -> &'static [SignatureAlgorithm] {
+    ALLOWED
+        .get()
+        .map_or(&SignatureAlgorithm::ALL, Vec::as_slice)
+}
+
+/// `algorithms` as a refusal names them: `RS256, ML-DSA-65`.
+fn names_of(algorithms: &[SignatureAlgorithm]) -> String {
+    algorithms
+        .iter()
+        .map(|a| a.name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How a refusal ends that `algorithms` caused: which setting it is, and
+/// what it allows.
+fn not_allowed(algorithms: &[SignatureAlgorithm]) -> String {
+    format!(
+        "which [signatures] algorithms (--signature-algorithms) does not allow: it allows {}",
+        names_of(algorithms)
+    )
 }
 
 /// The key and certificate chain a container is signed with.
@@ -213,10 +263,42 @@ pub struct Signer {
 
 impl Signer {
     /// A signer from a PEM private key and a PEM certificate chain, leaf
-    /// first. The key is RSA (`PRIVATE KEY` or `RSA PRIVATE KEY`), which signs
-    /// `RS256`, or EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which signs
-    /// `ES256`. The leaf must be the key's own certificate.
+    /// first. The leaf must be the key's own certificate. The key is as for
+    /// [`Self::from_key_pem`].
     pub fn from_pem(key_pem: &str, chain_pem: &str) -> Result<Self, String> {
+        let signer = Self::from_key_pem(key_pem)?;
+        let chain = certificates(chain_pem);
+        let leaf = chain
+            .first()
+            .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
+        if public_key(subject_public_key_info(leaf)?)? != signer.public_key() {
+            return Err(
+                "the signing certificate (the first in its file) does not match the signing key"
+                    .into(),
+            );
+        }
+        Ok(Self {
+            x5c: chain.iter().map(|der| STANDARD.encode(der)).collect(),
+            ..signer
+        })
+    }
+
+    /// A signer from a PEM private key alone, with no certificate to name in
+    /// a signature. The key is RSA (`PRIVATE KEY` or `RSA PRIVATE KEY`), which
+    /// signs `RS256`, EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which
+    /// signs `ES256`, or ML-DSA (`PRIVATE KEY`), which signs with its own
+    /// parameter set.
+    ///
+    /// # Errors
+    ///
+    /// Another key, or one whose algorithm this run does not allow
+    /// ([`install_allowed_algorithms`]).
+    pub fn from_key_pem(key_pem: &str) -> Result<Self, String> {
+        Self::from_key_allowing(key_pem, allowed())
+    }
+
+    /// [`Self::from_key_pem`] with the algorithms `allowed`.
+    fn from_key_allowing(key_pem: &str, allowed: &[SignatureAlgorithm]) -> Result<Self, String> {
         let (label, der) = pem_blocks(key_pem)
             .into_iter()
             .find(|(label, _)| {
@@ -228,8 +310,8 @@ impl Signer {
             )?;
         let not_usable = |e: &dyn std::fmt::Display| {
             format!(
-                "the signing key is neither an RSA key of {MIN_RSA_BITS} to 8192 bits nor an \
-                 EC P-256 key that can sign: {e}"
+                "the signing key is not an RSA key of {MIN_RSA_BITS} to 8192 bits, an EC P-256 \
+                 key or an ML-DSA key that can sign: {e}"
             )
         };
         let key = match label.as_str() {
@@ -243,36 +325,38 @@ impl Signer {
             ),
             _ => match jose::RsaSigningKey::from_pkcs8(&der) {
                 Ok(rsa) => SigningKey::Rsa(rsa),
-                Err(rsa_error) => {
-                    SigningKey::Es256(jose::P256SigningKey::from_der(&der).map_err(|_| {
-                        rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error))
-                    })?)
-                }
+                Err(rsa_error) => jose::P256SigningKey::from_der(&der)
+                    .map(SigningKey::Es256)
+                    .or_else(|_| jose::MlDsaSigningKey::from_pkcs8(&der).map(SigningKey::MlDsa))
+                    .map_err(|_| rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error)))?,
             },
         };
         if let SigningKey::Rsa(rsa) = &key {
             check_rsa_signing_exponent(rsa.public_key()).map_err(|e| not_usable(&e))?;
         }
-        let chain = certificates(chain_pem);
-        let leaf = chain
-            .first()
-            .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
-        let matches = match (&key, public_key(subject_public_key_info(leaf)?)?) {
-            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => public == rsa.public_key(),
-            (SigningKey::Es256(ec), PublicKey::P256(point)) => point == ec.public_key(),
-            _ => false,
-        };
-        if !matches {
-            return Err(
-                "the signing certificate (the first in its file) does not match the signing key"
-                    .into(),
-            );
-        }
-        Ok(Self {
+        let signer = Self {
             key,
-            x5c: chain.iter().map(|der| STANDARD.encode(der)).collect(),
+            x5c: Vec::new(),
             x5u: None,
-        })
+        };
+        if allowed.contains(&signer.algorithm()) {
+            Ok(signer)
+        } else {
+            Err(format!(
+                "the signing key signs {}, {}",
+                signer.algorithm(),
+                not_allowed(allowed)
+            ))
+        }
+    }
+
+    /// The public half of the key.
+    pub(crate) fn public_key(&self) -> PublicKey<'_> {
+        match &self.key {
+            SigningKey::Rsa(key) => PublicKey::Rsa(key.public_key()),
+            SigningKey::Es256(key) => PublicKey::P256(key.public_key()),
+            SigningKey::MlDsa(key) => PublicKey::MlDsa(key.set(), key.public_key()),
+        }
     }
 
     /// This signer, also naming its chain by the URL `url` in `x5u`.
@@ -287,22 +371,27 @@ impl Signer {
         Ok(self)
     }
 
-    /// The JWS `alg` this signer signs with: `RS256` or `ES256`.
+    /// The algorithm this signer signs with.
+    #[must_use]
+    pub fn algorithm(&self) -> SignatureAlgorithm {
+        self.public_key().algorithm()
+    }
+
+    /// The JWS `alg` this signer signs with, such as `RS256` or `ML-DSA-65`.
     #[must_use]
     pub fn alg(&self) -> &'static str {
-        match self.key {
-            SigningKey::Rsa(_) => JWS_ALG,
-            SigningKey::Es256(_) => JWS_ALG_ES256,
-        }
+        self.algorithm().name()
     }
 
     /// The signature over `input`: `RS256` (RSASSA-PKCS1-v1_5 with
     /// SHA-256) for an RSA key, `ES256` (ECDSA P-256 with SHA-256, the
-    /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key.
+    /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key,
+    /// and ML-DSA with an empty context for an ML-DSA key ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
     pub fn sign_input(&self, input: &[u8]) -> Result<Vec<u8>, String> {
         match &self.key {
             SigningKey::Rsa(key) => key.sign(input),
             SigningKey::Es256(key) => key.sign(input),
+            SigningKey::MlDsa(key) => key.sign(input),
         }
         .map_err(|e| e.to_string())
     }
@@ -363,7 +452,7 @@ fn integer_bits(contents: &[u8]) -> usize {
 
 /// The modulus and the public exponent, as DER INTEGER contents, of the
 /// PKCS #1 `RSAPublicKey` `der`.
-fn rsa_public_parts(der: &[u8]) -> Option<(&[u8], &[u8])> {
+pub(crate) fn rsa_public_parts(der: &[u8]) -> Option<(&[u8], &[u8])> {
     let (0x30, key, _, _) = der_element(der)? else {
         return None;
     };
@@ -422,6 +511,13 @@ impl Recipient {
                 return Ok(Self::P256(point.to_vec()));
             }
             PublicKey::Rsa(public) => public,
+            PublicKey::MlDsa(..) => {
+                return Err(
+                    "the recipient certificate holds an ML-DSA key, which signs and cannot \
+                     encrypt: a recipient needs an RSA or an EC P-256 key"
+                        .into(),
+                );
+            }
         };
         let bits = rsa_public_parts(public)
             .map(|(modulus, _)| integer_bits(modulus))
@@ -1065,7 +1161,8 @@ fn check_uuid(outer: Option<&serde_json::Value>, signed: &[u8]) -> Result<(), St
 }
 
 /// The unsigned container inside a signed one, once every signature verifies
-/// as `RS256` against the first certificate of its `x5c`. A gzip payload is
+/// against the first certificate of its `x5c`, by an algorithm this run
+/// allows ([`install_allowed_algorithms`]). A gzip payload is
 /// inflated, up to the `--vcon-fetch-max-size` default ([`verify_capped`]).
 /// A signature whose header names a `uuid` other than that of the vCon in
 /// the payload is refused (`check_named_uuid`).
@@ -1079,7 +1176,7 @@ pub fn verify(jws: &[u8]) -> Result<Vec<u8>, String> {
 /// would inflate to far more is refused without the larger vCon ever being
 /// held.
 pub fn verify_capped(jws: &[u8], max_unsigned: usize) -> Result<Vec<u8>, String> {
-    verify_with_signer(jws, max_unsigned, None).map(|(unsigned, _)| unsigned)
+    verify_with_signer(jws, max_unsigned, None).map(|layer| layer.unsigned)
 }
 
 /// What fetches the PEM chain an `x5u` URL serves: the readers' HTTPS
@@ -1125,17 +1222,16 @@ pub fn gunzip_capped(source: impl std::io::Read, cap: usize) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// [`verify`], and the DER of the certificate the first signature verified
-/// against.
+/// [`verify`], and what it learned of the signer.
 fn verify_with_signer(
     jws: &[u8],
     max_unsigned: usize,
     x5u: Option<&X5uFetch>,
-) -> Result<(Vec<u8>, Vec<Vec<u8>>), String> {
-    let layer = verify_layer(jws, max_unsigned, x5u, false)?;
+) -> Result<VerifiedLayer, String> {
+    let layer = verify_layer(jws, max_unsigned, x5u, false, allowed())?;
     check_named_uuid(&layer.named, &layer.unsigned, max_unsigned)?;
     check_layout(&layer.layout, &layer.unsigned, max_unsigned)?;
-    Ok((layer.unsigned, layer.chain))
+    Ok(layer)
 }
 
 /// One signed layer, taken off.
@@ -1144,13 +1240,16 @@ struct VerifiedLayer {
     unsigned: Vec<u8>,
     /// The DER chain the first signature verified against, leaf first.
     chain: Vec<Vec<u8>>,
+    /// The algorithm of that signature; `None` when none was verified.
+    algorithm: Option<SignatureAlgorithm>,
     /// Each `uuid` a Signature Object of the layer names.
     named: Vec<String>,
     /// What core-05 sections 6.2.1 and 6.2.2, and core-04 section 5.2.1,
     /// refuse of the layer's Signature Objects: the first one found of each.
     layout: Layout,
-    /// The index of each Signature Object read without being verified.
-    not_verified: Vec<usize>,
+    /// The index of each Signature Object read without being verified, and
+    /// why it was not.
+    not_verified: Vec<(usize, String)>,
 }
 
 /// What the draft of one version refuses of one Signature Object whose
@@ -1223,6 +1322,7 @@ fn verify_layer(
     max_unsigned: usize,
     x5u: Option<&X5uFetch>,
     skip_unfetched: bool,
+    allowed: &[SignatureAlgorithm],
 ) -> Result<VerifiedLayer, String> {
     let value: serde_json::Value =
         serde_json::from_slice(jws).map_err(|e| format!("not JSON: {e}"))?;
@@ -1236,10 +1336,11 @@ fn verify_layer(
         .as_array()
         .filter(|s| !s.is_empty())
         .ok_or("`signatures` is not a non-empty array")?;
-    let mut signer: Option<Vec<Vec<u8>>> = None;
+    let mut signer: Option<(Vec<Vec<u8>>, SignatureAlgorithm)> = None;
     let mut named: Vec<String> = Vec::new();
     let mut layout = Layout::default();
     let mut not_verified = Vec::new();
+    let mut refused: Option<String> = None;
     for (index, signature) in signatures.iter().enumerate() {
         let protected_b64 = signature
             .get("protected")
@@ -1249,10 +1350,21 @@ fn verify_layer(
         layout = layout.or(signature_layout(signature, &protected));
         let headers = [&protected, &signature["header"]];
         let alg = one_header(&headers, "alg")?;
-        if alg.as_deref() != Some(JWS_ALG) && alg.as_deref() != Some(JWS_ALG_ES256) {
-            return Err(format!(
-                "a signature uses alg {alg:?}; sipnab verifies {JWS_ALG} and {JWS_ALG_ES256}"
-            ));
+        let algorithm = alg
+            .as_deref()
+            .and_then(SignatureAlgorithm::named)
+            .ok_or_else(|| {
+                format!(
+                    "a signature uses alg {alg:?}; sipnab verifies {}",
+                    names_of(&SignatureAlgorithm::ALL)
+                )
+            })?;
+        if !allowed.contains(&algorithm) {
+            // It counts for nothing, and another signature may be enough.
+            let why = format!("it is signed {algorithm}, {}", not_allowed(allowed));
+            refused.get_or_insert(format!("signature {index} does not count: {why}"));
+            not_verified.push((index, why));
+            continue;
         }
         let placed: Vec<&serde_json::Value> = headers.iter().filter_map(|h| h.get("x5c")).collect();
         if placed.windows(2).any(|pair| pair[0] != pair[1]) {
@@ -1284,7 +1396,12 @@ fn verify_layer(
                     if !skip_unfetched {
                         return Err(X5U_NOT_FETCHED.into());
                     }
-                    not_verified.push(index);
+                    not_verified.push((
+                        index,
+                        "it names its certificate by `x5u` and carries no `x5c`, and the chain \
+                         is fetched only with --vcon-x5u-ca"
+                            .to_owned(),
+                    ));
                     named.extend(one_header(&headers, "uuid")?);
                     continue;
                 };
@@ -1303,27 +1420,27 @@ fn verify_layer(
             .ok_or("a signature carries no `x5c` certificate")?;
         // The algorithm the key's type allows, and the `alg` must agree:
         // a changed `alg` cannot pick another verification.
-        type Verify = fn(&[u8], &[u8], &[u8]) -> bool;
-        let (verify, public): (Verify, &[u8]) =
-            match (public_key(subject_public_key_info(leaf)?)?, alg.as_deref()) {
-                (PublicKey::Rsa(key), Some(JWS_ALG)) => (jose::verify_rs256, key),
-                (PublicKey::P256(point), Some(JWS_ALG_ES256)) => (jose::verify_es256, point),
-                _ => {
-                    return Err(format!(
-                        "a signature's alg {alg:?} is not the algorithm of its certificate's key"
-                    ));
-                }
-            };
-        if !verify(
-            public,
+        let key = public_key(subject_public_key_info(leaf)?)?;
+        if key.algorithm() != algorithm {
+            return Err(format!(
+                "a signature's alg {alg:?} is not the algorithm of its certificate's key"
+            ));
+        }
+        if !key.verifies(
             format!("{protected_b64}.{payload_b64}").as_bytes(),
             &b64u_field(signature, "signature")?,
         ) {
             return Err("a signature does not verify against its certificate".to_owned());
         }
         named.extend(one_header(&headers, "uuid")?);
-        signer.get_or_insert(chain);
+        signer.get_or_insert((chain, algorithm));
     }
+    if signer.is_none()
+        && let Some(why) = refused
+    {
+        return Err(why);
+    }
+    let (chain, algorithm) = signer.unzip();
     let payload = URL_SAFE_NO_PAD
         .decode(payload_b64)
         .map_err(|e| format!("`payload` is not base64url: {e}"))?;
@@ -1336,7 +1453,8 @@ fn verify_layer(
     };
     Ok(VerifiedLayer {
         unsigned,
-        chain: signer.unwrap_or_default(),
+        chain: chain.unwrap_or_default(),
+        algorithm,
         named,
         layout,
         not_verified,
@@ -1757,18 +1875,44 @@ fn subject_public_key_info(certificate: &[u8]) -> Result<&[u8], String> {
 }
 
 /// The public key a certificate carries.
-enum PublicKey<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PublicKey<'a> {
     /// The PKCS #1 `RSAPublicKey` of an `rsaEncryption` key.
     Rsa(&'a [u8]),
     /// The uncompressed point of an `id-ecPublicKey` key on P-256.
     P256(&'a [u8]),
+    /// An ML-DSA key, as FIPS 204 encodes it, and its parameter set.
+    MlDsa(jose::MlDsa, &'a [u8]),
 }
 
-/// The key inside a SubjectPublicKeyInfo: RSA, or EC on P-256
-/// ([RFC 5480 section 2](https://www.rfc-editor.org/rfc/rfc5480.html#section-2)).
+impl PublicKey<'_> {
+    /// The one algorithm sipnab uses the key with.
+    pub(crate) fn algorithm(self) -> SignatureAlgorithm {
+        match self {
+            Self::Rsa(_) => SignatureAlgorithm::Rs256,
+            Self::P256(_) => SignatureAlgorithm::Es256,
+            Self::MlDsa(jose::MlDsa::MlDsa44, _) => SignatureAlgorithm::MlDsa44,
+            Self::MlDsa(jose::MlDsa::MlDsa65, _) => SignatureAlgorithm::MlDsa65,
+            Self::MlDsa(jose::MlDsa::MlDsa87, _) => SignatureAlgorithm::MlDsa87,
+        }
+    }
+
+    /// Whether `signature` over `message` is this key's.
+    fn verifies(self, message: &[u8], signature: &[u8]) -> bool {
+        match self {
+            Self::Rsa(key) => jose::verify_rs256(key, message, signature),
+            Self::P256(point) => jose::verify_es256(point, message, signature),
+            Self::MlDsa(set, key) => jose::verify_ml_dsa(set, key, message, signature),
+        }
+    }
+}
+
+/// The key inside a SubjectPublicKeyInfo: RSA, EC on P-256
+/// ([RFC 5480 section 2](https://www.rfc-editor.org/rfc/rfc5480.html#section-2)),
+/// or ML-DSA ([RFC 9881 section 4](https://www.rfc-editor.org/rfc/rfc9881.html#section-4)).
 fn public_key(spki: &[u8]) -> Result<PublicKey<'_>, String> {
     const NOT_KNOWN: &str =
-        "the certificate's key is neither an RSA key (rsaEncryption) nor an EC P-256 key";
+        "the certificate's key is not an RSA key (rsaEncryption), an EC P-256 key or an ML-DSA key";
     let (_, spki, _, _) = der_element(spki).ok_or(NOT_KNOWN)?;
     let (0x30, algorithm, _, rest) = der_element(spki).ok_or(NOT_KNOWN)? else {
         return Err(NOT_KNOWN.into());
@@ -1778,6 +1922,18 @@ fn public_key(spki: &[u8]) -> Result<PublicKey<'_>, String> {
     };
     if algorithm.starts_with(RSA_ENCRYPTION_OID) {
         return Ok(PublicKey::Rsa(key));
+    }
+    if let Some([last]) = algorithm.strip_prefix(ML_DSA_OID) {
+        let set = match last {
+            0x11 => jose::MlDsa::MlDsa44,
+            0x12 => jose::MlDsa::MlDsa65,
+            0x13 => jose::MlDsa::MlDsa87,
+            _ => return Err(NOT_KNOWN.into()),
+        };
+        if key.len() != set.public_len() {
+            return Err("the certificate's ML-DSA key has the wrong length".into());
+        }
+        return Ok(PublicKey::MlDsa(set, key));
     }
     match algorithm.strip_prefix(EC_PUBLIC_KEY_OID) {
         Some(P256_OID) if key.len() == 65 && key[0] == 0x04 => Ok(PublicKey::P256(key)),
@@ -1839,8 +1995,8 @@ impl Sealing {
         encrypt_under(file, &self.recipients, &headers)
     }
 
-    /// What this sealing writes that core-05 does not recommend: `ES256`
-    /// from an EC P-256 signing key, where section 6.2.2 says `alg` SHOULD
+    /// What this sealing writes that core-05 does not recommend: `ES256` or
+    /// ML-DSA from a signing key that is not RSA, where section 6.2.2 says `alg` SHOULD
     /// be `RS256`, and `ECDH-ES+A256KW` for an EC P-256 recipient, where
     /// section 6.3.3 says SHOULD `RSA-OAEP`. Each part names the RSA key
     /// that writes the draft's algorithm. `None` when every algorithm is the
@@ -1850,7 +2006,7 @@ impl Sealing {
         let mut parts = Vec::new();
         if self.signer.alg() != JWS_ALG {
             parts.push(format!(
-                "it signs {} with an EC P-256 sign_key, where draft-ietf-vcon-vcon-core-05 \
+                "its sign_key signs {}, where draft-ietf-vcon-vcon-core-05 \
                  section 6.2.2 says alg SHOULD be {JWS_ALG}; an RSA sign_key of \
                  {MIN_RSA_BITS} bits or more signs {JWS_ALG}",
                 self.signer.alg()
@@ -1994,6 +2150,16 @@ impl SignerTrust {
     /// chain does not lead to a trusted CA within every certificate's
     /// validity period.
     pub fn check(&self, chain: &[Vec<u8>], now: u64) -> Result<(), String> {
+        self.check_allowing(chain, now, allowed())
+    }
+
+    /// [`Self::check`], each certificate signed by one of `allowed`.
+    fn check_allowing(
+        &self,
+        chain: &[Vec<u8>],
+        now: u64,
+        allowed: &[SignatureAlgorithm],
+    ) -> Result<(), String> {
         let leaf = chain
             .first()
             .ok_or("the signature carries no certificate")?;
@@ -2026,7 +2192,7 @@ impl SignerTrust {
             .map_err(|e| format!("the signing certificate does not parse: {e:?}"))?;
         end_entity
             .verify_for_usage(
-                webpki::ALL_VERIFICATION_ALGS,
+                &chain_algorithms(allowed),
                 &anchors,
                 &intermediates,
                 rustls::pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(now)),
@@ -2044,6 +2210,34 @@ impl SignerTrust {
                 }
             })
     }
+}
+
+/// The algorithms a certificate in a signer's chain may be signed with. With
+/// every algorithm allowed, all that webpki has: a CA can use one sipnab does
+/// not sign a vCon with, such as ECDSA on P-384. Otherwise those of the
+/// allowed key types alone.
+fn chain_algorithms(
+    allowed: &[SignatureAlgorithm],
+) -> Vec<&'static dyn rustls::pki_types::SignatureVerificationAlgorithm> {
+    use webpki::aws_lc_rs as algs;
+    if SignatureAlgorithm::ALL.iter().all(|a| allowed.contains(a)) {
+        return webpki::ALL_VERIFICATION_ALGS.to_vec();
+    }
+    let mut out: Vec<&'static dyn rustls::pki_types::SignatureVerificationAlgorithm> = Vec::new();
+    for algorithm in allowed {
+        match algorithm {
+            SignatureAlgorithm::Rs256 => out.extend([
+                algs::RSA_PKCS1_2048_8192_SHA256,
+                algs::RSA_PKCS1_2048_8192_SHA384,
+                algs::RSA_PKCS1_2048_8192_SHA512,
+            ]),
+            SignatureAlgorithm::Es256 => out.push(algs::ECDSA_P256_SHA256),
+            SignatureAlgorithm::MlDsa44 => out.push(algs::ML_DSA_44),
+            SignatureAlgorithm::MlDsa65 => out.push(algs::ML_DSA_65),
+            SignatureAlgorithm::MlDsa87 => out.push(algs::ML_DSA_87),
+        }
+    }
+    out
 }
 
 /// The signing certificate's extended key usage is not checked: no usage is
@@ -2096,6 +2290,8 @@ pub struct Opened {
     /// The SHA-256 fingerprint of the certificate the signature verified
     /// against, as `openssl x509 -noout -fingerprint -sha256` prints it.
     pub signer_sha256: String,
+    /// The algorithm of that signature.
+    pub algorithm: Option<SignatureAlgorithm>,
 }
 
 impl Opener {
@@ -2177,13 +2373,14 @@ impl Opener {
     pub fn open_at(&self, jwe: &[u8], max_unsigned: usize, now: u64) -> Result<Opened, String> {
         let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
         let signed = decrypt(jwe, key)?;
-        let (unsigned, chain) = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
-        self.trust.check(&chain, now)?;
-        let signer = chain.first().cloned().unwrap_or_default();
+        let layer = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
+        self.trust.check(&layer.chain, now)?;
+        let signer = layer.chain.first().cloned().unwrap_or_default();
         let signer_sha256 = colon_hex(&crypto::sha256(&signer));
         Ok(Opened {
-            unsigned,
+            unsigned: layer.unsigned,
             signer_sha256,
+            algorithm: layer.algorithm,
         })
     }
 }
@@ -2227,8 +2424,9 @@ pub fn resign_at(
         );
     }
     let inner = opener.unwrap_at(signed, max_unsigned, now)?;
-    let (_, chain) = verify_with_signer(signed, max_unsigned, opener.x5u.as_deref())?;
-    let leaf = chain
+    let layer = verify_with_signer(signed, max_unsigned, opener.x5u.as_deref())?;
+    let leaf = layer
+        .chain
         .first()
         .ok_or("the signature carries no `x5c` certificate")?;
     let (not_before, not_after) = certificate_validity(leaf)?;
@@ -2269,9 +2467,15 @@ pub enum Layer {
     Gzip,
     /// The encrypted form, decrypted.
     Encrypted,
-    /// The signed form, verified: the SHA-256 fingerprint of the signing
-    /// certificate, as `openssl x509 -noout -fingerprint -sha256` prints it.
-    Signed(String),
+    /// The signed form, verified.
+    Signed {
+        /// The SHA-256 fingerprint of the signing certificate, as
+        /// `openssl x509 -noout -fingerprint -sha256` prints it.
+        signer_sha256: String,
+        /// The algorithm of the signature; `None` when a report read the
+        /// layer without verifying one.
+        algorithm: Option<SignatureAlgorithm>,
+    },
 }
 
 impl std::fmt::Display for Layer {
@@ -2279,9 +2483,20 @@ impl std::fmt::Display for Layer {
         match self {
             Self::Gzip => f.write_str("gzip format, inflated"),
             Self::Encrypted => f.write_str("encrypted form, decrypted"),
-            Self::Signed(fingerprint) => {
-                write!(f, "signed form, verified, signer SHA-256 {fingerprint}")
-            }
+            Self::Signed {
+                signer_sha256,
+                algorithm: Some(algorithm),
+            } => write!(
+                f,
+                "signed form, verified, {algorithm}, signer SHA-256 {signer_sha256}"
+            ),
+            Self::Signed {
+                signer_sha256,
+                algorithm: None,
+            } => write!(
+                f,
+                "signed form, not verified, signer SHA-256 {signer_sha256}"
+            ),
         }
     }
 }
@@ -2294,9 +2509,10 @@ pub struct Unwrapped {
     pub unsigned: Vec<u8>,
     /// The layers taken off, outermost first. Empty for an unsigned vCon.
     pub layers: Vec<Layer>,
-    /// Each signature that was read and not verified, with why: only
-    /// [`Opener::unwrap_reporting`] reads one, for a chain named by `x5u`
-    /// that it may not fetch.
+    /// Each signature that was read and not verified, with why: one by an
+    /// algorithm this run does not allow, beside one that verified, and for
+    /// [`Opener::unwrap_reporting`] one whose chain is named by an `x5u` that
+    /// it may not fetch.
     pub not_verified: Vec<String>,
 }
 
@@ -2437,16 +2653,25 @@ impl Opener {
             let VerifiedLayer {
                 unsigned,
                 chain,
+                algorithm,
                 named: layer_named,
                 layout: layer_layout,
                 not_verified: skipped,
-            } = verify_layer(&current, max_unsigned, self.x5u.as_deref(), reporting)?;
-            not_verified.extend(skipped.into_iter().map(|index| {
-                format!(
-                    "signature {index} of signed layer {depth} was not verified: it names its \
-                     certificate by `x5u` and carries no `x5c`, and the chain is fetched only \
-                     with --vcon-x5u-ca"
-                )
+            } = verify_layer(
+                &current,
+                max_unsigned,
+                self.x5u.as_deref(),
+                reporting,
+                // The setting judges the outermost signer. An archive re-signs
+                // an old signature, and the new one covers its bytes.
+                if depth == 1 {
+                    allowed()
+                } else {
+                    &SignatureAlgorithm::ALL
+                },
+            )?;
+            not_verified.extend(skipped.into_iter().map(|(index, why)| {
+                format!("signature {index} of signed layer {depth} was not verified: {why}")
             }));
             named.extend(layer_named);
             layout = layout.or(layer_layout);
@@ -2457,7 +2682,10 @@ impl Opener {
                 self.trust.check(&chain, now)?;
             }
             let signer = chain.first().cloned().unwrap_or_default();
-            layers.push(Layer::Signed(colon_hex(&crypto::sha256(&signer))));
+            layers.push(Layer::Signed {
+                signer_sha256: colon_hex(&crypto::sha256(&signer)),
+                algorithm,
+            });
             current = unsigned;
         }
         // Every layer verified, so the vCon is the one the signers signed:
@@ -2973,7 +3201,7 @@ mod tests {
                 .map(|l| match l {
                     Layer::Gzip => "gzip",
                     Layer::Encrypted => "encrypted",
-                    Layer::Signed(_) => "signed",
+                    Layer::Signed { .. } => "signed",
                 })
                 .collect();
             assert_eq!(names, want);
@@ -3226,7 +3454,7 @@ mod tests {
     fn an_ec_signer_signs_es256_and_alg_must_match_the_key() -> TestResult {
         let (key, cert) = ec_pair()?;
         let ec = Signer::from_pem(&key, &cert)?;
-        assert_eq!(ec.alg(), JWS_ALG_ES256);
+        assert_eq!(ec.alg(), SignatureAlgorithm::Es256.name());
         let signed = sign(&unsigned(), UUID, &ec)?;
         assert_eq!(verify(&signed)?, unsigned());
         let payload = URL_SAFE_NO_PAD.encode(unsigned());
@@ -3380,7 +3608,10 @@ mod tests {
             let opened = opener.unwrap(&jwe, usize::MAX)?;
             assert_eq!(opened.unsigned, unsigned, "{name}");
             assert!(
-                opened.layers.contains(&Layer::Signed(fingerprint.clone())),
+                opened.layers.contains(&Layer::Signed {
+                    signer_sha256: fingerprint.clone(),
+                    algorithm: Some(SignatureAlgorithm::Rs256),
+                }),
                 "{name}: {:?}",
                 opened.layers
             );
@@ -3416,7 +3647,7 @@ mod tests {
             }
             let opened = result.map_err(|e| format!("{name}: {e}"))?;
             assert!(
-                matches!(opened.layers.first(), Some(Layer::Signed(_))),
+                matches!(opened.layers.first(), Some(Layer::Signed { .. })),
                 "{name}: {:?}",
                 opened.layers
             );
@@ -3463,8 +3694,8 @@ mod tests {
             theirs.public_key().as_ref().to_vec(),
         );
         let payload = URL_SAFE_NO_PAD.encode(unsigned());
-        let protected =
-            URL_SAFE_NO_PAD.encode(serde_json::json!({ "alg": JWS_ALG_ES256 }).to_string());
+        let protected = URL_SAFE_NO_PAD
+            .encode(serde_json::json!({ "alg": SignatureAlgorithm::Es256.name() }).to_string());
         let input = format!("{protected}.{payload}");
         for pem in [key.serialize_pem(), sec1_pem] {
             let ours = Signer::from_pem(&pem, &cert.pem())?;
@@ -4198,6 +4429,259 @@ mod tests {
             vcon,
             "alg and enc protected, as 0.5.217 wrote"
         );
+        Ok(())
+    }
+
+    // ---- ML-DSA and the allowed algorithms ----
+
+    /// A fresh key of `alg` and its self-signed certificate, PEM.
+    fn pair_of(
+        alg: &'static rcgen::SignatureAlgorithm,
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
+        let key = rcgen::KeyPair::generate_for(alg)?;
+        let cert = rcgen::CertificateParams::default().self_signed(&key)?;
+        Ok((key.serialize_pem(), cert.pem()))
+    }
+
+    /// The ML-DSA signature algorithms, each with the one that makes its keys.
+    fn ml_dsa_sets() -> [(SignatureAlgorithm, &'static rcgen::SignatureAlgorithm); 3] {
+        [
+            (SignatureAlgorithm::MlDsa44, &rcgen::PKCS_ML_DSA_44),
+            (SignatureAlgorithm::MlDsa65, &rcgen::PKCS_ML_DSA_65),
+            (SignatureAlgorithm::MlDsa87, &rcgen::PKCS_ML_DSA_87),
+        ]
+    }
+
+    /// Each ML-DSA key signs its own `alg` of RFC 9964 and verifies with its
+    /// certificate; a changed payload, a changed signature, another key's
+    /// certificate and the `alg` of another parameter set are refused.
+    #[test]
+    fn an_ml_dsa_signer_signs_and_verifies_under_its_own_alg() -> TestResult {
+        for (algorithm, set) in ml_dsa_sets() {
+            let (key, cert) = pair_of(set)?;
+            let signed = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+            let value: serde_json::Value = serde_json::from_slice(&signed)?;
+            let header = decode_header(value["signatures"][0]["protected"].as_str().unwrap_or(""))?;
+            assert_eq!(header["alg"], algorithm.name(), "the alg of RFC 9964");
+            let opened = Opener::without_key().unwrap_at(&signed, usize::MAX, IN_2030)?;
+            assert_eq!(opened.unsigned, unsigned(), "{algorithm} verifies");
+            let Some(Layer::Signed { algorithm: got, .. }) = opened.layers.first() else {
+                return Err("no signed layer".into());
+            };
+            assert_eq!(*got, Some(algorithm), "the layer names its algorithm");
+
+            let (_, other_cert) = pair_of(set)?;
+            let (_, other_set) = pair_of(if algorithm == SignatureAlgorithm::MlDsa65 {
+                &rcgen::PKCS_ML_DSA_87
+            } else {
+                &rcgen::PKCS_ML_DSA_65
+            })?;
+            for (what, bad) in [
+                ("a changed payload", {
+                    let mut v = value.clone();
+                    v["payload"] = URL_SAFE_NO_PAD.encode(b"{\"vcon\":\"0.4.0\"}").into();
+                    v
+                }),
+                ("a changed signature", {
+                    let mut v = value.clone();
+                    let text = v["signatures"][0]["signature"].as_str().unwrap_or("");
+                    let mut bytes = URL_SAFE_NO_PAD.decode(text)?;
+                    bytes[100] ^= 1;
+                    v["signatures"][0]["signature"] = URL_SAFE_NO_PAD.encode(bytes).into();
+                    v
+                }),
+                ("another certificate", with_x5c(&value, &other_cert)?),
+                (
+                    "a certificate of another set",
+                    with_x5c(&value, &other_set)?,
+                ),
+            ] {
+                assert!(
+                    verify(bad.to_string().as_bytes()).is_err(),
+                    "{algorithm}: {what} was accepted"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// `jws` with the certificates of `chain_pem` as its `x5c`, wherever the
+    /// form has it.
+    fn with_x5c(
+        jws: &serde_json::Value,
+        chain_pem: &str,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let x5c: Vec<String> = certificates(chain_pem)
+            .iter()
+            .map(|der| STANDARD.encode(der))
+            .collect();
+        let mut jws = jws.clone();
+        let signature = &mut jws["signatures"][0];
+        if signature["header"].get("x5c").is_none() {
+            return Err("x5c is not in the unprotected header".into());
+        }
+        signature["header"]["x5c"] = x5c.into();
+        Ok(jws)
+    }
+
+    /// The example signature of RFC 9964 for ML-DSA-65 verifies with the key
+    /// that its seed, 32 zero bytes, gives; and a key read from that seed
+    /// alone ([RFC 9881 section 6](https://www.rfc-editor.org/rfc/rfc9881.html#section-6)) signs what that public key verifies.
+    #[test]
+    fn the_ml_dsa_65_example_of_rfc_9964_verifies() -> TestResult {
+        let mut seed_only = vec![
+            0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+            0x03, 0x04, 0x03, 0x12, 0x04, 0x22, 0x80, 0x20,
+        ];
+        seed_only.extend([0; 32]);
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(seed_only)
+        );
+        let signer = Signer::from_key_pem(&pem)?;
+        assert_eq!(signer.algorithm(), SignatureAlgorithm::MlDsa65, "the set");
+        let example = fixture("rfc9964-ml-dsa-65.jws")?;
+        let (input, signature) = example.trim().rsplit_once('.').ok_or("a compact JWS")?;
+        let signature = URL_SAFE_NO_PAD.decode(signature)?;
+        let key = signer.public_key();
+        assert!(
+            key.verifies(input.as_bytes(), &signature),
+            "the example of the RFC"
+        );
+        assert!(
+            !key.verifies(&input.as_bytes()[1..], &signature),
+            "a shortened input was accepted"
+        );
+        let ours = signer.sign_input(input.as_bytes())?;
+        assert!(key.verifies(input.as_bytes(), &ours), "our own signature");
+        Ok(())
+    }
+
+    /// Under a list without RS256 a container signed RS256 alone is refused
+    /// with the setting's name, not read as unsigned, and one signed RS256 and
+    /// ML-DSA counts by its ML-DSA signature, with the other one reported.
+    #[test]
+    fn a_disallowed_signature_counts_for_nothing() -> TestResult {
+        const ONLY: [SignatureAlgorithm; 1] = [SignatureAlgorithm::MlDsa65];
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let old = sign(&unsigned(), UUID, &signer()?)?;
+        let new = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+        let err = verify_layer(&old, usize::MAX, None, false, &ONLY)
+            .err()
+            .ok_or("RS256 was accepted")?;
+        assert!(
+            err.contains("RS256") && err.contains("--signature-algorithms"),
+            "{err}"
+        );
+
+        let mut both: serde_json::Value = serde_json::from_slice(&old)?;
+        let second: serde_json::Value = serde_json::from_slice(&new)?;
+        both["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .push(second["signatures"][0].clone());
+        let both = both.to_string();
+        let layer = verify_layer(both.as_bytes(), usize::MAX, None, false, &ONLY)?;
+        assert_eq!(
+            layer.algorithm,
+            Some(SignatureAlgorithm::MlDsa65),
+            "what counts"
+        );
+        assert_eq!(layer.chain, certificates(&cert), "whose signature counts");
+        assert_eq!(layer.not_verified.len(), 1, "{:?}", layer.not_verified);
+        assert_eq!(layer.not_verified[0].0, 0, "the RS256 one is reported");
+        Ok(())
+    }
+
+    /// A key whose algorithm the list leaves out is refused before it signs.
+    #[test]
+    fn a_disallowed_signing_key_is_refused() -> TestResult {
+        let err = Signer::from_key_allowing(
+            &fixture("fake_grp.key")?,
+            &[SignatureAlgorithm::MlDsa65, SignatureAlgorithm::MlDsa87],
+        )
+        .err()
+        .ok_or("an RSA key was accepted")?;
+        assert!(
+            err.contains("signs RS256") && err.contains("allows ML-DSA-65, ML-DSA-87"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    /// An ML-DSA leaf under an ECDSA authority is trusted when every algorithm
+    /// counts, and refused when ML-DSA alone does: a forged certificate would
+    /// be as good as a forged signature. Under an ML-DSA authority it is
+    /// trusted by both.
+    #[test]
+    fn the_chain_is_held_to_the_allowed_algorithms_too() -> TestResult {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+        const ONLY: [SignatureAlgorithm; 1] = [SignatureAlgorithm::MlDsa65];
+        for (ca_alg, trusted_by_ml_dsa_alone) in [
+            (&rcgen::PKCS_ECDSA_P256_SHA256, false),
+            (&rcgen::PKCS_ML_DSA_65, true),
+        ] {
+            let ca_key = KeyPair::generate_for(ca_alg)?;
+            let mut ca = CertificateParams::default();
+            ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            let ca_pem = ca.self_signed(&ca_key)?.pem();
+            let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ML_DSA_65)?;
+            let leaf =
+                CertificateParams::default().signed_by(&leaf_key, &Issuer::new(ca, &ca_key))?;
+            let trust = SignerTrust::from_ca_pem(&ca_pem, true)?;
+            let chain = [leaf.der().to_vec()];
+            trust.check_allowing(&chain, IN_2030, &SignatureAlgorithm::ALL)?;
+            assert_eq!(
+                trust.check_allowing(&chain, IN_2030, &ONLY).is_ok(),
+                trusted_by_ml_dsa_alone,
+                "under an ML-DSA list, a chain signed by {ca_alg:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// An archive signs an old ES256 vCon again with ML-DSA-65; the layers
+    /// name both algorithms, and only the outermost is the archive's.
+    #[test]
+    fn an_es256_vcon_is_signed_again_with_ml_dsa() -> TestResult {
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let (ec_key, ec_cert) = ec_pair()?;
+        let old = sign(&unsigned(), UUID, &Signer::from_pem(&ec_key, &ec_cert)?)?;
+        let opener = Opener::without_key();
+        let again = resign_at(
+            &old,
+            &Signer::from_pem(&key, &cert)?,
+            &opener,
+            usize::MAX,
+            IN_2030,
+        )?;
+        let opened = opener.unwrap_at(&again, usize::MAX, IN_2030)?;
+        assert_eq!(opened.unsigned, unsigned(), "the vCon inside");
+        let algorithms: Vec<_> = opened
+            .layers
+            .iter()
+            .filter_map(|layer| match layer {
+                Layer::Signed { algorithm, .. } => *algorithm,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            algorithms,
+            [SignatureAlgorithm::MlDsa65, SignatureAlgorithm::Es256],
+            "outermost first"
+        );
+        Ok(())
+    }
+
+    /// An ML-DSA certificate names no encryption key, so it is refused as a
+    /// recipient, with the reason.
+    #[test]
+    fn an_ml_dsa_certificate_is_no_recipient() -> TestResult {
+        let (_, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let err = Recipient::from_cert_pem(&cert)
+            .err()
+            .ok_or("an ML-DSA recipient was accepted")?;
+        assert!(err.contains("ML-DSA"), "{err}");
         Ok(())
     }
 }

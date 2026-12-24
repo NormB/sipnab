@@ -1483,7 +1483,7 @@ sign_cert  = "/etc/sipnab/vcon-signing.crt"
 The draft requires the producer to sign a container before it encrypts it. So the
 rule does both, in this order:
 
-- sipnab signs the container with `sign_key` (JWS, `RS256`).
+- sipnab signs the container with `sign_key` (JWS: `RS256` with an RSA key).
   - The signature carries the `sign_cert` chain in `x5c`, in the signature's unprotected `header`.
     - [core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2) requires it there.
   - The protected header holds `alg`.
@@ -1593,6 +1593,10 @@ beside the container as its own JWE:
     ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
     Section 6.2.2 says `alg` SHOULD be `RS256`, so a reader that knows only
     `RS256` cannot verify it. See [Which key to choose](#which-key-to-choose).
+  - ML-DSA (`PRIVATE KEY`), from 0.6.0 on, the post-quantum signature of
+    [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final). It signs
+    `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, after its parameter set
+    ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
   - The first certificate in `sign_cert` must be that key's certificate.
 - A reader verifies a signature with the algorithm of the certificate's key.
   sipnab refuses an `alg` that is not that algorithm.
@@ -1713,6 +1717,74 @@ certificate.
     `ECDH-ES+A256KW`, such as sipnab.
 - sipnab reads both, whichever key it signs with: `RS256` and `ES256`
   signatures, and `RSA-OAEP`, `ECDH-ES+A256KW` and `ECDH-ES` recipients.
+- From 0.6.0 on, choose an ML-DSA key for `sign_key` when a signature has to
+  hold against a quantum computer, such as in an archive that is kept for
+  many years. See [Sign with ML-DSA](#sign-with-ml-dsa).
+
+#### Sign with ML-DSA
+
+RSA and ECDSA signatures can be forged by whoever has a large quantum
+computer. ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) is
+made to resist one. From 0.6.0 on, sipnab signs with it wherever it signs a
+vCon or a statement: `sign_key` of a rule, `--vcon-resign-key` and
+`--vcon-forward-scitt-sign-key`. It verifies it wherever it reads a signature.
+
+Make a key and a certificate with OpenSSL 3.5 or later:
+
+```sh
+openssl req -x509 -newkey ML-DSA-65 -noenc -days 365 -subj "/CN=sipnab signer" -keyout signer.key -out signer.crt
+```
+
+- The key decides the algorithm: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, the
+  JOSE names of [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html). The
+  certificate is as [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html)
+  describes. A key file with the seed, the expanded key or both is read.
+- `ML-DSA-65` is a good first choice. `ML-DSA-87` is stronger and larger.
+- The signature is larger: 3309 bytes for `ML-DSA-65`, against 256 bytes for
+  RSA with 2048 bits. The certificate in `x5c` grows too.
+- core-05 section 6.2.2 says `alg` SHOULD be `RS256`, so sipnab logs the
+  warning it logs for an EC key. A reader has to know RFC 9964 to verify the
+  signature. Earlier releases of sipnab refuse it, and so does vcon-server
+  0.5.0.
+- **Encryption stays classical.** There is no final standard that says how to
+  encrypt JOSE, and so a vCon, with ML-KEM (FIPS 203). sipnab makes no format
+  of its own, and refuses an ML-DSA certificate in `encrypt_to`. Whoever keeps
+  an encrypted vCon now can read it once a quantum computer breaks RSA or
+  P-256. Keep encrypted containers where only their readers can copy them.
+
+#### Which signature algorithms count
+
+From 0.6.0 on, `--signature-algorithms` or `[signatures] algorithms` names the
+signature algorithms that count. Without it, every one that sipnab knows does:
+`RS256`, `ES256`, `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`. To refuse every
+signature that a quantum computer can forge:
+
+```toml
+[signatures]
+algorithms = ["ML-DSA-65", "ML-DSA-87"]
+```
+
+- **A signed vCon** whose signature uses another algorithm is refused, and the
+  message names the algorithm and the setting. It is never read as if it had
+  no signature.
+  - Where a vCon has several signatures, one that is allowed and verifies is
+    enough. The others count for nothing.
+  - The list judges the outermost signed layer. An old `RS256` vCon inside a
+    layer that ML-DSA signed is read, because the outer signature covers all
+    of its bytes.
+  - With `--vcon-signer-ca` or `--vcon-fetch-signer-ca`, the certificates of
+    the signer's chain have to be signed with an allowed algorithm too: `RS256`
+    stands for RSA signatures and `ES256` for ECDSA.
+- **A signing key** of another algorithm stops the run before anything is
+  signed: `sign_key`, `--vcon-resign-key`, `--vcon-forward-scitt-sign-key`.
+- To sign old containers again with ML-DSA, allow both for that run:
+  `--vcon-resign old.vcon.json --signature-algorithms RS256,ML-DSA-65`.
+- sipnab logs the list at startup, and the algorithm of each signature: in the
+  `Opened from` sentence of [A signed, encrypted or compressed container](#a-signed-encrypted-or-compressed-container), in the
+  answers that carry `signature_algorithm`, and in the `algorithm` of a
+  [SCITT statement](#register-lifecycle-statements-with-a-transparency-service).
+- The setting is about the signatures on vCons and statements. TLS has its
+  own, [`--tls-profile`](@/docs/post-quantum-tls.md).
 
 #### When an encrypted call changes
 
@@ -1774,8 +1846,8 @@ sign_cert = "/etc/sipnab/vcon-signing.crt"
 ```
 
 - sipnab signs each container as an encrypting rule does: `RS256` with an RSA
-  `sign_key` (an EC P-256 key signs `ES256`; see
-  [Which key to choose](#which-key-to-choose)), the `sign_cert` chain in
+  `sign_key` (an EC P-256 key signs `ES256`, and an ML-DSA key the algorithm
+  of its name; see [Which key to choose](#which-key-to-choose)), the `sign_cert` chain in
   `x5c`, the uuid in the signature's `header`.
 - `compress = "gzip"` signs the gzip of the vCon, as for an encrypting rule.
 - sipnab names each file `<uuid>.vcon.json`, and `sealed_updates` applies,
@@ -1892,9 +1964,14 @@ INFO sipnab::app::bootstrap: --vcon-resign: wrote 'archived.vcon.json'
   Section 6.2.3 re-signs before it expires, so sipnab refuses an expired one.
 - The new JWS carries the input byte for byte as its payload. Its signature
   `header` carries the new signer's `x5c` and the vCon's uuid.
-- The new key signs `RS256` (RSA) or `ES256` (EC P-256). An EC key logs a
+- The new key signs `RS256` (RSA), `ES256` (EC P-256) or, from 0.6.0 on,
+  `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`. Any but an RSA key logs a
   warning: core-05 section 6.2.2 recommends `RS256`
   ([Which key to choose](#which-key-to-choose)).
+- **Sign an archive again with ML-DSA** and its old signatures hold against a
+  quantum computer that comes later: the new signature covers the old
+  container whole. Do it before that computer exists. See
+  [Sign with ML-DSA](#sign-with-ml-dsa).
 - sipnab writes the result mode `0600`, and never replaces a file that exists.
 - It refuses an unsigned or encrypted input: section 6.2.3 re-signs the signed
   form.
@@ -2946,16 +3023,22 @@ auth_file = "/etc/sipnab/vcon.auth"
 scitt_url = "https://ts.example.com"
 scitt_auth_file = "/etc/sipnab/scitt.auth"
 scitt_sign_key = "/etc/sipnab/scitt.key"
-scitt_sign_cert = "/etc/sipnab/scitt.crt"
 scitt_issuer = "https://pbx.example.com/sipnab"
 ```
 
-**What the tests cover, and what they do not.** No transparency service has
-accepted a statement from sipnab in a test, so this page names none as
-verified.
+Give the public key to the operator of the service, who has to admit it.
+`openssl pkey -in scitt.key -pubout` prints it.
 
-- A mock service in [`tests/vcon_scitt_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_scitt_test.rs) is the only test of this path.
-  It checks the statement sipnab sends and each answer the forwarder handles.
+**What the tests cover, and what they do not.**
+
+- [`tests/vcon_scitt_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_scitt_test.rs)
+  checks the statements against a mock service, and reads them with the
+  [`scitt`](https://crates.io/crates/scitt) crate 0.2.0, which shares no code
+  with sipnab.
+- With `SIPNAB_SCITT_SERVER` set to a scitt-server 0.2.0 program, it runs that
+  service with the policy it makes by default. The service registers what
+  sipnab signs with an `ML-DSA-65` key, and the test verifies each receipt. It
+  refuses a statement signed `ES256`.
 - On 2026-11-03 the forwarder ran against the SCITT API emulator
   ([scitt-community/scitt-api-emulator](https://github.com/scitt-community/scitt-api-emulator),
   commit `6e677607` of 2024-11-22, an archived repository). The emulator
@@ -2969,7 +3052,7 @@ verified.
   the CWT Claims under COSE header label 14, a value from before
   registration. [RFC 9597 section 2](https://www.rfc-editor.org/rfc/rfc9597.html#section-2)
   registers label 15 for the CWT Claims header parameter, and sipnab writes
-  them there. That is why this page names no service as verified.
+  them there.
 - Before you depend on this, register one statement with the service you
   plan to use, and read `<name>.scitt` as described below.
 
@@ -2983,39 +3066,58 @@ statement format. sipnab follows the SCITT drafts that define one:
 - The protected header carries what
   [section 6 of draft-ietf-scitt-architecture-22](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-architecture-22#section-6)
   requires:
-  - `alg` (1): ES256, `-7`
-    ([RFC 9053 section 2.1](https://www.rfc-editor.org/rfc/rfc9053.html#section-2.1)),
-    for an EC P-256 key; RS256, `-257`
-    ([RFC 8812 section 2](https://www.rfc-editor.org/rfc/rfc8812.html#section-2)),
-    for an RSA key.
-  - `content type` (3): `application/json`.
+  - `alg` (1), after the key:
+    - ML-DSA, from 0.6.0 on: `ML-DSA-44` is `-48`, `ML-DSA-65` is `-49` and
+      `ML-DSA-87` is `-50`
+      ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
+    - EC P-256: ES256, `-7`
+      ([RFC 9053 section 2.1](https://www.rfc-editor.org/rfc/rfc9053.html#section-2.1)).
+    - RSA: RS256, `-257`
+      ([RFC 8812 section 2](https://www.rfc-editor.org/rfc/rfc8812.html#section-2)).
   - CWT Claims (15): `iss` (1) is `scitt_issuer`, a URI of at most
     8192 characters, `sub` (2) is
     `urn:uuid:<uuid>`, and `iat` (6) is the time of signing.
-  - `x5chain` (33): the certificate chain of `scitt_sign_cert`, leaf first.
-- The payload is a JSON object: `event`, `vcon_uuid`, `vcon_hash` (the
+  - `kid` (4), without `scitt_sign_cert`: the thumbprint of the key
+    ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html), SHA-256), by
+    which the service finds the key it admitted.
+  - `x5chain` (33), with `scitt_sign_cert`: its certificate chain, leaf first.
+    A service that knows the key alone can refuse it.
+  - `payload-hash-alg` (258): SHA-512, `-44`, and `preimage-content-type`
+    (259): `application/json`.
+- **The payload is a hash**, from 0.6.0 on: the SHA-512 of a JSON object, as a
+  hash envelope ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)). A
+  log keeps what it gets for ever, so it gets no text. scitt-server refuses
+  any other payload by default. Earlier releases sent the JSON itself.
+- The JSON object has `event`, `vcon_uuid`, `vcon_hash` (the
   `sha512-` hash of the container's bytes as delivered), `at`, and for
-  `vcon_sent` the store's URL in `to`. It carries no party data.
-- The key is a PEM RSA or EC P-256 key, the same kinds an encrypting
+  `vcon_sent` the store's URL in `to`. It carries no party data. It is in
+  `<name>.scitt`: whoever is to check the statement needs it.
+- The key is a PEM ML-DSA, RSA or EC P-256 key, the same kinds an encrypting
   `[[vcon.rule]]` names in `sign_key`, readable by its owner only. The first
-  certificate in `scitt_sign_cert` must be the key's own. sipnab refuses a
+  certificate in `scitt_sign_cert`, if you give one, must be the key's own. sipnab refuses a
   pair that does not match before it sends anything, naming both settings:
   exit 2 when `--vcon-forward-scitt-sign-key` named the key, 1 when
   `scitt_sign_key` did.
 
 **What the service answered** goes into `<name>.scitt` beside the delivered
 container, one entry per statement. This file has the shape sipnab writes. The
-`location` values are the service's own, and `<receipt>` stands for the
-receipt, base64url-encoded:
+`location` values are the service's own. `<statement>` and `<receipt>` stand
+for the statement and the receipt, base64url-encoded, and `<JSON>` for the
+JSON object whose hash the statement holds, as a string:
 
 ```json
 {"statements": [
-  {"event": "vcon_created", "status": 201,
+  {"event": "vcon_created", "algorithm": "ML-DSA-65",
+   "statement": "<statement>", "content": "<JSON>", "status": 201,
    "location": "https://ts.example.com/entries/1", "receipt": "<receipt>"},
-  {"event": "vcon_sent", "status": 202, "poll_status": 204, "pending": true,
+  {"event": "vcon_sent", "algorithm": "ML-DSA-65",
+   "statement": "<statement>", "content": "<JSON>",
+   "status": 202, "poll_status": 204, "pending": true,
    "location": "https://ts.example.com/entries/2"}]}
 ```
 
+- `algorithm`, `statement` and `content`, from 0.6.0 on, are there whatever
+  the service answered. Keep the file: a receipt proves nothing without them.
 - `201`: the receipt, base64url, as the service returned it, and its
   `Location`.
 - `202`: the `Location` of the receipt. sipnab polls it for the receipt, as
@@ -3068,9 +3170,9 @@ delivery stands.
 - The lifecycle draft defines no payload, no subject and no content type.
   sipnab's choices are the ones listed under the statement.
 - The architecture draft lets a transparency service's registration policy
-  refuse an algorithm. A service that admits only ECDSA answers an RS256
-  statement with `400`, and `<name>.scitt` records it. Sign with an EC P-256
-  key for ES256.
+  refuse an algorithm. The service then answers with `400`, and
+  `<name>.scitt` records it. scitt-server admits `ML-DSA-65` and `ML-DSA-87`
+  by default, and neither RS256 nor `ML-DSA-44`.
 - Authentication is out of the SCRAPI draft's scope
   ([section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-4.3)).
   `scitt_auth_file` sends one header line, as the store's `auth_file` does.
@@ -3337,12 +3439,13 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 ```json
-{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
+{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_algorithm":null,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
 ```
 
 `container` holds the vCon: decrypted when the store held it encrypted and
 the config sets `decrypt_key`, else as the store holds it. `decrypted`,
-`signature_verified` and `signer_sha256` say which checks it passed. A signed
+`signature_verified`, `signature_algorithm` (from 0.6.0 on) and
+`signer_sha256` say which checks it passed. A signed
 container that is not encrypted comes back as stored, signature included,
 with `signature_verified: true` once its signature verifies, as
 [A signed container](#a-signed-container) describes.
@@ -4939,8 +5042,9 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
     `ECDH-ES+A256KW` or `ECDH-ES` recipient with an EC P-256 key.
   - sipnab inflates a plaintext that is gzip, as vcon-server's writer makes
     under `cty: "application/vcon+gzip"`, up to the same limit.
-  - It then verifies the signed form inside, `RS256` or `ES256`. It refuses an encrypted container
-    that does not hold the signed form.
+  - It then verifies the signed form inside: `RS256`, `ES256` or, from 0.6.0
+    on, ML-DSA ([Which signature algorithms count](#which-signature-algorithms-count)).
+    It refuses an encrypted container that does not hold the signed form.
   - Without a key it refuses the container and names the flag. It never
     analyzes the encrypted JSON as a container with no SIP.
 
@@ -4994,7 +5098,7 @@ The `rebuilt_from_vcon` finding names each layer sipnab opened, and who signed i
 Its note carries one sentence for this, which for the containers above read:
 
 ```text
-Opened from: encrypted form, decrypted; signed form, verified, signer SHA-256 95:07:6A:A9:9D:D9:63:65:D1:C0:0F:6C:26:37:FF:AB:E6:BE:40:02:40:0B:B4:34:93:75:CD:E6:EB:74:EF:E1.
+Opened from: encrypted form, decrypted; signed form, verified, RS256, signer SHA-256 95:07:6A:A9:9D:D9:63:65:D1:C0:0F:6C:26:37:FF:AB:E6:BE:40:02:40:0B:B4:34:93:75:CD:E6:EB:74:EF:E1.
 ```
 
 The fingerprint is the SHA-256 of the signing certificate, so it differs for

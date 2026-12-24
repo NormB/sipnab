@@ -32,16 +32,24 @@
 //!
 //! What sipnab chose where the drafts leave it open:
 //!
-//! - `alg` follows the key, as it does for an encrypting `[[vcon.rule]]`'s
-//!   signing key: ES256 (`-7`, [RFC 9053 section 2.1](https://www.rfc-editor.org/rfc/rfc9053.html#section-2.1))
+//! - `alg` follows the key: ML-DSA-44, ML-DSA-65 or ML-DSA-87 (`-48`, `-49`,
+//!   `-50`, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)) for an
+//!   ML-DSA key, ES256 (`-7`, [RFC 9053 section 2.1](https://www.rfc-editor.org/rfc/rfc9053.html#section-2.1))
 //!   for an EC P-256 key, RS256 (`-257`, [RFC 8812 section 2](https://www.rfc-editor.org/rfc/rfc8812.html#section-2))
 //!   for an RSA key. A transparency service whose registration policy
 //!   admits other algorithms only refuses it, and the record says so.
+//!   scitt-server admits ML-DSA-65 and ML-DSA-87 by default.
+//! - The key is named by its certificate chain (`x5chain`), or without a
+//!   certificate by its thumbprint as `kid`
+//!   ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)).
 //! - `sub` is `urn:uuid:<uuid>` ([RFC 9562 section 4](https://www.rfc-editor.org/rfc/rfc9562.html#section-4)),
 //!   so every statement about one vCon shares a subject.
-//! - The payload is a JSON object naming the event, the vCon's `uuid`, the
+//! - The statement is a hash envelope
+//!   ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)): its payload is
+//!   the SHA-512 of a JSON object naming the event, the vCon's `uuid`, the
 //!   `sha512-` hash of the bytes delivered, the time, and, for `vcon_sent`,
-//!   the store's URL. It carries no party data.
+//!   the store's URL. A log keeps what it is given for ever, so it is given
+//!   the hash alone, and the record keeps the object beside the statement.
 //!
 //! The forwarder writes what each registration returned to `<name>.scitt`
 //! beside the delivered container. A registration that fails is recorded
@@ -55,7 +63,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::app::vcon_forward::{AuthHeader, Endpoint};
-use crate::output::vcon_jose::Signer;
+use crate::config::SignatureAlgorithm;
+use crate::output::vcon_jose::{PublicKey, Signer};
 
 /// The suffix of the record the forwarder writes beside a delivered
 /// container. Not `.json`: the delivered directory counts `*.json` files as
@@ -69,13 +78,10 @@ pub const RECORD_SUFFIX: &str = ".scitt";
 /// one.
 const MAX_RECEIPT: usize = 64 * 1024;
 
-/// The COSE algorithm of RS256, RSASSA-PKCS1-v1_5 with SHA-256,
-/// [RFC 8812 section 2](https://www.rfc-editor.org/rfc/rfc8812.html#section-2).
-const RS256: i64 = -257;
-
-/// The COSE algorithm of ES256, ECDSA with SHA-256,
-/// [RFC 9053 section 2.1](https://www.rfc-editor.org/rfc/rfc9053.html#section-2.1).
-const ES256: i64 = -7;
+/// The COSE algorithm of SHA-512,
+/// [RFC 9054 section 3.2](https://www.rfc-editor.org/rfc/rfc9054.html#section-3.2):
+/// the `payload-hash-alg` of a statement.
+const SHA_512: i64 = -44;
 
 /// The wait before the first poll of a `202`'s `Location` that names no
 /// `Retry-After`; it doubles after each poll.
@@ -87,14 +93,49 @@ const FIRST_POLL_WAIT: Duration = Duration::from_millis(250);
 /// bounds the polling first unless the service answers with `Retry-After: 0`.
 const MAX_POLLS: u32 = 16;
 
-/// The COSE `alg` of a statement signed by a signer whose JWS `alg` is
-/// `jws_alg`: [`ES256`] for an EC P-256 key, [`RS256`] for an RSA key.
-fn cose_alg(jws_alg: &str) -> i64 {
-    if jws_alg == crate::output::vcon_jose::JWS_ALG_ES256 {
-        ES256
-    } else {
-        RS256
+/// The COSE `alg` of `algorithm`.
+const fn cose_alg(algorithm: SignatureAlgorithm) -> i64 {
+    match algorithm {
+        SignatureAlgorithm::Rs256 => -257,
+        SignatureAlgorithm::Es256 => -7,
+        SignatureAlgorithm::MlDsa44 => -48,
+        SignatureAlgorithm::MlDsa65 => -49,
+        SignatureAlgorithm::MlDsa87 => -50,
     }
+}
+
+/// The SHA-256 thumbprint of `key`
+/// ([RFC 9679 section 3](https://www.rfc-editor.org/rfc/rfc9679.html#section-3)):
+/// the hash of a COSE_Key with the required parameters alone, in the order of
+/// their encodings.
+fn thumbprint(key: PublicKey<'_>) -> [u8; 32] {
+    let bytes = |label, value: &[u8]| (Cbor::Int(label), Cbor::Bytes(value.to_vec()));
+    let number = |label, value| (Cbor::Int(label), Cbor::Int(value));
+    let parameters = match key {
+        // kty AKP, alg, pub: RFC 9964 section 3.
+        PublicKey::MlDsa(_, public) => vec![
+            number(1, 7),
+            number(3, cose_alg(key.algorithm())),
+            bytes(-1, public),
+        ],
+        // kty EC2, crv P-256, x, y: RFC 9053 section 7.1.1.
+        PublicKey::P256(point) => vec![
+            number(1, 2),
+            number(-1, 1),
+            bytes(-2, &point[1..33]),
+            bytes(-3, &point[33..]),
+        ],
+        // kty RSA, n, e: RFC 8230 section 4.
+        PublicKey::Rsa(der) => {
+            let (n, e) = crate::output::vcon_jose::rsa_public_parts(der).unwrap_or_default();
+            let digits = |n: &[u8]| {
+                let first = n.iter().position(|b| *b != 0).unwrap_or(n.len());
+                n[first..].to_vec()
+            };
+            vec![number(1, 3), bytes(-1, &digits(n)), bytes(-2, &digits(e))]
+        }
+    };
+    crate::crypto::sha256(&Cbor::Map(parameters).encode())
 }
 
 /// The longest `iss`,
@@ -123,18 +164,44 @@ impl Event {
     }
 }
 
-/// The key the statements are signed with, and its certificate chain.
+/// The key the statements are signed with, and how they name it.
 pub struct ScittSigner {
-    /// The RSA or EC P-256 key, as an encrypting `[[vcon.rule]]` loads it.
+    /// The key, as an encrypting `[[vcon.rule]]` loads it.
     signer: Signer,
-    /// The chain as `x5chain` carries it: DER, leaf first.
+    /// The chain as `x5chain` carries it: DER, leaf first. Empty when the
+    /// statements name the key by its thumbprint.
     chain: Vec<Vec<u8>>,
 }
 
 impl ScittSigner {
-    /// A signer from a PEM private key, RSA (RS256) or EC P-256 (ES256),
-    /// and its PEM certificate chain, leaf first. [`Signer::from_pem`]
-    /// checks that the leaf is the key's.
+    /// A signer from a PEM private key alone: each statement names the key by
+    /// its thumbprint, which the service's policy has to know.
+    ///
+    /// # Errors
+    ///
+    /// The key does not load ([`Signer::from_key_pem`]).
+    pub fn from_key_pem(key_pem: &str) -> Result<Self, String> {
+        Ok(Self {
+            signer: Signer::from_key_pem(key_pem)?,
+            chain: Vec::new(),
+        })
+    }
+
+    /// The algorithm the statements are signed with.
+    #[must_use]
+    pub fn algorithm(&self) -> SignatureAlgorithm {
+        self.signer.algorithm()
+    }
+
+    /// The SHA-256 thumbprint of the key (RFC 9679), in hexadecimal: the
+    /// `kid` of a statement without a certificate.
+    #[must_use]
+    pub fn thumbprint(&self) -> String {
+        crate::text::hex(&thumbprint(self.signer.public_key()))
+    }
+
+    /// A signer from a PEM private key and its PEM certificate chain, leaf
+    /// first. [`Signer::from_pem`] checks that the leaf is the key's.
     ///
     /// # Errors
     ///
@@ -322,6 +389,15 @@ pub struct Facts<'a> {
     pub issued_at: i64,
 }
 
+/// A Signed Statement, and what it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statement {
+    /// The tagged COSE_Sign1.
+    pub cose: Vec<u8>,
+    /// The JSON text whose SHA-512 is its payload.
+    pub content: String,
+}
+
 /// The Signed Statement for `facts`: a tagged COSE_Sign1,
 /// [RFC 9052 section 4.2](https://www.rfc-editor.org/rfc/rfc9052.html#section-4.2),
 /// signed over the Sig_structure of
@@ -330,7 +406,7 @@ pub struct Facts<'a> {
 /// # Errors
 ///
 /// The `uuid` is not a UUID, or the signature fails.
-pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Vec<u8>, String> {
+pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Statement, String> {
     let sub = subject(facts.uuid)
         .ok_or_else(|| format!("the container's uuid {:?} is not a UUID", facts.uuid))?;
     let mut payload = serde_json::json!({
@@ -342,31 +418,33 @@ pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Vec<u8>,
     if let Some(to) = facts.to {
         payload["to"] = to.into();
     }
-    let payload = crate::app::vcon_hash::jcs(&payload).into_bytes();
-    let chain = &settings.signer.chain;
-    let x5chain = match chain.as_slice() {
-        [one] => Cbor::Bytes(one.clone()),
-        many => Cbor::Array(many.iter().cloned().map(Cbor::Bytes).collect()),
-    };
+    let content = crate::app::vcon_hash::jcs(&payload);
+    let payload = crate::crypto::sha512(content.as_bytes()).to_vec();
+    let signer = &settings.signer.signer;
     // Labels in ascending order, the order RFC 8949 section 4.2.1 gives
-    // their encodings: 1, 3, 15 (one byte each), then 33.
-    let protected = Cbor::Map(vec![
-        (
-            Cbor::Int(1),
-            Cbor::Int(cose_alg(settings.signer.signer.alg())),
-        ),
-        (Cbor::Int(3), Cbor::Text("application/json".into())),
-        (
-            Cbor::Int(15),
-            Cbor::Map(vec![
-                (Cbor::Int(1), Cbor::Text(settings.issuer.clone())),
-                (Cbor::Int(2), Cbor::Text(sub)),
-                (Cbor::Int(6), Cbor::Int(facts.issued_at)),
-            ]),
-        ),
-        (Cbor::Int(33), x5chain),
-    ])
-    .encode();
+    // their encodings: 1, 4, 15, 33, then 258 and 259 of the hash envelope.
+    let mut headers = vec![(Cbor::Int(1), Cbor::Int(cose_alg(signer.algorithm())))];
+    let x5chain = match settings.signer.chain.as_slice() {
+        [] => {
+            let kid = thumbprint(signer.public_key()).to_vec();
+            headers.push((Cbor::Int(4), Cbor::Bytes(kid)));
+            None
+        }
+        [one] => Some(Cbor::Bytes(one.clone())),
+        many => Some(Cbor::Array(many.iter().cloned().map(Cbor::Bytes).collect())),
+    };
+    headers.push((
+        Cbor::Int(15),
+        Cbor::Map(vec![
+            (Cbor::Int(1), Cbor::Text(settings.issuer.clone())),
+            (Cbor::Int(2), Cbor::Text(sub)),
+            (Cbor::Int(6), Cbor::Int(facts.issued_at)),
+        ]),
+    ));
+    headers.extend(x5chain.map(|chain| (Cbor::Int(33), chain)));
+    headers.push((Cbor::Int(258), Cbor::Int(SHA_512)));
+    headers.push((Cbor::Int(259), Cbor::Text("application/json".into())));
+    let protected = Cbor::Map(headers).encode();
     let to_be_signed = Cbor::Array(vec![
         Cbor::Text("Signature1".into()),
         Cbor::Bytes(protected.clone()),
@@ -374,8 +452,8 @@ pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Vec<u8>,
         Cbor::Bytes(payload.clone()),
     ])
     .encode();
-    let signature = settings.signer.signer.sign_input(&to_be_signed)?;
-    Ok(Cbor::Tag(
+    let signature = signer.sign_input(&to_be_signed)?;
+    let cose = Cbor::Tag(
         18,
         Box::new(Cbor::Array(vec![
             Cbor::Bytes(protected),
@@ -384,7 +462,8 @@ pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Vec<u8>,
             Cbor::Bytes(signature),
         ])),
     )
-    .encode())
+    .encode();
+    Ok(Statement { cose, content })
 }
 
 /// What one registration returned, as the record holds it.
@@ -392,6 +471,15 @@ pub fn statement(facts: &Facts<'_>, settings: &ScittSettings) -> Result<Vec<u8>,
 pub struct Registration {
     /// The event.
     pub event: &'static str,
+    /// The algorithm the statement is signed with, by its JOSE name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<&'static str>,
+    /// The statement as it was sent, base64url: what the receipt is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
+    /// The JSON text the statement holds the SHA-512 of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
     /// The HTTP status; absent when no answer came.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
@@ -425,6 +513,9 @@ impl Registration {
     fn of(event: Event) -> Self {
         Self {
             event: event.as_str(),
+            algorithm: None,
+            statement: None,
+            content: None,
             status: None,
             location: None,
             receipt: None,
@@ -523,7 +614,7 @@ pub fn register_delivery(
                     issued_at: now.timestamp(),
                 };
                 match statement(&facts, settings) {
-                    Ok(bytes) => {
+                    Ok(statement) => {
                         let link = Link {
                             settings,
                             tls,
@@ -531,7 +622,7 @@ pub fn register_delivery(
                             deadline: Instant::now() + timeout,
                             stop,
                         };
-                        register(&link, event, &bytes)
+                        register(&link, event, statement)
                     }
                     Err(why) => Registration::failed(event, why),
                 }
@@ -671,12 +762,18 @@ fn read_answer(reader: &mut dyn BufRead) -> Result<Answer, String> {
 
 /// POST `statement` to the service and read what it answered; for a `202`,
 /// [`poll`] its `Location` for the receipt.
-fn register(link: &Link<'_>, event: Event, statement: &[u8]) -> Registration {
-    let mut out = Registration::of(event);
+fn register(link: &Link<'_>, event: Event, statement: Statement) -> Registration {
+    use base64::Engine as _;
+    let mut out = Registration {
+        algorithm: Some(link.settings.signer.algorithm().name()),
+        statement: Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&statement.cose)),
+        content: Some(statement.content),
+        ..Registration::of(event)
+    };
     let answer = match link.send(
         &entries(&link.settings.url),
         "POST",
-        Some(statement),
+        Some(&statement.cose),
         link.timeout,
     ) {
         Ok(answer) => answer,
@@ -1103,8 +1200,8 @@ mod tests {
     /// 2.1); an RSA signer's RS256 (-257, [RFC 8812 section 2](https://www.rfc-editor.org/rfc/rfc8812.html#section-2)).
     #[test]
     fn the_cose_alg_follows_the_key() {
-        assert_eq!(cose_alg(crate::output::vcon_jose::JWS_ALG_ES256), -7);
-        assert_eq!(cose_alg(crate::output::vcon_jose::JWS_ALG), -257);
+        assert_eq!(cose_alg(SignatureAlgorithm::Es256), -7);
+        assert_eq!(cose_alg(SignatureAlgorithm::Rs256), -257);
     }
 
     /// Without `Retry-After` the wait starts at [`FIRST_POLL_WAIT`] and

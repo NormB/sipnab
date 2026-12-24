@@ -5796,7 +5796,7 @@ answer. sipnab writes no file.
 
 | Status | When |
 |---|---|
-| `200` | The container, with `stored_form`, `decrypted`, `signature_verified`, `signer_sha256` and `schema_findings` |
+| `200` | The container, with `stored_form`, `decrypted`, `signature_verified`, `signature_algorithm` (from 0.6.0 on), `signer_sha256` and `schema_findings` |
 | `400` | The uuid is not 1 to 64 characters, each a letter, a digit or `-`. sipnab sends nothing |
 | `404` | The store answered `404` |
 | `502` | Anything else the fetcher refuses: another status, a timeout, an answer over `[vcon_fetch] max_size`, another uuid inside, a key that does not decrypt, a signer that fails a check. `detail` says which, with the credential removed |
@@ -5814,7 +5814,7 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 `[vcon_fetch]` conserver store holding that container, `container` left out:
 
 ```json
-{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
+{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_algorithm":null,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
 ```
 
 Without the flag:

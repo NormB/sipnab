@@ -7186,6 +7186,24 @@ fn forwarder_settings_problem(
     }
 }
 
+/// Make `algorithms` the signature algorithms that count in this process
+/// (`--signature-algorithms`, `[signatures] algorithms`); `None` leaves all.
+///
+/// Called once, by `main`, before anything is signed or verified.
+///
+/// # Side effects
+///
+/// Sets a process-wide value, and logs the list when one is given.
+pub fn install_signature_algorithms(algorithms: Option<Vec<crate::config::SignatureAlgorithm>>) {
+    let Some(algorithms) = algorithms else { return };
+    let names: Vec<&str> = algorithms.iter().map(|a| a.name()).collect();
+    tracing::info!("signature algorithms that count: {}", names.join(", "));
+    #[cfg(feature = "vcon")]
+    if let Err(e) = crate::output::vcon_jose::install_allowed_algorithms(algorithms) {
+        tracing::error!("{e}");
+    }
+}
+
 /// Make `profile` the TLS profile every TLS client and listener of this
 /// process is built from (`--tls-profile`, `[tls] profile`).
 ///
@@ -7346,6 +7364,14 @@ pub fn apply_config(cli: &Cli, mut loaded: LoadedConfig) -> Result<LoadedConfig,
 
     // [vcon_fetch] keys likewise: the ranges and the kind name.
     if let Err(e) = loaded.config.vcon_fetch.validate() {
+        return Err(PlanError {
+            exit_code: 1,
+            message: e.to_string(),
+        });
+    }
+
+    // [signatures] algorithms: an empty list would refuse every signature.
+    if let Err(e) = loaded.config.signatures.validate() {
         return Err(PlanError {
             exit_code: 1,
             message: e.to_string(),

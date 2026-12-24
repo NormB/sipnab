@@ -844,6 +844,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("stir-shaken", Link::Pending),
     ("strip-secrets", Link::Action),
     ("stun", Link::PerRun),
+    (
+        "signature-algorithms",
+        Link::Key("signatures", "algorithms", Merge::Override),
+    ),
     ("syslog", Link::Key("security", "alert", Merge::Either)),
     ("tag", Link::PerRun),
     ("talkers", Link::PerRun),

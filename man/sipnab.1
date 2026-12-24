@@ -96,6 +96,10 @@ Read a signed or encrypted vCon container only when its signing certificate chai
 \fB\-\-vcon\-signer\-sha256\fR \fIHEX\fR
 Read a signed or encrypted vCon container only when its signing certificate has this SHA\-256 fingerprint: 64 hex digits, plain or colon\-separated, either case. An unsigned container is refused. Overrides \fB[vcon_input] signer_sha256\fR.
 .TP
+\fB\-\-signature\-algorithms\fR \fIALGS\fR
+The signature algorithms that count, comma\-separated: RS256, ES256, ML\-DSA\-44, ML\-DSA\-65, ML\-DSA\-87 (default: all). ML\-DSA is post\-quantum (FIPS 204). A signed vCon whose signature uses another one is refused, and so is a signing key of another one. Overrides \fB[signatures] algorithms\fR.
+Values: \fBRS256\fR, \fBES256\fR, \fBML\-DSA\-44\fR, \fBML\-DSA\-65\fR, \fBML\-DSA\-87\fR.
+.TP
 \fB\-\-vcon\-x5u\-ca\fR \fIFILE|system\fR
 Fetch the certificate chain of a signed vCon container that names it only by an \fBx5u\fR URL (draft\-ietf\-vcon\-vcon\-core\-05 section 6.2.2), over https, trusting the server only when it chains to a CA in this PEM file; \fBsystem\fR uses the host's CA bundle. Without it such a container is refused and nothing is fetched. Overrides \fB[vcon_input] x5u_ca\fR.
 .TP
@@ -1259,7 +1263,7 @@ The client certificate (PEM chain, the forwarder's own first) to present to an \
 The private key (PEM) of \-\-vcon\-forward\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_forward] client_key\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-url\fR \fIURL\fR
-Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. Needs \-\-vcon\-forward\-scitt\-sign\-key, \-\-vcon\-forward\-scitt\-sign\-cert and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
+Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. A statement holds the hash of what it says, not the text. Needs \-\-vcon\-forward\-scitt\-sign\-key and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-auth\-file\fR \fIFILE\fR
 File holding the one header that authenticates to the transparency service, as \fBHeader\-Name: value\fR on one line. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_auth_file\fR.
@@ -1268,10 +1272,10 @@ File holding the one header that authenticates to the transparency service, as \
 Trust only the CA certificates in this PEM file for an \fBhttps://\fR transparency service. Without it the host's CA bundle. Overrides \fB[vcon_forward] scitt_ca\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-sign\-key\fR \fIFILE\fR
-The PEM private key the lifecycle statements are signed with: RSA signs RS256, EC P\-256 signs ES256. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_sign_key\fR.
+The PEM private key the lifecycle statements are signed with: ML\-DSA (post\-quantum, FIPS 204) signs ML\-DSA\-44, \-65 or \-87, RSA signs RS256, EC P\-256 signs ES256. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_sign_key\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-sign\-cert\fR \fIFILE\fR
-The PEM certificate chain of the signing key, leaf first, carried in each statement's \fBx5chain\fR. Its first certificate must be the key's. Overrides \fB[vcon_forward] scitt_sign_cert\fR.
+The PEM certificate chain of the signing key, leaf first, carried in each statement's \fBx5chain\fR. Its first certificate must be the key's. Without it each statement names the key by its thumbprint (\fBkid\fR, RFC 9679), which the service has to know. Overrides \fB[vcon_forward] scitt_sign_cert\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-issuer\fR \fIURI\fR
 The issuer each lifecycle statement names (CWT claim \fBiss\fR), a URI such as \fBhttps://pbx.example.com/sipnab\fR. Overrides \fB[vcon_forward] scitt_issuer\fR.

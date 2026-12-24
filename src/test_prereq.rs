@@ -108,6 +108,7 @@ pub const KNOWN: &[&str] = &[
     "tfps-ctl",
     "tfps-labels",
     "vcon-server",
+    "scitt-server",
     "git-checkout",
     "git-dir",
     "tracked-file",
