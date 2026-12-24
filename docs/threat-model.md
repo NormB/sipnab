@@ -182,7 +182,7 @@ command of its own, with its own listener.
 
 | Threat | Mitigation | Where |
 |---|---|---|
-| A member's token and records cross the network in clear text. | The center refuses a `--listen` address other than loopback without `--tls-cert` and `--tls-key`, and exits 2. Its listener is the REST API's, so the key-file checks, the handshake limits and the key exchange of the REST API apply to it. | [`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::prepare_listener`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| A member's token and records cross the network in clear text. | The center refuses a `--listen` address other than loopback without `--tls-cert` and `--tls-key`, and exits 2. Its listener is the REST API's, so the key-file checks, the handshake limits and the key exchange of the REST API apply to it. | [`src/plain_http.rs::refusal`](https://github.com/NormB/sipnab/blob/main/src/plain_http.rs), [`src/output/api.rs::prepare_listener`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | Anyone who reaches the port reports to the center or reads the fleet. | Each of the center's four routes needs a bearer token signed with the key in `--signing-key-file`, which the command requires. `POST /v1/fleet/ingest` takes only a `fleet-report` token, and that token's id names the member. `--tls-client-ca` also requires a member certificate from the operator's own CA ([Require member certificates on a fleet center](mtls.md#require-member-certificates-on-a-fleet-center)). | [`src/app/fleet_center.rs::ingest`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::verify_bearer`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | A web page uses DNS rebinding to reach a loopback center through a browser. | The center applies the REST API's `Host` allowlist; `--allowed-host` adds the name members use. | [`src/output/api.rs::with_host_allowlist`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | One address, many addresses or one member token floods the center. | Before it reads a body the center holds at most 256 requests at once, charges each request to a limit per network (an IPv4 address or an IPv6 `/64`) that forgets the network heard from longest ago instead of refusing a new one, checks the token, charges the token's id to the same limit (100 requests per second unless `--rate-limit-per-peer` says otherwise), and checks the member's budget of 4 MiB and 2,000 records a second. It bounds the time a request's headers and an ingest body take to 30 seconds each. It refuses an ingest body over 4 MiB or 1,000 records, an inventory over 64 KiB and a call over 256 KiB. One member holds at most a quarter of the intake (64 MiB unless `--intake-high-water-mib` says otherwise), the center refuses an append past either with `503` rather than pushing other members' records out, the center removes no record it acknowledged for room, and `--history-max-gib` bounds the history store. | [`src/app/fleet_gate.rs`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_gate.rs), [`src/app/fleet_center.rs::MAX_INGEST_BYTES`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/app/fleet_intake.rs::DEFAULT_INTAKE_BYTES`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_intake.rs) |
@@ -284,19 +284,20 @@ Each item below is a threat the code does not fully answer today.
 - An operator who needs protection against one of these has to supply it
   outside sipnab.
 
-- **TLS is opt-in on the listeners of a capture run.**
+- **Plain HTTP works on loopback, and off loopback by one option.**
   - The REST API, HTTP MCP and the metrics endpoint serve HTTPS only when
     given a certificate and key. These come from `--api-tls-cert`,
     `--mcp-tls-cert`, `--metrics-tls-cert` and their key flags, or the
     `tls_cert` / `tls_key` keys in `sipnab.toml`
     ([`src/cli.rs::tls_settings_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs)).
     The HEP listener uses TLS only with `--hep-listen-transport tls`.
-  - Without them, the REST API, HTTP MCP and the metrics endpoint log a
-    warning on a non-loopback bind but still start.
-  - The fleet center is the exception: it refuses a non-loopback `--listen`
-    without TLS
-    ([`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs)).
-  - Without TLS or a reverse proxy, these cross the network in clear text:
+  - Without them, the REST API, HTTP MCP, the metrics endpoint and the fleet
+    center do not start on a non-loopback address
+    ([`src/plain_http.rs::refusal`](https://github.com/NormB/sipnab/blob/main/src/plain_http.rs)).
+  - An operator can allow it for a TLS proxy in front, with
+    `--api-insecure-plain-http-on-network` and the same option of the other
+    listeners. sipnab then logs a warning at each start.
+  - These then cross that network in clear text:
     - bearer tokens,
     - the metrics endpoint's Basic credential (encoding, not encryption),
     - capture data.

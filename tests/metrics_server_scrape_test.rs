@@ -244,6 +244,7 @@ fn a_metrics_allowed_host_from_the_command_line_is_served_and_another_is_refused
         MetricsAccess {
             basic_auth: None,
             allowed_hosts: cli.listener_args.metrics_allowed_host.clone(),
+            ..MetricsAccess::default()
         },
         None,
         None,

@@ -196,7 +196,7 @@ counted the same call in its own series:
 The steps above keep sipnab's metrics on `127.0.0.1`. When Prometheus runs on
 another machine, open the port to it with a password, and serve it over HTTPS
 so the password does not cross the network in the clear. sipnab refuses a
-non-loopback `--metrics` bind that has no credential.
+non-loopback `--metrics` bind that has no credential or no certificate.
 
 What changes on each side:
 

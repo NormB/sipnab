@@ -999,6 +999,7 @@ schemas.
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--mcp-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: MCP over HTTP then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](mtls.md). An empty string fails validation and names the key. `--mcp-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--mcp-tls-client-auth` overrides it |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve MCP over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--mcp-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [mcp]
@@ -1026,6 +1027,7 @@ bind).
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--api-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: the REST API then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](mtls.md). An empty string fails validation and names the key. `--api-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--api-tls-client-auth` overrides it |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve the REST API over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--api-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [api]
@@ -1085,6 +1087,7 @@ How the metrics endpoint serves when `--metrics` starts it.
 | `allowed_hosts` | list of strings | `[]` | Extra `Host` values the metrics endpoint serves, such as the name Prometheus scrapes. `"*"` turns the check off. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). `--metrics-allowed-host` replaces the list |
 | `tls_cert` | string | -- | PEM certificate chain the metrics endpoint serves HTTPS with, the server's certificate first. Needs `tls_key`. See [Metrics TLS](prometheus-metrics.md#metrics-tls). An empty string fails validation and names the key. `--metrics-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--metrics-tls-key` overrides it |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve the metrics endpoint over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--metrics-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [metrics]

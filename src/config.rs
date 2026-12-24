@@ -331,6 +331,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "insecure_plain_http_on_network",
         ]
         .as_slice(),
     );
@@ -343,6 +344,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "insecure_plain_http_on_network",
         ]
         .as_slice(),
     );
@@ -350,7 +352,13 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     // deployment fixes once rather than types on every run.
     m.insert(
         "metrics",
-        ["allowed_hosts", "tls_cert", "tls_key"].as_slice(),
+        [
+            "allowed_hosts",
+            "tls_cert",
+            "tls_key",
+            "insecure_plain_http_on_network",
+        ]
+        .as_slice(),
     );
     m.insert(
         "hep",
@@ -871,6 +879,10 @@ pub struct ApiConfig {
     /// or `required`. Absent: `required` with `tls_client_ca`, else `off`.
     /// `--api-tls-client-auth` replaces it.
     pub tls_client_auth: Option<ClientAuthMode>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--api-insecure-plain-http-on-network` turns it on.
+    pub insecure_plain_http_on_network: Option<bool>,
 }
 
 /// When a listener that serves HTTPS asks the client for a certificate
@@ -984,6 +996,11 @@ pub struct MetricsConfig {
     pub tls_cert: Option<String>,
     /// PEM private key for `tls_cert`. `--metrics-tls-key` replaces it.
     pub tls_key: Option<String>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--metrics-insecure-plain-http-on-network` turns it
+    /// on.
+    pub insecure_plain_http_on_network: Option<bool>,
 }
 
 /// `[tls]`: the TLS profile every TLS client and listener of this run uses.
@@ -1727,6 +1744,10 @@ pub struct McpConfig {
     /// or `required`. Absent: `required` with `tls_client_ca`, else `off`.
     /// `--mcp-tls-client-auth` replaces it.
     pub tls_client_auth: Option<ClientAuthMode>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--mcp-insecure-plain-http-on-network` turns it on.
+    pub insecure_plain_http_on_network: Option<bool>,
 }
 
 /// `[actions]`: what may change another system, per target, as a list of the

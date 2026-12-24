@@ -27,6 +27,12 @@ entry that carries them.
 
 ### Changed
 
+- **Breaking: a listener on an address other than loopback needs HTTPS.**
+  - Was: the REST API, MCP over HTTP and the metrics endpoint served plain HTTP there with a warning, when a credential was set.
+  - Effect: without a certificate sipnab does not start, exit 2, and the message holds the flags to add.
+  - Do: give `--api-tls-cert` and `--api-tls-key`, or the `--mcp-` or `--metrics-` pair; clients then use `https://`.
+  - Do: behind a TLS proxy in another container, add `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network` or `--metrics-insecure-plain-http-on-network`; sipnab warns at each start.
+  - Docs: [API TLS](docs/rest-api.md#api-tls)
 - **One cryptographic library, aws-lc-rs, protects all of sipnab's own data.**
   - Effect: Tokens, HEP authentication, redaction, vCon signing and encryption keep their formats; older files and tokens still work.
   - Effect: In the library crate, capture decryption moved from `sipnab::crypto` and `sipnab::capture::rsa_key` to `sipnab::analysis_crypto`.

@@ -643,6 +643,7 @@ the fence above to the binary and reads the same two fields. On Ubuntu 24.04
 | A tool call answers `tool not found`, with `reason` `unknown_tool` | The server does not register that tool: the name has a spelling error, or the build or the loaded bundles leave the tool out. `valid_values` in the same answer lists the tools the server registers |
 | A tool call answers `call_id '<id>' not found`, with `reason` `not_found` | The capture holds no call with that Call-ID. Ask `list_dialogs` for the Call-IDs it holds |
 | `MCP HTTP refuses to start: --mcp-bind 192.0.2.1:8731 is non-loopback` and a list of token flags, exit 2 | An HTTP bind on an address other than loopback needs a token or a signing key. Bind `127.0.0.1`, or give one of the flags the message lists, as [MCP deployment](@/docs/mcp-deploy.md) describes |
+| `MCP HTTP refuses to start: --mcp-bind 192.0.2.1:8731 is not a loopback address and has no certificate`, exit 2 | An HTTP bind on an address other than loopback needs HTTPS. Bind `127.0.0.1`, or add `--mcp-tls-cert` and `--mcp-tls-key`, as [MCP TLS](@/docs/mcp-deploy.md#mcp-tls) describes |
 | The client lists no sipnab tools, and sipnab works in a shell | Run the client's command by hand, with the arguments of its configuration. A live capture without capture rights stops at startup with a permission message: see [Install sipnab](@/docs/install.md) |
 
 ## Where to go next

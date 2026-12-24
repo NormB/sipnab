@@ -1879,6 +1879,21 @@ static SPECS: &[Spec] = &[
     ),
     ("api-accept-archive-passwords", Kind::Switch, &[]),
     (
+        "api-insecure-plain-http-on-network",
+        Kind::Choice,
+        &["--api", "127.0.0.1:0"],
+    ),
+    (
+        "metrics-insecure-plain-http-on-network",
+        Kind::Choice,
+        &["--metrics", "127.0.0.1:0"],
+    ),
+    (
+        "mcp-insecure-plain-http-on-network",
+        Kind::Choice,
+        &["--mcp", "--mcp-transport", "http"],
+    ),
+    (
         "api-rate-limit-per-peer",
         Kind::Int {
             lo: 0,
@@ -3917,7 +3932,7 @@ fn value_flags_refuse_a_missing_value() -> Result<(), TestError> {
             ));
         }
     }
-    if bare_ok > 4 {
+    if bare_ok > 7 {
         failures.push(format!("{bare_ok} flags accept a bare form; review each"));
     }
     verdict(failures)
@@ -4225,6 +4240,7 @@ fn fingerprint(cli: &sipnab::cli::Cli, config: &sipnab::config::Config) -> Strin
         format!("{:?}", cli.api_row_cap(config)),
         format!("{:?}", cli.api_allowed_hosts(config)),
         format!("{:?}", cli.api_console(config)),
+        format!("{:?}", cli.plain_http(config)),
         format!("{:?}", cli.tls_settings_problem(config)),
         format!("{:?}", cli.tls_profile(config)),
         format!("{:?}", cli.api_peer_rate_limit(config)),

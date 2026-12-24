@@ -705,6 +705,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_client_auth,
                 tls_bind_token_to_cert,
                 tls_profile,
+                insecure_plain_http_on_network,
                 retention_hours,
                 forget_after_days,
                 alert_exec,
@@ -746,6 +747,9 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                     mode: tls_client_auth,
                 },
                 bind_token_to_cert: tls_bind_token_to_cert,
+                plain_http: crate::plain_http::PlainHttp {
+                    on_network: insecure_plain_http_on_network,
+                },
                 retention_hours,
                 forget_after_days,
                 alert_exec,

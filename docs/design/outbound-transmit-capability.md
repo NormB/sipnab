@@ -50,7 +50,7 @@ it is not the same guarantee:
    `KillUdpSocket::bind` ([`:335`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L335)<!-- "fn bind(_permit:" -->) take it by
    reference, and `spawn_scanner_kill_worker`
    ([`:1651`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1651)<!-- "pub fn spawn_scanner_kill_worker(" -->) and `BatchRunner::new`
-   ([`batch.rs:4093`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4093)<!-- "fn new( cli: Cli, config: &Config, mut batch: BatchProcessing," -->) by value. The sends themselves
+   ([`batch.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4094)<!-- "fn new( cli: Cli, config: &Config, mut batch: BatchProcessing," -->) by value. The sends themselves
    take none, and that is the design rather than a gap: they happen in the
    scanner-kill worker, a process of its own, and a proof token cannot cross a
    pipe. The worker's capability is the descriptors it inherited — all of

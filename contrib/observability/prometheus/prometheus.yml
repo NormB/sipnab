@@ -14,6 +14,15 @@ scrape_configs:
 
   - job_name: sipnab
     metrics_path: /metrics
+    scheme: https
+    tls_config:
+      # The CA that issued sipnab's certificate; the certificate must name
+      # `sipnab`.
+      ca_file: /etc/prometheus/sipnab-ca.pem
+    # The user and password of sipnab's --metrics-auth-file:
+    # basic_auth:
+    #   username: prometheus
+    #   password: change-me
     static_configs:
       - targets: ["sipnab:9100"]
         labels:

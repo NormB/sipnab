@@ -394,9 +394,10 @@ each of these cases:
   Group-readable stays allowed.
 - the key does not belong to the certificate.
 
-A non-loopback bind still needs `--metrics-auth` or `--metrics-auth-file`.
-Without TLS, sipnab also warns that the credential crosses the network
-unencrypted. With TLS, it does not.
+A non-loopback bind needs `--metrics-auth` or `--metrics-auth-file`, and a
+certificate: without either, sipnab does not start. Behind a TLS proxy that
+needs plain HTTP, `--metrics-insecure-plain-http-on-network` allows it, with a
+warning at each start: the credential then crosses that network unencrypted.
 
 Each read and each write on a scrape connection times out after 5 seconds, as
 on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`

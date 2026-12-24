@@ -614,23 +614,26 @@ mod http {
     /// * `auth_config` — the bearer guard's configuration; unconfigured auth
     ///   is accepted only on a loopback bind.
     /// * `serves_tls` — whether [`serve_http`] will be handed a TLS
-    ///   configuration, which decides the plain-HTTP warning.
+    ///   configuration.
+    /// * `plain_http` — the plain HTTP the listener may serve without one.
     ///
     /// # Errors
     ///
-    /// The bind is non-loopback with no auth configured, or the listener
-    /// cannot bind or be made non-blocking. The message names the address.
+    /// The bind is non-loopback with no auth configured, or with neither TLS
+    /// nor `plain_http` allowing it, or the listener cannot bind or be made
+    /// non-blocking. The message names the address.
     ///
     /// # Side effects
     ///
-    /// Binds a TCP listener; logs a warning for a non-loopback bind without
-    /// TLS.
+    /// Binds a TCP listener; logs a warning when plain HTTP is allowed off
+    /// loopback.
     pub fn bind_http(
         bind: SocketAddr,
         auth_config: &VerifierConfig,
         serves_tls: bool,
+        plain_http: crate::plain_http::PlainHttp,
     ) -> anyhow::Result<std::net::TcpListener> {
-        refuse_unsafe_bind(bind, auth_config, serves_tls)?;
+        refuse_unsafe_bind(bind, auth_config, serves_tls, plain_http)?;
         let listener = std::net::TcpListener::bind(bind)
             .map_err(|e| anyhow::anyhow!("MCP HTTP cannot bind {bind}: {e}"))?;
         // tokio's `from_std` requires the listener to be non-blocking already.
@@ -739,15 +742,17 @@ mod http {
     ///
     /// # Errors
     ///
-    /// The bind is non-loopback and no authentication is configured.
+    /// The bind is non-loopback and no authentication is configured, or it
+    /// has neither TLS nor `plain_http` allowing it.
     ///
     /// # Side effects
     ///
-    /// Logs a warning for a non-loopback bind served without TLS.
+    /// Logs a warning when plain HTTP is allowed off loopback.
     fn refuse_unsafe_bind(
         bind: SocketAddr,
         auth_config: &VerifierConfig,
         serves_tls: bool,
+        plain_http: crate::plain_http::PlainHttp,
     ) -> anyhow::Result<()> {
         // Refuse a non-loopback bind without authentication.
         if !bind.ip().is_loopback() && auth_config.is_unconfigured() {
@@ -759,14 +764,9 @@ mod http {
                  one of them."
             );
         }
-        if !serves_tls && !bind.ip().is_loopback() {
-            tracing::warn!(
-                "MCP HTTP bound non-loopback ({bind}) without TLS — serve HTTPS \
-                 with --mcp-tls-cert/--mcp-tls-key, or terminate TLS in a reverse \
-                 proxy, and apply a source-IP allowlist."
-            );
-        }
-        Ok(())
+        plain_http
+            .check(crate::plain_http::HttpListener::Mcp, bind, serves_tls)
+            .map_err(anyhow::Error::msg)
     }
 
     /// The Host-header allowlist for `bind` plus the operator's additions,
@@ -1147,7 +1147,12 @@ mod http {
         #[test]
         fn an_unauthenticated_public_bind_is_refused_with_its_remedies() -> Result<(), TestError> {
             let bind: SocketAddr = "0.0.0.0:8812".parse()?;
-            let Err(refusal) = refuse_unsafe_bind(bind, &VerifierConfig::default(), false) else {
+            let Err(refusal) = refuse_unsafe_bind(
+                bind,
+                &VerifierConfig::default(),
+                false,
+                crate::plain_http::PlainHttp::default(),
+            ) else {
                 return Err("an unauthenticated 0.0.0.0 bind was accepted".into());
             };
             let text = refusal.to_string();

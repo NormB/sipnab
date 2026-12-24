@@ -44,25 +44,28 @@ Then run sipnab locally with metrics exposed:
 printf 'prometheus:%s\n' "$(openssl rand -hex 16)" > /etc/sipnab/metrics-auth
 chmod 0600 /etc/sipnab/metrics-auth
 sipnab -N -L 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --metrics 0.0.0.0:9100 \
-    --metrics-auth-file /etc/sipnab/metrics-auth --metrics-allowed-host sipnab
+    --metrics-auth-file /etc/sipnab/metrics-auth --metrics-allowed-host sipnab \
+    --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key
 ```
 
 Prometheus scrapes the name `sipnab`, and the endpoint answers only the
 names it knows, against DNS rebinding.
 `--metrics-allowed-host sipnab` adds that name.
 
-A non-loopback `--metrics` bind without credentials is refused at startup.
+A non-loopback `--metrics` bind without credentials or without a certificate is
+refused at startup.
 
-- So the command above will not run without `--metrics-auth-file`.
+- So the command above will not run without `--metrics-auth-file`,
+  `--metrics-tls-cert` and `--metrics-tls-key`.
+- [Make a certificate](../../docs/auth.md#make-a-certificate) makes the
+  certificate, with `DNS:sipnab` among its names, and the CA file.
 - The HEP listener is held to the same rule. Do one of these:
   - Replace `192.0.2.0/24` with the addresses your SIP proxies send from.
   - Or give it a shared secret with `--hep-auth-file`.
-- Put the same `user:pass` in Prometheus's `basic_auth` block.
-- Basic credentials are base64-encoded rather than encrypted.
-  If the scrape crosses an untrusted network, do one of these:
-  - Serve it over HTTPS with `--metrics-tls-cert` and `--metrics-tls-key`
-    ([Metrics TLS](../../docs/prometheus-metrics.md#metrics-tls)).
-  - Or terminate TLS upstream.
+- Put the same `user:pass` in the `basic_auth` block of the `sipnab` job in
+  `prometheus/prometheus.yml`, and the CA file at `prometheus/sipnab-ca.pem`,
+  which that job trusts
+  ([Metrics TLS](../../docs/prometheus-metrics.md#metrics-tls)).
 
 Then open the dashboard:
 
@@ -134,12 +137,14 @@ mirrors from upstream SIP/RTP services:
   ```bash
   sipnab -N \
       --hep-listen 0.0.0.0:9060 --hep-allow 10.0.0.0/8 \
-      --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/api-key
+      --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/api-key \
+      --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
   ```
 
   Both binds are refused at startup without those companions: a non-loopback
   HEP listener needs `--hep-allow` or `--hep-auth`, and a non-loopback REST API
-  needs a key. Replace `10.0.0.0/8` with the actual mirror sources.
+  needs a key and a certificate. Replace `10.0.0.0/8` with the actual mirror
+  sources.
 - Run this compose stack on a separate host with `SIPNAB_HOST=<capture-host>`
   in `.env`.
 - Configure your SIP server to mirror HEP v3 to `<capture-host>:9060`

@@ -95,6 +95,10 @@ max_audio_bytes = 1073741824
 # [metrics]
 # tls_cert = "/etc/sipnab/metrics.pem"
 # tls_key = "/etc/sipnab/metrics.key"
+# A listener on an address that is not loopback does not start without a
+# certificate. For a TLS proxy in another container, this key in [api], [mcp]
+# or [metrics] allows plain HTTP, with a warning at each start:
+# insecure_plain_http_on_network = true
 
 # [hep]
 # The HEP listener: the address it binds and the senders it admits. `listen`
