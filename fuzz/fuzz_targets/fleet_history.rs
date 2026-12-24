@@ -24,8 +24,8 @@ use sipnab::app::fleet_history::{
     FileName, IntervalName, Partition, Query, RollupRow, Row, decode, encode, sorted, unseal,
 };
 use sipnab::app::fleet_intake::IntakeRecord;
-use sipnab::app::fleet_positions::Positions;
-use sipnab::app::fleet_seal::{Keys, Kind, MasterKey};
+use sipnab_common::positions::Positions;
+use sipnab_common::seal::{Keys, Kind, MasterKey};
 
 /// The kinds of the history store's sealed files.
 const KINDS: [Kind; 3] = [Kind::Calls, Kind::Members, Kind::Rollups];

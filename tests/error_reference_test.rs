@@ -58,6 +58,8 @@ const SCOPE_FILES: &[&str] = &[
     // The commands that end before the capture launch: what a start as root
     // refuses, and the line `--no-priv-drop` logs.
     "src/early_exit.rs",
+    // What a fleet command says of a key file or a sealed file it refuses.
+    "crates/sipnab-common/src/seal.rs",
 ];
 
 /// Directories whose `.rs` files (recursively) are in scope.

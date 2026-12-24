@@ -1580,7 +1580,7 @@ fn failure_an_intake_with_its_last_call_record_removed_refuses_the_start() -> Re
 /// A store whose two record counts were changed refuses the start.
 #[test]
 fn failure_a_store_with_damaged_counts_refuses_the_start() -> Result<(), TestError> {
-    use sipnab::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+    use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
     let dir = tempfile::tempdir()?;
     let (store, key, _) = stored(dir.path(), &["edge-a", "edge-b"])?;
     let mut bytes = std::fs::read(&store)?;
@@ -1603,7 +1603,7 @@ fn success_a_killed_center_leaves_a_format_2_store_that_restarts_whole() -> Resu
     let dir = tempfile::tempdir()?;
     let (store, key, _) = stored(dir.path(), &["edge-a", "edge-b", "edge-c"])?;
     let bytes = std::fs::read(&store)?;
-    assert_eq!(bytes[4], sipnab::app::fleet_seal::FORMAT, "the format byte");
+    assert_eq!(bytes[4], sipnab_common::seal::FORMAT, "the format byte");
     assert_eq!(bytes[4], 2, "the format with record counts");
     let c = serve(dir.path(), &store, &key, &[])?;
     assert_eq!(
@@ -1683,7 +1683,7 @@ fn edge_a_store_with_an_unfinished_append_starts_with_the_acknowledged_members()
 /// its count leaves it: the next start keeps the appended heartbeat.
 #[test]
 fn edge_a_store_whose_last_count_was_not_written_starts_whole() -> Result<(), TestError> {
-    use sipnab::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+    use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("center.store");
     let key = store_key_file(dir.path())?;

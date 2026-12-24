@@ -167,7 +167,7 @@ The borrow checker does not help here either.
 - Most of this crate's 172 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
   and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
-- Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
+- Recount with `grep -rc 'unsafe {' src/ crates/sipnab-common/src/` rather than trusting that figure.
   This sentence said 49 until 2026-09-06, when the tree held 92.
 
 Three things about it are deliberate.
@@ -911,7 +911,7 @@ Branch protection sets `required_status_checks.strict: true`.
 - This paragraph used to say the opposite.
   It dates from before `ci_success_gates_every_job` added them.
 
-**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab`.
+**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-common -p sipnab-g729 -p sipnab`.
 
 - That builds each crate from its own `.crate` file.
 - So a file the build reads but the `include` allowlist in `Cargo.toml` does not ship
@@ -1933,7 +1933,7 @@ locally:
 | Location | Form |
 |---|---|
 | [`.github/actions/rust-toolchain`](../../.github/actions/rust-toolchain/action.yml), which every workflow uses | `default: '1.99.0'` of the `toolchain` input |
-| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](../../crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](../../crates/sipnab-bpf-types/Cargo.toml), [`crates/g729/Cargo.toml`](../../crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](../../crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](../../clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
+| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](../../crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](../../crates/sipnab-bpf-types/Cargo.toml), [`crates/sipnab-common/Cargo.toml`](../../crates/sipnab-common/Cargo.toml), [`crates/g729/Cargo.toml`](../../crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](../../crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](../../clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
 | `Dockerfile`, [`harness/sipnab/Dockerfile`](../../harness/sipnab/Dockerfile) | `FROM rust:1.99-slim-trixie@sha256:<digest>` |
 
 - `rust_toolchain_pins_agree` reads the action's default, and any `toolchain: X.Y.Z` a workflow step passes, and requires one version.
@@ -2126,7 +2126,7 @@ The script:
 - checks the tag against `Cargo.toml`
 - asks crates.io about every publishable crate before uploading any
 - uploads only the versions crates.io answers 404 for
-- uploads `sipnab-bpf-types` first, because `sipnab` depends on it
+- uploads `sipnab-bpf-types`, `sipnab-common` and `sipnab-g729` first, because `sipnab` depends on them
 
 So a re-run after a partial or hand-made publish uploads only what is missing.
 

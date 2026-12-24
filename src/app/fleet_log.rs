@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::fleet_seal::{HEADER_BYTES, Keys, Kind, LogFile, LogSealer};
+use sipnab_common::seal::{HEADER_BYTES, Keys, Kind, LogFile, LogSealer};
 
 /// Opens the file at a path for one append.
 pub(super) type OpenFile = Box<dyn Fn(&Path) -> std::io::Result<Box<dyn LogFile>> + Send + Sync>;
@@ -76,7 +76,7 @@ impl AppendLog {
             sealer,
             held,
             behind: false,
-            open: Box::new(super::fleet_seal::open_for_append),
+            open: Box::new(sipnab_common::seal::open_for_append),
         })
     }
 
@@ -130,7 +130,7 @@ impl AppendLog {
             frames.extend(self.sealer.record(line).map_err(std::io::Error::other)?);
         }
         let mut file = (self.open)(&self.path)?;
-        super::fleet_seal::append_counted_to(&mut *file, &mut self.sealer, &frames)?;
+        sipnab_common::seal::append_counted_to(&mut *file, &mut self.sealer, &frames)?;
         self.behind = false;
         self.held += lines.len();
         Ok(())
@@ -212,7 +212,7 @@ pub(super) type Through = Box<dyn FnOnce(std::fs::File) -> Box<dyn std::io::Read
 ///   reader does not read again. The header was read while no append ran
 ///   ([`AppendLog::append`] needs the log exclusively), so both count slots
 ///   in it are whole. That matters because of what
-///   [`super::fleet_seal::open_log`] does with a count slot that does not
+///   [`sipnab_common::seal::open_log`] does with a count slot that does not
 ///   authenticate: it accepts the file only when one whole append follows
 ///   the entries the other slot counts and nothing follows that append, and
 ///   refuses any other file. A reader that read the slots while an append
@@ -276,7 +276,7 @@ impl Prefix {
         // No byte past the length taken with the header: what an append
         // wrote since is not this prefix's.
         file.take(rest).read_to_end(&mut bytes)?;
-        let log = super::fleet_seal::open_log(&bytes, &self.keys, self.kind)
+        let log = sipnab_common::seal::open_log(&bytes, &self.keys, self.kind)
             .map_err(|e| std::io::Error::other(format!("sealed layer: the file {e}")))?;
         let mut lines = log.records;
         holds_what_was_written(lines.len(), self.count).map_err(std::io::Error::other)?;
@@ -347,7 +347,7 @@ fn write(
 #[cfg(test)]
 pub(super) mod faults {
     use super::OpenFile;
-    use crate::app::fleet_seal::LogFile;
+    use sipnab_common::seal::LogFile;
     use std::io::{Seek, SeekFrom, Write};
 
     /// No limit on the bytes written or the syncs done.
@@ -469,7 +469,7 @@ pub(super) mod faults {
 
     /// The real file.
     pub fn real() -> OpenFile {
-        Box::new(crate::app::fleet_seal::open_for_append)
+        Box::new(sipnab_common::seal::open_for_append)
     }
 }
 
@@ -477,7 +477,7 @@ pub(super) mod faults {
 mod tests {
     use super::faults::{real, refuse, slow, stop_at, sync_fails, zero_write};
     use super::*;
-    use crate::app::fleet_seal::{MAX_RECORD_BYTES, MasterKey, open_log};
+    use sipnab_common::seal::{MAX_RECORD_BYTES, MasterKey, open_log};
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -490,7 +490,7 @@ mod tests {
     const END: usize = 4 + 1 + 16;
 
     /// The bytes one count takes in the file's header.
-    const COUNT: usize = crate::app::fleet_seal::COUNT_SLOT_BYTES;
+    const COUNT: usize = sipnab_common::seal::COUNT_SLOT_BYTES;
 
     /// The test key.
     fn keys() -> Arc<Keys> {
@@ -1254,7 +1254,7 @@ mod tests {
     fn edge_a_failed_first_sync_leaves_the_counts_as_they_were() -> TestResult {
         // The count is written only once the records are on disk: when the
         // sync of the records fails, no count says the file holds them.
-        let header = crate::app::fleet_seal::HEADER_BYTES;
+        let header = sipnab_common::seal::HEADER_BYTES;
         let mut f = log()?;
         let before = std::fs::read(&f.path)?;
         fail(&mut f, sync_fails(0))?;
@@ -1298,7 +1298,7 @@ mod tests {
 mod prefix_tests {
     use super::faults::{real, stop_at};
     use super::*;
-    use crate::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES, MasterKey, open_log};
+    use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES, MasterKey, open_log};
     use std::io::{Read, Seek, SeekFrom, Write};
     use std::sync::atomic::{AtomicUsize, Ordering};
 

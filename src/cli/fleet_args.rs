@@ -649,3 +649,38 @@ impl Encryption {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Encryption;
+
+    #[test]
+    fn sealed_is_available_in_this_build() {
+        assert_eq!(
+            Encryption::Sealed.unavailable(),
+            None,
+            "sealed runs in this build"
+        );
+        assert_eq!(
+            Encryption::default(),
+            Encryption::Sealed,
+            "sealed is the default"
+        );
+    }
+
+    #[test]
+    fn modular_and_both_say_this_build_cannot_run_them() {
+        for mode in [Encryption::Modular, Encryption::Both] {
+            let why = mode.unavailable().unwrap_or_default();
+            assert!(
+                why.contains(&format!("--store-encryption {}", mode.as_str())),
+                "{why}"
+            );
+            assert!(
+                why.contains("sealed"),
+                "it names the value that works: {why}"
+            );
+            assert!(!why.contains("  "), "one line, single spaces: {why}");
+        }
+    }
+}

@@ -20,7 +20,7 @@ use chrono::{DateTime, Utc};
 use sipnab::app::fleet_center::Store;
 use sipnab::app::fleet_intake::{DEFAULT_INTAKE_BYTES, Intake};
 use sipnab::app::fleet_member::SpoolStream;
-use sipnab::app::fleet_seal::{Draw, Keys, Kind, LogSealer, MasterKey};
+use sipnab_common::seal::{Draw, Keys, Kind, LogSealer, MasterKey};
 use zeroize::Zeroizing;
 
 /// The directory the files are written in: one per process, on tmpfs when

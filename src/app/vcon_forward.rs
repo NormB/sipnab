@@ -990,7 +990,7 @@ impl ScittPlan {
         let key = {
             let f = &self.sign_key;
             let mut text = String::new();
-            crate::privilege::open_private_file(&f.path, f.from)
+            sipnab_common::private_file::open_private_file(&f.path, f.from)
                 .and_then(|mut file| {
                     file.read_to_string(&mut text)
                         .map_err(|e| format!("{} '{}': {e}", f.from, f.path.display()))

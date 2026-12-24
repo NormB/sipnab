@@ -180,7 +180,7 @@ fn wait_until(
 /// are left out.
 fn intake(dir: &Path) -> Result<Vec<serde_json::Value>, TestError> {
     use sipnab::app::fleet_history::{History, Query};
-    use sipnab::app::fleet_seal::{Keys, Kind, MasterKey, open_log};
+    use sipnab_common::seal::{Keys, Kind, MasterKey, open_log};
     let keys = Keys::new(MasterKey::parse(STORE_KEY)?, Vec::new());
     let bytes = std::fs::read(dir.join("center.store.intake"))?;
     let log = open_log(&bytes, &keys, Kind::Intake).map_err(|e| e.to_string())?;

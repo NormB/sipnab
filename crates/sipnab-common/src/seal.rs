@@ -62,8 +62,6 @@ use base64::Engine as _;
 use sha2::Digest as _;
 use zeroize::Zeroizing;
 
-pub use crate::cli::fleet_args::Encryption;
-
 /// Bytes in a master key and in a data key.
 pub const KEY_BYTES: usize = 32;
 
@@ -1004,7 +1002,7 @@ pub fn open_for_append(path: &Path) -> std::io::Result<Box<dyn LogFile>> {
 ///
 /// When this fails, `sealer` is past what `file` holds and must seal
 /// nothing more for it: the file is read and written again under a new
-/// data key first ([`crate::app::fleet_log::AppendLog`] does that).
+/// data key first (sipnab's `app::fleet_log::AppendLog` does that).
 ///
 /// # Errors
 ///
@@ -1036,7 +1034,7 @@ pub fn read_key_file(path: &Path, flag: &str) -> Result<MasterKey, String> {
     use std::io::Read as _;
     let shown = path.display();
     let hint = "create a key with `sipnab fleet keygen --out FILE`";
-    let mut file = crate::privilege::open_private_file(path, flag).map_err(|why| {
+    let mut file = crate::private_file::open_private_file(path, flag).map_err(|why| {
         if path.exists() {
             why
         } else {
@@ -1093,8 +1091,8 @@ pub fn write_new_key_file(path: &Path, source: Draw<'_>) -> Result<KeyId, String
 /// # Errors
 ///
 /// `source` failed, or the cipher did.
-#[cfg(test)]
-pub(crate) fn sealed_format_1(
+#[cfg(any(test, feature = "test-support"))]
+pub fn sealed_format_1(
     kind: Kind,
     master: &MasterKey,
     records: &[&[u8]],
@@ -1310,20 +1308,6 @@ mod tests {
             "the newline is not part of the key"
         );
         Ok(())
-    }
-
-    #[test]
-    fn sealed_is_available_in_this_build() {
-        assert_eq!(
-            Encryption::Sealed.unavailable(),
-            None,
-            "sealed runs in this build"
-        );
-        assert_eq!(
-            Encryption::default(),
-            Encryption::Sealed,
-            "sealed is the default"
-        );
     }
 
     #[test]
@@ -1743,22 +1727,6 @@ mod tests {
             "the format byte is named"
         );
         Ok(())
-    }
-
-    #[test]
-    fn modular_and_both_say_this_build_cannot_run_them() {
-        for mode in [Encryption::Modular, Encryption::Both] {
-            let why = mode.unavailable().unwrap_or_default();
-            assert!(
-                why.contains(&format!("--store-encryption {}", mode.as_str())),
-                "{why}"
-            );
-            assert!(
-                why.contains("sealed"),
-                "it names the value that works: {why}"
-            );
-            assert!(!why.contains("  "), "one line, single spaces: {why}");
-        }
     }
 
     #[test]

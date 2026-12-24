@@ -4868,7 +4868,7 @@ fn every_adapted_file_keeps_its_origin_and_license() -> Result<(), TestError> {
     let notices = std::fs::read_to_string(repo.join("THIRD-PARTY-NOTICES.md"))?;
     let rows = adapted_notice_rows(&notices)?;
     let mut adapted = Vec::new();
-    for rel in tracked::ls_files(repo, &["--", "src/*.rs"])? {
+    for rel in tracked::ls_files(repo, &["--", "src/*.rs", "crates/sipnab-common/src/*.rs"])? {
         let text = std::fs::read_to_string(repo.join(&rel))?;
         let header: String = text.lines().take(40).collect::<Vec<_>>().join("\n");
         if header.lines().any(|l| l.starts_with(MARK)) {

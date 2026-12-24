@@ -183,7 +183,7 @@ AssertWithoutMessage	src/output/wireshark.rs	17
 AssertWithoutMessage	src/parallel.rs	46
 AssertWithoutMessage	src/pipeline.rs	64
 AssertWithoutMessage	src/plugin/mod.rs	6
-AssertWithoutMessage	src/privilege.rs	31
+AssertWithoutMessage	src/privilege.rs	30
 AssertWithoutMessage	src/process_isolation.rs	44
 AssertWithoutMessage	src/process_isolation/worker_process.rs	16
 AssertWithoutMessage	src/provenance.rs	14

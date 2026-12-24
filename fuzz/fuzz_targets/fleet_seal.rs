@@ -18,7 +18,7 @@ use libfuzzer_sys::arbitrary::{Result, Unstructured};
 use libfuzzer_sys::fuzz_target;
 
 use sipnab::app::fleet_calls::{open_batch, seal_batch};
-use sipnab::app::fleet_seal::{Draw, Keys, Kind, LogSealer, MasterKey, open_log};
+use sipnab_common::seal::{Draw, Keys, Kind, LogSealer, MasterKey, open_log};
 use zeroize::Zeroizing;
 
 /// The kinds a sealed file is.

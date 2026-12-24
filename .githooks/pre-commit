@@ -562,26 +562,26 @@ else
     gate_pass source-gates
 fi
 
-# ── 2b. The sipnab-bpf-types crate's own tests and doctests ────────
+# ── 2b. The sipnab-bpf-types and sipnab-common crates' own tests ─────
 # Step 2 tests the sipnab package only. sipnab-bpf-types is published, its
 # README is its docs.rs front page, and the examples on it are doctests that
 # assert how a perf sample is read. Nothing ran them before this step, so a
 # broken example would have reached crates.io unnoticed. A build-only stamp
 # keeps it to seconds on a change that compiles nothing new.
-step "sipnab-bpf-types tests and doctests"
+step "sipnab-bpf-types and sipnab-common tests and doctests"
 # A build-only key: the crate reads nothing at run time outside crates/, and
 # its README, which its doctests come from, is an include_str! input.
 if [ "$RELEASE_ONLY" = 1 ]; then
     echo -e "${YELLOW}SKIPPED${NC} (release-only commit; CI runs them)"
 elif gate_hit bpf-types; then
     :
-elif BPF_TYPES_OUT=$(cargo test -p sipnab-bpf-types --no-fail-fast --color never 2>&1); then
+elif BPF_TYPES_OUT=$(cargo test -p sipnab-bpf-types -p sipnab-common --features sipnab-common/fleet --no-fail-fast --color never 2>&1); then
     echo -e "${GREEN}OK${NC}"
     gate_pass bpf-types
 else
     echo -e "${RED}FAIL${NC}"
     printf '%s\n' "$BPF_TYPES_OUT" | grep -E 'FAILED|panicked|^error' | head -n 20 || true
-    echo "  Reproduce: cargo test -p sipnab-bpf-types --no-fail-fast"
+    echo "  Reproduce: cargo test -p sipnab-bpf-types -p sipnab-common --features sipnab-common/fleet --no-fail-fast"
     exit 1
 fi
 

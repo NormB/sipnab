@@ -1089,7 +1089,7 @@ pub struct MemberFacts {
     /// one.
     pub version: Option<String>,
     /// Whether its records came from more than one process lately
-    /// ([`super::fleet_positions::Positions::in_conflict`]).
+    /// ([`sipnab_common::positions::Positions::in_conflict`]).
     pub conflict: bool,
     /// When its report token expires, as its newest heartbeat says.
     pub token_expires_at: Option<DateTime<Utc>>,

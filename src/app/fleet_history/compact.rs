@@ -501,7 +501,7 @@ mod tests {
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::{Cursor, MemberRecord};
     use crate::app::fleet_intake::{IntakeKind, IntakeRecord};
-    use crate::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -559,7 +559,7 @@ mod tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts::default()),
         }
     }

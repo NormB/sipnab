@@ -30,16 +30,16 @@ const CRATES_IO_MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 mod repo;
 use repo::repo;
 
-/// `sipnab-bpf-types`' own version, read from its manifest.
-fn bpf_types_version() -> Result<String, TestError> {
-    let manifest = std::fs::read_to_string(repo().join("crates/sipnab-bpf-types/Cargo.toml"))?;
+/// The own version of the member crate `name`, read from its manifest.
+fn member_version(name: &str) -> Result<String, TestError> {
+    let manifest = std::fs::read_to_string(repo().join("crates").join(name).join("Cargo.toml"))?;
     Ok(manifest
         .lines()
         .find_map(|l| {
             let v = l.strip_prefix("version = \"")?;
             Some(v.trim_end_matches('"').to_string())
         })
-        .ok_or("sipnab-bpf-types declares a version")?)
+        .ok_or_else(|| format!("{name} declares no version"))?)
 }
 
 /// Package the publishable crates, once per test run, into a directory of
@@ -81,6 +81,8 @@ fn package_now() -> Result<PathBuf, TestError> {
             "-p",
             "sipnab-bpf-types",
             "-p",
+            "sipnab-common",
+            "-p",
             "sipnab-g729",
             "-p",
             "sipnab",
@@ -96,7 +98,7 @@ fn package_now() -> Result<PathBuf, TestError> {
         .output()?;
     assert!(
         out.status.success(),
-        "`cargo package -p sipnab-bpf-types -p sipnab-g729 -p sipnab` fails, so `cargo publish` \
+        "`cargo package -p sipnab-bpf-types -p sipnab-common -p sipnab-g729 -p sipnab` fails, so `cargo publish` \
          would too:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
@@ -179,7 +181,9 @@ fn embedded_files_outside_src(shipped: &BTreeSet<String>) -> Result<BTreeSet<Str
 #[test]
 fn both_crates_package_and_the_main_one_fits_the_upload_limit() -> Result<(), TestError> {
     let dir = package()?;
-    crate_file(&dir, "sipnab-bpf-types", &bpf_types_version()?);
+    for name in ["sipnab-bpf-types", "sipnab-common"] {
+        crate_file(&dir, name, &member_version(name)?);
+    }
     let main = crate_file(&dir, "sipnab", env!("CARGO_PKG_VERSION"));
     let size = std::fs::metadata(&main)?.len();
     assert!(
@@ -251,7 +255,8 @@ fn every_published_crate_ships_its_readme_and_both_licenses() -> Result<(), Test
     let dir = package()?;
     for (name, version) in [
         ("sipnab", env!("CARGO_PKG_VERSION").to_string()),
-        ("sipnab-bpf-types", bpf_types_version()?),
+        ("sipnab-bpf-types", member_version("sipnab-bpf-types")?),
+        ("sipnab-common", member_version("sipnab-common")?),
     ] {
         let path = crate_file(&dir, name, &version);
         let entries = crate_entries(&path)?;
@@ -275,15 +280,17 @@ fn every_published_crate_ships_its_readme_and_both_licenses() -> Result<(), Test
         "sipnab {} would be published without DUAL-LICENSE",
         env!("CARGO_PKG_VERSION")
     );
-    // One license text, not two that drift: the crate's copies are the root's.
-    for file in ["LICENSE-MIT", "LICENSE-APACHE"] {
-        let root = std::fs::read(repo().join(file))?;
-        let copy =
-            std::fs::read(repo().join("crates/sipnab-bpf-types").join(file)).unwrap_or_default();
-        assert!(
-            root == copy,
-            "crates/sipnab-bpf-types/{file} differs from the root {file}"
-        );
+    // One license text, not copies that drift: each crate's are the root's.
+    for name in ["sipnab-bpf-types", "sipnab-common"] {
+        for file in ["LICENSE-MIT", "LICENSE-APACHE"] {
+            let root = std::fs::read(repo().join(file))?;
+            let copy =
+                std::fs::read(repo().join("crates").join(name).join(file)).unwrap_or_default();
+            assert!(
+                root == copy,
+                "crates/{name}/{file} differs from the root {file}"
+            );
+        }
     }
     Ok(())
 }

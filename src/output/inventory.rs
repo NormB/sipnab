@@ -745,7 +745,7 @@ pub fn current(
         },
     };
     #[cfg(unix)]
-    let uid = Some(crate::privilege::current_uid());
+    let uid = Some(sipnab_common::private_file::current_uid());
     #[cfg(not(unix))]
     let uid = None;
     Inventory {

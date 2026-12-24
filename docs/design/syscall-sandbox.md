@@ -71,10 +71,10 @@ Every row below was read at the SHA in the header.
 
 | In place | Where | Stops | Does not stop |
 |---|---|---|---|
-| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:142-160`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L142-L160)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1310`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1310)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
-| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1248`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1248)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1183`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1183)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
-| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:873`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L873)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4642-4648`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4642-L4648)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
-| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1280`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1280)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4147`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4147)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
+| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:145-163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L163)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1241`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1241)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
+| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1179`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1179)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
+| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:804`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L804)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4642-4648`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4642-L4648)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
+| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1211`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1211)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4147`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4147)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
 | WASM plugin host: no imports registered at all, plus fuel, memory and output caps | [`src/plugin/mod.rs:311`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L311)<!-- "let linker = wasmi::Linker::<StoreState>::new(&self.engine);" -->, caps at [`:75`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L75)<!-- "const FUEL_PER_DIALOG:" -->, [`:93`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L93)<!-- "const MAX_MEMORY_PAGES:" -->, [`:123`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L123)<!-- "const MAX_OUTPUT_BYTES:" --> | A third-party plugin doing anything but returning findings | Anything in the host process, libpcap included |
 
 The plugin row is the one most likely to be mistaken for this page's subject.
@@ -93,16 +93,16 @@ fixed; the capability half is not, and is the reason the rest of the paragraph
 survives.*
 
 `drop_privileges` returns early when `getuid()` is not 0
-([`src/privilege.rs:183-185`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L183-L185)<!-- "Some(DropSkip::NotRoot) => {" -->), and `set_no_new_privs` used
+([`src/privilege.rs:186-188`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L186-L188)<!-- "Some(DropSkip::NotRoot) => {" -->), and `set_no_new_privs` used
 to be called from inside it, past that return. The install path this project
 recommends is `sipnab --setup-caps`, which writes
 `cap_net_raw,cap_net_admin+ep` onto the binary
-(`CAPTURE_CAPS`, [`src/privilege.rs:247`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L247)<!-- "const CAPTURE_CAPS:" -->) so capture needs no
+(`CAPTURE_CAPS`, [`src/privilege.rs:250`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L250)<!-- "const CAPTURE_CAPS:" -->) so capture needs no
 root at all — so on the recommended install the flag was never set, for the
 whole life of the run.
 
 It is now set from `block_privilege_escalation`
-([`src/privilege.rs:1183`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1183)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
+([`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
 [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, before any input is read and after `--setup-caps` (which
 runs `sudo setcap`, and sudo is a setuid binary the flag would break). The
 placement is the whole point: the control has no precondition, so it does not
@@ -123,9 +123,9 @@ sets. So "capabilities are gone after the drop" is true, inherited from
 the readback in [section 4, "Where the filter installs"](#4-where-the-filter-installs) could cover and does not.
 
 **`--no-priv-drop` turns off row one by request**
-([`src/privilege.rs:212-215`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L212-L215)<!-- "if no_priv_drop {" -->), and on macOS a root run without
+([`src/privilege.rs:215-218`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L215-L218)<!-- "if no_priv_drop {" -->), and on macOS a root run without
 `--user` skips it too, deliberately
-([`src/privilege.rs:219-226`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L219-L226)<!-- "if target_user.is_none() {" -->). Row two is not affected by
+([`src/privilege.rs:222-229`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L222-L229)<!-- "if target_user.is_none() {" -->). Row two is not affected by
 either: no-new-privs costs nothing to keep, is not what those two escapes are
 asking to be spared, and cannot be undone once set.
 
@@ -462,9 +462,9 @@ Verified ordering today:
 
 | Step | Site |
 |---|---|
-| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1183`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1183)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
+| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
 | `do_chroot` (needs root) | [`src/app/bootstrap.rs:4147`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4147)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> |
-| `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4167-4172`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4167-L4172)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:142-146`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L142-L146)<!-- "drop_group_credentials(gid)?;" --> |
+| `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4167-4172`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4167-L4172)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:145-149`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L149)<!-- "drop_group_credentials(gid)?;" --> |
 | `init_syslog` | [`src/app/bootstrap.rs:4217-4220`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4217-L4220)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
 | `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4230-4233`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4230-L4233)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
 | `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4215`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4215)<!-- "let servers = crate::app::servers::start_servers(" --> |
@@ -489,7 +489,7 @@ The TUI path needs the same install after
 
 **`PR_SET_NO_NEW_PRIVS` must be verified, not assumed.** `seccomp(2)` without
 `CAP_SYS_ADMIN` requires it. `set_no_new_privs`
-([`src/privilege.rs:1248`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1248)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
+([`src/privilege.rs:1179`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1179)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
 `PR_GET_NO_NEW_PRIVS` and returns the failure, and its caller in [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs)
 warns and continues — so a filter installer cannot infer the flag from the
 absence of a message it never saw. The install path must still read the flag
@@ -497,7 +497,7 @@ itself and report "no filter, because no-new-privs is not set" rather than
 silently failing to install one: it runs later, in a different function, and a
 control asserted at a distance is a control assumed. This is the readback
 discipline `verify_dropped`
-([`src/privilege.rs:1310`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1310)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
+([`src/privilege.rs:1241`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1241)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
 
 *Corrected 2026-08-14.* This paragraph used to continue: *"on a `--setup-caps`
 install the flag is never attempted... on the recommended install path it reads
@@ -746,8 +746,8 @@ either.
   same containers that build them.
 - **Does the glibc NSS `dlopen` happen after the filter installs?**
   `drop_privileges` pre-loads NSS during `getpwnam_r`
-  ([`src/privilege.rs:992`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L992)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
-  pre-load at [`:1524`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1524)<!-- "static PRELOAD_NSS:" --> exists because of a related
+  ([`src/privilege.rs:923`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L923)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
+  pre-load at [`:1455`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1455)<!-- "static PRELOAD_NSS:" --> exists because of a related
   deadlock), so the *drop* is covered. Reverse DNS runs on a background thread
   ([`src/names.rs:270`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L270)<!-- "let _ = std::thread::Builder::new()" -->) and may `dlopen` a different module
   later. Unverified which modules, and whether the first `getnameinfo` after the

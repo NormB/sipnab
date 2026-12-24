@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The Rust library's fleet modules `fleet_seal` and `fleet_positions` move to the new crate `sipnab-common`.**
+  - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
+  - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.
+  - Effect: No command, setting or stored file changes.
+
 ## [0.5.304] - 2026-12-24
 
 ### Added
