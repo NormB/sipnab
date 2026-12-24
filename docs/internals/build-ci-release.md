@@ -2906,7 +2906,7 @@ python3 scripts/post-release.py run <version> --host <user>@<host>
 It runs four checks at once:
 
 - **bpf.**
-  - Copies [`scripts/verify-bpf-load.sh`](../../scripts/verify-bpf-load.sh) to a fresh `/tmp/sipnab-post.*` directory on the VM and runs it there under `sudo`.
+  - Copies [`scripts/verify-bpf-load.sh`](../../scripts/verify-bpf-load.sh) to a fresh `/var/tmp/sipnab-post.*` directory on the VM and runs it there under `sudo`.
   - Removes the directory afterwards.
   - Passes only when the verifier exits 0 and prints its `ATTACHED:` line.
   - Its `OK` line starts with the kernel, the machine and the date of the run.
