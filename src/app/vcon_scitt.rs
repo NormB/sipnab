@@ -539,27 +539,28 @@ impl Registration {
 /// when it has no `updated_at` or one equal to `created_at`, then
 /// `vcon_sent`. With the container's `uuid` and `created_at`.
 ///
+/// The dates of a signed container are those of the vCon in its payload. An
+/// encrypted one shows its `uuid` and no date, so only `vcon_sent` is
+/// registered for it: nothing outside the ciphertext says when it was created
+/// or whether this is its first version.
+///
 /// # Errors
 ///
-/// The container is not JSON or has no `uuid`.
+/// As [`container_uuid`](super::vcon_forward::container_uuid), and a signed
+/// payload that cannot be read.
 fn events(container: &[u8]) -> Result<(Vec<Event>, String, String), String> {
-    let doc: serde_json::Value =
-        serde_json::from_slice(container).map_err(|e| format!("the container is not JSON: {e}"))?;
-    let uuid = doc["uuid"]
-        .as_str()
-        .ok_or("the container has no uuid")?
-        .to_owned();
-    let created = doc["created_at"].as_str().unwrap_or_default().to_owned();
-    let first = match doc.get("updated_at") {
-        None | Some(serde_json::Value::Null) => true,
-        Some(updated) => updated.as_str() == Some(created.as_str()),
-    };
+    use super::vcon_forward::{container_uuid, inflated, inflated_max};
+    let uuid = container_uuid(container)?;
+    let vcon = crate::output::vcon_jose::innermost(&inflated(container)?, inflated_max())?;
+    let updated = vcon.updated_at.as_ref();
     let mut out = Vec::new();
-    if first {
+    if let Some(created) = vcon.created_at.as_deref()
+        && updated.is_none_or(|updated| updated.as_str() == Some(created))
+    {
         out.push(Event::Created);
     }
     out.push(Event::Sent);
-    Ok((out, uuid, created))
+    Ok((out, uuid, vcon.created_at.unwrap_or_default()))
 }
 
 /// Register the lifecycle statements for one delivered container. Returns

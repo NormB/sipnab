@@ -517,6 +517,24 @@ impl<'de> serde::Deserialize<'de> for Members {
     }
 }
 
+/// The most bytes of a gzip format container [`inflated`] takes.
+pub(crate) fn inflated_max() -> usize {
+    usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX)
+}
+
+/// The JSON text of `container`: a gzip format container
+/// (draft-ietf-vcon-vcon-core-05 section 7.2) inflated, any other as it is.
+///
+/// # Errors
+///
+/// It does not inflate, or inflates past [`inflated_max`].
+pub(crate) fn inflated(container: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    if container.starts_with(&crate::output::vcon_jose::GZIP_MAGIC) {
+        return crate::output::vcon_jose::gunzip_capped(container, inflated_max()).map(Into::into);
+    }
+    Ok(container.into())
+}
+
 /// The `uuid` a container carries, checked for use in a URL path.
 ///
 /// # Errors
@@ -526,18 +544,8 @@ impl<'de> serde::Deserialize<'de> for Members {
 /// inflated first, up to the `--vcon-fetch-max-size` default; one that does
 /// not inflate, or inflates past it, is refused.
 pub fn container_uuid(container: &[u8]) -> Result<String, String> {
-    // A gzip format container (draft-ietf-vcon-vcon-core-05 section 7.2)
-    // carries its uuid inside the gzip.
-    let inflated;
-    let container = if container.starts_with(&crate::output::vcon_jose::GZIP_MAGIC) {
-        let cap = usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX);
-        inflated = crate::output::vcon_jose::gunzip_capped(container, cap)?;
-        inflated.as_slice()
-    } else {
-        container
-    };
-    let doc: serde_json::Value =
-        serde_json::from_slice(container).map_err(|e| format!("the container is not JSON: {e}"))?;
+    let doc: serde_json::Value = serde_json::from_slice(&inflated(container)?)
+        .map_err(|e| format!("the container is not JSON: {e}"))?;
     // The signed and encrypted forms carry the uuid in a header, readable
     // without the key (draft-ietf-vcon-vcon-core-05 sections 6.2.2 and
     // 5.3.1).
@@ -551,7 +559,7 @@ pub fn container_uuid(container: &[u8]) -> Result<String, String> {
                 .and_then(|h| h.get("uuid"))
         })
         .and_then(serde_json::Value::as_str)
-        .ok_or("the container carries no `uuid` to replace by")?;
+        .ok_or("the container carries no `uuid`")?;
     if !is_path_uuid(uuid) {
         return Err("the container's `uuid` is not one a URL path may carry".into());
     }

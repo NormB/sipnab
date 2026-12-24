@@ -139,6 +139,10 @@ entry that carries them.
 
 ### Fixed
 
+- **The vCon forwarder registers SCITT statements for signed and encrypted containers.**
+  - Was: it registered none, and the record said that the container has no uuid.
+  - Limit: an encrypted container gets `vcon_sent` alone, because its creation date is inside the encryption.
+  - Docs: [Register lifecycle statements](docs/vcon.md#register-lifecycle-statements-with-a-transparency-service)
 - **A decimal number of many digits in JSON keeps its last digit.**
   - Was: sipnab could read a neighboring number, and the fleet history then returned another one than it was sent.
 - **A run that dropped root, or is in its sandbox, still opens encrypted vCons.**

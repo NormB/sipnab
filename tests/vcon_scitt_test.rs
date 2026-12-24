@@ -555,6 +555,63 @@ fn a_delivery_registers_created_and_sent() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A signed container registers as an unsigned one does, with the date of the
+/// vCon in its payload, whatever signed it and gzip or not. An encrypted one
+/// registers `vcon_sent` alone: its date is inside the encryption. Both by the
+/// uuid of the header, and the hash is of the bytes the store has.
+#[test]
+fn a_signed_or_encrypted_container_is_registered() -> Result<(), TestError> {
+    use sipnab::output::vcon_jose::{Compression, Recipient, Signer, encrypt, sign_compressed};
+    let rsa = std::fs::read_to_string(Path::new(FIXTURES).join("fake_grp.key"))?;
+    let rs256 = Signer::from_pem(&rsa, &chain_pem()?)?;
+    let (key, _, cert) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_65)?;
+    let ml_dsa = Signer::from_pem(&key, &cert)?;
+    let recipient = Recipient::from_cert_pem(&chain_pem()?)?;
+    let once = container(UUID, "");
+    let later = container(UUID, r#","updated_at":"2026-10-08T12:00:00+00:00""#);
+    let signed = |vcon: &str, signer: &Signer, compression| {
+        sign_compressed(vcon.as_bytes(), UUID, signer, compression)
+    };
+    let both: &[&str] = &["vcon_created", "vcon_sent"];
+    let sent: &[&str] = &["vcon_sent"];
+    let plain = Compression::None;
+    for (what, bytes, want) in [
+        ("RS256", signed(&once, &rs256, plain)?, both),
+        ("ML-DSA-65", signed(&once, &ml_dsa, plain)?, both),
+        ("gzip", signed(&once, &ml_dsa, Compression::Gzip)?, both),
+        ("a later version", signed(&later, &rs256, plain)?, sent),
+        (
+            "encrypted",
+            encrypt(&signed(&once, &ml_dsa, plain)?, UUID, &recipient)?,
+            sent,
+        ),
+    ] {
+        let (store, scrapi) = (store()?, scrapi_201()?);
+        let rig = Rig::new(&store, &scrapi, None)?;
+        rig.drop_in("a.vcon.json", std::str::from_utf8(&bytes)?)?;
+        let report = Forwarder::new(rig.settings.clone())?.pass(Instant::now(), &never);
+        assert_eq!(report.delivered, ["a.vcon.json"], "{what}: {report:?}");
+        let record = rig.record("a.vcon.json")?;
+        let statements = record["statements"].as_array().ok_or("statements")?;
+        let posts = scrapi.requests();
+        assert_eq!(posts.len(), want.len(), "{what}: {record}");
+        for ((post, recorded), event) in posts.iter().zip(statements).zip(want) {
+            let says = decode(&post.body)?.content(recorded)?;
+            assert_eq!(says["event"], *event, "{what}");
+            assert_eq!(says["vcon_uuid"], UUID, "{what}");
+            assert_eq!(
+                says["vcon_hash"],
+                sipnab::app::vcon_hash::token(&bytes),
+                "{what}: the hash of what was delivered"
+            );
+            if *event == "vcon_created" {
+                assert_eq!(says["at"], "2026-10-07T12:00:00+00:00", "{what}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A container sipnab rewrote (its `updated_at` differs from `created_at`)
 /// registers only `vcon_sent`: it was created before.
 #[test]

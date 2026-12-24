@@ -3019,7 +3019,8 @@ names the events:
 - `vcon_created`, for a container sipnab wrote once: it has no `updated_at`,
   or one equal to `created_at`. The capture process makes no outbound
   connection, so the forwarder registers the creation when it delivers the
-  container.
+  container. For a signed container the dates are those of the vCon inside. For
+  an encrypted one the forwarder sees no date, and registers `vcon_sent` alone.
 - `vcon_sent`, for every delivery: what the forwarder sent, to which store, and when.
 
 ```toml

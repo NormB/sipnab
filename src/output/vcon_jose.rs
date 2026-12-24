@@ -1512,9 +1512,13 @@ fn check_named_uuid(named: &[String], unsigned: &[u8], max_unsigned: usize) -> R
 }
 
 /// What the vCon inside every signed layer says of itself.
-struct Innermost {
+pub(crate) struct Innermost {
     /// Its `uuid`, when that is a string.
     uuid: Option<String>,
+    /// Its `created_at`, when that is a string.
+    pub(crate) created_at: Option<String>,
+    /// Its `updated_at`; `None` for `null` too.
+    pub(crate) updated_at: Option<serde_json::Value>,
     /// Its `vcon` member, when that is a string: the version of the syntax.
     version: Option<String>,
     /// For a vCon with no `vcon` member, the version its members are of
@@ -1530,13 +1534,16 @@ struct Innermost {
 /// others, while [`Opener::unwrap_at`] verifies every layer before it
 /// compares.
 ///
-/// Only `uuid`, `vcon`, `payload` and `signatures` are read, so no other
-/// member of the vCon is held.
-fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> {
+/// The members of [`Innermost`], `payload` and `signatures` alone are read,
+/// so no other member of the vCon is held. An encrypted container has none of
+/// them outside its ciphertext.
+pub(crate) fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> {
     #[derive(serde::Deserialize)]
     struct Named<'a> {
         uuid: Option<serde_json::Value>,
         vcon: Option<serde_json::Value>,
+        created_at: Option<serde_json::Value>,
+        updated_at: Option<serde_json::Value>,
         #[serde(borrow)]
         payload: Option<std::borrow::Cow<'a, str>>,
         signatures: Option<serde::de::IgnoredAny>,
@@ -1564,6 +1571,8 @@ fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> 
             };
             return Ok(Innermost {
                 uuid: text(&vcon.uuid),
+                created_at: text(&vcon.created_at),
+                updated_at: vcon.updated_at,
                 version: text(&vcon.vcon),
                 by_members,
             });
