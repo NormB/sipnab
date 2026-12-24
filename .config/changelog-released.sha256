@@ -1,1 +1,7 @@
+# The sha256 of the released part of CHANGELOG.md (from the first
+# `## [x.y.z]` heading to the end) as the last commit that rewrote released
+# sections on purpose left it. scripts/check-changelog-merge.py refuses a
+# released part that differs from the base's unless the same commit moves
+# this pin to the sha256 it prints. A release adds a section on top and
+# does not move the pin.
 605265560ddf536a19481829e172683e3e2eab6a6da6fc9744e49b775f509050
