@@ -24,7 +24,7 @@
 //! ```toml
 //! [dependencies]
 //! # Replace N with the patch number of the release you tested.
-//! sipnab = { version = "=0.5.N", default-features = false, features = ["native"] }
+//! sipnab = { version = "=0.6.N", default-features = false, features = ["native"] }
 //! ```
 //!
 //! Modules marked `#[doc(hidden)]` (`cli`, `early_exit`, `input_wait`,

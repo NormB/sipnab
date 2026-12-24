@@ -4,7 +4,7 @@ This page says which machine-readable outputs of sipnab a program can build
 on, which changes to them break such a program, and how to compare two
 releases with [`scripts/contract-diff.py`](../scripts/contract-diff.py).
 
-sipnab is at 0.5. Until 1.0, a release may change any surface, and the
+sipnab is at 0.6. Until 1.0, a release may change any surface, and the
 [changelog](../CHANGELOG.md) names each change. From 1.0 on, a release that
 breaks a surface on this page is a new major version, as
 [Semantic Versioning](https://semver.org/) defines it.
