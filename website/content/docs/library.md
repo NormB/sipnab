@@ -24,7 +24,7 @@ library on crates.io.
 
 That matters because of how cargo reads a version.
 
-- A requirement of `"0.5"` means "any 0.5.x release".
+- A requirement of `"0.6"` means "any 0.6.x release".
 - So `cargo update` can move your build to a release that no longer compiles
   against your code.
 - Pin the exact release you built against, with `=`:
@@ -32,7 +32,7 @@ That matters because of how cargo reads a version.
 ```toml
 [dependencies]
 # Replace N with the patch number of the release you tested.
-sipnab = { version = "=0.5.N", default-features = false, features = ["native"] }
+sipnab = { version = "=0.6.N", default-features = false, features = ["native"] }
 ```
 
 Then upgrade on purpose:
