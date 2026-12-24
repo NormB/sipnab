@@ -19,26 +19,67 @@ use anyhow::{Context, Result};
 use indexmap::{IndexMap, IndexSet};
 
 use super::tls::{KeyLogEntry, TlsContentType, TlsRecord, parse_keylog_file};
+use super::tls_account::{OpenedRecord, UnreadRecords};
 use crate::capture::rsa_key::RsaKey;
 use crate::crypto::{CryptoBackend, HashAlg};
 
-/// Accumulated TLS 1.2 RSA-key-exchange handshake state for `--tls-key`.
-///
-/// Records arrive in wire order; we collect the ClientHello `client_random`,
-/// the ServerHello `server_random` + negotiated cipher, and finally the
-/// `ClientKeyExchange` RSA-encrypted pre-master. When all are present we
-/// recover the master secret and derive the session keys. This pairs the
-/// fields of a single handshake; interleaved concurrent RSA handshakes in one
-/// capture cannot be correlated from the wire (a passive-analysis limitation).
-struct RsaHandshakeState {
+/// The `--tls-key` private key and the TLS 1.2 handshakes it is waiting on.
+struct RsaHandshakes {
     /// The server's RSA private key.
     key: RsaKey,
-    /// `client_random` from the most recent ClientHello.
+    /// The handshake in progress on each connection, oldest first, at most
+    /// [`MAX_PENDING_HANDSHAKE_CONNS`].
+    connections: IndexMap<(SocketAddr, SocketAddr), RsaHandshake>,
+}
+
+/// One TLS 1.2 handshake, from its ClientHello to its ClientKeyExchange.
+///
+/// The two randoms and the RSA-encrypted pre-master secret give the master
+/// secret of [RFC 5246 section 8.1](https://www.rfc-editor.org/rfc/rfc5246.html#section-8.1).
+/// Extended Master Secret, which OpenSSL 3 negotiates by default, takes a hash
+/// of the handshake messages in place of the randoms
+/// ([RFC 7627 section 4](https://www.rfc-editor.org/rfc/rfc7627.html#section-4)),
+/// so the messages are kept until the one that ends the hash.
+#[derive(Default)]
+struct RsaHandshake {
+    /// Every handshake message so far, both directions, in wire order.
+    messages: Vec<u8>,
+    /// Where in `messages` the first message not read yet begins.
+    read: usize,
+    /// `client_random` of the ClientHello.
     client_random: Option<[u8; 32]>,
-    /// `server_random` from the most recent ServerHello.
-    server_random: Option<[u8; 32]>,
-    /// Negotiated cipher suite code point from the ServerHello.
-    cipher: Option<u16>,
+    /// What the ServerHello answered.
+    server: Option<HandshakeInfo>,
+}
+
+/// Most handshake bytes kept for one connection. Two certificate chains fit
+/// many times over; past it the connection is given up.
+const MAX_RSA_HANDSHAKE_BYTES: usize = 256 * 1024;
+
+impl RsaHandshake {
+    /// Add one Handshake record and read the messages it completes.
+    ///
+    /// # Returns
+    ///
+    /// The RSA-encrypted pre-master secret and the length of the messages up
+    /// to and including the ClientKeyExchange that carried it, once that
+    /// message is complete.
+    fn add(&mut self, payload: &[u8]) -> Option<(Vec<u8>, usize)> {
+        self.messages.extend_from_slice(payload);
+        while let Some(header) = self.messages.get(self.read..self.read + 4) {
+            let length = u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize;
+            let end = self.read + 4 + length;
+            let message = self.messages.get(self.read..end)?;
+            match message[0] {
+                1 => self.client_random = parse_client_hello_random(message),
+                2 => self.server = parse_server_hello(message),
+                16 => return parse_client_key_exchange_rsa(message).map(|ct| (ct.to_vec(), end)),
+                _ => {}
+            }
+            self.read = end;
+        }
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +157,12 @@ impl CipherSuite {
             // P_SHA256, not P_SHA1).
             Self::Aes128Gcm | Self::Aes128CbcSha | Self::Aes256CbcSha256 => HashAlg::Sha256,
         }
+    }
+
+    /// Whether sipnab opens records sealed under the suite with this code
+    /// point: it knows the suite, and the suite authenticates its records.
+    fn opens(code: u16) -> bool {
+        Self::from_code_point(code).is_some_and(|suite| !suite.is_cbc())
     }
 
     /// Try to identify a cipher suite from the TLS cipher suite code point.
@@ -416,6 +463,16 @@ fn hmac_hash(key: &[u8], data: &[u8], hash: HashAlg) -> Result<Vec<u8>> {
     Ok(tag.as_ref().to_vec())
 }
 
+/// Hash `data` under `hash`.
+fn digest(data: &[u8], hash: HashAlg) -> Vec<u8> {
+    use aws_lc_rs::digest;
+    let algorithm = match hash {
+        HashAlg::Sha256 => &digest::SHA256,
+        HashAlg::Sha384 => &digest::SHA384,
+    };
+    digest::digest(algorithm, data).as_ref().to_vec()
+}
+
 /// Derived TLS 1.2 key block: (client_write_key, server_write_key, client_write_iv, server_write_iv).
 type Tls12KeyBlock = (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>);
 
@@ -490,6 +547,9 @@ struct HandshakeInfo {
     /// in wire order by [`TlsDecryptor::process_record`]. `None` when the
     /// ClientHello was not observed (e.g. capture started mid-handshake).
     client_random: Option<[u8; 32]>,
+    /// Whether the ServerHello agreed to Extended Master Secret
+    /// ([RFC 7627 section 5.1](https://www.rfc-editor.org/rfc/rfc7627.html#section-5.1)).
+    extended_master_secret: bool,
 }
 
 /// Parse a TLS Handshake record payload to extract ServerHello fields.
@@ -546,7 +606,29 @@ fn parse_server_hello(handshake_data: &[u8]) -> Option<HandshakeInfo> {
         server_random: Some(server_random),
         cipher_suite_code: Some(cipher_suite_code),
         client_random: None,
+        // The compression method is one byte, then the extensions begin.
+        extended_master_secret: handshake_data
+            .get(cipher_offset + 3..)
+            .is_some_and(|extensions| has_extension(extensions, EXTENDED_MASTER_SECRET)),
     })
+}
+
+/// The `extended_master_secret` extension type.
+const EXTENDED_MASTER_SECRET: u16 = 23;
+
+/// Whether the extension block `data` (a two-byte length, then the
+/// extensions) holds an extension of type `wanted`. A block cut short is read
+/// as far as it goes.
+fn has_extension(data: &[u8], wanted: u16) -> bool {
+    let mut rest = data.get(2..).unwrap_or_default();
+    while let [t0, t1, l0, l1, body @ ..] = rest {
+        if u16::from_be_bytes([*t0, *t1]) == wanted {
+            return true;
+        }
+        let length = usize::from(u16::from_be_bytes([*l0, *l1]));
+        rest = body.get(length..).unwrap_or_default();
+    }
+    false
 }
 
 /// Extract `client_random` (32 bytes) from a ClientHello handshake message.
@@ -784,7 +866,9 @@ pub struct TlsDecryptor {
     /// silently evicted would be the missing-measurement shape again.
     rewind_recovered: u64,
     /// RSA private-key handshake state (`--tls-key`); `None` unless a key is set.
-    rsa: Option<RsaHandshakeState>,
+    rsa: Option<RsaHandshakes>,
+    /// Which records of each connection stayed unread.
+    unread: UnreadRecords,
     /// The handshake messages seen, for [`crate::capture::TlsDecryptReport`].
     handshake_tally: HandshakeTally,
 }
@@ -895,6 +979,7 @@ impl TlsDecryptor {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         })
     }
@@ -905,6 +990,7 @@ impl TlsDecryptor {
     /// state after the records seen so far — call it at the end of a run.
     #[must_use]
     pub fn report(&self) -> crate::capture::TlsDecryptReport {
+        let suites = self.unread.undecryptable_suites();
         crate::capture::TlsDecryptReport {
             keylog_entries: self.keylog.loaded(),
             sessions_with_keys: self.sessions.len(),
@@ -912,7 +998,15 @@ impl TlsDecryptor {
             decrypted_records: self.decrypted_count,
             late_recovered: self.rewind_recovered,
             late_evicted: self.rewind_evicted,
-            late_still_held: self.rewind_pending.values().map(|q| q.len() as u64).sum(),
+            // A held record that belongs to an encrypted handshake waits for
+            // no key: sipnab does not load the one that opens it.
+            late_still_held: self
+                .rewind_pending
+                .iter()
+                .map(|(&(src, dst), held)| {
+                    (held.len() as u64).min(self.unread.of_direction(src, dst))
+                })
+                .sum(),
             client_hellos_seen: self.handshake_tally.client_hellos,
             server_hellos_seen: self.handshake_tally.server_hellos,
             keylog_unmatched_entries: self.handshake_tally.unmatched(&self.keylog),
@@ -922,6 +1016,13 @@ impl TlsDecryptor {
             sessions_evicted: self.sessions_evicted,
             // This report comes from a decryptor, so the run has a key source.
             unkeyed_app_data_records: 0,
+            handshake_records: self
+                .app_data_records
+                .saturating_sub(self.decrypted_count)
+                .saturating_sub(self.unread.total()),
+            undecryptable_suite: suites.busiest,
+            undecryptable_suite_connections: suites.connections,
+            undecryptable_suite_records: suites.records,
         }
     }
 
@@ -934,11 +1035,9 @@ impl TlsDecryptor {
     /// of TLS 1.2 RSA-key-exchange handshakes observed on the wire. Only non-PFS
     /// RSA suites are decryptable this way; ECDHE/DHE handshakes are unaffected.
     pub fn set_rsa_key(&mut self, key: RsaKey) {
-        self.rsa = Some(RsaHandshakeState {
+        self.rsa = Some(RsaHandshakes {
             key,
-            client_random: None,
-            server_random: None,
-            cipher: None,
+            connections: IndexMap::new(),
         });
     }
 
@@ -1112,7 +1211,7 @@ impl TlsDecryptor {
             // trunk whose producer flushed one handshake's keys twice), and
             // a cleared TLS 1.2 session was not derived again at all when no
             // later key arrived.
-            tracing::info!("Keylog watch: loaded {new_count} new key(s)");
+            tracing::info!("TLS key log: loaded {new_count} new key(s)");
         }
 
         Ok(new_count)
@@ -1154,12 +1253,12 @@ impl TlsDecryptor {
             return;
         }
         let conn = conn_key(src, dst);
+        self.observe_rsa_handshake(conn, &record.payload);
         // Dispatch on the first handshake message's type. Handshake messages are
         // parsed from offset 0 (tolerating trailing coalesced messages like
         // Certificate/ServerHelloDone), matching `parse_server_hello`.
         match record.payload.first() {
-            // ClientHello — capture client_random for ServerHello pairing and
-            // RSA key exchange.
+            // ClientHello — capture client_random for ServerHello pairing.
             Some(1) => {
                 if let Some(cr) = parse_client_hello_random(&record.payload) {
                     self.handshake_tally.note_client_hello(cr);
@@ -1170,18 +1269,21 @@ impl TlsDecryptor {
             Some(2) => {
                 if let Some(info) = parse_server_hello(&record.payload) {
                     self.handshake_tally.server_hellos += 1;
+                    self.unread.begin(
+                        src,
+                        dst,
+                        info.cipher_suite_code
+                            .filter(|&code| !CipherSuite::opens(code)),
+                    );
                     self.observe_server_hello(conn, info);
                 }
             }
-            // ClientKeyExchange — RSA-encrypted pre-master; derive the session.
-            Some(16) => self.observe_client_key_exchange(&record.payload),
             _ => {}
         }
     }
 
     /// Queue a ClientHello's `cr` (client_random) on its connection `conn`
-    /// for pairing with the ServerHello that answers it, and hand it to the
-    /// RSA key exchange.
+    /// for pairing with the ServerHello that answers it.
     ///
     /// # Side effects
     ///
@@ -1203,9 +1305,6 @@ impl TlsDecryptor {
             queue.remove(0);
         }
         queue.push(cr);
-        if let Some(rsa) = self.rsa.as_mut() {
-            rsa.client_random = Some(cr);
-        }
     }
 
     /// Record a ServerHello seen on connection `conn`: pair it with that
@@ -1215,17 +1314,13 @@ impl TlsDecryptor {
     ///
     /// # Side effects
     ///
-    /// Updates the RSA key-exchange state, the pending ClientHello queue, the
-    /// observed-handshake list and the session map; logs at `debug`.
+    /// Updates the pending ClientHello queue, the observed-handshake list and
+    /// the session map; logs at `debug`.
     fn observe_server_hello(&mut self, conn: (SocketAddr, SocketAddr), mut info: HandshakeInfo) {
         tracing::debug!(
             "Observed ServerHello: cipher=0x{:04X}",
             info.cipher_suite_code.unwrap_or(0)
         );
-        if let Some(rsa) = self.rsa.as_mut() {
-            rsa.server_random = info.server_random;
-            rsa.cipher = info.cipher_suite_code;
-        }
         if let Some(cr) = self.pair_pending_client_random(conn) {
             info.client_random = Some(cr);
         }
@@ -1248,6 +1343,7 @@ impl TlsDecryptor {
         match info.client_random {
             Some(cr) => {
                 self.mark_handshake_seen(cr);
+                self.drop_misread_tls13_session(cr, info.cipher_suite_code);
                 // A final session needs no handshake: its keys cannot change.
                 // Keeping its ServerHello would fill the handshake list with
                 // every connection of a key log read at startup, and the
@@ -1336,16 +1432,63 @@ impl TlsDecryptor {
         }
     }
 
-    /// Derive a TLS 1.2 session from a ClientKeyExchange's RSA-encrypted
-    /// pre-master, when an RSA key is installed.
+    /// Drop the TLS 1.3 session of `cr` when its ServerHello names a suite
+    /// sipnab does not open.
+    ///
+    /// A key log names no suite, so a session derived before the ServerHello
+    /// was read took the length of its secret for one: a 32-byte secret is
+    /// AES-128-GCM or ChaCha20-Poly1305.
+    fn drop_misread_tls13_session(&mut self, cr: [u8; 32], suite: Option<u16>) {
+        if suite.is_none_or(CipherSuite::opens) {
+            return;
+        }
+        let key = TlsSessionKey { client_random: cr };
+        if self
+            .sessions
+            .get(&key)
+            .is_some_and(|s| s.version == SessionVersion::Tls13)
+        {
+            self.sessions.remove(&key);
+        }
+    }
+
+    /// Follow the handshake of connection `conn` for the installed RSA key,
+    /// and derive its session once the ClientKeyExchange is complete.
     ///
     /// # Side effects
     ///
-    /// Inserts the derived session and logs it at `info`.
-    fn observe_client_key_exchange(&mut self, payload: &[u8]) {
-        if self.rsa.is_some()
-            && let Some(ct) = parse_client_key_exchange_rsa(payload)
-            && let Some((skey, mut session)) = self.derive_rsa_session(ct)
+    /// Inserts the derived session and logs it at `info`. Gives up the oldest
+    /// handshake when [`MAX_PENDING_HANDSHAKE_CONNS`] are in progress, and one
+    /// that passes [`MAX_RSA_HANDSHAKE_BYTES`].
+    fn observe_rsa_handshake(&mut self, conn: (SocketAddr, SocketAddr), payload: &[u8]) {
+        let Some(rsa) = self.rsa.as_mut() else {
+            return;
+        };
+        // A ClientHello begins a handshake, whatever an earlier connection on
+        // these endpoints left. Any other message with none in progress
+        // belongs to a handshake this capture did not see begin.
+        if payload.first() == Some(&1) {
+            if rsa.connections.len() >= MAX_PENDING_HANDSHAKE_CONNS
+                && !rsa.connections.contains_key(&conn)
+            {
+                rsa.connections.swap_remove_index(0);
+            }
+            rsa.connections.insert(conn, RsaHandshake::default());
+        }
+        let Some(handshake) = rsa.connections.get_mut(&conn) else {
+            return;
+        };
+        let Some((premaster_ct, hashed)) = handshake.add(payload) else {
+            if handshake.messages.len() > MAX_RSA_HANDSHAKE_BYTES {
+                rsa.connections.swap_remove(&conn);
+            }
+            return;
+        };
+        let Some(handshake) = rsa.connections.swap_remove(&conn) else {
+            return;
+        };
+        if let Some((skey, mut session)) =
+            self.derive_rsa_session(&handshake, &premaster_ct, hashed)
         {
             tracing::info!(
                 "TLS RSA session ready [session={}, cipher={}]",
@@ -1359,16 +1502,30 @@ impl TlsDecryptor {
     }
 
     /// Recover a TLS 1.2 session from the RSA-encrypted pre-master secret using
-    /// the installed private key and the captured client/server randoms.
-    /// Returns the derived session keyed by `client_random`, or `None` if the
-    /// handshake state is incomplete, the suite is unsupported, or decryption
-    /// fails. Classic (non-extended) master-secret derivation only — handshakes
-    /// negotiating Extended Master Secret (RFC 7627) will not decrypt.
-    fn derive_rsa_session(&self, premaster_ct: &[u8]) -> Option<(TlsSessionKey, TlsSession)> {
+    /// the installed private key and the captured handshake.
+    ///
+    /// # Arguments
+    ///
+    /// * `handshake` — the handshake, read up to its ClientKeyExchange.
+    /// * `premaster_ct` — the ciphertext that message carried.
+    /// * `hashed` — the length of the messages the session hash covers.
+    ///
+    /// # Returns
+    ///
+    /// The session keyed by its `client_random`, or `None` when the capture
+    /// lacks a hello, the suite is one sipnab does not open, or the key does
+    /// not decrypt the ciphertext.
+    fn derive_rsa_session(
+        &self,
+        handshake: &RsaHandshake,
+        premaster_ct: &[u8],
+        hashed: usize,
+    ) -> Option<(TlsSessionKey, TlsSession)> {
         let rsa = self.rsa.as_ref()?;
-        let cr = rsa.client_random?;
-        let sr = rsa.server_random?;
-        let suite = CipherSuite::from_code_point(rsa.cipher?)?;
+        let cr = handshake.client_random?;
+        let server = handshake.server.as_ref()?;
+        let sr = server.server_random?;
+        let suite = CipherSuite::from_code_point(server.cipher_suite_code?)?;
 
         let pm = match rsa.key.decrypt_premaster(premaster_ct) {
             Ok(pm) => pm,
@@ -1378,42 +1535,21 @@ impl TlsDecryptor {
             }
         };
 
-        // master_secret = PRF(pre_master, "master secret", client_random ‖ server_random)[..48]
-        let seed = [cr.as_slice(), sr.as_slice()].concat();
-        let master = tls12_prf(
-            self.crypto.as_ref(),
-            &pm,
-            b"master secret",
-            &seed,
-            48,
-            suite.hash(),
-        )
-        .ok()?;
-        let (ck, sk, civ, siv) =
-            derive_tls12_keys(self.crypto.as_ref(), &master, &cr, &sr, suite).ok()?;
-
+        // PRF(pre_master, label, seed)[..48]: the randoms are the seed, or
+        // with Extended Master Secret the hash of the messages is.
+        let (label, seed): (&[u8], Vec<u8>) = if server.extended_master_secret {
+            (
+                b"extended master secret",
+                digest(handshake.messages.get(..hashed)?, suite.hash()),
+            )
+        } else {
+            (b"master secret", [cr.as_slice(), sr.as_slice()].concat())
+        };
+        let master = tls12_prf(self.crypto.as_ref(), &pm, label, &seed, 48, suite.hash()).ok()?;
+        let keys = derive_tls12_keys(self.crypto.as_ref(), &master, &cr, &sr, suite).ok()?;
         Some((
             TlsSessionKey { client_random: cr },
-            TlsSession {
-                client_secret: Vec::new(),
-                server_secret: Vec::new(),
-                version: SessionVersion::Tls12,
-                client_write_key: ck,
-                server_write_key: sk,
-                client_write_iv: civ,
-                server_write_iv: siv,
-                cipher_suite: suite,
-                sequence_client: 0,
-                sequence_server: 0,
-                locked_client: false,
-                locked_server: false,
-                lockon_attempts: 0,
-                lockon_floor: Vec::new(),
-                handshake_seen: false,
-                client_addr: None,
-                rederivable: false,
-                last_used: 0,
-            },
+            TlsSession::at_stream_start(SessionVersion::Tls12, keys, suite, false),
         ))
     }
 
@@ -1500,13 +1636,14 @@ impl TlsDecryptor {
             lockon_budget,
             lockon_window,
             session_tick,
+            unread,
             ..
         } = self;
         let lockon_window = *lockon_window;
         let crypto = crypto.as_ref();
         for (key, session) in sessions.iter_mut() {
             let cipher = session.cipher_suite;
-            if let Some(plaintext) = try_decrypt_with_session(
+            if let Some(opened) = try_decrypt_with_session(
                 session,
                 crypto,
                 record,
@@ -1518,8 +1655,11 @@ impl TlsDecryptor {
                     replay: false,
                 },
             ) {
-                *decrypted_count += 1;
                 session.last_used = Self::next_tick(session_tick);
+                unread.opened(src, dst, opened.record, false);
+                // A session ticket or a KeyUpdate: read, and nothing to hand on.
+                let plaintext = opened.application_data?;
+                *decrypted_count += 1;
                 crate::capture::note_tls_record_decrypted();
                 tracing::info!(
                     "TLS session decrypted [session={}, cipher={}]",
@@ -1537,6 +1677,7 @@ impl TlsDecryptor {
         // is on the wire before any keylog line for it. Narrowing the watch
         // interval cannot close that; the keys are written after the record
         // they protect, so the only fix is to try it again later.
+        self.unread.failed(src, dst);
         self.hold_for_rewind(record, src, dst, timestamp.unwrap_or_else(chrono::Utc::now));
         None
     }
@@ -1679,6 +1820,7 @@ impl TlsDecryptor {
                     decrypted_count,
                     lockon_budget,
                     lockon_window,
+                    unread,
                     ..
                 } = self;
                 let lockon_window = *lockon_window;
@@ -1694,7 +1836,7 @@ impl TlsDecryptor {
                         continue;
                     }
                     trials += 1;
-                    if let Some(plaintext) = try_decrypt_with_session(
+                    if let Some(record) = try_decrypt_with_session(
                         session,
                         crypto,
                         &item.record,
@@ -1706,14 +1848,17 @@ impl TlsDecryptor {
                             replay: true,
                         },
                     ) {
-                        *decrypted_count += 1;
-                        crate::capture::note_tls_record_decrypted();
-                        opened = Some(plaintext);
+                        unread.opened(item.src, item.dst, record.record, true);
+                        opened = Some(record.application_data);
                         break;
                     }
                 }
                 match opened {
-                    Some(plaintext) => {
+                    // A session ticket or a KeyUpdate: read, nothing to hand on.
+                    Some(None) => {}
+                    Some(Some(plaintext)) => {
+                        *decrypted_count += 1;
+                        crate::capture::note_tls_record_decrypted();
                         self.rewind_recovered += 1;
                         crate::capture::note_tls_record_late_recovered();
                         recovered.push(RecoveredRecord {
@@ -1847,7 +1992,7 @@ impl TlsDecryptor {
                 match tls13_session_from_keylog(crypto.as_ref(), cr, &entries, observed_handshakes)
                 {
                     Ok(session) => session,
-                    Err(UnsupportedSecretLength) => continue,
+                    Err(UnsupportedSuite) => continue,
                 };
             if let Some(session) =
                 tls12_session_from_keylog(crypto.as_ref(), cr, &entries, observed_handshakes)
@@ -1983,11 +2128,11 @@ fn label_has_conflicting_secrets(entries: &[&KeyLogEntry], label: &str) -> bool 
     secrets.any(|s| s != first)
 }
 
-/// A client TLS 1.3 traffic secret whose length no supported suite
-/// produces. The client_random it was logged under is skipped entirely, its
-/// TLS 1.2 entry included.
+/// A TLS 1.3 session sipnab cannot decrypt: its ServerHello names another
+/// suite, or no supported suite has a secret of that length. The client_random
+/// it was logged under is skipped entirely, its TLS 1.2 entry included.
 #[derive(Debug)]
-struct UnsupportedSecretLength;
+struct UnsupportedSuite;
 
 /// Derive a TLS 1.3 session for `cr` from its `entries`' latest
 /// CLIENT_TRAFFIC_SECRET_0 and SERVER_TRAFFIC_SECRET_0.
@@ -2000,8 +2145,8 @@ struct UnsupportedSecretLength;
 ///
 /// # Errors
 ///
-/// [`UnsupportedSecretLength`] for a client secret that is neither 32 nor 48
-/// bytes.
+/// [`UnsupportedSuite`] when the ServerHello names a suite sipnab does not
+/// open, or the client secret is neither 32 nor 48 bytes.
 ///
 /// # Side effects
 ///
@@ -2012,16 +2157,28 @@ fn tls13_session_from_keylog(
     cr: &[u8; 32],
     entries: &[&KeyLogEntry],
     observed_handshakes: &[HandshakeInfo],
-) -> std::result::Result<Option<TlsSession>, UnsupportedSecretLength> {
+) -> std::result::Result<Option<TlsSession>, UnsupportedSuite> {
     let (Some(cs), Some(ss)) = (
         latest_secret(entries, "CLIENT_TRAFFIC_SECRET_0"),
         latest_secret(entries, "SERVER_TRAFFIC_SECRET_0"),
     ) else {
         return Ok(None);
     };
-    // Determine cipher suite from secret length:
-    // - 32 bytes (SHA-256 output) -> AES-128-GCM
-    // - 48 bytes (SHA-384 output) -> AES-256-GCM
+    // The ServerHello names the suite. Without it, the length of the secret
+    // (its hash) is all there is, and 32 bytes is AES-128-GCM or
+    // ChaCha20-Poly1305.
+    let hello = observed_handshakes
+        .iter()
+        .find(|h| h.client_random.as_ref() == Some(cr));
+    if let Some(code) = hello.and_then(|h| h.cipher_suite_code)
+        && !CipherSuite::opens(code)
+    {
+        tracing::debug!(
+            "Skipping session {}: sipnab does not decrypt cipher suite 0x{code:04X}",
+            hex_id(cr)
+        );
+        return Err(UnsupportedSuite);
+    }
     let suite = match cs.len() {
         32 => CipherSuite::Aes128Gcm,
         48 => CipherSuite::Aes256Gcm,
@@ -2030,16 +2187,14 @@ fn tls13_session_from_keylog(
                 "Skipping session with unsupported secret length: {}",
                 cs.len()
             );
-            return Err(UnsupportedSecretLength);
+            return Err(UnsupportedSuite);
         }
     };
 
     // Did we watch this session's own handshake? If so the record
     // stream starts at 0 and a failed open is the wrong key, not a
     // later sequence -- see `TlsSession::handshake_seen`.
-    let saw_handshake = observed_handshakes
-        .iter()
-        .any(|h| h.client_random.as_ref().is_some_and(|r| r == cr));
+    let saw_handshake = hello.is_some();
 
     match (
         derive_key_iv(crypto, cs, suite),
@@ -2266,6 +2421,15 @@ struct LockOn<'a> {
     replay: bool,
 }
 
+/// A record a session opened.
+struct Opened {
+    /// The application data, or `None` for a TLS 1.3 post-handshake message:
+    /// a session ticket or a KeyUpdate.
+    application_data: Option<Vec<u8>>,
+    /// Which record it was.
+    record: OpenedRecord,
+}
+
 /// Try to decrypt a record using a specific session's keys.
 ///
 /// Borrows a single [`TlsSession`] and the crypto backend directly (rather than
@@ -2282,7 +2446,7 @@ fn try_decrypt_with_session(
     src_addr: IpAddr,
     dst_addr: IpAddr,
     lockon: LockOn<'_>,
-) -> Option<Vec<u8>> {
+) -> Option<Opened> {
     let LockOn {
         budget: lockon_budget,
         window: lockon_window,
@@ -2328,14 +2492,33 @@ fn try_decrypt_with_session(
         let window = sequence_search_window(replay, locked, record_window, *lockon_budget);
 
         let mut trials = 0u64;
-        let decrypted = session.open_record(
-            crypto,
-            record,
-            is_client_to_server,
-            seq,
-            window,
-            &mut trials,
-        );
+        // The floor is a conclusion from records that failed, and in TLS 1.3 a
+        // capture without the hellos fails on the rest of the handshake first:
+        // those records prove nothing about the application counter, which
+        // still begins at zero. So the start of the stream stays in the search
+        // until the direction opens a record.
+        let from_start = if !locked && seq > 0 && session.version == SessionVersion::Tls13 {
+            session.open_record(
+                crypto,
+                record,
+                is_client_to_server,
+                0,
+                SEQ_RESYNC_WINDOW.min(seq - 1).min(*lockon_budget),
+                &mut trials,
+            )
+        } else {
+            None
+        };
+        let decrypted = from_start.or_else(|| {
+            session.open_record(
+                crypto,
+                record,
+                is_client_to_server,
+                seq,
+                window,
+                &mut trials,
+            )
+        });
         if !locked && !replay {
             *lockon_budget = lockon_budget.saturating_sub(trials);
             if decrypted.is_none() {
@@ -2362,10 +2545,18 @@ fn try_decrypt_with_session(
 
         if let Some((plaintext, used_seq, inner_type)) = decrypted {
             session.lock_on(is_client_to_server, used_seq, src_addr, dst_addr);
-            if is_key_update(session.version, inner_type, &plaintext) {
+            let key_update = is_key_update(session.version, inner_type, &plaintext);
+            if key_update {
                 session.follow_key_update(crypto, is_client_to_server);
             }
-            return application_data(plaintext, inner_type);
+            return Some(Opened {
+                application_data: application_data(plaintext, inner_type),
+                record: OpenedRecord {
+                    sequence: used_seq,
+                    tls13: session.version == SessionVersion::Tls13,
+                    key_update,
+                },
+            });
         }
     }
 
@@ -3040,6 +3231,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -3117,6 +3309,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -3171,6 +3364,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -3222,6 +3416,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -3291,6 +3486,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
         let record = TlsRecord {
@@ -3357,6 +3553,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -3406,7 +3603,7 @@ mod tests {
 
     /// A ClientHello handshake record carrying `client_random`.
     fn client_hello_record(client_random: &[u8; 32]) -> TlsRecord {
-        let mut hs = vec![1u8, 0, 0, 0, 0x03, 0x03]; // type=ClientHello, len, version
+        let mut hs = vec![1u8, 0, 0, 35, 0x03, 0x03]; // type=ClientHello, len, version
         hs.extend_from_slice(client_random);
         hs.push(0); // session_id length
         TlsRecord {
@@ -4905,6 +5102,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -4964,6 +5162,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         };
 
@@ -5039,6 +5238,7 @@ mod tests {
             rewind_evicted: 0,
             rewind_recovered: 0,
             rsa: None,
+            unread: UnreadRecords::default(),
             handshake_tally: HandshakeTally::default(),
         }
     }
@@ -5153,6 +5353,7 @@ mod tests {
         hs.extend(std::iter::repeat_n(0xCDu8, session_id_len as usize));
         hs.extend_from_slice(&cipher_code.to_be_bytes());
         hs.push(0); // compression method
+        hs[3] = (hs.len() - 4) as u8; // one byte holds it: no extensions here
         hs
     }
 
@@ -6214,6 +6415,7 @@ mod tests {
             server_random: Some([0x5A; 32]),
             cipher_suite_code: Some(0x009C),
             client_random: Some(cr),
+            extended_master_secret: false,
         });
         for (label, len) in [
             ("CLIENT_TRAFFIC_SECRET_0", 20),
@@ -6245,6 +6447,7 @@ mod tests {
             server_random: Some([0x5A; 32]),
             cipher_suite_code: Some(0x1301),
             client_random: Some(watched),
+            extended_master_secret: false,
         });
         for cr in [watched, unwatched] {
             for label in ["CLIENT_TRAFFIC_SECRET_0", "SERVER_TRAFFIC_SECRET_0"] {
@@ -6278,6 +6481,7 @@ mod tests {
                 server_random: Some([0x5A; 32]),
                 cipher_suite_code: Some(cipher),
                 client_random: None,
+                extended_master_secret: false,
             });
         }
         d.keylog.push(KeyLogEntry {

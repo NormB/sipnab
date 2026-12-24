@@ -183,7 +183,8 @@ lines on stdin, the way a client does.
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
   - `fetch_vcon`, which reads a vCon from the operator's store,
   - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
-    `[fleet] center_file` names when `[fleet] mcp_tools` is on,
+    `[fleet] center_file` names (from 0.5.303 only when `[fleet] mcp_tools` is
+    on),
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -658,7 +659,8 @@ tools to reach the network. The nine exceptions each reach past this process:
 - `fetch_vcon` reads one vCon by uuid from the store the operator configured.
   It is off unless the server starts with `--mcp-allow-vcon-fetch`.
 - `fleet_traffic` and `fleet_alerts` ask the fleet center that
-  `[fleet] center_file` names, when `[fleet] mcp_tools` is on.
+  `[fleet] center_file` names. From 0.5.303 they do so only when
+  `[fleet] mcp_tools` is on.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.
@@ -697,8 +699,13 @@ printf '%s\n' \
 the process holds, so every Call-ID, cursor and message index an agent has
 collected stops resolving.
 
-Without a confirming client, each needs a deliberate second call: `dry_run`
-defaults to the safe value. That second call comes from the same agent.
+Without a confirming client, the two differ:
+
+- `shutdown_server` stops the server only when a call sets `dry_run: false`.
+  Without that argument it says what would happen and stops nothing. sipnab
+  requires no earlier dry run, so one call that sets it is enough.
+- `open_capture` has no `dry_run`. One call replaces the capture.
+  `--mcp-allow-open-capture` is the only guard.
 
 **Where the client declares MCP's `elicitation` capability, sipnab asks the
 person at the client.**
@@ -720,12 +727,12 @@ person at the client.**
 
 Bounds:
 
-- **A dry run asks nobody.** Nothing happens on one, so there is nothing to
-  approve.
+- **A dry run of `shutdown_server` asks nobody.** Nothing happens on one, so
+  there is nothing to approve.
 - **A swap that would discard nothing asks nobody.**
 - **A client that did not declare the capability is never sent one, and is not
   treated as having refused.**
-  - `dry_run` still governs.
+  - `dry_run` still governs `shutdown_server`.
   - `--mcp-allow-shutdown` / `--mcp-allow-open-capture` still gate both tools
     whatever any client says.
 
@@ -889,9 +896,8 @@ present:
 | `structuredContent` | the same payload **as JSON**, ready to read |
 | `isError` | `false` on a success |
 
-`structuredContent` is part of MCP 2025-06-18, the revision this server
-negotiates. sipnab parses it from the text block, so the two always hold the
-same document.
+`structuredContent` is part of MCP from revision 2025-06-18. sipnab parses it
+from the text block, so the two always hold the same document.
 
 Two results carry no `structuredContent`, because MCP types the field as a
 JSON object and these payloads are documents:

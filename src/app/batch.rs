@@ -1502,6 +1502,7 @@ fn report_parallel_run(
     filter: Option<&FilterExpr>,
     vcon_rules: &[VconRule],
 ) -> bool {
+    crate::output::run_integrity::record_messages_read(r.sip_count, r.rtp_count);
     let reports_ok = generate_reports(
         cli,
         config,
@@ -1751,8 +1752,9 @@ fn th_callid_guidance(summary: &crate::sip::dialog_store::ThCallidSummary) -> Ve
     if summary.not_configured > 0 {
         lines.push(format!(
             "Topology hiding: {} dialog(s) carry an OpenSIPS hidden Call-ID and no secret \
-             is configured, so only timing can tie them to their caller leg. Set [sip] \
-             th_callid_secret_file to join them exactly.",
+             is configured, so sipnab ties them to their caller leg by their SDP or by \
+             timing, and either can be wrong. Set [sip] th_callid_secret_file to join \
+             them exactly.",
             summary.not_configured
         ));
     }
@@ -2096,78 +2098,35 @@ fn ice_role_conflict_lines(ice: &crate::stun::IceSummary) -> Vec<String> {
     lines
 }
 
-/// The capture-quality sentence, or `None` when nothing was lost.
+/// The capture-quality sentence, or `None` when the whole input was read.
 ///
 /// Split from the logging for the same reason as [`retention_summary`]: the
 /// whole value is in what it says, and a test asserting only that "something
 /// was logged" would pass on a sentence naming the wrong number.
+///
+/// What it counts is [`crate::capture::unread::UnreadInput`], the account
+/// `--analyze` reads, so the two cannot disagree about one run; beside it stand
+/// the corrupt timestamps, which lose no packet, and the undecodable frames.
 fn capture_quality_summary() -> Option<String> {
-    let (dropped, if_dropped) = crate::capture::live::kernel_drop_counts();
+    let unread = crate::capture::unread::UnreadInput::observed();
     let bad_ts =
         crate::capture::live::INVALID_PCAP_TIMESTAMPS.load(std::sync::atomic::Ordering::Relaxed);
-    // A fourth channel, and the only one that is about sipnab rather than the
-    // host: a frame that ARRIVED intact and produced nothing because no
-    // decoder here could read it. Omitting it meant a capture sipnab
-    // understood 0% of reported its quality as "fine".
-    let undecodable = crate::capture::undecodable_report();
-    // A fifth channel, and the only one that is neither loss nor a decode
-    // failure: frames the capture's snaplen cut short before sipnab saw them.
-    // The `--snaplen` warnings elsewhere fire once per run and so cannot say
-    // how MUCH of a capture arrived truncated; a run that decoded every packet
-    // and snapped 94% of them is not a clean capture (CT3).
-    let snapped = crate::capture::snapped_frames();
-    // The frames in BOTH of the last two channels: cut short and then
-    // undecodable. They are reported with the snapped frames, because a frame
-    // the snaplen cut did not reach sipnab intact, and the undecodable
-    // sentence below says the ones it counts did.
-    let snapped_undecodable = crate::capture::snapped_undecodable_frames();
-    let intact_undecodable = undecodable.frames.saturating_sub(snapped_undecodable);
-    // A sixth: holes in TCP streams that no captured packet filled. Reading
-    // resumed at the next message behind each, so what is missing is the
-    // data in the hole and any message it cut.
-    let (holes, hole_bytes) = crate::capture::reassembly::tcp_gaps_skipped();
-    // A seventh: SIP messages and WebSocket frames dropped at a size limit
-    // (D17). Each was counted and warned as it went; this is the total.
-    let oversize = oversize_parts(
-        crate::capture::sip_oversize_dropped(),
-        crate::pipeline::ws_oversize_frames(),
-    );
-    // An eighth: datagrams whose first fragment arrived and whose later
-    // fragments never did (issue #926). Read after the input ended, when
-    // reassembly has given up every held datagram.
-    let incomplete =
-        incomplete_datagram_part(crate::capture::reassembly::incomplete_ip_datagrams());
-    if dropped == 0
-        && if_dropped == 0
-        && bad_ts == 0
-        && undecodable.frames == 0
-        && snapped == 0
-        && holes == 0
-        && oversize.is_empty()
-        && incomplete.is_none()
-    {
-        return None;
-    }
-
-    let mut parts: Vec<String> = Vec::new();
-    if dropped > 0 {
-        parts.push(format!(
-            "{dropped} packet(s) dropped by the kernel capture buffer \
-             (raise -B/--buffer, narrow the BPF filter, or lower --snaplen)"
-        ));
-    }
-    if if_dropped > 0 {
-        parts.push(format!(
-            "{if_dropped} packet(s) dropped by the interface or its driver \
-             (a bigger buffer cannot recover these — check the NIC and its offloads)"
-        ));
-    }
+    let mut parts: Vec<String> = unread
+        .causes()
+        .into_iter()
+        .chain(unread.encrypted())
+        .map(|cause| cause.sentence)
+        .collect();
     if bad_ts > 0 {
         parts.push(format!(
             "{bad_ts} packet(s) had a corrupt capture timestamp and were stamped \
              with the wall clock (timing analysis is unreliable for this run)"
         ));
     }
+    // A frame the snaplen cut did not reach sipnab intact, and this sentence
+    // says the ones it counts did.
+    let intact_undecodable =
+        crate::capture::undecodable_frames().saturating_sub(unread.snapped_undecodable);
     if intact_undecodable > 0 {
         // Count and pointer, not the full breakdown: the NOT DECODED notice
         // prints immediately before this at every one of the three summary
@@ -2179,83 +2138,15 @@ fn capture_quality_summary() -> Option<String> {
              which link types, EtherTypes and IP protocols)"
         ));
     }
-
-    if snapped > 0 && snapped_undecodable == 0 {
-        // Named as truncation, not loss: the frames arrived and decoded. What
-        // is missing is payload, which is why the remedy is a snaplen and not
-        // a buffer.
-        parts.push(format!(
-            "{snapped} frame(s) arrived truncated by the capture's snaplen \
-             (headers kept, payload cut short — raise --snaplen if you need RTP \
-             payload, audio export or a faithful -O re-emit)"
-        ));
-    } else if snapped > 0 {
-        // Some were cut too short to decode at all. "Headers kept" would be
-        // false of those, and they are in the NOT DECODED line rather than in
-        // any analysis, so the sentence says so and the remedy is the same.
-        parts.push(format!(
-            "{snapped} frame(s) arrived truncated by the capture's snaplen and \
-             {snapped_undecodable} of them were cut too short to decode at all, so \
-             nothing in those was analyzed (raise --snaplen)"
-        ));
+    if parts.is_empty() {
+        return None;
     }
-
-    if holes > 0 {
-        parts.push(format!(
-            "{holes} hole(s) in TCP streams, {hole_bytes} byte(s) of sequence space the \
-             capture never held, were skipped: reading resumed at the next SIP message \
-             or TLS record behind each, and a message the hole cut is lost (packets the \
-             capture point missed)"
-        ));
-    }
-    parts.extend(oversize);
-    parts.extend(incomplete);
-
     Some(format!(
         "capture quality: {}. THIS ANALYSIS IS INCOMPLETE — the counts above are \
          what sipnab RECEIVED AND UNDERSTOOD, not what crossed the wire. See \
          docs/tuning-capture.md.",
         parts.join("; ")
     ))
-}
-
-/// The capture-quality clause for IP datagrams whose first fragment was
-/// captured and whose later fragments never arrived, or `None` for zero.
-///
-/// The most common cause is a capture filter that tests ports (issue #926):
-/// only the first fragment of a datagram carries them, so the filter passed
-/// it and dropped the rest in the kernel, which counts no drop. The clause
-/// names that cause and the clause that fixes a filter of one's own.
-fn incomplete_datagram_part(datagrams: u64) -> Option<String> {
-    (datagrams > 0).then(|| {
-        format!(
-            "{datagrams} IP datagram(s) arrived as a first fragment whose later fragments \
-             never did, so a SIP message in them is missing (a capture filter that tests \
-             ports passes only first fragments: append \"or {}\" to it, or capture without \
-             a filter)",
-            crate::capture::fragment_filter::OPERATOR_FRAGMENT_CLAUSE
-        )
-    })
-}
-
-/// The capture-quality clauses for data dropped at a size limit: SIP/TCP
-/// messages past the reassembly ceiling and WebSocket frames past 64 KiB.
-/// Empty when nothing was dropped.
-fn oversize_parts(sip_messages: u64, ws_frames: u64) -> Vec<String> {
-    let mut parts = Vec::new();
-    if sip_messages > 0 {
-        parts.push(format!(
-            "{sip_messages} SIP/TCP message(s) longer than the reassembly ceiling were \
-             dropped (raise --max-tcp-buffer to keep them)"
-        ));
-    }
-    if ws_frames > 0 {
-        parts.push(format!(
-            "{ws_frames} WebSocket frame(s) longer than the 65536-byte frame limit were \
-             dropped, so the SIP in them was not analyzed"
-        ));
-    }
-    parts
 }
 
 /// Share of frames that must fail to decode before the notice stops being
@@ -2413,8 +2304,36 @@ fn tls_decrypt_guidance(
 ) -> Vec<String> {
     let mut lines = late_hold_guidance(tls);
     lines.extend(tls_bound_guidance(tls));
+    lines.extend(undecryptable_suite_guidance(tls));
     lines.extend(unread_guidance(tls, mapped_libs));
     lines
+}
+
+/// The lines for connections on a cipher suite sipnab does not decrypt.
+///
+/// Said whenever such a connection left records unread, on a run that
+/// decrypted others too: no key and no restart changes it, so any other advice
+/// sends the reader to work that cannot help.
+fn undecryptable_suite_guidance(tls: &crate::capture::TlsDecryptReport) -> Vec<String> {
+    let Some(suite) = tls.undecryptable_suite else {
+        return Vec::new();
+    };
+    let name = crate::capture::tls_header::undecryptable_suite_name(suite).map_or_else(
+        || format!("0x{suite:04X}"),
+        |name| format!("{name}, 0x{suite:04X}"),
+    );
+    vec![
+        format!(
+            "{} TLS application-data record(s) on {} connection(s) went unread because sipnab \
+             does not decrypt their cipher suite ({name}). The keys are not at fault, and \
+             restarting the connection does not help.",
+            tls.undecryptable_suite_records, tls.undecryptable_suite_connections,
+        ),
+        "sipnab decrypts the AES-GCM suites only. Allow just those at one end of the \
+         connection, for example TLS_AES_128_GCM_SHA256 for TLS 1.3 or \
+         ECDHE-RSA-AES128-GCM-SHA256 for TLS 1.2, and capture again."
+            .to_string(),
+    ]
 }
 
 /// What the TLS decryptor dropped to stay within its memory bounds.
@@ -2520,6 +2439,13 @@ fn unread_cause(tls: &crate::capture::TlsDecryptReport) -> Option<UnreadCause> {
     // Any successful decrypt at all proves the keys, the sequence numbers and
     // the session matching work, so the run has nothing to explain.
     if !tls.read_nothing() {
+        return None;
+    }
+    // Nor has it when a suite sipnab does not decrypt accounts for all of it:
+    // `undecryptable_suite_guidance` says that.
+    if tls.undecryptable_suite_records > 0
+        && tls.undecryptable_suite_records >= tls.unread_records()
+    {
         return None;
     }
     let built = tls.sessions_with_keys > 0;
@@ -3350,11 +3276,6 @@ pub struct BatchRunner {
     /// see [`crate::capture::tls::TlsRecordReassembler`].
     #[cfg(feature = "tls")]
     tls_reassembler: crate::capture::tls::TlsRecordReassembler,
-    /// TLS ApplicationData record headers seen while no decryptor is
-    /// installed (see [`unkeyed_tls_records`]). It reaches the operator
-    /// through [`no_sip_guidance`] when the run found no SIP.
-    #[cfg(feature = "tls")]
-    unkeyed_tls_records: u64,
     /// SRTP media decryption context (`--srtp-keys` + learned SDES keys).
     #[cfg(feature = "tls")]
     srtp_context: Option<crate::rtp::srtp::SrtpContext>,
@@ -3757,6 +3678,7 @@ fn server_selection(
         metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
         api_console: cli.api_console(config),
         hep_listening: cli.hep_listen(config).is_some(),
+        live_source: crate::app::servers::live_source_name(cli, config),
         api_tls: cli.api_tls_files(config),
         mcp_tls: cli.mcp_tls_files(config),
         metrics_tls: cli.metrics_tls_files(config),
@@ -4343,7 +4265,6 @@ impl BatchRunner {
             #[cfg(feature = "tls")]
             tls_reassembler,
             #[cfg(feature = "tls")]
-            unkeyed_tls_records: 0,
             #[cfg(feature = "tls")]
             srtp_context,
             #[cfg(feature = "tls")]
@@ -4401,6 +4322,8 @@ impl BatchRunner {
         // reads it once the capture has drained.
         let capture_meter = rx.meter();
 
+        self.open_live_output(&handle.source);
+
         // 18. Main receive loop
         while self
             .receive_step(&mut lp, &capture_config, &rx)
@@ -4455,6 +4378,17 @@ impl BatchRunner {
         {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+
+        // The last keys are loaded, so this settles what stayed unread, and
+        // every report below reads that count.
+        #[cfg(feature = "tls")]
+        if let Some(ref mut d) = self.tls_decryptor {
+            report_late_tls_decrypts(d);
+        }
+        crate::output::run_integrity::record_messages_read(
+            lp.counters.sip_count,
+            lp.counters.rtp_count,
+        );
 
         // 21. Post-capture output
         self.write_end_reports(lp.total_count, vcon_end);
@@ -4871,7 +4805,8 @@ impl BatchRunner {
         if self.writer.is_none()
             && let Some(ref output_path) = self.cli.capture_args.output
         {
-            self.writer = Some(self.open_output_writer(&PathBuf::from(output_path), packet));
+            self.writer =
+                Some(self.open_output_writer(&PathBuf::from(output_path), packet.link_type));
         }
 
         self.write_to_output(lp, packet)?;
@@ -4905,14 +4840,35 @@ impl BatchRunner {
         drop(resumed);
     }
 
-    /// Open the `-O` output file for a capture whose first packet is
-    /// `packet`, with its preamble written. Exits the process (code 1) when
-    /// the file cannot be opened.
-    fn open_output_writer(
-        &self,
-        output_path: &std::path::Path,
-        packet: &capture::Packet,
-    ) -> PcapWriter {
+    /// Open `-O` before the first packet of a live run, so the file is there
+    /// from the start: for whoever waits for it, for SIGUSR1, and for a link
+    /// that stays silent. A file replay opens it at its first packet, so a run
+    /// that reads nothing leaves an older file alone. A path that is not a
+    /// regular file waits too: opening a pipe blocks until something reads it.
+    fn open_live_output(&mut self, source: &capture::CaptureSource) {
+        let Some(path) = self.cli.capture_args.output.as_ref().map(PathBuf::from) else {
+            return;
+        };
+        if matches!(source, capture::CaptureSource::File { .. })
+            || !crate::capture::writer::opens_before_the_first_packet(&path)
+        {
+            return;
+        }
+        // Ethernet, until the first packet says otherwise.
+        let writer = self.open_output_writer(&path, 1);
+        match writer.before_the_first_packet() {
+            Ok(writer) => self.writer = Some(writer),
+            Err(e) => {
+                let e = format!("{e:#}");
+                stderr_line!("Failed to write output: {e}");
+                crate::capture::archive::release_run_and_exit(1);
+            }
+        }
+    }
+
+    /// Open the `-O` output file for packets of `link_type`, with its preamble
+    /// written. Exits the process (code 1) when the file cannot be opened.
+    fn open_output_writer(&self, output_path: &std::path::Path, link_type: i32) -> PcapWriter {
         // Record the capture source as the pcapng interface name (SNB-0001):
         // the capture device for live, the input file for replay.
         let capture_source = self
@@ -4929,7 +4885,7 @@ impl BatchRunner {
         let section_note: Option<String> = None;
         match PcapWriter::with_provenance(
             output_path,
-            packet.link_type,
+            link_type,
             crate::capture::PcapWriterOptions {
                 max_file_bytes: self.policy.split_bytes,
                 max_file_duration: self.policy.split_duration,
@@ -5059,6 +5015,13 @@ impl BatchRunner {
                 continue;
             };
             let pp: &ParsedPacket = &hep_unwrapped;
+            #[cfg(feature = "tls")]
+            let keyed = self.tls_decryptor.is_some();
+            #[cfg(not(feature = "tls"))]
+            let keyed = false;
+            if !keyed {
+                crate::capture::note_unkeyed_tls(pp);
+            }
 
             // Port range filtering only applies to SIP detection — RTP uses
             // dynamic ports negotiated via SDP and must not be filtered here.
@@ -5092,9 +5055,6 @@ impl BatchRunner {
         lp: &mut ReceiveLoop,
         pp: &'p ParsedPacket,
     ) -> SmallVec<[std::borrow::Cow<'p, ParsedPacket>; 1]> {
-        if self.tls_decryptor.is_none() {
-            self.unkeyed_tls_records += unkeyed_tls_records(pp);
-        }
         let tls_yield = try_tls_decrypt(pp, &mut self.tls_decryptor, &mut self.tls_reassembler);
         if let Some(x) = lp.decrypted_export.as_mut() {
             for d in tls_yield.recovered.iter().chain(tls_yield.decrypted.iter()) {
@@ -5598,19 +5558,13 @@ impl BatchRunner {
         // was found, because a run that read nine records of ten and
         // printed the nine has said nothing about the tenth.
         #[cfg(feature = "tls")]
-        if let Some(ref mut d) = self.tls_decryptor {
-            report_late_tls_decrypts(d);
-        }
-
-        #[cfg(feature = "tls")]
-        let tls_report = end_of_run_tls_report(
-            self.tls_decryptor
-                .as_ref()
-                .map(crate::capture::decrypt::TlsDecryptor::report),
-            self.unkeyed_tls_records,
-        );
+        let tls_report = self
+            .tls_decryptor
+            .as_ref()
+            .map(crate::capture::decrypt::TlsDecryptor::report);
         #[cfg(not(feature = "tls"))]
-        let tls_report = crate::capture::TlsDecryptReport::default();
+        let tls_report = None;
+        let tls_report = end_of_run_tls_report(tls_report, crate::capture::unkeyed_tls_records());
         for line in tls_decrypt_guidance(&tls_report, &mapped_tls_libraries()) {
             stderr_line!("{line}");
         }
@@ -6317,6 +6271,7 @@ fn report_port_skips() {
 fn report_late_tls_decrypts(d: &mut TlsDecryptor) {
     let late = d.rewind();
     if !late.is_empty() {
+        crate::capture::note_tls_records_opened_too_late(late.len() as u64);
         tracing::warn!(
             "TLS late decrypt: {} record(s) opened only after the capture ended \
              -- their keys arrived too late to place the messages in this run. \
@@ -7373,35 +7328,6 @@ fn packets_after_tls(
     out
 }
 
-/// Whether a packet can carry TLS records sipnab has not seen in the clear.
-///
-/// TLS runs over TCP. A HEP message is plaintext a proxy already decrypted,
-/// whatever transport its sender named, and a message rebuilt from a stored
-/// vCon is plaintext for the same reason: the container stored the decoded
-/// message. One rule, read by [`try_tls_decrypt`] and by
-/// [`unkeyed_tls_records`].
-#[cfg(feature = "tls")]
-fn may_carry_tls(pp: &ParsedPacket) -> bool {
-    pp.transport == TransportProto::Tcp
-        && !matches!(
-            pp.input_origin,
-            crate::capture::parse::InputOrigin::Hep | crate::capture::parse::InputOrigin::Vcon
-        )
-}
-
-/// The TLS ApplicationData record headers in one packet, for a run that has
-/// no decryptor.
-///
-/// Pure, so the count is tested from a packet alone. A lower bound: see
-/// [`tls::application_data_headers`].
-#[cfg(feature = "tls")]
-fn unkeyed_tls_records(pp: &ParsedPacket) -> u64 {
-    if !may_carry_tls(pp) {
-        return 0;
-    }
-    tls::application_data_headers(&pp.payload)
-}
-
 /// The TLS report the end-of-run guidance reads.
 ///
 /// # Arguments
@@ -7417,7 +7343,6 @@ fn unkeyed_tls_records(pp: &ParsedPacket) -> u64 {
 /// zeroes whose `unkeyed_app_data_records` is `unkeyed_records`, so that
 /// [`no_sip_guidance`] can tell a capture with unread TLS records from a
 /// capture with none.
-#[cfg(feature = "tls")]
 fn end_of_run_tls_report(
     decryptor: Option<crate::capture::TlsDecryptReport>,
     unkeyed_records: u64,
@@ -7473,7 +7398,7 @@ fn try_tls_decrypt(
     //
     // A message rebuilt from a stored vCon is plaintext for the same reason:
     // the container stored the decoded message.
-    if !may_carry_tls(pp) {
+    if !crate::capture::may_carry_tls(pp) {
         return TlsYield {
             recovered,
             decrypted: out,
@@ -17816,17 +17741,21 @@ mod tests {
         // reset, so the invariant that actually matters is asserted instead:
         // silence iff all four signals are zero.
         crate::capture::reset_undecodable_frames();
-        let (dropped, if_dropped) = crate::capture::live::kernel_drop_counts();
+        let unread = crate::capture::unread::UnreadInput::observed();
         let bad_ts = crate::capture::live::INVALID_PCAP_TIMESTAMPS
             .load(std::sync::atomic::Ordering::Relaxed);
         let undecodable = crate::capture::undecodable_frames();
         let summary = capture_quality_summary();
-        if dropped == 0 && if_dropped == 0 && bad_ts == 0 && undecodable == 0 {
+        if unread.causes().is_empty()
+            && unread.encrypted().is_none()
+            && bad_ts == 0
+            && undecodable == 0
+        {
             assert_eq!(summary, None, "a clean capture must report nothing");
         } else {
             assert!(
                 summary.is_some(),
-                "counters are nonzero ({dropped}/{if_dropped}/{bad_ts}/{undecodable}) \
+                "counters are nonzero ({unread:?}/{bad_ts}/{undecodable}) \
                  so the summary must not be silent"
             );
         }
@@ -19001,9 +18930,13 @@ mod tests {
             TransportProto::Tcp,
             crate::capture::parse::InputOrigin::Wire,
         );
-        assert_eq!(unkeyed_tls_records(&pp), 2, "two records in the segment");
+        assert_eq!(
+            crate::capture::unkeyed_records_in(&pp),
+            2,
+            "two records in the segment"
+        );
         assert!(
-            may_carry_tls(&pp),
+            crate::capture::may_carry_tls(&pp),
             "a TCP segment of the wire can carry TLS"
         );
     }
@@ -19018,8 +18951,15 @@ mod tests {
             TransportProto::Udp,
             crate::capture::parse::InputOrigin::Wire,
         );
-        assert_eq!(unkeyed_tls_records(&pp), 0, "UDP carries no TLS record");
-        assert!(!may_carry_tls(&pp), "a UDP datagram cannot carry TLS");
+        assert_eq!(
+            crate::capture::unkeyed_records_in(&pp),
+            0,
+            "UDP carries no TLS record"
+        );
+        assert!(
+            !crate::capture::may_carry_tls(&pp),
+            "a UDP datagram cannot carry TLS"
+        );
     }
 
     /// FAILURE: a HEP message and a message rebuilt from a vCon are plaintext
@@ -19032,8 +18972,15 @@ mod tests {
             crate::capture::parse::InputOrigin::Vcon,
         ] {
             let pp = tls_test_packet(&two_application_data_records(), TransportProto::Tcp, origin);
-            assert_eq!(unkeyed_tls_records(&pp), 0, "{origin:?} input is plaintext");
-            assert!(!may_carry_tls(&pp), "{origin:?} input cannot carry TLS");
+            assert_eq!(
+                crate::capture::unkeyed_records_in(&pp),
+                0,
+                "{origin:?} input is plaintext"
+            );
+            assert!(
+                !crate::capture::may_carry_tls(&pp),
+                "{origin:?} input cannot carry TLS"
+            );
         }
     }
 
@@ -19046,7 +18993,11 @@ mod tests {
             TransportProto::Tcp,
             crate::capture::parse::InputOrigin::Wire,
         );
-        assert_eq!(unkeyed_tls_records(&pp), 0, "plain SIP is not a TLS record");
+        assert_eq!(
+            crate::capture::unkeyed_records_in(&pp),
+            0,
+            "plain SIP is not a TLS record"
+        );
     }
 
     /// EDGE: a handshake segment (a ClientHello) counts no ApplicationData
@@ -19061,7 +19012,7 @@ mod tests {
                 TransportProto::Tcp,
                 crate::capture::parse::InputOrigin::Wire,
             );
-            assert_eq!(unkeyed_tls_records(&pp), 0, "{name}");
+            assert_eq!(crate::capture::unkeyed_records_in(&pp), 0, "{name}");
         }
     }
 
@@ -19318,54 +19269,6 @@ mod tests {
             retention_summary(&store, 0),
             None,
             "nothing was shed, so there is nothing to warn about"
-        );
-        Ok(())
-    }
-
-    /// Nothing dropped at a size limit adds no clause.
-    #[test]
-    fn no_oversize_clause_when_nothing_was_dropped() -> Result<(), TestError> {
-        assert!(oversize_parts(0, 0).is_empty(), "nothing dropped");
-        Ok(())
-    }
-
-    /// Dropped SIP/TCP messages are named with their count and remedy.
-    #[test]
-    fn dropped_sip_messages_are_named() -> Result<(), TestError> {
-        let parts = oversize_parts(4, 0);
-        assert_eq!(parts.len(), 1, "{parts:?}");
-        assert!(parts[0].starts_with("4 SIP/TCP message(s)"), "{parts:?}");
-        assert!(parts[0].contains("--max-tcp-buffer"), "{parts:?}");
-        Ok(())
-    }
-
-    /// Dropped WebSocket frames are named with their count.
-    #[test]
-    fn dropped_websocket_frames_are_named() -> Result<(), TestError> {
-        let parts = oversize_parts(0, 2);
-        assert_eq!(parts.len(), 1, "{parts:?}");
-        assert!(parts[0].starts_with("2 WebSocket frame(s)"), "{parts:?}");
-        assert!(parts[0].contains("not analyzed"), "{parts:?}");
-        Ok(())
-    }
-
-    /// Both are named, SIP first.
-    #[test]
-    fn both_drops_are_named_sip_first() -> Result<(), TestError> {
-        let parts = oversize_parts(1, 1);
-        assert_eq!(parts.len(), 2, "{parts:?}");
-        assert!(parts[0].contains("SIP/TCP"), "{parts:?}");
-        assert!(parts[1].contains("WebSocket"), "{parts:?}");
-        Ok(())
-    }
-
-    /// The largest counts print whole.
-    #[test]
-    fn the_largest_oversize_counts_print_whole() -> Result<(), TestError> {
-        let parts = oversize_parts(u64::MAX, u64::MAX);
-        assert!(
-            parts.iter().all(|p| p.contains(&u64::MAX.to_string())),
-            "{parts:?}"
         );
         Ok(())
     }
@@ -23080,48 +22983,6 @@ mod notice_helper_tests {
             "the snapped frame is reported as snapped, and as producing nothing: {msg}"
         );
         crate::capture::reset_undecodable_frames();
-        Ok(())
-    }
-
-    /// Issue #926: a request lost to a port-based capture filter left a held
-    /// first fragment and nothing else. The summary names it, the count,
-    /// and the cause to check.
-    #[test]
-    fn the_incomplete_datagram_clause_names_the_count_and_the_filter() -> Result<(), TestError> {
-        let part = incomplete_datagram_part(3).ok_or("three lost datagrams are a finding")?;
-        assert!(
-            part.starts_with("3 IP datagram(s)"),
-            "the count leads: {part}"
-        );
-        assert!(
-            part.contains("first fragment"),
-            "what arrived is named: {part}"
-        );
-        assert!(
-            part.contains("capture filter"),
-            "the likely cause is named: {part}"
-        );
-        assert!(
-            part.contains(crate::capture::fragment_filter::OPERATOR_FRAGMENT_CLAUSE),
-            "the clause that fixes a filter of one's own is given: {part}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn no_incomplete_datagram_clause_for_zero() -> Result<(), TestError> {
-        assert_eq!(
-            incomplete_datagram_part(0),
-            None,
-            "nothing lost, nothing said"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn one_incomplete_datagram_is_still_a_finding() -> Result<(), TestError> {
-        let part = incomplete_datagram_part(1).ok_or("one lost datagram is a finding")?;
-        assert!(part.starts_with("1 IP datagram(s)"), "got: {part}");
         Ok(())
     }
 

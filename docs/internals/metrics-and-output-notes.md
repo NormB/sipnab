@@ -13,7 +13,8 @@ The user pages state the behavior. This page records the reasons.
 `sipnab_responses_total`, `sipnab_hep_datagrams_refused_total`,
 `sipnab_hep_export_failures_total` and the first three labels of
 `sipnab_diagnosis_total` emit every label on every scrape, at `0` where
-nothing happened. An alert rule watching for the first `5xx`, the first
+nothing happened. The two HEP families do so only on a run with a HEP listener
+or a HEP sender. Any other run leaves them out. An alert rule watching for the first `5xx`, the first
 `auth_mismatch` or the first `one_way_audio` then reads zero rather than
 no-data.
 

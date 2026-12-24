@@ -198,7 +198,11 @@ impl MappedPcap {
         };
         let cursor = whole.len() - rest.len();
         let link_type = i32::try_from(u32::from(parser.header().datalink)).unwrap_or(-1);
-        if link_type < 0 {
+        // Above the link type itself the field can say how long a frame check
+        // sequence each frame ends with. libpcap reads those bits; the caller
+        // falls back to it.
+        const LINK_TYPE_BITS: i32 = 0x03FF_FFFF;
+        if link_type < 0 || link_type & !LINK_TYPE_BITS != 0 {
             return Ok(None);
         }
 
@@ -633,11 +637,14 @@ mod tests {
     }
 
     /// A link type too large to report as libpcap's `int` datalink is
-    /// declined rather than reported as a negative number.
+    /// declined rather than reported as a negative number, and so is a field
+    /// that also states a frame check sequence length, which libpcap reads.
     #[test]
     fn a_link_type_libpcap_cannot_report_is_declined() -> Result<(), TestError> {
-        let (_dir, mapped) = open_bytes(&pcap(false, false, 0x8000_0000, &[rec(b"x")]))?;
-        assert!(mapped.is_none());
+        for field in [0x8000_0000, 0x1400_0001] {
+            let (_dir, mapped) = open_bytes(&pcap(false, false, field, &[rec(b"x")]))?;
+            assert!(mapped.is_none(), "{field:#x}");
+        }
         Ok(())
     }
 

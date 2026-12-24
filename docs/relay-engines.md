@@ -832,8 +832,9 @@ homer-enable-ng = true
 
 Start sipnab with its HEP listener, and one row per engine that names its
 `homer-id` and `listen-ng`. A listener on an address other than loopback
-needs `--hep-allow` with each engine's address, or `--hep-auth`. sipnab
-refuses to start without one:
+needs `--hep-allow` with each engine's address, and sipnab refuses to start
+without it. Do not use `--hep-auth` here: rtpengine cannot send the secret, so
+sipnab would refuse every packet from an engine:
 
 ```bash
 sudo sipnab -N -d any -L 192.0.2.40:9060 \
@@ -871,7 +872,7 @@ sudo sipnab -N -d eth0 --rtpengine-control 192.0.2.5:2223 \
 ```
 
 A copy read this way is not authenticated. Prefer the listener, with
-`--hep-auth`, where you can.
+`--hep-allow`, where you can.
 
 ### sipnab on a separate host
 

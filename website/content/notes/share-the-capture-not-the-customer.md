@@ -269,7 +269,7 @@ sipnab -N -I "tests/pcap-samples/sip-*.pcapng" --strip-secrets ./set.pcapng
 ```
 
 ```text
-2026-10-12T00:48:36.460816Z ERROR sipnab::app::bootstrap: --strip-secrets writes one sanitized copy, but -I resolved to 3 files: 'tests/pcap-samples/sip-auth-failure.pcapng', 'tests/pcap-samples/sip-routing-error.pcapng', 'tests/pcap-samples/sip-488-codec-reject.pcapng'. Run it once per file — stripping only one of them would ship the rest with their decryption secrets intact.
+--strip-secrets writes one sanitized copy, but -I resolved to 3 files: 'tests/pcap-samples/sip-auth-failure.pcapng', 'tests/pcap-samples/sip-routing-error.pcapng', 'tests/pcap-samples/sip-488-codec-reject.pcapng'. Run it once per file — stripping only one of them would ship the rest with their decryption secrets intact.
 ```
 
 The command exits with status 1.

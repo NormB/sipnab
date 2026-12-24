@@ -223,16 +223,20 @@ fn record_route_copied(dialog: &SipDialog, sink: &mut FindingSink<'_>) {
     if asked.is_empty() {
         return;
     }
-    let Some((seq, _)) = request.cseq() else {
+    // The number AND the method: the 200 to a CANCEL carries the INVITE's
+    // number (RFC 3261 section 9.1), and a BYE may repeat it, but neither
+    // establishes the dialog or owes it a route.
+    let cseq = request.cseq();
+    if cseq.is_none() {
         return;
-    };
+    }
 
     for (index, response) in dialog.messages.iter().enumerate().skip(1) {
         if response.is_request
             || !response
                 .status_code
                 .is_some_and(|c| (200..300).contains(&c))
-            || !response.cseq().is_some_and(|(s, _)| s == seq)
+            || response.cseq() != cseq
         {
             continue;
         }
@@ -1580,6 +1584,29 @@ mod tests {
         );
         let got = ids(&[&request, &response, &ack(1)])?;
         assert!(got.contains(&RECORD_ROUTE_NOT_COPIED.id), "{got:?}");
+        Ok(())
+    }
+
+    /// The 200 to a CANCEL has the INVITE's CSeq number and no route to copy;
+    /// so may the 200 to a BYE. Neither is the answer that owes it one.
+    #[test]
+    fn a_2xx_to_another_method_with_the_same_number_is_silent() -> Result<(), TestError> {
+        let request = with_headers(
+            &invite(1, "", ""),
+            &["Record-Route: <sip:p1.example.net;lr>"],
+        );
+        for method in ["CANCEL", "BYE"] {
+            let got = ids(&[
+                &request,
+                &ok(1, method, ""),
+                &final_failure(1, 487),
+                &ack(1),
+            ])?;
+            assert!(
+                !got.contains(&RECORD_ROUTE_NOT_COPIED.id),
+                "{method}: {got:?}"
+            );
+        }
         Ok(())
     }
 

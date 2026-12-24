@@ -145,7 +145,10 @@
         "{datagrams} IP datagram(s) arrived as a first fragment whose later fragments never did, so a SIP message in them is missing (a capture filter that tests ports passes only first fragments: append \"or {}\" to it, or capture without a filter)",
         "capture quality: {}. THIS ANALYSIS IS INCOMPLETE — the counts above are what sipnab RECEIVED AND UNDERSTOOD, not what crossed the wire. See docs/tuning-capture.md."
       ],
-      "why": "retention_summary and capture_quality_summary in batch.rs (literal parts joined with '; ')."
+      "why": "retention_summary and capture_quality_summary in batch.rs, the latter with the causes of UnreadInput in capture/unread.rs (literal parts joined with '; ').",
+      "text_in": [
+        "src/capture/unread.rs"
+      ]
     },
     {
       "file": "src/app/batch.rs",

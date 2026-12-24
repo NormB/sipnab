@@ -8,6 +8,116 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [0.5.304] - 2026-12-24
+
+### Added
+
+- **`--tls-key` decrypts connections that use Extended Master Secret.**
+  - Was: OpenSSL 3 negotiates it by default, and sipnab then read nothing and advised restarting the connection.
+  - Limit: a private key still opens only TLS 1.2 connections with RSA key exchange.
+  - Docs: [The old RSA case](docs/tls-capture.md#the-old-rsa-case)
+
+### Changed
+
+- **The MCP tools `timeline`, `list_captures` and `export_vcon` answer in pages.**
+  - Was: they ignored `--mcp-max-rows` or `--mcp-max-response-bytes`; two calls 30 years apart gave a 14 MB `timeline`.
+  - Effect: `timeline` and `list_captures` take `limit` and `cursor`, all three take `max_response_bytes`; `truncated_by` names the ceiling that cut.
+  - Docs: [Limits](docs/mcp-tools.md#response-bounding)
+- **A run that could read nothing in its capture files exits 1.**
+  - Was: a capture of encrypted SIP, or of a link type sipnab does not decode, exited 0 like an empty one.
+  - Effect: the run found no SIP and no RTP, and TLS records or at least half of the frames went unread; stderr names them.
+  - Do: pass the key log (`--keylog`), or treat exit 1 as "no answer" in a script.
+  - Docs: [Exit codes](docs/cli-reference.md#exit-codes)
+- **An MCP tool refuses an argument it does not take.**
+  - Was: most tools dropped it, so a mistyped `filter` answered about the whole capture.
+  - Effect: `invalid_params` names the argument and lists the ones the tool takes.
+  - Limit: a tool without parameters still accepts any.
+  - Docs: [MCP tools](docs/mcp-tools.md)
+- **`SIPNAB_CONFIG` naming a file that does not exist stops the run.**
+  - Was: sipnab ignored the variable and ran with the defaults or another file.
+  - Do: correct the path, or unset the variable; an empty value counts as unset.
+  - Docs: [Configuration](docs/config-reference.md)
+- **`--analyze` lists a declined call as a request failure, not a server failure.**
+  - Effect: `600`, `603`, `607` and `608` count under `request_failure`; `5xx` and the other `6xx` stay `server_failure`.
+  - Docs: [Examples](docs/examples.md)
+- **sipnab.com has the same frame as vcon-server.com and scitt-server.com.**
+  - Effect: The bar starts with Get started and Docs and ends with GitHub and the search.
+  - Effect: The home page opens with the headline, three buttons and the install command.
+  - Effect: The footer groups its links as Project, Source and Related projects, and its version links the release notes.
+
+### Security
+
+- **`--pcap-export-mode encrypted+dsb` writes its file for its owner alone (GHSA-3rpf-gxhm-qg73).**
+  - Was: the file holds the TLS session keys, and had the umask's mode: `0644`, readable by every local user.
+  - Effect: the file and each `--split` file have mode `0600`; an older file at the path is tightened before anything is written.
+  - Do: run `chmod 600` on the files that earlier releases wrote.
+  - Docs: [TLS capture](docs/tls-capture.md)
+
+### Fixed
+
+- **An analysis says what sipnab could not read.**
+  - Was: `--analyze`, MCP `get_capture_report` and `/v1/report` called a capture of undecrypted TLS complete, with no problems found.
+  - Effect: the findings `undecrypted_tls` and `capture_loss` make the analysis incomplete, `-q` or not.
+  - Effect: `capture_quality.undecrypted_tls_records` and `sipnab_capture_undecrypted_tls_records` count the records no key opened.
+  - Docs: [Tuning a capture](docs/tuning-capture.md)
+- **A search over files no longer calls a file it read only in part complete.**
+  - Was: `--find-in-files` and MCP `find_in_captures` answered `complete` over truncated files and encrypted SIP.
+  - Effect: `unreadable` names each such file with the reason; `compare_captures` gives it as `read_error`, a fleet drill in `incomplete`.
+  - Effect: neither tool changes the loaded capture's counters any more.
+  - Docs: [Capture queries](docs/capture-queries.md)
+- **TLS that sipnab cannot decrypt is named with its true reason.**
+  - Was: ChaCha20-Poly1305 and CBC suites got "restart the connection", which does not help.
+  - Effect: the message names the cipher suite, and the suites to allow instead.
+  - Effect: a fully decrypted run no longer ends with "still waiting when the run ended".
+  - Docs: [TLS capture](docs/tls-capture.md)
+- **A TLS 1.3 capture without its hello messages keeps the first SIP message.**
+  - Was: the client's first message, often the INVITE, was lost and nothing said so.
+  - Effect: with the key log, sipnab decrypts it.
+  - Docs: [TLS capture](docs/tls-capture.md)
+- **The default live filter admits rtpengine's HEP mirror on UDP 9060.**
+  - Was: the kernel dropped every packet of it, so streams stayed without their call.
+  - Docs: [rtpengine](docs/rtpengine.md)
+- **Captures of raw IP that tcpdump writes for tun and WireGuard interfaces are read.**
+  - Was: `unsupported link type 101`, and no messages.
+  - Effect: link types 12, 14 and 101 are all raw IP; the `NOT DECODED` line names the EtherType of other frames.
+  - Docs: [Encapsulations](docs/encapsulations.md)
+- **`--lint` no longer reports a Record-Route error on a cancelled call.**
+  - Was: the `200` to a CANCEL, or to a BYE with the same number, was held to the INVITE's Record-Route.
+  - Effect: only the answer to the INVITE is.
+  - Docs: [Conformance](docs/cli-reference.md)
+- **`--report` prints Call-IDs whole, and `--call-report` does not call a failed call free of issues.**
+  - Was: a Call-ID was cut at 30 characters, so `--call-report` did not find it.
+  - Was: "Issues Detected: None" stood above "Final failure: 486 Busy Here".
+  - Docs: [First triage](docs/first-cli-triage.md)
+- **`-D` refuses every configuration that a run refuses.**
+  - Was: a bad `[fleet]` value, or a bad `[hep] allow` with `-L`, passed `-D` with exit 0.
+  - Docs: [Configuration](docs/config-reference.md)
+- **A live run creates its `-O` file at the start.**
+  - Was: a HEP listener had no file until its first packet, and `SIGUSR1` before that did nothing.
+  - Effect: a silent link leaves a valid file with no packets.
+  - Docs: [Run as a service](docs/run-as-a-service.md)
+- **A filter with `=~` or `in_subnet` on a number is refused.**
+  - Was: `duration =~ '^1'` matched nothing, with exit 0.
+  - Docs: [Filter DSL](docs/filter-dsl.md)
+- **`--mint-token` mints a `metrics` token for a fleet center.**
+  - Was: it refused, though a center serves `/metrics`.
+  - Do: use `--token-audience fleet --token-scope metrics` with the center's key.
+  - Docs: [Fleet](docs/fleet.md)
+- **REST refuses a wrong query value with a problem document.**
+  - Was: `?limit=abc` was answered as `text/plain`, and a client with `Expect: 100-continue` was asked for the body before the `413`.
+  - Effect: `openapi.json` names the `s2.` token and declares `security` and the shared refusals on every route.
+  - Docs: [REST API](docs/rest-api.md)
+- **Several messages now match what sipnab does.**
+  - Effect: MCP `find_problems` with an empty `kinds` answers as without it, and `capture_status` names a HEP listener.
+  - Effect: a closed relay control port is reported as closed, not as a 2 s timeout.
+  - Effect: the help of `--token-id`, `--token-scope`, `--api-revoked-file`, `--business-hours` and `--mcp-allow-tls-capture` is corrected.
+  - Docs: [CLI reference](docs/cli-reference.md)
+- **The documentation matches what the program does, page by page.**
+  - Was: about 180 statements were wrong, out of date, or about a later release without saying so.
+  - Effect: a page names the first release that has a feature, and what earlier releases do instead.
+  - Effect: the commands for rtpengine, call reports, TLS key logs and binary checks do what the text says.
+  - Docs: [Check a binary against its release](docs/fleet.md#check-a-binary-against-its-release)
+
 ## [0.5.303] - 2026-12-23
 
 ### Added

@@ -231,6 +231,14 @@ struct PageProbe {
 /// source no longer derives fails `the_page_size_surface_is_derived_and_fully_probed`.
 const NOT_PROBED: &[(&str, &str)] = &[
     (
+        "timeline",
+        "pages over time buckets of a second or more, and the fixture's calls \
+     all start in one second, so both page sizes would hold the one bucket. \
+     `a_bounded_listing_resumes_where_it_stopped` in \
+     tests/mcp_protocol_features_test.rs drives the same property: every page \
+     of one bucket names the total of them all.",
+    ),
+    (
         "th_mappings",
         "pages over the OpenSIPS topology-hiding mappings, which arrive only as \
      events on a HEP listener, and the session here replays a file: sipnab \
@@ -285,6 +293,14 @@ const PROBES: &[PageProbe] = &[
         tool: "list_dialogs",
         args: "{}",
         page: "dialogs",
+        nested: None,
+        per_page: &[],
+    },
+    // The population is the two captures in the file root.
+    PageProbe {
+        tool: "list_captures",
+        args: "{}",
+        page: "captures",
         nested: None,
         per_page: &[],
     },

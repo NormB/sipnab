@@ -743,6 +743,7 @@ fn reconstruct(
         return;
     };
     let pp: &ParsedPacket = &pp;
+    crate::capture::note_unkeyed_tls(pp);
     let mut decrypt = MediaDecrypt::default();
     let ClassifiedPacket { action, sdp } = classify_packet_read(pp, heuristic, &opts, &mut decrypt);
     match action {

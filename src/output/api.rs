@@ -25,7 +25,7 @@
 //! If a static `--api-key` and/or one or more HMAC signing keys
 //! (`--api-signing-key`/`--api-signing-key-file`) are configured, all
 //! endpoints (except `/health`) require `Authorization: Bearer <token>`.
-//! Bearer values may be self-describing signed `s1.` tokens (with expiry,
+//! Bearer values may be self-describing signed `s2.` tokens (with expiry,
 //! signing-key rotation, and revocation via `--api-revoked-file`) or the
 //! static API key. Missing or invalid credentials return 401. See
 //! `crate::auth`.
@@ -48,7 +48,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json};
 use axum::routing::get;
@@ -151,12 +151,37 @@ impl Problem {
             StatusCode::CONFLICT => "conflict",
             StatusCode::UNPROCESSABLE_ENTITY => "unprocessable",
             StatusCode::TOO_MANY_REQUESTS => "rate-limited",
+            StatusCode::REQUEST_TIMEOUT => "request-timeout",
             StatusCode::PAYLOAD_TOO_LARGE => "payload-too-large",
             StatusCode::BAD_GATEWAY => "bad-gateway",
             StatusCode::SERVICE_UNAVAILABLE => "unavailable",
             StatusCode::INTERNAL_SERVER_ERROR => "internal",
             _ => "error",
         }
+    }
+}
+
+/// A route's query parameters, refused as a [`Problem`].
+///
+/// axum's own extractor answers a value of the wrong type (`?limit=abc`) with
+/// `text/plain`, and every other refusal here is a problem document, so a
+/// client that parses one would fail on the one mistake it makes itself.
+struct Query<T>(T);
+
+impl<T, S> axum::extract::FromRequestParts<S> for Query<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = Problem;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Problem> {
+        axum::extract::Query::<T>::try_from_uri(&parts.uri)
+            .map(|axum::extract::Query(params)| Self(params))
+            .map_err(|refused| Problem::detailed(StatusCode::BAD_REQUEST, refused.body_text()))
     }
 }
 
@@ -1026,7 +1051,7 @@ async fn request_timeout_mw(
 ) -> axum::response::Response {
     match tokio::time::timeout(REQUEST_TIMEOUT, next.run(req)).await {
         Ok(resp) => resp,
-        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+        Err(_) => Problem::new(StatusCode::REQUEST_TIMEOUT).into_response(),
     }
 }
 
@@ -2081,7 +2106,8 @@ async fn health_check() -> &'static str {
     path = "/v1/inventory",
     tag = "operations",
     summary = "Fleet inventory of this process",
-    description = "What this sipnab process is, for managing many instances as one fleet: the build (version, git commit and tag, dirty flag, target, compiled features, the `--version` line), SHA-256 of the running binary, the signature state, the configuration as digests only, the user id and privilege drop, pid, start time and uptime, the capture interfaces' error and drop counters, capture and HEP export counters, and the HEP listener's sender addresses.\n\nNo configuration value and no command-line argument is in the answer, only their SHA-256 digests, so a secret in either changes a digest and never appears. `signature.state` is always `unverified`: compare `binary.sha256` with the release's attested `SHA256SUMS.txt`. Every field is the process's own claim.\n\nReached by a token with scope `inventory`, or `full` and the broader scopes. The MCP tool `fleet_inventory` returns the same fields and values.",
+    description = "What this sipnab process is, for managing many instances as one fleet: the build (version, git commit and tag, dirty flag, target, compiled features, the `--version` line), SHA-256 of the running binary, the signature state, the configuration as digests only, the user id and privilege drop, pid, start time and uptime, the capture interfaces' error and drop counters, capture and HEP export counters, and the HEP listener's sender addresses.\n\nNo configuration value and no command-line argument is in the answer, only their SHA-256 digests, so a secret in either changes a digest and never appears. `signature.state` is always `unverified`: compare `binary.sha256` with the binary inside the release's attested tarball or package. Every field is the process's own claim.\n\nReached by a token with scope `inventory`, or `full` and the broader scopes. The MCP tool `fleet_inventory` returns the same fields and values.",
+    security(("bearer" = [])),
     responses(
         (status = 200, description = "The inventory record.", body = crate::output::inventory::Inventory),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -2178,7 +2204,7 @@ pub struct FleetDrillParams {
     path = "/v1/fleet/drill",
     tag = "operations",
     summary = "Fleet drill-down into this member",
-    description = "A fleet center's question for the calls of a time window this member still holds: a Call-ID, a filter, or both, in a window of at most a day. The answer lists each dialog found as this member's own `GET /v1/dialogs/{call_id}` answer, from memory first and then, with `[fleet] drill_history` on, from the capture files this run writes with `-O` and `--split`, read up to `[fleet] drill_max_mib`. A dialog found in a capture file is marked `capture_files`, with `unfilled: [\"media\"]` when the files hold no RTP of it.\n\nOnly a token of scope `fleet-drill` reaches this route, and it reaches nothing else; `full`, `actions` and `admin` do not. A server that checks no credentials answers 403. `complete` is false, with each reason in `incomplete`, whenever something the window could hold was left out; `status` is `aged_out` when nothing was found and the window ends before anything this member holds.",
+    description = "From 0.5.303. A fleet center's question for the calls of a time window this member still holds: a Call-ID, a filter, or both, in a window of at most a day. The answer lists each dialog found as this member's own `GET /v1/dialogs/{call_id}` answer, from memory first and then, with `[fleet] drill_history` on, from the capture files this run writes with `-O` and `--split`, read up to `[fleet] drill_max_mib`. A dialog found in a capture file is marked `capture_files`, with `unfilled: [\"media\"]` when the files hold no RTP of it.\n\nOnly a token of scope `fleet-drill` reaches this route, and it reaches nothing else; `full`, `actions` and `admin` do not. A server that checks no credentials answers 403. `complete` is false, with each reason in `incomplete`, whenever something the window could hold was left out; `status` is `aged_out` when nothing was found and the window ends before anything this member holds.",
     params(FleetDrillParams),
     security(("bearer" = [])),
     responses(
@@ -2260,6 +2286,7 @@ async fn get_fleet_drill(
     tag = "operations",
     summary = "Server capabilities",
     description = "The build's compiled feature set — the same canonical list `--version` and the MCP `server_capabilities` tool report — the REST server's runtime opt-ins, and the libpcap this process runs.\n\nA program reads this before it asks: a capability absent from `features` is one this binary cannot do, and a runtime opt-in that is off is one this run did not turn on. A mid-integration refusal would blur those two facts, and this route keeps them apart.\n\n`libpcap` is `pcap_lib_version()` as the running process sees it, with the alternate capture backends (`netmap`, `dpdk`, `dag`, `snf`) its banner names. A backend missing from `named_backends` is unconfirmed rather than absent: libpcap names DPDK only in a DPDK-only build.",
+    security(("bearer" = [])),
     responses(
         (status = 200, description = "The build's features, the run's opt-ins and the running libpcap.", body = schema::Capabilities),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -5228,6 +5255,20 @@ async fn request_body(
     unreadable: &'static str,
 ) -> Result<axum::body::Bytes, Problem> {
     use axum::extract::FromRequest as _;
+    // A client that asks first is refused by the length it declares, before
+    // the first read: that read is what answers `Expect: 100-continue`, and it
+    // would ask for a body only to refuse it. One that did not ask is sending
+    // already, and closing on what it sent would lose it the answer.
+    let headers = request.headers();
+    let asks_first = headers
+        .get(axum::http::header::EXPECT)
+        .is_some_and(|v| crate::early_answer::is_continue(v.as_bytes()));
+    let declared = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| crate::early_answer::content_length(v.as_bytes()));
+    if asks_first && declared.is_some_and(|n| n > MAX_REQUEST_BODY_BYTES as u64) {
+        return Err(Problem::new(StatusCode::PAYLOAD_TOO_LARGE));
+    }
     match axum::body::Bytes::from_request(request, &()).await {
         Ok(bytes) => Ok(bytes),
         Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
@@ -5887,7 +5928,7 @@ async fn get_stream(
     params(CaptureReportParams),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The whole-capture analysis. `application/json` is sipnab's own encoding. `application/yang-data+json`, answered for `format=yang-json`, is the same analysis RFC 7951-encoded against the YANG module `sipnab-diagnosis` (https://sipnab.com/yang/sipnab-diagnosis@2026-11-20.yang, or `sipnab --print-yang-module`); the module is its schema.", content(
+        (status = 200, description = "The whole-capture analysis. `application/json` is sipnab's own encoding. `application/yang-data+json`, answered for `format=yang-json`, is the same analysis RFC 7951-encoded against the YANG module `sipnab-diagnosis` (https://sipnab.com/yang/sipnab-diagnosis@2026-12-23.yang, or `sipnab --print-yang-module`); the module is its schema.", content(
             (schema::CaptureReport = "application/json"),
             ("application/yang-data+json"),
         )),
@@ -5995,6 +6036,7 @@ fn rest_sample_seconds(requested: u32) -> Result<u32, &'static str> {
     tag = "capture",
     description = "The HEP listener's sender roster: each sender keyed by the capture id it claims and the address it sent from, with its admitted packet count, when it was first and last heard, its idle seconds and whether it has been silent for the `--hep-silence-warn` threshold; the addresses the listener refused, with counts by reason; and refusal totals by reason that nothing evicts.\n\nThe capture id is the sender's claim, never proven, and every row says so in `identity`. A run with no HEP listener answers 200 with `listening: false` and a note, never an empty roster that would read as \"nobody is sending\".\n\nRequires a full-scope token: sender addresses describe the estate.",
     params(HepSendersParams),
+    security(("bearer" = [])),
     responses(
         (status = 200, description = "The sender roster.", body = crate::output::model::HepSendersReport),
         (status = 401, description = "No bearer credential, one this server does not accept, or one scoped narrower than full.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -6030,6 +6072,7 @@ async fn get_hep_senders(
     tag = "capture",
     description = "The OpenSIPS topology-hiding mappings sipnab holds from `E_SIPNAB_TH_MAP` events, one row each: the caller-side and callee-side Call-IDs, the state (`conflict`: another event named one of its Call-IDs with a different partner, so it joins nothing; `pending`: a leg is not captured yet; `joined`: both legs are captured and it joins them), and whether each leg is captured. Conflicts come first, then pending, then joined.\n\nBeside the rows: `counts`, the object `/v1/stats` returns as `th_mappings`, and `th_callid`, the hidden legs held now by status, as `/v1/stats` returns it.\n\nTo find why one call did not join, pass `call_id` (either leg): no row means no event named it.",
     params(ThMappingsParams),
+    security(("bearer" = [])),
     responses(
         (status = 200, description = "The mappings held.", body = crate::output::query::th_mappings::ThMappings),
         (status = 400, description = "A `state` other than `conflict`, `pending` or `joined`.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -6077,6 +6120,7 @@ async fn get_th_mappings(
     tag = "runtime",
     description = "Runtime statistics: sipnab's own resource use, the host's totals and which basis they came from, its share of them, per-interface counters read from the interface rather than from the capture handle, and store occupancy against the caps that bound it.\n\nEvery process and host field is optional: absent means \"not readable on this platform\", which is a different fact from zero and must not be rendered as one.\n\nRates are opt-in via `sample_seconds`, because measuring one costs a wait of that length. The reply carries the window that was actually applied, not the one requested.",
     params(RuntimeParams),
+    security(("bearer" = [])),
     responses(
         (status = 200, description = "Runtime statistics.", body = schema::Runtime),
         (status = 400, description = "A sample window of zero, or one that is not a number.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -6440,6 +6484,7 @@ async fn get_stats(
             "undecodable_frames": quality.undecodable_frames,
             "snapped_frames": quality.snapped_frames,
             "incomplete_ip_datagrams": quality.incomplete_ip_datagrams,
+            "undecrypted_tls_records": quality.undecrypted_tls_records,
             "unanswered_nat_requests": quality.unanswered_nat_requests,
             "lapsed_turn_allocations": quality.lapsed_turn_allocations,
             "lapsed_turn_allocation_streams": quality.lapsed_turn_allocation_streams,
@@ -8325,6 +8370,9 @@ pub mod schema {
         /// IP datagrams whose first fragment was captured and whose later
         /// fragments never arrived.
         pub incomplete_ip_datagrams: u64,
+        /// TLS records that hold application data and that no key opened, so
+        /// the SIP in them is in no dialog.
+        pub undecrypted_tls_records: u64,
         /// NAT-keepalive requests that never drew a response.
         pub unanswered_nat_requests: u64,
         /// TURN allocations observed expiring.
@@ -8686,7 +8734,7 @@ impl utoipa::Modify for BearerAuth {
                 HttpBuilder::new()
                     .scheme(HttpAuthScheme::Bearer)
                     .description(Some(
-                        "A self-describing signed `s1.` token \
+                        "A self-describing signed `s2.` token \
                          (`--api-signing-key`), or the static `--api-key`. \
                          `/metrics` also accepts a token scoped to metrics \
                          alone, which reaches no other route.",
@@ -8694,6 +8742,67 @@ impl utoipa::Modify for BearerAuth {
                     .build(),
             ),
         );
+    }
+}
+
+/// Adds the refusals any route can answer, whatever it does.
+///
+/// They come from the layers around the routes, so no route's own annotation
+/// is the place to remember them. One a route already describes stays as the
+/// route wrote it.
+struct SharedRefusals;
+
+impl SharedRefusals {
+    /// Each status, and when it is sent.
+    const ALL: [(StatusCode, &'static str); 3] = [
+        (
+            StatusCode::BAD_REQUEST,
+            "A query parameter of the wrong type, or an archive password in the URL.",
+        ),
+        (
+            StatusCode::FORBIDDEN,
+            "The `Host` header names no host this server serves (`--api-allowed-host`).",
+        ),
+        (
+            StatusCode::REQUEST_TIMEOUT,
+            "The answer took longer than 30 seconds.",
+        ),
+    ];
+}
+
+impl utoipa::Modify for SharedRefusals {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        use utoipa::openapi::{ContentBuilder, Ref, ResponseBuilder};
+        let operations = openapi.paths.paths.values_mut().flat_map(|item| {
+            [
+                item.get.as_mut(),
+                item.post.as_mut(),
+                item.put.as_mut(),
+                item.delete.as_mut(),
+            ]
+            .into_iter()
+            .flatten()
+        });
+        for operation in operations {
+            for (status, when) in Self::ALL {
+                operation
+                    .responses
+                    .responses
+                    .entry(status.as_str().to_string())
+                    .or_insert_with(|| {
+                        ResponseBuilder::new()
+                            .description(when)
+                            .content(
+                                "application/problem+json",
+                                ContentBuilder::new()
+                                    .schema(Some(Ref::from_schema_name("Problem")))
+                                    .build(),
+                            )
+                            .build()
+                            .into()
+                    });
+            }
+        }
     }
 }
 
@@ -8722,9 +8831,10 @@ impl utoipa::Modify for BearerAuth {
         version = "1",
         description = "Read-only HTTP access to the dialogs, RTP streams, \
                        analysis and Prometheus metrics of a running sipnab \
-                       capture, plus three writes: closing the persistence \
-                       gate, and relaying an operator's ban or release to the \
-                       toll-fraud prevention peer when one is installed.\n\n\
+                       capture, plus four writes: closing the persistence \
+                       gate, relaying an operator's ban or release to the \
+                       toll-fraud prevention peer when one is installed, and \
+                       reverting such an action.\n\n\
                        The server reads the same \
                        in-memory stores as the capture pipeline, in the same \
                        process. There is no database and no history: every \
@@ -8733,7 +8843,7 @@ impl utoipa::Modify for BearerAuth {
         contact(name = "sipnab", url = "https://sipnab.com")
     ),
     servers((url = "http://127.0.0.1:8080", description = "The default bind, which is loopback on purpose")),
-    modifiers(&BearerAuth),
+    modifiers(&BearerAuth, &SharedRefusals),
     paths(
         health_check,
         list_dialogs,
@@ -8949,6 +9059,7 @@ pub fn openapi_json() -> String {
 #[cfg(feature = "vcon")]
 #[derive(utoipa::OpenApi)]
 #[openapi(
+    modifiers(&SharedRefusals),
     paths(
         get_dialog_vcon,
         post_vcon_validate,
@@ -8986,6 +9097,7 @@ struct VconDoc;
 #[cfg(feature = "hep")]
 #[derive(utoipa::OpenApi)]
 #[openapi(
+    modifiers(&SharedRefusals),
     paths(get_hep_senders, get_th_mappings),
     components(schemas(
         crate::output::query::th_mappings::ThMappings,
@@ -14035,6 +14147,9 @@ mod tests {
             // did (issue #926): a SIP request lost to a port-based capture
             // filter, which no other count here showed.
             "incomplete_ip_datagrams",
+            // Encrypted SIP is in no dialog: zero dialogs beside a number here
+            // is not a quiet network.
+            "undecrypted_tls_records",
             // About the NETWORK, not the capture: STUN/TURN transactions sent
             // with no reply. An agent reading a one-way-audio complaint needs
             // this, and it used to exist only as a log line.
@@ -14137,6 +14252,17 @@ mod tests {
                     .map_err(|e| format!("oneshot {method} {uri}: {e:?}"))?
                     .status();
                 swept += 1;
+                // The document tells a client what to send: a route that wants
+                // a credential says so, and one that does not says nothing.
+                let declared = item[method]["security"]
+                    .as_array()
+                    .is_some_and(|s| !s.is_empty());
+                if declared != (status == StatusCode::UNAUTHORIZED) {
+                    open.push(format!(
+                        "{} {path} -> {status}, security declared: {declared}",
+                        method.to_ascii_uppercase()
+                    ));
+                }
                 let exempt = UNAUTHENTICATED_ROUTES.contains(&path.as_str());
                 if exempt == (status == StatusCode::UNAUTHORIZED) {
                     open.push(format!(
@@ -14152,8 +14278,110 @@ mod tests {
         );
         assert!(
             open.is_empty(),
-            "routes that did not answer 401 without credentials (or an exempt route that did):\n{}",
+            "routes that did not answer 401 without credentials, an exempt route that did, or a \
+             route whose documented security says otherwise:\n{}",
             open.join("\n")
+        );
+        Ok(())
+    }
+
+    /// The document names the token version the program mints and accepts.
+    #[test]
+    fn the_document_names_the_token_version_sipnab_mints() -> Result<(), TestError> {
+        let token = crate::auth::mint(
+            crate::test_material::key_bytes("openapi-token-version"),
+            "reader",
+            4_102_444_800,
+            crate::auth::AUDIENCE_API,
+            crate::auth::SCOPE_FULL,
+        );
+        let version = token.split('.').next().ok_or("a version")?;
+        let doc: Value = serde_json::from_str(&openapi_json())?;
+        let bearer = doc["components"]["securitySchemes"]["bearer"]["description"]
+            .as_str()
+            .ok_or("the scheme is described")?;
+        assert!(bearer.contains(&format!("`{version}.`")), "{bearer}");
+        Ok(())
+    }
+
+    /// A query value of the wrong type is a problem document like every other
+    /// refusal, and the document declares the 400 on every operation.
+    #[tokio::test]
+    async fn a_query_value_of_the_wrong_type_is_a_problem_document() -> Result<(), TestError> {
+        for uri in ["/v1/dialogs?limit=abc", "/v1/streams?limit=-1"] {
+            let resp = build_router(make_state())
+                .oneshot(test_request(uri)?)
+                .await
+                .map_err(|e| format!("oneshot: {e:?}"))?;
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{uri}");
+            assert_eq!(
+                resp.headers()["content-type"],
+                "application/problem+json",
+                "{uri}"
+            );
+            let bytes = resp
+                .into_body()
+                .collect()
+                .await
+                .map_err(|e| format!("body: {e:?}"))?
+                .to_bytes();
+            let problem: Value = serde_json::from_slice(&bytes)?;
+            assert!(
+                problem["detail"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("limit")),
+                "it names the parameter: {problem}"
+            );
+        }
+        let doc: Value = serde_json::from_str(&openapi_json())?;
+        for (path, item) in doc["paths"].as_object().ok_or("paths")? {
+            for (method, operation) in item.as_object().ok_or("an item")? {
+                for status in ["400", "403", "408"] {
+                    assert!(
+                        operation["responses"][status].is_object(),
+                        "{method} {path} does not declare {status}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A client that asks before it sends, with a declared length over the
+    /// limit, is refused with the body unread: the first read is what answers
+    /// `Expect: 100-continue`.
+    #[tokio::test]
+    async fn a_body_declared_over_the_limit_is_never_asked_for() -> Result<(), TestError> {
+        struct Unread(Arc<std::sync::atomic::AtomicBool>);
+        impl futures_core::Stream for Unread {
+            type Item = Result<axum::body::Bytes, std::io::Error>;
+            fn poll_next(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Option<Self::Item>> {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+                std::task::Poll::Ready(None)
+            }
+        }
+        let read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut req = test_post_with_key("/v1/persistence", "", GATE_KEY)?;
+        req.headers_mut()
+            .insert("content-length", "1048577".parse()?);
+        req.headers_mut().insert("expect", "100-continue".parse()?);
+        *req.body_mut() = Body::from_stream(Unread(Arc::clone(&read)));
+        let gate = Arc::new(crate::output::persistence::PersistenceGate::new(true));
+        let resp = build_router(make_state_with_gate(&gate))
+            .oneshot(req)
+            .await
+            .map_err(|e| format!("oneshot: {e:?}"))?;
+        assert_eq!(
+            resp.status(),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the declared length is one byte over the limit"
+        );
+        assert!(
+            !read.load(std::sync::atomic::Ordering::Relaxed),
+            "the refused body was read"
         );
         Ok(())
     }

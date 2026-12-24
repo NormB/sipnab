@@ -32,6 +32,9 @@ use serde::Serialize;
 /// context. Bounded for the reason every other borrowed string here is.
 pub const MAX_REASON_CHARS: usize = 200;
 
+/// How the reason begins for a file that was read, and not all of it.
+pub const READ_IN_PART: &str = "read in part: ";
+
 /// Why a sweep stopped before examining every candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
@@ -83,13 +86,13 @@ pub struct SweepOutcome {
     pub files_examined: usize,
     /// Candidates the root held.
     pub files_total: usize,
-    /// Files the sweep could not read, each with its reason. Never a silent
-    /// skip: a file nobody looked in is the reason a "not found" can lie.
+    /// Files the sweep could not read, or read only in part (a truncated file,
+    /// encrypted TLS records), each with its reason. Never a silent skip: a file nobody looked in is the reason a "not found" can lie.
     pub unreadable: Vec<UnreadableFile>,
     /// Why the sweep stopped early, when it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped_because: Option<StoppedBecause>,
-    /// True only when every candidate was examined and every one was readable.
+    /// True only when every candidate was examined and read whole.
     ///
     /// **Read this before believing an empty `matches`.** A bounded sweep that
     /// stopped early, or that could not open a file, has not shown the call is
@@ -300,14 +303,21 @@ fn sweep_with(
             Some(Ok(file)) => Some(file),
             None => None,
         };
-        let read = crate::capture::replay::read_member_into_stores_until(
-            crate::capture::file::Member::of(path, file),
-            input.options,
-            &scratch_dialogs,
-            &scratch_streams,
-            &AtomicU64::new(0),
-            &stop,
-        );
+        // Untallied: what this file holds is said about this file, below, and
+        // is no part of what the loaded capture lost or could not decode.
+        let read = crate::capture::untallied(|| {
+            crate::capture::replay::read_member_into_stores_until(
+                crate::capture::file::Member::of(path, file),
+                input.options,
+                &scratch_dialogs,
+                &scratch_streams,
+                &AtomicU64::new(0),
+                &stop,
+            )
+        });
+        // Read, and still able to hide the call: its dialogs count, and so does
+        // what stayed unread.
+        let partial = read.why_partial();
         if let Some(e) = read.error {
             // A read the sweep itself ended is a stopped sweep, not an
             // unreadable file: the file was fine.
@@ -320,6 +330,9 @@ fn sweep_with(
         }
         examined += 1;
         (control.examined)(examined);
+        if let Some(why) = partial {
+            unreadable.push(unreadable_file(&filename, &format!("{READ_IN_PART}{why}")));
+        }
 
         let ds = scratch_dialogs.read();
         let ss = scratch_streams.read();
@@ -449,6 +462,46 @@ mod opened_tests {
             answer.unreadable[0].reason.contains("No such file"),
             "with the error its open gave: {}",
             answer.unreadable[0].reason
+        );
+        Ok(())
+    }
+
+    /// A file read only in part cannot prove a call absent: encrypted records
+    /// may hold it, and so may the end a truncated file lost. Its own calls
+    /// still count, and the loaded capture's counters do not move.
+    #[test]
+    fn a_file_read_in_part_leaves_the_sweep_incomplete() -> Result<(), TestError> {
+        let (dir, mut paths) = spool()?;
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let tls = dir.path().join("tls.pcap");
+        std::fs::copy(fixtures.join("tls_unread/tls13_gcm.pcap"), &tls)?;
+        let whole = std::fs::read(&paths[0])?;
+        std::fs::write(&paths[0], &whole[..whole.len() - 10])?;
+        paths.push(tls);
+        let (answer, ledger) = crate::capture::test_ledger::counting(|| {
+            swept(&paths, None).map_err(|e| e.to_string())
+        });
+        let answer = answer?;
+        assert!(!answer.complete, "two files were read in part: {answer:?}");
+        assert_eq!(names(&answer.matches), ["sip-rtp-g711.pcap"], "the call");
+        let reasons: Vec<(&str, &str)> = answer
+            .unreadable
+            .iter()
+            .map(|f| (f.filename.as_str(), f.reason.as_str()))
+            .collect();
+        assert_eq!(reasons.len(), 2, "{reasons:?}");
+        assert!(
+            reasons[0].1.contains("ends before its last packet"),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons[1].0 == "tls.pcap" && reasons[1].1.contains("are encrypted"),
+            "{reasons:?}"
+        );
+        assert_eq!(
+            (ledger.captured_packets(), ledger.undecodable_frames()),
+            (0, 0),
+            "a sweep moves no counter of the loaded capture"
         );
         Ok(())
     }

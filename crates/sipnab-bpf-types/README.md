@@ -272,6 +272,11 @@ assert_ne!(resolved, unset);
 - It changes the layout whenever its BPF program needs it to.
 - It makes no promise to any other consumer.
 
+## AI policy
+
+[AI_POLICY.md](https://github.com/NormB/sipnab/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the project this crate belongs to.
+
 ## License
 
 Licensed under either of

@@ -47,7 +47,7 @@ proxy, a session border controller), each method asks for one change:
 
 | Method | Change on the other system |
 |---|---|
-| The endpoint writes a key log | Set `SSLKEYLOGFILE` in the environment of the phone or daemon and restart it. Give sipnab read access to that file, or copy the file to the machine that reads the capture |
+| The endpoint writes a key log | Set `SSLKEYLOGFILE` in the environment of the phone or daemon and restart it, [when that program supports it](#the-endpoint-writes-a-key-log). Give sipnab read access to that file, or copy the file to the machine that reads the capture |
 | No keys at all, and plaintext with the peer address | Nothing changes in the daemon. sipnab itself runs on that machine, as `root`, so that machine needs sipnab installed |
 | Lift keys from a daemon you cannot restart | Install eCapture on that machine and run it as `root`. The daemon keeps running |
 | The old RSA case | Copy the private key of the server to the machine that runs sipnab |
@@ -84,7 +84,7 @@ the first row you can satisfy.
 
 | If you can | Use | Needs | Gets you |
 |---|---|---|---|
-| Set `SSLKEYLOGFILE` on the endpoint (a soft client, test UA, or a daemon you can restart) | [`--keylog`](#the-endpoint-writes-a-key-log) | Nothing special | Full decryption, live or from a pcap |
+| Set `SSLKEYLOGFILE` on the endpoint (a soft client, test UA, or a daemon you can restart) | [`--keylog`](#the-endpoint-writes-a-key-log) | An endpoint that supports the variable, and an AES-GCM cipher suite | Full decryption, live or from a pcap |
 | Get root on the SIP host, but **not** restart the daemon | [`--uprobe-tls`](#no-keys-at-all-read-the-plaintext-in-the-process) | Linux, root | Plaintext, no peer addresses |
 | Get root **and** the kernel has BTF | [`--uprobe-tls --uprobe-backend bpf`](#plaintext-and-the-peer-address) | Linux, root, BTF, a `bpf` build | Plaintext **with** the real 5‑tuple |
 | Run a helper on the SIP host but prefer keys to plaintext | [eCapture → `--keylog`](#lift-keys-from-a-daemon-you-cannot-restart) | Linux, root | Full decryption, daemon untouched |
@@ -102,8 +102,22 @@ the first row you can satisfy.
 
 ## The endpoint writes a key log
 
-This is the ordinary case, and the cheapest. Any TLS library built on OpenSSL,
-NSS or GnuTLS writes session keys to the file named by `SSLKEYLOGFILE`.
+This is the ordinary case, and the cheapest. A program that supports
+`SSLKEYLOGFILE` writes its session keys to the file that variable names. Not
+every program does:
+
+- **GnuTLS and NSS** read the variable themselves, unless their build turned
+  that off.
+- **OpenSSL does not, as most systems build it.** The program itself must
+  write the keys. `curl`, Firefox and Chrome do. `openssl s_client` has the
+  option `-keylogfile <file>` instead. From OpenSSL 3.5, a library built with
+  `enable-sslkeylog` reads the variable too.
+- **Most SIP servers and phones have no such support.** They write no file and
+  no error. Use [eCapture](#lift-keys-from-a-daemon-you-cannot-restart) or
+  [a probe](#no-keys-at-all-read-the-plaintext-in-the-process) there.
+
+Check it before you rely on it: make one TLS connection, and the file must
+hold lines that start with `CLIENT_`.
 
 ```sh
 # Run all of these, in order.
@@ -291,7 +305,15 @@ feeding keys through a pipe, so they never reach disk.
 sipnab -I capture.pcap --tls-key server.key
 ```
 
-This works **only** for TLS 1.2 handshakes that used RSA key exchange.
+This works **only** for TLS 1.2 handshakes that used RSA key exchange and an
+AES-GCM suite.
+
+- From 0.5.304 it also reads connections that agreed on the extended master
+  secret ([RFC 7627](https://www.rfc-editor.org/rfc/rfc7627.html)). OpenSSL 3
+  uses it on every connection by default. The capture must hold the whole
+  handshake.
+- Up to 0.5.303 sipnab decrypts none of those, and advises you to restart the
+  connection, which does not help. Use a key log there.
 
 - Any ECDHE/DHE handshake has forward secrecy. That is every modern
   configuration, and it is mandatory in TLS 1.3.
@@ -444,6 +466,9 @@ sipnab: decrypted export: 7 SIP from TLS, 0 SIP from WSS, 0 RTP from SRTP; 0 TLS
 
 An `encrypted+dsb` run logs `Wrote DSB (992 bytes of key material)` instead.
 Treat a `decrypted` or `encrypted+dsb` file like the call itself.
+From 0.5.304, sipnab creates an `encrypted+dsb` file with mode `0600`, readable
+by its owner only. Up to 0.5.303 the file gets the mode your `umask` gives, so
+run `chmod 600` on it.
 [Export encrypted packets for Wireshark](@/docs/cookbook.md#export-encrypted-packets-for-wireshark)
 has the three commands side by side.
 
@@ -523,6 +548,10 @@ argues for neither:
 for them. Nothing was discarded and starting the capture earlier would not
 have helped -- the key source never produced those secrets.
 ```
+
+Up to 0.5.303, sipnab also prints this line for a TLS 1.3 connection it
+decrypted in full, about the last handshake records, which no key log covers.
+When every message of the call is there, ignore it.
 
 A long `--keylog-watch` run also has bounds on the key material it keeps:
 `MAX_KEYLOG_ENTRIES` (65,536) key log entries, `MAX_OBSERVED_HANDSHAKES`
@@ -614,9 +643,11 @@ probe run labels each dialog `uprobe:<process>/<pid>`.
 | Keylog present, still encrypted | Keys minted after start — add `--keylog-watch` |
 | Call decodes, but its INVITE is missing and sipnab reports a media or NAT problem | The keys arrived after the INVITE did. sipnab retries records held from before the key, within the bounds above; start the key source before the capture |
 | Keylog stays empty | eCapture attached to a TLS library the daemon never calls — pass `--libssl` with the path from `/proc/<daemon-pid>/maps` |
+| `went unread because sipnab does not decrypt their cipher suite`, from 0.5.304 | The connection uses ChaCha20-Poly1305, CBC or CCM. sipnab decrypts AES-GCM only. Your keys are right, and restarting does not help. Allow only AES-GCM suites at one end, for example `TLS_AES_128_GCM_SHA256` for TLS 1.3 or `ECDHE-RSA-AES128-GCM-SHA256` for TLS 1.2, and capture again |
+| Up to 0.5.303: advice to restart the connection, although the capture holds the whole handshake | The suite is ChaCha20-Poly1305 or CBC, or the run used `--tls-key` on a connection with the extended master secret. Those releases give the wrong advice. Look at the cipher suite in the ServerHello, for example in Wireshark. For the extended master secret, use a key log |
 | Keys load, sessions listed, nothing decrypts | The capture joined TLS 1.3 connections already running, past the record numbers sipnab searches. Restart the connection while capturing, or raise `--tls-lockon-window` |
 | Keys load, no sessions listed | TLS 1.2 without the handshake — the ServerHello never got captured, and the master secret alone cannot make record keys. Restart the connection while capturing |
-| TLS 1.2, right keys, still nothing | A CBC suite. sipnab refuses to emit record plaintext it cannot MAC-verify, so a forged capture cannot inject "decrypted" SIP. Configure an AES-GCM suite |
+| TLS 1.2, right keys, still nothing | A CBC suite. sipnab does not check the MAC of such records, so it puts out none of their plaintext: a forged capture could inject SIP. Configure an AES-GCM suite |
 | Addresses show `0.0.0.0:0` | Expected on the tracefs backend; use [Plaintext and the peer address](#plaintext-and-the-peer-address) for peers |
 
 More in [Troubleshooting](@/docs/troubleshooting.md) and the

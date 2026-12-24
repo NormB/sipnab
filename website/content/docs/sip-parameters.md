@@ -21,13 +21,16 @@ So the tables move when IANA does, not when someone remembers.
 
 ## What sipnab parses
 
-**Five parameters, deliberately stated conservatively:**
+**Eight parameters, deliberately stated conservatively:**
 
 - `branch` (top `Via`)
 - `tag` (`From`/`To`)
 - `expires` (`Contact` parameter, falling back to the `Expires` header)
 - `cause` and `text` (`Reason`), reported as `termination.cause_code` and
   `cause_text`
+- `icid-value` and `related-icid` (`P-Charging-Vector`), used to find the
+  other leg of a call and never shown
+- `remote` (`Session-ID`), used to find the other leg of a call
 
 The `expires` parameter on `Subscription-State` is a different registration.
 sipnab does not read it.
@@ -185,9 +188,9 @@ Parameters attached to a specific header field.
 | `P-Charging-Function-Addresses` | `ecf` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
 | `P-Charging-Function-Addresses` | `ecf-2` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
 | `P-Charging-Vector` | `icid-generated-at` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
-| `P-Charging-Vector` | `icid-value` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
+| `P-Charging-Vector` | `icid-value` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | **yes** |
 | `P-Charging-Vector` | `orig-ioi` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
-| `P-Charging-Vector` | `related-icid` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
+| `P-Charging-Vector` | `related-icid` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | **yes** |
 | `P-Charging-Vector` | `related-icid-generated-at` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
 | `P-Charging-Vector` | `term-ioi` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
 | `P-Charging-Vector` | `transit-ioi` | No | [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) | — |
@@ -271,7 +274,7 @@ Parameters attached to a specific header field.
 | `Security-Verify` | `q` | No | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) | — |
 | `Security-Verify` | `spi` | No | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) | — |
 | `Session-ID` | `logme` | No (no values are allowed) | [RFC 8497](https://www.rfc-editor.org/rfc/rfc8497.html) | — |
-| `Session-ID` | `remote` | No | [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) | — |
+| `Session-ID` | `remote` | No | [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) | **yes** |
 | `Subscription-State` | `adaptive-min-rate` | No | [RFC 6446](https://www.rfc-editor.org/rfc/rfc6446.html) | — |
 | `Subscription-State` | `expires` | No | [RFC 6665](https://www.rfc-editor.org/rfc/rfc6665.html) | — |
 | `Subscription-State` | `max-rate` | No | [RFC 6446](https://www.rfc-editor.org/rfc/rfc6446.html) | — |

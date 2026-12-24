@@ -483,7 +483,7 @@ input:focus-visible,
   height: 100%;
   display: flex;
   align-items: center;
-  gap: 2rem;
+  gap: 1.25rem;
 }
 
 .nav-logo {
@@ -546,7 +546,7 @@ input:focus-visible,
 }
 
 // Docs dropdown: the documentation links live under one top-level item so
-// the bar fits far narrower windows (hamburger only kicks in below 700px).
+// the bar fits far narrower windows (hamburger only kicks in below 900px).
 .nav-drop {
   position: relative;
 
@@ -642,6 +642,21 @@ input:focus-visible,
   align-items: center;
   transition: border-color 0.15s, color 0.15s;
   &:hover { border-color: $text-dim; color: $text; }
+}
+
+// The words beside the glass, where the bar has room for them.
+.search-trigger-text { display: none; }
+
+@media (min-width: 1100px) {
+  .search-trigger {
+    gap: 0.5rem;
+    min-width: 12rem;
+    padding: 0.4rem 0.7rem;
+    border-color: $text-dim;
+    background: $surface;
+    font: 400 0.9rem $font-sans;
+  }
+  .search-trigger-text { display: inline; }
 }
 
 .nav-toggle {
@@ -793,7 +808,7 @@ input:focus-visible,
 
 .hero {
   position: relative;
-  padding: 7rem 1.5rem 3rem;
+  padding: 3.5rem 1.5rem 3rem;
   text-align: center;
   overflow: hidden;
   background: radial-gradient(ellipse at 50% -10%, rgba($accent,0.10) 0%, transparent 55%);
@@ -816,43 +831,44 @@ input:focus-visible,
 .hero-inner {
   position: relative;
   z-index: 1;
-  max-width: 720px;
+  max-width: 56rem;
   margin: 0 auto;
 }
 
-.hero-title {
-  font-family: $font-mono;
-  font-size: clamp(3rem, 8vw, 4.75rem);
-  font-weight: 700;
-  color: $accent;
-  letter-spacing: -0.03em;
-  line-height: 1.05;
-  margin-bottom: 1.1rem;
-  text-shadow: 0 0 60px rgba($accent, 0.25);
+.hero-mark {
+  display: block;
+  margin: 0 auto 1.25rem;
+  border-radius: 18px;
+  box-shadow: 0 0 0 1px $border, 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+// The line of facts over the headline, the released version first.
+.hero-facts {
+  display: inline-block;
+  margin: 0 0 1rem;
+  padding: 0.25rem 0.85rem;
+  border: 1px solid $border;
+  border-radius: 999px;
+  background: $surface;
+  color: $text;
+  font-size: 0.85rem;
+  font-weight: 500;
 }
 
 .version-badge {
-  display: inline-block;
+  margin-right: 0.35rem;
   font-family: $font-mono;
-  font-size: 0.9rem;
-  font-weight: 500;
-  color: $text-dim;
-  background: $surface;
-  border: 1px solid $border;
-  border-radius: 6px;
-  padding: 0.2rem 0.6rem;
-  vertical-align: middle;
-  position: relative;
-  top: -0.35em;
+  color: $accent;
 }
 
-.hero-tagline {
-  font-size: clamp(1.15rem, 2.5vw, 1.4rem);
-  font-weight: 500;
+.hero-title {
+  font-size: clamp(2rem, 5.5vw, 2.9rem);
+  font-weight: 700;
   color: $text;
-  line-height: 1.4;
-  margin: 0 auto 0.85rem;
-  max-width: 34rem;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  margin: 0 auto 1rem;
+  text-wrap: balance;
 }
 
 // Inline reference to a standards document (e.g. "SIP", "RTP" -> RFC).
@@ -863,24 +879,24 @@ input:focus-visible,
   &:hover { color: $accent; border-bottom-color: $accent; }
 }
 
-// The one-line post-quantum statement under the tagline. Its links are
+// The one-line post-quantum statement under the lead. Its links are
 // underlined: $link on $text-dim is under 3:1.
 .hero-pq {
   font-size: 0.95rem;
   color: $text-dim;
   line-height: 1.5;
-  margin: 0 auto 0.85rem;
-  max-width: 36rem;
+  margin: 0 auto 2rem;
+  max-width: 42rem;
 
   a { text-decoration: underline; }
 }
 
 .hero-sub {
-  font-size: 1.05rem;
+  font-size: clamp(1.05rem, 2.2vw, 1.25rem);
   color: $text-dim;
-  line-height: 1.65;
-  margin: 0 auto 2.25rem;
-  max-width: 36rem;
+  line-height: 1.55;
+  margin: 0 auto 0.9rem;
+  max-width: 42rem;
 }
 
 .hero-actions {
@@ -890,11 +906,42 @@ input:focus-visible,
   flex-wrap: wrap;
 }
 
-// The "no install needed" line under the hero buttons. Small and dim: it
-// qualifies the analyzer CTA, it does not compete with it.
-.hero-actions-note {
-  margin: 0.85rem 0 0;
-  text-align: center;
+// One command, under the buttons.
+.hero-quick {
+  max-width: 34rem;
+  margin: 1.75rem auto 0;
+  text-align: left;
+}
+
+.hero-quick-label {
+  margin: 0 0 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: $text-dim;
+}
+
+.hero-quick-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.875rem;
+  color: $text-dim;
+
+  a { text-decoration: underline; text-underline-offset: 3px; }
+}
+
+// The way in that installs nothing, with the line that says so. Small: it
+// does not compete with the three buttons.
+.hero-try {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+  max-width: 34rem;
+  margin: 1.5rem auto 0;
+  text-align: left;
+}
+
+.hero-try-note {
+  margin: 0;
   font-size: 0.85rem;
   color: $text-dim;
 }
@@ -910,6 +957,12 @@ input:focus-visible,
   border-radius: 8px;
   transition: transform 0.12s ease, box-shadow 0.18s ease, background 0.18s ease, border-color 0.18s ease;
   &:hover { transform: translateY(-2px); }
+}
+
+.btn-small {
+  flex: none;
+  padding: 0.45rem 1rem;
+  font-size: 0.875rem;
 }
 
 .btn-primary {
@@ -1091,21 +1144,21 @@ input:focus-visible,
   }
 }
 
-// The notice above the hero: capturing calls is regulated. A band the full
-// width of the page in the warning color, first in the page content. Body
+// The notice above the hero: capturing calls is regulated. A box as wide as
+// the page's content in the warning color, first in the page content. Body
 // text is $text on a tint of $warn over $bg (9.8:1), and the link is
 // underlined as well as colored, so it is not told apart by color alone
 // (WCAG 1.4.1, axe link-in-text-block). The label is text, with a mark that
 // assistive technology skips.
 .legal-note {
-  padding: 1.1rem 1.5rem 1.2rem;
+  width: calc(100% - 3rem);
+  max-width: calc(#{$max-width} - 3rem);
+  margin: 1rem auto 0;
+  padding: 0.9rem 1.25rem 1rem;
   background: mix($warn, $bg, 10%);
-  border-bottom: 2px solid $warn;
-}
-
-.legal-note-inner {
-  max-width: $max-width;
-  margin: 0 auto;
+  border: 1px solid $warn;
+  border-left-width: 6px;
+  border-radius: 10px;
 }
 
 .legal-note-label,
@@ -1166,6 +1219,8 @@ input:focus-visible,
 }
 
 .law-strip-text {
+  // As wide as its text and centered; a line that wraps starts at the left.
+  width: fit-content;
   max-width: $max-width;
   margin: 0 auto;
   font-size: 0.875rem;
@@ -1198,7 +1253,7 @@ input:focus-visible,
 }
 
 @media (max-width: 480px) {
-  .legal-note { padding: 0.9rem 1rem 1rem; }
+  .legal-note { width: calc(100% - 2rem); padding: 0.8rem 1rem 0.9rem; }
   .legal-note-title { font-size: 1.2rem; }
   .legal-note-text { font-size: 0.95rem; }
   .law-strip { padding: 0.4rem 1rem; }
@@ -1683,6 +1738,7 @@ input:focus-visible,
   margin: 1.25rem 0 0.4rem;
 }
 
+.hero-quick .code-block-wrap,
 .quickstart .code-block-wrap {
   display: flex;
   align-items: center;
@@ -1902,7 +1958,6 @@ input:focus-visible,
   font-family: $font-mono;
   font-size: 0.7rem;
   color: $text-dim;
-  white-space: nowrap;
 }
 
 .cap-list {
@@ -3180,100 +3235,89 @@ input:focus-visible,
 // Footer
 // =============================================================================
 
-.site-footer {
+// The same rules, by the same names, as on vcon-server.com and
+// scitt-server.com, in this site's colors and width.
+.foot {
+  margin-top: 5rem;
+  padding: 3rem 1.5rem 1.5rem;
   border-top: 1px solid $border;
-  padding: 2rem 1.5rem;
-  margin-top: 2rem;
+  background: mix($surface, $bg, 30%);
+  color: $text-dim;
+  font-size: 0.94rem;
 }
 
-.footer-inner {
+.foot-inner {
   max-width: $max-width;
   margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  gap: 2rem;
 }
 
-// One row: brand · site nav · license/author · sponsor+GitHub icons. It must
-// never break onto a second line — on screens too narrow to fit everything
-// the row scrolls horizontally instead of wrapping.
-.footer-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-  gap: 1rem;
-  overflow-x: auto;
-}
-
-.footer-logo {
-  font-family: $font-mono;
-  font-weight: 700;
-  color: $accent;
-  font-size: 1rem;
-}
-
-.footer-version {
-  font-family: $font-mono;
-  font-size: 0.75rem;
-  color: $text-dim;
-  background: $surface;
-  padding: 0.15rem 0.5rem;
-  border-radius: 4px;
-  border: 1px solid $border;
-}
-
-// Centered between the brand on the left and the credits pushed right.
-.footer-links {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  flex: 1;
-  justify-content: center;
-
-  a {
-    font-size: 0.85rem;
-    color: $text-dim;
-    &:hover { color: $text; }
+.foot-brand {
+  .name {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-family: $font-mono;
+    font-weight: 700;
+    font-size: 1.1rem;
+    color: $accent;
   }
+
+  p { margin: 0.6rem 0 0; max-width: 24rem; }
 }
 
-.footer-sep {
-  color: $border-light;
-  font-size: 0.8rem;
-}
-
-.footer-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-left: auto;
-}
-
-.footer-credit {
-  font-size: 0.825rem;
+.foot-version {
+  margin-left: 0.6rem;
   color: $text-dim;
-
-  a {
-    color: $text-dim;
-    &:hover { color: $text; }
-  }
-}
-
-// GitHub Sponsors / GitHub as icons, brand color on hover.
-//
-// Hover changes color only — deliberately no `transform: scale()`. A transform
-// contributes to the scrollable overflow area of its ancestors, and
-// `.footer-row` is a scroll container (`overflow-x: auto`, single line by
-// design). Scaling the right-most icon on hover pushed the content past the
-// container width, so a scrollbar spanning the whole footer flicked in on
-// hover and out on mouse-out — reading as "the entire bottom row highlights".
-.footer-icon {
-  color: $text-dim;
-  display: flex;
-  align-items: center;
-  transition: color 0.15s;
+  font-size: 0.88rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
   &:hover { color: $text; }
 }
 
-.footer-icon-heart:hover { color: #db61a2; }
+.foot-group {
+  h2 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: $text;
+  }
+
+  ul { list-style: none; }
+
+  a {
+    display: inline-block;
+    padding: 0.28rem 0;
+    color: $text-dim;
+    &:hover { color: $text; text-decoration: underline; }
+  }
+}
+
+.foot-credit {
+  max-width: $max-width;
+  margin: 2rem auto 0;
+  padding-top: 1rem;
+  border-top: 1px solid $border;
+
+  a {
+    color: $text-dim;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    &:hover { color: $text; }
+  }
+}
+
+@media (max-width: 60rem) {
+  .foot-inner { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .foot-brand { grid-column: 1 / -1; }
+}
+
+@media (max-width: 40rem) {
+  .foot-inner { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+}
 
 // =============================================================================
 // 404
@@ -3356,7 +3400,7 @@ input:focus-visible,
 // =============================================================================
 
 @media print {
-  .topnav, .search-overlay, .doc-sidebar, .site-footer, .doc-prevnext { display: none !important; }
+  .topnav, .search-overlay, .doc-sidebar, .foot, .doc-prevnext { display: none !important; }
 
   body {
     background: #fff;
@@ -3397,10 +3441,11 @@ input:focus-visible,
 }
 
 // Collapse the nav into the hamburger only on genuinely narrow (phone-ish)
-// viewports. With Docs folded into a dropdown the bar fits at 700px, so
-// desktop and laptop windows always show the menu (this was 1200px, which
-// hid the whole menu on half-screen windows and read as "the nav is gone").
-@media (max-width: 700px) {
+// viewports. With Docs folded into a dropdown the bar's seven entries fit at
+// 900px, so desktop and laptop windows always show the menu (this was 1200px,
+// which hid the whole menu on half-screen windows and read as "the nav is
+// gone").
+@media (max-width: 900px) {
   .nav-links {
     display: none;
     position: absolute;
@@ -3414,6 +3459,9 @@ input:focus-visible,
     padding: 0.5rem 1rem 1rem;
     gap: 0;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    // The bar is pinned, so a panel taller than the screen scrolls in itself.
+    max-height: calc(100vh - #{$nav-height});
+    overflow-y: auto;
 
     &.open { display: flex; }
     a {
@@ -3422,13 +3470,14 @@ input:focus-visible,
     }
   }
 
-  // In the hamburger panel the dropdown flattens to a labeled group of
-  // plain links — no nested popover on touch screens.
+  // In the hamburger panel the Docs menu opens in place, under its button,
+  // and only by it: the entries after it stay in reach.
   .nav-drop {
-    .nav-drop-btn { display: none; }
+    .nav-drop-btn { width: 100%; padding: 0.5rem 0.75rem; font-size: 0.95rem; }
+    &:focus-within:not(.open) .nav-drop-menu { display: none; }
     .nav-drop-menu {
-      display: flex;
       position: static;
+      max-height: none;
       flex-direction: column;
       background: none;
       border: none;
@@ -3484,11 +3533,6 @@ input:focus-visible,
   .doc-prevnext { grid-template-columns: 1fr; }
   .doc-next { grid-column: 1; text-align: left; align-items: flex-start; }
 
-  // The footer row stays a single line on phones too; tighten it and let it
-  // scroll sideways rather than wrap.
-  .footer-row { gap: 0.75rem; }
-  .footer-meta { gap: 0.5rem; }
-
   .terminal-body { font-size: 0.65rem; padding: 0.75rem; }
 }
 
@@ -3497,9 +3541,12 @@ input:focus-visible,
   .hero { padding: 3.25rem 1rem 1.5rem; }
   .hero-actions { flex-direction: column; align-items: stretch; }
   .hero-actions .btn { justify-content: center; }
+  .hero-mark { width: 56px; height: 56px; border-radius: 12px; margin-bottom: 1rem; }
+  .hero-facts { font-size: 0.8rem; }
+  .hero-try { flex-direction: column; align-items: stretch; text-align: center; }
+  .hero-try .btn { justify-content: center; }
   .arch-grid { grid-template-columns: 1fr; }
   .metrics-grid { grid-template-columns: 1fr; }
-  .version-badge { font-size: 0.7rem; }
 
   .demo-tabs { gap: 0.3rem; }
   .demo-tab { padding: 0.6rem 0.8rem; font-size: 0.8rem; min-height: 44px; }

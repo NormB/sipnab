@@ -747,15 +747,31 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
     })
 }
 
+/// Refuse, for `--dump-config`, exactly what a run with these flags and this
+/// file refuses: by planning that run and dropping the plan.
+///
+/// A list of the checks to repeat went stale twice, and `-D` then printed a
+/// file with exit 0 that the next run refused. Planning opens no device and no
+/// socket. What it logs is about the run that is not going to happen, so it is
+/// kept off standard error; a refusal is returned.
+///
+/// # Errors
+///
+/// The `PlanError` of [`plan`].
+pub fn refuse_what_a_run_would(cli: &Cli, config: &Config) -> Result<(), PlanError> {
+    tracing::subscriber::with_default(tracing::subscriber::NoSubscriber::default(), || {
+        plan(cli, config).map(|_| ())
+    })
+}
+
 /// The checks a run makes on its configuration alone, without opening a
 /// capture, a device or a socket: the `[actions]` entries and their
 /// `[action_limits]`, the `[security] alert` rules, the `[filters]` table,
 /// `[pbx] addresses`, the port range, the `[filter] expression`, the MCP tool
 /// selection and the `[[vcon.rule]]` table.
 ///
-/// `plan` calls this before anything else it checks in the file, so a run and
-/// `-D` refuse the same file with the same first message and exit status.
-/// Each check is the function `plan` reads its value from; none is a copy.
+/// `plan` calls this before anything else it checks in the file. Each check is
+/// the function `plan` reads its value from; none is a copy.
 ///
 /// # Errors
 ///
@@ -3733,14 +3749,15 @@ fn comparison_gap(
     match outcome {
         CompareOutcome::Compared(_) => None,
         // The call IS on the relay, but sipnab captured no media for
-        // it. Most often the capture filter: sipnab's default is
-        // SIP-only, so RTP on the relay's media ports never reached
-        // the parser. Say that rather than showing 0 vs a big number.
+        // it. The default filter admits RTP on any port, so either the
+        // operator's own filter left it out or this interface never
+        // carried it. Say that rather than showing 0 vs a big number.
         CompareOutcome::SipnabHasNoRtp { relay_value } => Some(format!(
             "relay at {addr} reports {relay_value} RTP packet(s) for call \
              {call_id}, but sipnab captured no RTP for it, so there is nothing \
-             to compare. If you expected media, widen the capture filter to \
-             include the RTP ports -- the default filter is SIP-only."
+             to compare. If you expected media, check that the interface carries \
+             the relay's media and that no filter of your own leaves it out: the \
+             default filter admits RTP on any port."
         )),
         CompareOutcome::RelayDoesNotHoldCall { sipnab_value } => Some(format!(
             "sipnab measured {sipnab_value} RTP packet(s) for call {call_id}, \
@@ -8559,19 +8576,28 @@ pub const MEDIA_FILTER_ARM: &str =
 
 /// The filter a live capture gets when the operator gives none.
 ///
-/// Signaling from `auto_bpf_filter`, plus the media when sipnab will analyze
-/// it. Until LIVE-MEDIA-1 the default was signaling alone, so the kernel
+/// Signaling from `auto_bpf_filter`, plus, when sipnab will analyze media, the
+/// media and the relay's HEP mirror that says whose it is. Until LIVE-MEDIA-1 the default was signaling alone, so the kernel
 /// dropped every RTP packet of every default live capture while the
 /// documentation said media was never gated: a call through an rtpengine
 /// relay reported 13 SIP messages and 0 RTP packets. With `media` false
 /// (`--no-rtp`), nothing would read the media, so it stays out.
 pub fn auto_capture_filter(lo: u16, hi: u16, tunnel_ports: &[u16], media: bool) -> String {
     let signaling = auto_bpf_filter(lo, hi, tunnel_ports);
-    if media {
-        format!("{signaling} or {MEDIA_FILTER_ARM}")
-    } else {
-        signaling
+    if !media {
+        return signaling;
     }
+    let mut filter = format!("{signaling} or {MEDIA_FILTER_ARM}");
+    // An rtpengine that reports to a Homer collector mirrors its `ng` control
+    // traffic there, and that names the call of the media above. A HEP3 packet
+    // begins with "HEP3", so the media test never takes it for RTP. Only a
+    // build with the HEP decoder reads it.
+    if cfg!(feature = "hep") {
+        for port in crate::rtpengine::HEP_MIRROR_PORTS {
+            filter.push_str(&format!(" or udp port {port}"));
+        }
+    }
+    filter
 }
 
 /// Build the BPF filter sipnab installs when it captures live and the operator
@@ -9648,7 +9674,7 @@ fn token_members_problem(audience: &str, scope: &str, members: &[String]) -> Res
 /// with `--token-audience` `asked` and `--token-scope` `scope`.
 ///
 /// A fleet center's tokens are of the audience `fleet`: `fleet-report` and
-/// `fleet-admin` always, and `inventory`, `full` or `admin` with
+/// `fleet-admin` always, and `inventory`, `metrics`, `full` or `admin` with
 /// `--token-audience fleet`. They are minted from the center's key given as the REST API's.
 ///
 /// # Errors
@@ -9664,7 +9690,7 @@ fn token_audience(
 ) -> Result<&'static str, String> {
     use crate::auth::{
         AUDIENCE_API, AUDIENCE_FLEET, SCOPE_ADMIN, SCOPE_FLEET_ADMIN, SCOPE_FLEET_REPORT,
-        SCOPE_FULL, SCOPE_INVENTORY,
+        SCOPE_FULL, SCOPE_INVENTORY, SCOPE_METRICS,
     };
     let center_only = scope == SCOPE_FLEET_REPORT || scope == SCOPE_FLEET_ADMIN;
     match asked {
@@ -9698,11 +9724,16 @@ fn token_audience(
              --api-signing-key-file, not an MCP key"
         ));
     }
-    if !(center_only || matches!(scope, SCOPE_INVENTORY | SCOPE_FULL | SCOPE_ADMIN)) {
+    if !(center_only
+        || matches!(
+            scope,
+            SCOPE_INVENTORY | SCOPE_METRICS | SCOPE_FULL | SCOPE_ADMIN
+        ))
+    {
         return Err(format!(
             "--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, \
-             {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet \
-             center serves no route for {scope}"
+             {SCOPE_INVENTORY}, {SCOPE_METRICS}, {SCOPE_FULL}, {SCOPE_ADMIN} or \
+             {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}"
         ));
     }
     Ok(AUDIENCE_FLEET)
@@ -14178,6 +14209,25 @@ mod tests {
         Ok(())
     }
 
+    /// The relay's HEP mirror needs no configuration, as the rtpengine page
+    /// says: the default filter, compiled by libpcap, admits every packet of a
+    /// recorded one. Its first byte is `H`, so the media test alone took none.
+    #[cfg(feature = "hep")]
+    #[test]
+    fn a_default_live_filter_admits_a_relays_hep_mirror() -> Result<(), TestError> {
+        let mirror = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/rtpengine-ng-hep.pcap");
+        let all = count_matching(&mirror, "")?;
+        assert!(all > 0, "the capture holds packets");
+        let filter = auto_capture_filter(5060, 5061, &[], true);
+        assert_eq!(
+            count_matching(&mirror, &filter)?,
+            all,
+            "a packet of the mirror stays out of the default filter"
+        );
+        Ok(())
+    }
+
     /// Admitting media is not admitting everything: a datagram whose first
     /// byte is not RTP version 2 stays out, so a DNS query to port 53 costs
     /// the process nothing.
@@ -15599,7 +15649,7 @@ mod startup_refusal_tests {
         /// The key's surface, `--token-audience`, the scope, and the audience or a
         /// part of the refusal.
         type Case<'a> = (&'a str, Option<&'a str>, &'a str, Result<&'a str, &'a str>);
-        let cases: [Case<'_>; 13] = [
+        let cases: [Case<'_>; 14] = [
             (AUDIENCE_API, None, "fleet-report", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, None, "fleet-admin", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, Some("fleet"), "inventory", Ok(AUDIENCE_FLEET)),
@@ -15624,9 +15674,11 @@ mod startup_refusal_tests {
             (
                 AUDIENCE_API,
                 Some("fleet"),
-                "metrics",
-                Err("serves no route for metrics"),
+                "audio",
+                Err("serves no route for audio"),
             ),
+            // The center's own scrape.
+            (AUDIENCE_API, Some("fleet"), "metrics", Ok(AUDIENCE_FLEET)),
             // Each refusal is about the flag that was given.
             (
                 AUDIENCE_MCP,

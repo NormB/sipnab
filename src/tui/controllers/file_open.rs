@@ -728,6 +728,8 @@ fn load_one_capture(
             continue;
         };
 
+        crate::capture::note_unkeyed_tls(&parsed);
+
         // Classify via the shared pipeline core, then apply to the app
         // stores (brief per-store write locks, as in live capture).
         let mut decrypt = crate::pipeline::MediaDecrypt::default();

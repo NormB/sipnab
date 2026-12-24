@@ -998,8 +998,10 @@ per-allocation cap.
 - `ssrcs_dropped` is the same statement one level down.
 
 An `ice` record appears once, and only on a capture holding ICE connectivity
-checks. These are Binding Requests carrying the `PRIORITY` and role attributes
-[RFC 8445 section 7.2.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.2.1) requires.
+checks. These are Binding Requests carrying the `PRIORITY` attribute that
+[RFC 8445 section 7.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.1) requires and
+the role attribute that
+[section 7.1.3](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.3) requires.
 Those attributes are what tell them from a plain server-reflexive probe to a
 STUN server:
 
@@ -1093,16 +1095,16 @@ To check it, save the module this sipnab writes against. Then hand both to
 `yanglint`:
 
 ```bash
-sipnab --print-yang-module > sipnab-diagnosis@2026-11-20.yang
+sipnab --print-yang-module > sipnab-diagnosis@2026-12-23.yang
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
 ```
 
 `--print-yang-module` prints the module this sipnab validates against. The
 repository commits the same file at
-[`yang/sipnab-diagnosis@2026-11-20.yang`](../yang/sipnab-diagnosis@2026-11-20.yang).
+[`yang/sipnab-diagnosis@2026-12-23.yang`](../yang/sipnab-diagnosis@2026-12-23.yang).
 
 The document has one member, `sipnab-diagnosis:capture-analysis`. It differs
 from the `--json-analyze` object only in how it writes the same facts:

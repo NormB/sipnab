@@ -119,7 +119,7 @@ def healthy(cfg, *, bpf=(0, ATTACH_OUT), site=(0, "OK: the page names 0.5.241"),
             after=UNITS_BEFORE, apt=(0, APT_SIM_OK), version_out=(0, VERSION_OUT)):
     f = Fake(cfg)
     f.on(lambda a: True, (0, ""))
-    f.on(has("ssh", "mktemp"), (0, "/tmp/sipnab-post.abc\n"))
+    f.on(has("ssh", "mktemp"), (0, "/var/tmp/sipnab-post.abc\n"))
     f.on(has("gh", "release", "download"), write_downloads(cfg))
     f.on(has("sudo", "verify-bpf-load.sh"), bpf)
     f.on(has("verify-site-advertises.sh"), site)
@@ -242,7 +242,7 @@ def test_success_the_verifier_is_copied_to_a_fresh_remote_directory(cfg):
     f = healthy(cfg)
     pr.check_bpf(cfg, f)
     scp = [a for a in f.argvs() if a[0] == "scp"]
-    assert scp and scp[0][-1] == "releaser@vm.example.invalid:/tmp/sipnab-post.abc/"
+    assert scp and scp[0][-1] == "releaser@vm.example.invalid:/var/tmp/sipnab-post.abc/"
     assert scp[0][-2].endswith("scripts/verify-bpf-load.sh")
 
 
@@ -369,13 +369,13 @@ def test_edge_the_prerelease_edit_gives_up_after_its_attempts(cfg):
 def test_edge_the_remote_directory_is_removed_after_a_refusal(cfg):
     f = healthy(cfg, bpf=(1, REFUSE_OUT))
     pr.check_bpf(cfg, f)
-    assert any(a[0] == "ssh" and "rm -rf /tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
+    assert any(a[0] == "ssh" and "rm -rf /var/tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
 
 
 def test_edge_the_remote_directory_is_removed_after_an_attach(cfg):
     f = healthy(cfg)
     pr.check_bpf(cfg, f)
-    assert any(a[0] == "ssh" and "rm -rf /tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
+    assert any(a[0] == "ssh" and "rm -rf /var/tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
 
 
 def test_edge_a_remote_directory_outside_tmp_is_never_removed(cfg):
@@ -463,7 +463,7 @@ def test_success_the_deb_is_upgraded_and_reports_the_version(cfg):
     f = healthy(cfg)
     r = pr.check_deb(cfg, f)
     assert r.ok, r.detail
-    assert any("sudo apt-get install -y /tmp/sipnab-post.abc/" + DEB in j for j in f.joined())
+    assert any("sudo apt-get install -y /var/tmp/sipnab-post.abc/" + DEB in j for j in f.joined())
 
 
 def test_success_a_release_already_installed_passes_without_installing(cfg):
@@ -540,7 +540,7 @@ def test_edge_the_deb_check_never_withdraws_the_release(cfg):
 def test_edge_the_copied_deb_and_downloads_are_removed(cfg):
     f = healthy(cfg)
     pr.check_deb(cfg, f)
-    assert any(a[0] == "ssh" and "rm -rf /tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
+    assert any(a[0] == "ssh" and "rm -rf /var/tmp/sipnab-post.abc" in a[-1] for a in f.argvs())
     assert not cfg.workdir.exists()
 
 
@@ -615,7 +615,7 @@ def test_success_the_four_checks_run_at_the_same_time(cfg):
             return result(argv) if callable(result) else result
         return act
 
-    f.on(has("ssh", "mktemp"), gate((0, "/tmp/sipnab-post.abc\n")))
+    f.on(has("ssh", "mktemp"), gate((0, "/var/tmp/sipnab-post.abc\n")))
     f.on(lambda a: "release download" in " ".join(a) and DEB in " ".join(a), gate(write_downloads(cfg)))
     f.on(lambda a: "release download" in " ".join(a) and DEB not in " ".join(a), gate(write_downloads(cfg)))
     f.on(has("verify-site-advertises.sh"), gate((0, "OK")))

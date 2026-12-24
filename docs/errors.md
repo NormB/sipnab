@@ -33,9 +33,10 @@ shows it on the terminal unless you redirect it.
 
 sipnab prints a message that stops the run as it is, with no timestamp and
 no level. It decides the exit code, so it appears whatever the log level,
-including with `SIPNAB_LOG=off`. The vCon forwarder (`--vcon-forward`) is the
-exception: it reports why it stopped as an `ERROR` log line. A configuration
-file that does not exist:
+including with `SIPNAB_LOG=off`. The vCon forwarder (`--vcon-forward`) and the
+vCon fetcher (`--vcon-fetch`) are the exceptions: they report why they stopped
+as `ERROR` log lines, and with `SIPNAB_LOG=off` they print nothing. A
+configuration file that does not exist:
 
 ```text
 config file not found: /nonexistent/x.toml
@@ -69,7 +70,7 @@ each one covers in full.
 | `0` | The run did what you asked. |
 | `1` | The run failed: a capture or I/O error, a capture not read in full, a report sipnab could not produce, or a configuration file sipnab refused. |
 | `2` | The command line is wrong: a bad flag value or combination, or a flag whose feature this build lacks. An `--expect` suite that judged nothing, or one sipnab cannot read, also exits `2`. So does a relay question the run cannot ask, such as `--relay-stats` on a capture file. |
-| `3` | The tool worked and the input failed a check you asked for: `--lint-fail-on`, a failed `--expect` rule, an invalid container under `--vcon-validate`, or the vCon forwarder refused with `401` or `403`. |
+| `3` | The tool worked and the input failed a check you asked for: `--lint-fail-on`, a failed `--expect` rule, an invalid container under `--vcon-validate`, or a store that answered the vCon forwarder or fetcher with `401` or `403`. |
 | `4` | Free disk space under an output fell below `--min-free-disk`. The last stderr line starts `sipnab stopped: free disk space under` and names the directory, its free bytes and the floor. Free space there, or lower the floor. |
 | `6` | sipnab could not write standard output: the shell closed it (`>&-`) or opened it read-only. A stderr line names the reason, `standard output is closed` or `standard output is not open for writing`. Point standard output at a file, a pipe or `/dev/null` opened for writing. |
 | `101` | sipnab panicked, an internal failure. Report it with the crash report sipnab wrote. With `[crash] core = true` the process aborts instead, and the shell shows the signal (`134`). |
@@ -120,10 +121,34 @@ The page does not list:
 
 A test,
 [`tests/error_reference_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/error_reference_test.rs),
-reads the messages in the source code. It fails in two cases:
+reads the messages in the source files of that path. It fails in two cases:
 
-- a message has no entry here;
+- a message those files write has no entry here;
 - an entry names a message that sipnab no longer prints.
+
+It cannot read a message that sipnab puts together from parts, or that comes
+from another source file. The next section lists the ones a new setup meets
+most often.
+
+## Startup messages from other parts of sipnab
+
+A name in angle brackets, such as `<addr>`, stands for the part that changes.
+
+| Message, or how it starts | What to do | Exit code |
+|---|---|---|
+| `HEP listener refuses to start: --hep-listen <addr> is non-loopback but neither a shared secret (--hep-auth / --hep-auth-file) nor a source allowlist (--hep-allow) was configured.` | Bind `127.0.0.1`, name the senders with `--hep-allow`, or set a secret | 2. It is 1, with `[hep] listen = "<addr>" in the config file is refused.` in front, when the config file names the address |
+| `server error: REST API refuses to start: --api <addr> is non-loopback but no --api-key` | Bind `127.0.0.1`, or give `--api-signing-key-file` or `--api-key` | 2 |
+| `<flags> applies to the HEP listener and the HEP sender, and this run starts neither.` | Add `--hep-listen` or `--hep-send`, or remove the flag | 2 |
+| `[hep] allow is set in the config file and does nothing in this run:` | Nothing. A warning: this run starts no HEP listener. Other keys give the same warning | None |
+| `Failed to create output file '<path>': <reason>` | Correct the `-O` path, or its directory's permissions | 1 |
+| `Could not write --vcon-out '<path>': <reason>` | Correct the path, or its directory's permissions | 1 |
+| `Could not create --redact-map '<path>': it already exists and sipnab will not write over it` | Name a path that does not exist, or move the old file. sipnab wrote no container | 1 |
+| `--token-scope fleet-report needs --api-token-ttl:` | Add `--api-token-ttl` with the lifetime in seconds | 2 |
+| `--vcon-fetch: "<value>" is not a uuid (1 to 64 characters, each a letter, a digit or '-')` | Pass the vCon's `uuid` | 2 |
+| `--vcon-fetch needs a credential: give --vcon-fetch-auth-file` | Give the file, or set the key in the config file | 2 |
+| `N TLS application-data record(s) on N connection(s) went unread because sipnab does not decrypt their cipher suite (<suite>).` | From 0.5.304. Your keys are right, and restarting the connection does not help. Allow only AES-GCM suites at one end, and capture again. See [When decryption does not work](tls-capture.md#when-decryption-does-not-work) | None, or 1 when the run read nothing else |
+| `Run incomplete: no SIP and no RTP was read, and N TLS application-data record(s) could not be decrypted; a zero in a report of this run is not a finding.` | From 0.5.304. Pass the key log with `--keylog`. With `N frame(s) could not be decoded` instead, read the `NOT DECODED` line | 1 |
+| `cannot tell which TLS library --uprobe-library '<path>' is from its name` | Name the function with `--uprobe-symbol` | 2 |
 
 ## Command-line flags
 
@@ -996,9 +1021,9 @@ The `[capture] node_name` key holds an empty string. `node_name` is the name thi
 
 ### `config file not found: {path}`
 
-The file that `-f`/`--config` names does not exist. `{path}` is the path you gave. A missing file named by `$SIPNAB_CONFIG` is not an error: the search moves on to the default locations.
+The file that `-f`/`--config` or `$SIPNAB_CONFIG` names does not exist. `{path}` is the path you gave. For the variable, the line ends in `(named by $SIPNAB_CONFIG)`. Up to 0.5.303, a missing file named by the variable was not an error: the search moved on to the default locations.
 
-**What to do:** Correct the path you give to `--config`, or leave the flag out to use the default search order.
+**What to do:** Correct the path, or leave out the flag and unset the variable to use the default search order.
 
 **Exit code:** 1.
 
@@ -1012,7 +1037,7 @@ The config file sets a key by a name sipnab has since renamed. The first `{}` is
 
 ### `Config key {} is ignored: it is the old name of {}, which the file sets too`
 
-The config file sets both the old and the new name of a renamed key. The first `{}` is the old name and the second is the new one. sipnab reads the new name's value and drops the old one.
+From 0.5.303 on. The config file sets both the old and the new name of a renamed key. The first `{}` is the old name and the second is the new one. sipnab reads the new name's value and drops the old one.
 
 **What to do:** Delete the old name from the file, after you copy its value to the new name if you want that value.
 
@@ -3464,12 +3489,13 @@ A `--mint-token` run asked for a fleet center's token with an MCP signing key.
 
 **Exit code:** 2.
 
-### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
+### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_METRICS}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
 
 A fleet center has no route the asked scope reaches.
 
 **What to do:** Mint `fleet-report` for a member, `inventory` or `full` for a
-reader, and, from 0.5.303, `admin` for the audit record of drill-downs.
+reader, from 0.5.303 `admin` for the audit record of drill-downs, and, from
+0.5.304, `metrics` for a scrape of the center's `/metrics`.
 
 **Exit code:** 2.
 
@@ -3970,7 +3996,7 @@ sipnab could not load the RSA private key named by `--tls-key`. sipnab uses it t
 
 ### `--hep-tls-ca verifies the collector's certificate and does nothing without --hep-send-transport tls`
 
-`--hep-tls-ca` names the certificate authority that sipnab uses to check the certificate of the HEP collector that `--hep-send` forwards to. HEP (Homer Encapsulation Protocol) is the format sipnab uses to forward captured packets. That check happens only on a TLS connection, and you did not set `--hep-send-transport` to `tls` (it defaults to UDP).
+`--hep-tls-ca` names the certificate authority that sipnab uses to check the certificate of the HEP collector that `--hep-send` forwards to. HEP (Homer Encapsulation Protocol) is the format sipnab uses to forward captured packets. That check happens only on a TLS connection, and `--hep-send-transport` is `udp` or `tcp`. When you leave that flag out, the command line refuses first: `the following required arguments were not provided: --hep-send-transport`.
 
 **What to do:** Add `--hep-send-transport tls` to forward over TLS, or remove `--hep-tls-ca`.
 
@@ -3981,7 +4007,7 @@ sipnab could not load the RSA private key named by `--tls-key`. sipnab uses it t
 `--hep-tls-cert` and `--hep-tls-key` are the certificate and private key that the HEP listener (`--hep-listen`) presents to senders over TLS.
 
 - You gave at least one of them.
-- But you did not set `--hep-listen-transport` to `tls`. It defaults to UDP.
+- But `--hep-listen-transport` is `udp` or `tcp`. When you leave that flag out, the command line refuses first: `the following required arguments were not provided: --hep-listen-transport`.
 - So sipnab would use neither.
 
 **What to do:** Add `--hep-listen-transport tls` to accept HEP over TLS, or remove `--hep-tls-cert` and `--hep-tls-key`.
@@ -4665,7 +4691,9 @@ A `--relay-sessions` run gave `--relay-sessions-problems-only` with a `--relay-s
 
 ### `{uuid:?} is not a uuid`
 
-The value you gave `--vcon-fetch` is not a `uuid`, so sipnab requested nothing for it.
+A second check, just before the request. sipnab refuses a bad value at startup,
+with [another text](#startup-messages-from-other-parts-of-sipnab) and exit code
+2, so a command-line run does not reach this one.
 
 **What to do:** Pass the vCon's `uuid`.
 
@@ -4854,8 +4882,9 @@ A URL sipnab reads without credentials holds a user name or password before an `
 - A file (or link) already exists at that path.
 - sipnab refuses to replace it. It may be the only way to reverse tokens in containers that an earlier run exported.
 - `'{}'` is the path.
-- With `--export-vcon <CALL-ID>`, the refusal comes before sipnab writes the container. So sipnab exports nothing.
-- With `--export-vcon-when`, sipnab has already written the containers to `--export-vcon-dir` when the refusal happens.
+- sipnab checks the path at startup, and refuses there with
+  [`Could not create --redact-map`](#startup-messages-from-other-parts-of-sipnab) before it writes any container.
+- You see the message of this entry only when the file appears while the run works. With `--export-vcon-when`, the containers are then already in `--export-vcon-dir`.
 
 **What to do:** Pass `--redact-map` a path that does not exist yet, or move the existing file elsewhere first.
 
@@ -6121,7 +6150,7 @@ the newest 1000, and the member removed older ones.
 
 ### `[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes`
 
-`[fleet] advertise_url` holds more than 2048 bytes.
+From 0.5.303 on. `[fleet] advertise_url` holds more than 2048 bytes.
 
 **What to do:** Give the URL of the member's REST API alone, with no path or
 query.
@@ -6130,7 +6159,7 @@ query.
 
 ### `[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the center's drill token and the calls it asks for would cross the network unencrypted; use https://`
 
-`[fleet] advertise_url` is `http://` to another machine. A center refuses a
+From 0.5.303 on. `[fleet] advertise_url` is `http://` to another machine. A center refuses a
 heartbeat that advertises such a URL for the same reason.
 
 **What to do:** Serve the member's REST API over TLS (`--api-tls-cert`,
@@ -6140,7 +6169,7 @@ heartbeat that advertises such a URL for the same reason.
 
 ### `[fleet] history_hours {hours} is outside 1 to {MAX_HISTORY_HOURS}`
 
-`[fleet] history_hours` is 0 or over 168, a week.
+From 0.5.303 on. `[fleet] history_hours` is 0 or over 168, a week.
 
 **What to do:** Give the hours of capture files the member keeps for a
 drill-down, 1 to 168. The default is 24.
@@ -6149,7 +6178,7 @@ drill-down, 1 to 168. The default is 24.
 
 ### `[fleet] drill_max_mib {mib} is outside 1 to {MAX_MAX_MIB}`
 
-`[fleet] drill_max_mib` is 0 or over 4096.
+From 0.5.303 on. `[fleet] drill_max_mib` is 0 or over 4096.
 
 **What to do:** Give the MiB of capture files one drill-down reads, 1 to
 4096. The default is 64.
@@ -6158,7 +6187,7 @@ drill-down, 1 to 168. The default is 24.
 
 ### `fleet history: '{}' is past [fleet] history_hours {} and could not be deleted: {why}`
 
-A warning. With `[fleet] drill_history`, the member deletes the capture
+From 0.5.303 on. A warning. With `[fleet] drill_history`, the member deletes the capture
 files of its `-O` base last written more than `history_hours` ago, and the
 member could not delete one of them. The member tries again a minute later, and the
 capture goes on.
@@ -6168,7 +6197,7 @@ member's user must be able to delete files there.
 
 ### `fleet history: the directory of '{}' cannot be read to prune it: {e}`
 
-A warning. The member could not list the directory of its `-O` base to find
+From 0.5.303 on. A warning. The member could not list the directory of its `-O` base to find
 capture files past `[fleet] history_hours`. It deleted nothing, and the
 member tries again a minute later.
 
@@ -6177,7 +6206,7 @@ can read it.
 
 ### `fleet member: the check-in for asks did not start: {e}`
 
-A warning. The member could not start the thread that checks in for relayed
+From 0.5.303 on. A warning. The member could not start the thread that checks in for relayed
 asks. It reports heartbeats as before, and the center cannot ask it through
 the relay.
 
@@ -6186,17 +6215,17 @@ system refused, most often a limit on threads.
 
 ### `fleet member: the check-in for asks failed: {why}; it is tried again every {} s`
 
-A warning, written once until the check-in works again. With `[fleet]
+From 0.5.303 on. A warning, written once until the check-in works again. With `[fleet]
 answer_asks`, the member could not hold `GET /v1/fleet/asks` open at its
 center. The rest of the message says why: one of the reasons below.
 
-**What to do:** Fix what the reason names. A center of 0.5.300 or earlier
+**What to do:** Fix what the reason names. A center of 0.5.302 or earlier
 has no such route and answers `404`: upgrade the center, or remove
 `answer_asks`.
 
 ### `the center answered HTTP {status}: {}`
 
-A reason after `fleet member: the check-in for asks failed:` or `fleet
+From 0.5.303 on. A reason after `fleet member: the check-in for asks failed:` or `fleet
 member: the answer to ask`: the center refused the check-in or the answer,
 with the start of its answer.
 
@@ -6207,14 +6236,14 @@ past `--ask-ttl-secs`, and the member loses only that answer.
 
 ### `the center's asks are larger than {MAX_ASKS_BYTES} bytes`
 
-A reason after `fleet member: the check-in for asks failed:`: the center's
+From 0.5.303 on. A reason after `fleet member: the check-in for asks failed:`: the center's
 answer to the check-in is over 256 KiB, more than a full queue of asks.
 
 **What to do:** Check that `report_url` names a sipnab fleet center.
 
 ### `fleet member: the answer to ask {} did not reach the center: {e}`
 
-A warning. The member answered a relayed ask and could not send the answer.
+From 0.5.303 on. A warning. The member answered a relayed ask and could not send the answer.
 The drill-down shows the member `pending`, then `timed_out`.
 
 **What to do:** Fix what the rest of the message names, then ask again.
@@ -7321,7 +7350,7 @@ id.
 
 ### `--drill-token-dir '{}' is not a directory`
 
-The path `--drill-token-dir` names does not exist or is a file. The message
+From 0.5.303 on. The path `--drill-token-dir` names does not exist or is a file. The message
 follows `sipnab fleet serve:`.
 
 **What to do:** Create the directory, holding `<member>.token` and
@@ -7331,7 +7360,7 @@ follows `sipnab fleet serve:`.
 
 ### `{MAX_DRILLS_AT_ONCE} drill-downs run now, the most the center runs at once; ask again shortly`
 
-The `detail` of a `429` from `GET /v1/fleet/dialogs`: 4 drill-downs run now,
+From 0.5.303 on. The `detail` of a `429` from `GET /v1/fleet/dialogs`: 4 drill-downs run now,
 and the center runs no more at once.
 
 **What to do:** Ask again once one of them has answered, within
@@ -7339,7 +7368,7 @@ and the center runs no more at once.
 
 ### `{} members would be asked and one drill-down asks at most {max} (--drill-max-members); name them with member=`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs`: the question names no
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs`: the question names no
 `member`, and the center holds more members than `--drill-max-members`
 (default 50).
 
@@ -7349,7 +7378,7 @@ dialogs` or `member=` on the route, or start the center with a larger
 
 ### `member must be a comma-separated list of member ids; {:?} is not one`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs`: an entry of `member`
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs`: an entry of `member`
 is not a member's name. The message quotes at most 64 characters of it.
 
 **What to do:** Give the members' token ids, as `GET /v1/fleet/members` lists
@@ -7357,14 +7386,14 @@ them, separated by commas.
 
 ### `member {member} is named twice`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs`: `member` names one
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs`: `member` names one
 member more than once.
 
 **What to do:** Name each member once.
 
 ### `the window is {span} s; one drill-down asks for at most {MAX_WINDOW_SECS} s`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
 `GET /v1/fleet/drill`: `from` to `to` spans more than a day.
 
 **What to do:** Ask for a window of at most 86400 seconds, and ask again for
@@ -7372,14 +7401,14 @@ the rest.
 
 ### `limit {} is outside 1 to {MAX_LIMIT}`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
 `GET /v1/fleet/drill`: `limit` is 0 or over 100.
 
 **What to do:** Give a `limit` from 1 to 100. The default is 20.
 
 ### `{name} must be 1 to {max} characters`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
 `GET /v1/fleet/drill`: `call_id` (at most 512 characters) or `filter` (at
 most 2048) is empty or longer.
 
@@ -7387,7 +7416,7 @@ most 2048) is empty or longer.
 
 ### `{name} holds a control character`
 
-The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
 `GET /v1/fleet/drill`: `call_id` or `filter` holds a control character, such
 as a line break.
 
@@ -7395,7 +7424,7 @@ as a line break.
 
 ### `fleet center: the audit record could not be written: {e}`
 
-The center could not append a drill-down to its audit record, beside
+From 0.5.303 on. The center could not append a drill-down to its audit record, beside
 `--store`, so it asked no member. It answers `503` with `the center could not
 write the audit record of this drill-down, so it asked no member`.
 
@@ -7404,7 +7433,7 @@ write the audit record of this drill-down, so it asked no member`.
 
 ### `fleet center: {e}`
 
-The center could not read its audit record for `GET /v1/fleet/audit`, and
+From 0.5.303 on. The center could not read its audit record for `GET /v1/fleet/audit`, and
 answered `503` with `the audit record cannot be read`. The rest of the
 message says why.
 
@@ -7413,7 +7442,7 @@ covers each reason the audit record gives.
 
 ### `fleet center: retention of the audit record: {e}`
 
-A warning. The center could not drop the drill-downs older than
+From 0.5.303 on. A warning. The center could not drop the drill-downs older than
 `--audit-retention-days` from its audit record. It keeps them and tries
 again at its next sweep.
 
@@ -7422,7 +7451,7 @@ beside `--store`.
 
 ### `the audit record '{shown}': {e}`
 
-The center could not read or write its audit record, `<store>.audit`. The
+From 0.5.303 on. The center could not read or write its audit record, `<store>.audit`. The
 message follows `fleet center:` or `sipnab fleet serve:`.
 
 **What to do:** Check the file and its directory: they belong to the
@@ -7430,14 +7459,14 @@ center's user. Restore the file from a backup if a line of it does not open.
 
 ### `the audit record '{}' can be read or written by other users (mode {:04o}); chmod 600 it`
 
-The audit record, `<store>.audit`, has group or other permission bits. It
+From 0.5.303 on. The audit record, `<store>.audit`, has group or other permission bits. It
 names who asked for which calls, so the center does not use it.
 
 **What to do:** Run `chmod 600` on the file.
 
 ### `the center holds no fleet-drill token for it: {} is missing`
 
-A member's reason for `unreachable` in a drill-down: `--drill-token-dir`
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `--drill-token-dir`
 holds no `<member>.token` for it.
 
 **What to do:** Mint a `fleet-drill` token with the member's API signing
@@ -7445,7 +7474,7 @@ key and put it in the directory as `<member>.token`, mode 0600.
 
 ### `it advertises {advertised}, not the {url} the center pins for it in {}; the center pulls only the pinned URL`
 
-A member's reason for `unreachable` in a drill-down: its heartbeat's
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: its heartbeat's
 `[fleet] advertise_url` is not the URL in `<member>.url`. The center never
 follows a URL a member claims.
 
@@ -7454,21 +7483,21 @@ yours, write the new URL in `<member>.url`.
 
 ### `{} is writable by other users; the center pulls from no URL another user can change`
 
-A member's reason for `unreachable` in a drill-down: `<member>.url` has
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.url` has
 group or other write permission.
 
 **What to do:** Run `chmod 644` (or `600`) on the file.
 
 ### `{} is over {MAX_URL_FILE_BYTES} bytes; it holds one URL`
 
-A member's reason for `unreachable` in a drill-down: `<member>.url` holds
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.url` holds
 more than 4096 bytes.
 
 **What to do:** Write the member's URL alone, on one line.
 
 ### `'{}' resolves to {ip}, a link-local, unspecified or multicast address, which the center never pulls from`
 
-A member's reason for `unreachable` in a drill-down: the host of its pinned
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: the host of its pinned
 URL resolves to an address no member's REST API serves on, such as
 `169.254.169.254`, where most clouds serve metadata.
 
@@ -7476,7 +7505,7 @@ URL resolves to an address no member's REST API serves on, such as
 
 ### `'{}' resolves to {ip}, a cloud metadata service, which the center never pulls from`
 
-A member's reason for `unreachable` in a drill-down: the host of its pinned
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: the host of its pinned
 URL resolves to an address where a cloud provider serves a host's own
 credentials or configuration, such as `100.100.100.200`.
 
@@ -7484,7 +7513,7 @@ credentials or configuration, such as `100.100.100.200`.
 
 ### `'{}' resolves to {ip}, a loopback address; the center pulls there only with --drill-allow-loopback`
 
-A member's reason for `unreachable` in a drill-down: the host of its pinned
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: the host of its pinned
 URL resolves to loopback.
 
 **What to do:** If the member runs on the center's host, start the center
@@ -7493,7 +7522,7 @@ record.
 
 ### `its drill route answered {status}: {detail}`
 
-A member's reason for `unreachable` in a drill-down: the member's
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: the member's
 `GET /v1/fleet/drill` answered another status than `200`, with the start of
 its answer.
 
@@ -7503,7 +7532,7 @@ member's own API signing key. For `403`, start the member with
 
 ### `its token file holds a token of scope {scope}; the center sends a member only a fleet-drill token`
 
-A member's reason for `unreachable` in a drill-down: `<member>.token` holds
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.token` holds
 a token of another scope. The center sends no token that reaches more than
 the drill route.
 
@@ -7512,7 +7541,7 @@ the file.
 
 ### `its fleet-drill token expires in {} days, past the {MAX_DRILL_TOKEN_DAYS} the center accepts; mint one with --api-token-ttl {} or less`
 
-A member's reason for `unreachable` in a drill-down: `<member>.token` lives
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.token` lives
 longer than 31 days, so a stolen center would reach the member for longer.
 
 **What to do:** Mint a token with the `--api-token-ttl` the message names or
@@ -7520,7 +7549,7 @@ less, and replace the file before it expires.
 
 ### `its URL {url} is plain HTTP off loopback; the center sends no token there`
 
-A member's reason for `unreachable` in a drill-down: `<member>.url` is
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.url` is
 `http://` to another machine.
 
 **What to do:** Serve the member's REST API over TLS and write its
@@ -7528,7 +7557,7 @@ A member's reason for `unreachable` in a drill-down: `<member>.url` is
 
 ### `its answer is larger than the {} bytes a drill answer may be; it was refused`
 
-A member's reason for `unreachable` in a drill-down: its answer was larger
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: its answer was larger
 than a member writes one. The center read none of it.
 
 **What to do:** Check that `<member>.url` names a sipnab member. Ask with a
@@ -7536,14 +7565,14 @@ smaller `limit` or a shorter window.
 
 ### `the member answered schema_version {}; this center reads {}`
 
-A member's reason for `unreachable` in a drill-down: the member's release
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: the member's release
 writes another answer than the center's reads.
 
 **What to do:** Run the same sipnab release on the center and its members.
 
 ### `wait {secs} is outside 0 to {MAX_ASK_WAIT_SECS}`
 
-The `detail` of a `400` from `GET /v1/fleet/asks`: the check-in asks the
+From 0.5.303 on. The `detail` of a `400` from `GET /v1/fleet/asks`: the check-in asks the
 center to hold it open for more than 60 seconds.
 
 **What to do:** Give a `wait` of 0 to 60 seconds. sipnab's own member asks
@@ -7551,7 +7580,7 @@ for 25.
 
 ### `this member holds {MAX_CHECK_INS_PER_MEMBER} check-ins open already, the most the center keeps for one member`
 
-The `detail` of a `429` from `GET /v1/fleet/asks`: two check-ins with this
+From 0.5.303 on. The `detail` of a `429` from `GET /v1/fleet/asks`: two check-ins with this
 member's token are open already.
 
 **What to do:** Run one member for each `fleet-report` token. A restarted
@@ -7559,7 +7588,7 @@ member's old check-in ends within its `wait`.
 
 ### `{MAX_ASKS_PER_MEMBER} asks wait for it already, the most the center queues for one member`
 
-A member's reason for `unreachable` in a drill-down: 8 relayed asks wait
+From 0.5.303 on. A member's reason for `unreachable` in a drill-down: 8 relayed asks wait
 for the member, which has not checked in to take them.
 
 **What to do:** Check that the member runs and checks in (`reach` is
@@ -7951,17 +7980,30 @@ You gave `--since` or `--until`, and the capture holds no dialog at all, so ever
 
 The capture lost or could not read part of the traffic. The `{}` part lists each kind of loss, with a semicolon between them. All totals in the output describe what sipnab received and understood, not everything that crossed the wire.
 
-**What to do:** Follow the advice in each listed part. [Tuning capture](tuning-capture.md) describes the capture settings.
+**What to do:** Follow the advice in each listed part. The [next section](#the-parts-of-the-capture-quality-line) explains them. [Tuning capture](tuning-capture.md) describes the capture settings.
 
 **Exit code:** None. This is a warning, and the run continues.
 
-### `Fix the decode before reading anything into the zero above: convert the capture (editcap -T ether) or open an issue naming the number(s) reported.`
+### The parts of the capture quality line
 
-The remedy for frames sipnab could not decode.
+From 0.5.304, `--analyze` gives the same sentences, under
+`Part of the traffic is not in the capture` and `TLS records not decrypted`.
+`N` stands for a number.
 
-**What to do:** Convert the capture (`editcap -T ether`) or open an issue naming the reported number.
-
-**Exit code:** None. This is a warning, and the run continues.
+| Part, or how it starts | What it means and what to do |
+|---|---|
+| `N packet(s) dropped by the kernel capture buffer` | The buffer was full. Raise `-B`/`--buffer`, narrow the BPF filter, or lower `--snaplen` |
+| `N packet(s) dropped by the interface or its driver` | The packets never reached the capture library. A larger buffer does not recover these. Check the network card and its offload settings |
+| `N captured packet(s) were left behind when the run stopped, or could not be written` | A second stop signal cut the stop short, or the disk under `-O` failed or is full |
+| `N frame(s) arrived truncated by the capture's snaplen (headers kept, payload cut short` | sipnab analyzed the headers, and the payload is missing. Raise `--snaplen` if you need RTP payload, audio export or a complete `-O` copy |
+| `N frame(s) arrived truncated by the capture's snaplen and N of them were cut too short to decode at all` | sipnab analyzed nothing in those. Raise `--snaplen` |
+| `N hole(s) in TCP streams, N byte(s) of sequence space the capture never held, were skipped` | sipnab resumed at the next SIP message or TLS record behind each hole. A message in a hole is missing. Capture closer to the traffic, or with a larger buffer |
+| `N SIP/TCP message(s) longer than the reassembly ceiling were dropped` | Raise `--max-tcp-buffer` |
+| `N WebSocket frame(s) longer than the 65536-byte frame limit were dropped` | sipnab did not analyze the SIP in them. No setting changes the limit |
+| `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present) |
+| `at least N TLS application-data record(s) were not decrypted because this run was given no TLS key` | From 0.5.304. SIP in them is in no count. Pass the key log with `--keylog`. See [Capture SIP over TLS](tls-capture.md) |
+| `N TLS application-data record(s) could not be decrypted with the keys this run was given` | From 0.5.304. The other TLS lines of the run say why |
+| `a capture file was not read to its end` | From 0.5.304. Copy the file again from its source |
 
 ### `{snapped} frame(s) arrived truncated by the capture's snaplen and {snapped_undecodable} of them were cut too short to decode at all, so nothing in those was analyzed (raise --snaplen)`
 
@@ -7983,14 +8025,6 @@ Part of the capture-quality summary. The capture's snapshot length (snaplen, the
 
 **Exit code:** None. This is a warning, and the run continues.
 
-### `{intact_undecodable} frame(s) reached sipnab intact and could not be decoded at all, so nothing in them was analyzed (see the NOT DECODED line above for which link types, EtherTypes and IP protocols)`
-
-Part of the capture-quality summary. `{intact_undecodable}` frames arrived complete, but no sipnab decoder could read them, so sipnab analyzed nothing in them. The `NOT DECODED` line names the link types, EtherTypes and IP protocols.
-
-**What to do:** See the `NOT DECODED` line for the reasons. If the link type is the cause, convert the capture (for example `editcap -T ether`).
-
-**Exit code:** None. This is a warning, and the run continues.
-
 ### `{datagrams} IP datagram(s) arrived as a first fragment whose later fragments never did, so a SIP message in them is missing (a capture filter that tests ports passes only first fragments: append "or {}" to it, or capture without a filter)`
 
 Part of the capture-quality summary. `{datagrams}` IP datagrams arrived as a first fragment, and the rest of each datagram never arrived. sipnab could not reassemble them, so a SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports: only the first fragment carries the ports, so the kernel drops the later fragments. The `{}` is the clause `(ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)`. The same count is `incomplete_ip_datagrams` in `capture_status` and the REST capture-quality block, and `sipnab_capture_incomplete_ip_datagrams_total` on `/metrics`.
@@ -8004,6 +8038,38 @@ Part of the capture-quality summary. `{datagrams}` IP datagrams arrived as a fir
 Part of the capture-quality summary. TCP streams had `{holes}` gaps, totaling `{hole_bytes}` bytes, that the capture never contained. sipnab skipped each gap and resumed reading at the next SIP message after it, or, in a build with the `tls` feature, at the next TLS record. A SIP message that a gap cuts through goes missing from the analysis.
 
 **What to do:** Capture closer to the traffic, or with a larger buffer, so that the capture point does not miss packets.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `{if_dropped} packet(s) dropped by the interface or its driver (a bigger buffer cannot recover these — check the NIC and its offloads)`
+
+Part of the capture-quality summary. The network interface or its driver dropped `{if_dropped}` packets before they reached the capture library.
+
+**What to do:** A larger buffer does not recover these. Check the network card and its offload settings.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `{dropped} packet(s) dropped by the kernel capture buffer (raise -B/--buffer, narrow the BPF filter, or lower --snaplen)`
+
+Part of the capture-quality summary. The kernel capture buffer was full and lost `{dropped}` packets.
+
+**What to do:** Raise `-B`/`--buffer`, narrow the BPF filter, or lower `--snaplen`.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Fix the decode before reading anything into the zero above: convert the capture (editcap -T ether) or open an issue naming the number(s) reported.`
+
+The remedy for frames sipnab could not decode.
+
+**What to do:** Convert the capture (`editcap -T ether`) or open an issue naming the reported number.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `{intact_undecodable} frame(s) reached sipnab intact and could not be decoded at all, so nothing in them was analyzed (see the NOT DECODED line above for which link types, EtherTypes and IP protocols)`
+
+Part of the capture-quality summary. `{intact_undecodable}` frames arrived complete, but no sipnab decoder could read them, so sipnab analyzed nothing in them. The `NOT DECODED` line names the link types, EtherTypes and IP protocols.
+
+**What to do:** See the `NOT DECODED` line for the reasons. If the link type is the cause, convert the capture (for example `editcap -T ether`).
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -8157,22 +8223,6 @@ Every frame in the capture failed to decode.
 Part of the retention summary. sipnab discarded `{rotated}` of the oldest dialogs because the dialog store was full.
 
 **What to do:** Raise `--limit` to keep more dialogs.
-
-**Exit code:** None. This is a warning, and the run continues.
-
-### `{if_dropped} packet(s) dropped by the interface or its driver (a bigger buffer cannot recover these — check the NIC and its offloads)`
-
-Part of the capture-quality summary. The network interface or its driver dropped `{if_dropped}` packets before they reached the capture library.
-
-**What to do:** A larger buffer does not recover these. Check the network card and its offload settings.
-
-**Exit code:** None. This is a warning, and the run continues.
-
-### `{dropped} packet(s) dropped by the kernel capture buffer (raise -B/--buffer, narrow the BPF filter, or lower --snaplen)`
-
-Part of the capture-quality summary. The kernel capture buffer was full and lost `{dropped}` packets.
-
-**What to do:** Raise `-B`/`--buffer`, narrow the BPF filter, or lower `--snaplen`.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -8587,7 +8637,7 @@ Packet decoder error (library surface). sipnab does not decode the capture's lin
 
 - The link-layer header type is the DLT number. It tells the reader how each frame starts.
 - `{0}` is that number.
-- sipnab supports Ethernet, Linux cooked capture v1 and v2, raw IP, PPP and BSD loopback.
+- [Link types](encapsulations.md#link-types) lists the ones sipnab decodes.
 - In the `sipnab` program, every frame of such a capture fails this way.
 - The headless (`-N`) end-of-run summary reports `unsupported link type <N>`, and the run continues.
 

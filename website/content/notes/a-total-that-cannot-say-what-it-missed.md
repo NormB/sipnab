@@ -1,7 +1,7 @@
 +++
 title = "How sipnab reports what a capture missed"
 date = 2026-09-01
-updated = 2026-12-18
+updated = 2026-12-23
 description = "The counters that say which packets a capture lost or could not use, the markers a partial run adds to its output, and the record that ties an output back to the command that produced it."
 
 [extra]
@@ -11,12 +11,13 @@ kind = "feature"
 ## In short
 
 A count of calls only means something if you know whether sipnab saw all of the
-traffic. Three things can keep traffic out of the count:
+traffic. Four things can keep traffic out of the count:
 
 - The network or the operating system can drop packets before sipnab reads
   them.
 - sipnab can fail to decode some of them.
 - sipnab sets aside SIP on unexpected ports.
+- sipnab cannot read SIP over TLS without the keys.
 
 sipnab does three things about this:
 
@@ -32,31 +33,36 @@ that consume that output.
 
 ## What it does
 
-### Seven separate loss counters
+### Nine separate loss counters
 
 Each counter has a different cause and a different remedy. So sipnab keeps them
 apart instead of adding them together.
 
 MCP is the Model Context Protocol, the interface an AI agent uses to call
-sipnab's tools. Over MCP, the first six are in the `capture_quality` block of
+sipnab's tools. Over MCP, all but the last are in the `capture_quality` block of
 `capture_status`.
 
 | Counter | What it counts | What to do |
 |---|---|---|
 | `kernel_dropped_packets` | Packets the operating system discarded because the capture buffer was full. | Raise `-B`/`--buffer`, narrow the BPF filter, or lower `--snaplen`. |
 | `interface_dropped_packets` | Packets the network card or its driver discarded before the capture library saw them. | Look at the network card, its driver or the mirror port. A bigger buffer does not recover these. |
+| `unwritten_packets` | Captured packets a stop left behind, or that sipnab could not write to `-O`. From 0.5.302. | Look at the disk under `-O`, and stop the run once, not twice. |
 | `invalid_timestamps` | Packets whose recorded time was unusable, so sipnab stamped them with the current clock. | Nothing is missing, but every timing figure from the run (setup delay, jitter, call quality score, duration) rests on a substituted clock. |
 | `undecodable_frames` | Frames that arrived intact but that no sipnab decoder could read. | Separates "this capture holds no SIP" from "sipnab could not read this capture", which both show zero dialogs. |
+| `undecrypted_tls_records` | TLS records with application data that no key opened. The SIP in them is in no dialog. From 0.5.304. | Pass the key log the endpoint wrote during the capture with `--keylog`. |
 | `snapped_frames` | Frames the capture's own `--snaplen` cut short. | Raise `--snaplen` if you need RTP payload, audio export or a faithful re-emit. |
 | `incomplete_ip_datagrams` | IP datagrams whose first fragment arrived and whose later fragments never did. A SIP message in one is missing. | Fix a capture filter that tests ports: it passes only the first fragment. |
 | `unanalysed_sip_messages` | SIP whose source and destination ports are both outside `--portrange`. | Widen `--portrange` to the ports named in `unanalysed_busiest_ports`. |
 
-`capture_quality.degraded` is `true` when any of the first three counters is
+`capture_quality.degraded` is `true` when any of the first four counters is
 above zero. `degraded` leaves out `undecodable_frames`:
 
 - ARP is the protocol that maps addresses on a local network.
 - ARP is undecodable to sipnab and appears on almost every capture.
 - So the flag would always be true.
+
+It leaves out `undecrypted_tls_records` for the same reason: a link that also
+carries HTTPS always has some.
 
 `--portrange` defaults to `5060-5061`. sipnab recognizes SIP on other ports as
 SIP. Then it leaves it out of every dialog and count. Four keys report it:
@@ -213,9 +219,14 @@ sipnab -N -q -I tests/pcap-samples/sip-register.pcap --analyze --no-cli-print --
 
 ## Limits
 
+- Up to 0.5.303, TLS that sipnab could not decrypt was in no counter.
+  - A run over a file of SIP over TLS with no key exited 0.
+  - `--analyze` printed `No problems found`, and MCP answered `complete: true`.
+  - From 0.5.304 the counter is there, `--analyze` lists the records as a
+    `BLIND` finding, and a run that read nothing else exits 1.
 - `degraded: false` means no counter recorded a loss. It does not prove the
   capture saw every packet.
-  - Loss before the capture point is invisible to all three counters.
+  - Loss before the capture point is invisible to all of them.
   - Examples are an overloaded mirror port, a tap that copies one direction
     only, or a filter that excluded the traffic.
 - SIP set aside by `--portrange` does not change the exit status, and it does

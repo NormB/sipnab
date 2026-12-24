@@ -134,7 +134,8 @@ caller's leg. OpenSIPS builds it from the caller's Call-ID:
 3. Put `th_callid_prefix` (`DLGCH_` by default) in front.
 
 OpenSIPS also strips Via, Record-Route and Route, and replaces Contact.
-Without help, sipnab can tie the two legs only by timing, which is a guess.
+Without help, sipnab can tie the two legs by their SDP when OpenSIPS passes the
+SDP on unchanged, and otherwise only by timing, which is a guess.
 
 The `C` flag changes the Call-ID only when the call has a dialog
 (`create_dialog()`). Without a dialog, OpenSIPS leaves the Call-ID alone.
@@ -150,7 +151,8 @@ OpenSIPS.
 | [Copy the Call-ID into a header](#or-copy-the-call-id-into-a-header) | The script only: one `append_hf` line | `[sip] xcid_headers` naming the header | Yes | **Yes**: the caller's Call-ID, in the header | `tm`, `dialog` and `topology_hiding`, which `C` needs anyway, and `sipmsgops` for `append_hf` |
 
 sipnab reports which method joined a leg in `method`: `mapping`, `decoded` or
-`header`.
+`header` for these three, and `sdp` or `timing` without them. Either of the last two can
+be wrong.
 
 ### Have OpenSIPS send the mapping
 

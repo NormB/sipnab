@@ -1691,6 +1691,13 @@ fn parse_comparison<'a>(
             BOOL_OPERATOR_INVALID,
         )));
     }
+    if field.value_kind() == ValueKind::Number && matches!(op, Operator::Regex | Operator::InSubnet)
+    {
+        return Err(nom::Err::Failure(nom::error::Error::new(
+            op_at,
+            NUMBER_OPERATOR_INVALID,
+        )));
+    }
     let (input, _) = multispace0(input)?;
     let (input, value) = parse_value(input, &field, op, budget)?;
 
@@ -1908,6 +1915,11 @@ const BOOL_VALUE_INVALID: nom::error::ErrorKind = nom::error::ErrorKind::Separat
 /// has no order. Unused by every combinator here.
 const BOOL_OPERATOR_INVALID: nom::error::ErrorKind = nom::error::ErrorKind::LengthValueFn;
 
+/// The nom error kind for `=~` or `in_subnet` on a numeric field. A number has
+/// no text to search and is in no network, so the comparison would match
+/// nothing and say nothing. Unused by every combinator here.
+const NUMBER_OPERATOR_INVALID: nom::error::ErrorKind = nom::error::ErrorKind::NoneOf;
+
 /// The nom error kind for a bare value followed by more text that is neither
 /// `AND`, `OR`, `)` nor the end: the value held whitespace, or a combinator is
 /// missing. Unused by every combinator here.
@@ -1962,6 +1974,9 @@ fn parse_problem(kind: nom::error::ErrorKind) -> String {
         NUMBER_VALUE_INVALID => "the field compares with a finite number".to_string(),
         BOOL_VALUE_INVALID => "the field compares with true or false".to_string(),
         BOOL_OPERATOR_INVALID => "the field compares with == or !=".to_string(),
+        NUMBER_OPERATOR_INVALID => {
+            "the field is a number and compares with ==, !=, <, <=, > or >=".to_string()
+        }
         BARE_VALUE_SPACE => {
             "a value containing whitespace must be quoted, or AND/OR is missing".to_string()
         }
@@ -5101,6 +5116,29 @@ mod tests {
     fn compare_num_type_mismatch_is_false() -> Result<(), TestError> {
         assert!(!compare_num(3.0, &Operator::Eq, &Value::Str("3".into())));
         assert!(!compare_num(3.0, &Operator::Lt, &Value::Bool(false)));
+        Ok(())
+    }
+
+    /// `=~` and `in_subnet` on a numeric field are refused where they stand,
+    /// for every numeric field: accepted, they matched nothing with exit 0.
+    #[test]
+    fn a_number_takes_no_regex_and_no_subnet() -> Result<(), TestError> {
+        let mut numeric = 0;
+        for name in FIELD_NAMES {
+            let (_, field) = parse_field(name).map_err(|e| format!("{name}: {e}"))?;
+            if field.value_kind() != ValueKind::Number {
+                continue;
+            }
+            numeric += 1;
+            for comparison in ["=~ '^1'", "in_subnet 5"] {
+                let refused = FilterExpr::parse(&format!("{name} {comparison}"))
+                    .err()
+                    .ok_or_else(|| format!("{name} {comparison} is accepted"))?
+                    .to_string();
+                assert!(refused.contains("the field is a number"), "{refused}");
+            }
+        }
+        assert!(numeric > 5, "the numeric fields were found: {numeric}");
         Ok(())
     }
 

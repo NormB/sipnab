@@ -4627,7 +4627,7 @@ impl Config {
     ///
     /// Search order:
     /// 1. `explicit_path` (from `--config`) — must exist, errors if missing
-    /// 2. `$SIPNAB_CONFIG` environment variable
+    /// 2. `$SIPNAB_CONFIG` environment variable — must exist, errors if missing
     /// 3. `~/.config/sipnab/sipnab.toml`
     /// 4. `~/.sipnabrc`
     /// 5. `/etc/sipnab/sipnab.toml`
@@ -4644,8 +4644,8 @@ impl Config {
     /// when defaults were used).
     ///
     /// # Errors
-    /// The explicit path does not exist, or whichever file was found
-    /// cannot be read or parsed as TOML.
+    /// The path of `--config` or `$SIPNAB_CONFIG` does not exist, or whichever
+    /// file was found cannot be read or parsed as TOML.
     ///
     /// # Side effects
     /// Reads `$SIPNAB_CONFIG` and `$HOME`, probes candidate paths on the
@@ -4689,24 +4689,25 @@ impl Config {
     }
 
     /// Load the file `$SIPNAB_CONFIG` names, given as `env_path`. `Ok(None)`
-    /// when the variable is unset or names a file that does not exist, so the
-    /// search continues.
+    /// when the variable is unset or empty, so the search continues.
+    ///
+    /// The file must exist, as one `--config` names must: the operator chose
+    /// it, and running with the defaults instead looks like a run that read it.
     ///
     /// # Errors
-    /// As for `load_file`.
+    /// `crate::Error::ConfigNotFound` when the file does not exist; otherwise
+    /// as for `load_file`.
     fn load_from_env(env_path: Option<String>) -> Result<Option<LoadedConfig>, crate::Error> {
-        let Some(env_path) = env_path else {
+        let Some(env_path) = env_path.filter(|path| !path.is_empty()) else {
             return Ok(None);
         };
         let p = PathBuf::from(&env_path);
-        if p.exists() {
-            return Self::load_unshadowed(p).map(Some);
+        if !p.exists() {
+            return Err(crate::Error::ConfigNotFound {
+                path: format!("{env_path} (named by $SIPNAB_CONFIG)"),
+            });
         }
-        tracing::debug!(
-            "SIPNAB_CONFIG={} does not exist, continuing search",
-            env_path
-        );
-        Ok(None)
+        Self::load_unshadowed(p).map(Some)
     }
 
     /// Load the first of `candidates` that exists, warning about any later
@@ -6151,9 +6152,9 @@ filter = "/"
     }
 
     /// `$SIPNAB_CONFIG` naming a file that exists loads it, shadowing
-    /// nothing; naming one that does not exist lets the search continue.
+    /// nothing; naming one that does not is an error. Empty is unset.
     #[test]
-    fn the_env_path_is_loaded_only_when_its_file_exists() -> Result<(), TestError> {
+    fn the_env_path_is_loaded_and_must_exist() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("env.toml");
         std::fs::write(&path, "[capture]\ndevice = \"lo\"\n")?;
@@ -6163,8 +6164,19 @@ filter = "/"
         assert!(loaded.shadowed.is_empty());
 
         let missing = dir.path().join("absent.toml");
-        assert!(Config::load_from_env(Some(missing.display().to_string()))?.is_none());
+        let refused = Config::load_from_env(Some(missing.display().to_string()))
+            .err()
+            .ok_or("a file the operator named must exist")?
+            .to_string();
+        assert!(
+            refused.contains("not found") && refused.contains("$SIPNAB_CONFIG"),
+            "{refused}"
+        );
         assert!(Config::load_from_env(None)?.is_none());
+        assert!(
+            Config::load_from_env(Some(String::new()))?.is_none(),
+            "an empty value is unset"
+        );
         Ok(())
     }
 

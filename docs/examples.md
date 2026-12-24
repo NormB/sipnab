@@ -188,7 +188,8 @@ A one-flag diagnostic sweep. `--problems` keeps only these calls:
   - a NAT mismatch,
   - retransmits,
   - slow setup,
-  - a media asymmetry.
+  - a media asymmetry,
+  - late media.
 
 What to look for, below, gives the exact expression:
 
@@ -307,7 +308,7 @@ Capture on eth0, and keep only this user's calls. The filter matches From or To:
 sudo sipnab -d eth0 --filter "from.user == '1001' OR to.user == '1001'"
 ```
 
-The same capture with a CLI summary line per dialog instead of the TUI:
+The same capture as text instead of the TUI, with one JSON object per SIP message:
 
 ```bash
 sudo sipnab -N -d eth0 --filter "from.user == '1001' OR to.user == '1001'" --json
@@ -316,7 +317,8 @@ sudo sipnab -N -d eth0 --filter "from.user == '1001' OR to.user == '1001'" --jso
 **What to look for:**
 
 - The TUI's call list updates as new dialogs appear. Press `Tab` to switch to the RTP stream view. Press `Enter` on a stream to see jitter/loss/MOS history.
-- In CLI mode, each completed dialog is one line of JSON. Pipe to `jq` or `tee` to a log.
+- With `--json`, each SIP message is one line of JSON. Pipe to `jq` or `tee` to a log.
+  - For one line per call, use `--json-dialogs` instead. It prints when the run ends.
 
 **Pitfalls:**
 
@@ -482,10 +484,10 @@ The first command should print a diagnosis object like:
   - Go and check that firewall rule, port-forward or RTP port range.
   - When the ports agree, the hint stays quiet about them.
 - `diagnosis.nat_mismatch: true` is the usual root cause.
-  - The Contact header / Via address differs from the SDP `c=` line.
-  - This is common when the upstream SBC isn't rewriting Contact.
-- In the TUI's RTP stream view, look for one stream with packets and one with `0 packets received`.
-  - The second one is the silenced direction.
+  - RTP arrived from an address that no SDP in the call advertised.
+  - So the far end sends its audio to the advertised address, where nobody listens.
+- In the TUI's RTP stream view, look for a call with a stream in one direction only.
+  - sipnab lists a stream once it has seen a packet of it. The direction with no row is the silenced one.
 
 **Pitfalls:**
 
@@ -655,13 +657,17 @@ sudo tcpdump -i eth0 -n udp port 9060
 Confirm the HEP feed is producing dialogs:
 
 ```bash
-curl -s http://localhost:9100/v1/stats | jq
+# Run all of these, in order.
+export TOKEN=$(sudo sipnab --mint-token --api-signing-key-file /etc/sipnab/signing.key)
+curl -s -H "Authorization: Bearer $TOKEN" http://localhost:9100/v1/stats | jq
 ```
 
-Watch dialogs accumulate live:
+The listener above takes signed tokens only, so a request without one gets `401`.
+
+Watch dialogs accumulate live, in the same shell:
 
 ```bash
-watch -n 1 'curl -s http://localhost:9100/v1/dialogs?limit=5 | jq ".dialogs[] | {call_id, state}"'
+watch -n 1 'curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:9100/v1/dialogs?limit=5" | jq ".dialogs[] | {call_id, state}"'
 ```
 
 ### Take signaling from HEP and media off the wire, in one process
@@ -852,7 +858,8 @@ Build sipnab with the `tls` feature, or use `--features full`:
 cargo build --release --features tls,hep,api
 ```
 
-On the SIP user agent, set `SSLKEYLOGFILE` in its environment. The user agent is a different machine from the capture host:
+On the SIP user agent, set `SSLKEYLOGFILE` in its environment. The user agent is a different machine from the capture host.
+It must be a program that supports the variable: [The endpoint writes a key log](tls-capture.md#the-endpoint-writes-a-key-log) says which do.
 
 ```bash
 SSLKEYLOGFILE=/tmp/sipua.keylog /opt/myua/bin/start
@@ -1337,7 +1344,7 @@ The agent connects to `http://capture.example.com:8731/mcp` with `Authorization:
 ### Test the JSON-RPC handshake from a shell
 
 Each probe below sends the bearer token. So read it into the shell first.
-The three requests are independent. None of them carries a session on to the next. So run whichever one you need.
+Run `initialize` first. The requests after it need the session id it returns.
 
 ```bash
 TOKEN=$(cat /etc/sipnab/mcp-token)
@@ -1346,9 +1353,7 @@ TOKEN=$(cat /etc/sipnab/mcp-token)
 Initialize, pretending to be an MCP client. Keep the session id the server returns.
 
 - Every later request must carry it in `Mcp-Session-Id`.
-- The transport rejects a request that does not.
-- It answers HTTP 422 `Unexpected message, expect
-initialize request`:
+- The transport refuses a request without it: HTTP 400 `Bad Request: Session ID is required`:
 
 ```bash
 SID=$(curl -sS -D - -o /dev/null http://capture.example.com:8731/mcp \
@@ -2003,6 +2008,8 @@ See the MCP docs for the full client-side syntax.
   - `nat_mismatch`,
   - `no_media`,
   - `private_media_address`,
+  - `stun_sdp_mismatch`, an object that is present only when sipnab found that mismatch,
+  - `amplitude`, only on a run with `--retain-audio`,
   - free-form `hints`.
 - The five asymmetry booleans are filterable via the DSL, but aren't in the JSON shape.
   - If you need them in your output, use the MCP `find_problems` tool.
@@ -2423,18 +2430,20 @@ Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/si
 ```text
 Capture analysis: 2 finding(s) across 5 dialog(s), 0 stream(s), 23 frame(s) read.
 
-1. [MAJOR] Call failed 5xx/6xx — 2 call(s)
-   The call ended on a server-class or global failure (RFC 3261 §21.5, §21.6). Unlike a 4xx these are never an ordinary call outcome: something on the path or at the far end was unable to serve the request.
+1. [MAJOR] Call failed 5xx/6xx — 1 call(s)
+   The call ended on a server-class or global failure (RFC 3261 §21.5, §21.6). Unlike a 4xx these are never an ordinary call outcome: something on the path or at the far end was unable to serve the request. A callee who declined (600, 603, 607, 608) is not among them.
    Evidence:
-     - Call-ID decline-7c6d5e@198.51.100.30 | 198.51.100.30:5060 -> 198.51.100.40 | 2023-11-14 22:13:26.000 UTC | status_code=603 | Decline
      - Call-ID unavail-4e5f60@192.0.2.50 | 192.0.2.50:5060 -> 192.0.2.60 | 2023-11-14 22:13:32.000 UTC | status_code=503 | Service Unavailable
 
-2. [MINOR] Call failed 4xx — 2 call(s)
-   The call ended on a request failure (RFC 3261 §21.4). Many 4xx codes are ordinary call outcomes — 486 Busy Here, 404 for a misdialed number, 480 for a phone that is off — so this is listed to be ruled out rather than acted on. The codes are named below; a run of 403 or 408 is not an ordinary outcome.
+2. [MINOR] Call failed 4xx, or declined — 3 call(s)
+   The call ended on a request failure (RFC 3261 §21.4), or the callee declined it (600, 603, 607, 608). Many of these are ordinary call outcomes — 486 Busy Here, 603 Decline, 404 for a misdialed number, 480 for a phone that is off — so this is listed to be ruled out rather than acted on. The codes are named below; a run of 403 or 408 is not an ordinary outcome.
    Evidence:
      - Call-ID busy-3a2b1c@192.0.2.30 | 192.0.2.30:5060 -> 192.0.2.40 | 2023-11-14 22:13:23.000 UTC | status_code=486 | Busy Here
+     - Call-ID decline-7c6d5e@198.51.100.30 | 198.51.100.30:5060 -> 198.51.100.40 | 2023-11-14 22:13:26.000 UTC | status_code=603 | Decline
      - Call-ID notfound-1b2c3d@203.0.113.30 | 203.0.113.30:5060 -> 203.0.113.40 | 2023-11-14 22:13:29.000 UTC | status_code=404 | Not Found
 ```
+
+Up to 0.5.303, a call the callee declined (603) counts as a 5xx/6xx failure.
 
 `--json-analyze` emits **one object**, not one line per finding.
 
@@ -3331,9 +3340,9 @@ sipnab -N -I capture.pcap --export-vcon-when "from.user == '1001'" --export-vcon
 
 **Pitfalls:**
 
-- A filter selects **dialogs**.
-  - So a call whose INVITE was outside the capture has no dialog to match.
-  - Its packets are not written.
+- The vCon filter selects **dialogs**.
+  - A call whose INVITE is not in the capture is still a dialog, and a filter on `from.user` or `to.user` still finds it.
+  - Its container holds only the messages the capture has.
 - sipnab refuses to write its output over its input.
   - Name a different path. Use a different directory if you are working in place.
 
@@ -3405,7 +3414,7 @@ sipnab -N -I capture.pcap --digest-leak --alert-json --no-cli-print
 Findings arrive as one JSON object per detection:
 
 ```text
-{"alert":"digest","detail":"WeakAlgorithm: challenge uses algorithm=MD5 (should be SHA-256+)","src":"203.0.113.101","ts":"2026-05-05T12:34:56Z"}
+{"alert":"digest","detail":"WeakAlgorithm: challenge uses algorithm=MD5 (should be SHA-256+)","src":"203.0.113.101","ts":"2016-05-17T08:01:35.432231+00:00"}
 ```
 
 Group the accused sources and get a firewall rule with the evidence beside it:
@@ -3426,10 +3435,10 @@ sipnab -N -I capture.pcap --digest-leak --recommend-block fail2ban --quiet
 
 **Pitfalls:**
 
-- **The detector needs an alert channel, or it prints nothing.**
-  - `--digest-leak` on its own arms the detection, and has nowhere to put it.
-  - Pass `--alert-json`, or `--alert syslog`, or read it through `--recommend-block`.
-  - A run with neither looks exactly like a clean capture.
+- **Without an alert channel, a finding is only a log line.**
+  - `--digest-leak` on its own writes each finding to standard error in a line that starts with `WARN sipnab::alert: [ALERT] digest`. `--quiet` does not hide it.
+  - Pass `--alert-json` for JSON on standard output, or `--alert syslog`, or read it through `--recommend-block`.
+  - A script that discards standard error sees nothing.
 - This is a configuration audit, not a credential dump.
   - sipnab reports the weakness in the exchange.
   - It never prints the `response` hash. That hash is an offline attack against the subscriber's password.
@@ -4146,9 +4155,8 @@ sipnab -N -I capture.pcap --fraud-detect --business-hours 22-6 --alert-json --no
 
 - `--business-hours` without `--fraud-detect` arms nothing.
   - The second flag is what runs the detector.
-- As with every detector on this page, an alert channel is what makes the findings visible.
-  - Use `--alert-json`, `--alert syslog` or `--recommend-block`.
-  - With none of them, the run is silent.
+- As with every detector on this page, a finding without an alert channel is only a `WARN sipnab::alert: [ALERT]` line on standard error.
+  - Use `--alert-json`, `--alert syslog` or `--recommend-block` to send it somewhere.
 
 ---
 
@@ -4562,8 +4570,8 @@ The digests differ on every run, because each export writes a new `created_at`.
 
 **Pitfalls:**
 
-- `--retain-audio` is what puts audio inside the containers. It **requires `--mcp`**.
-  - The MCP server is the only batch-mode consumer that can read the buffers back.
+- `--retain-audio` is what puts audio inside the containers. Start the MCP server with it.
+  - The CLI export (`--export-vcon`) and the REST API use the same flag.
   - Without it, `capture_completeness.media` reads `none-decodable`.
   - That reports the run, and never claims the call was silent.
 - Unlike its file-writing neighbors, this tool writes nothing and needs no `--mcp-file-root`.
@@ -4947,11 +4955,12 @@ sipnab refuses to start when it cannot read the key. It does not capture everyth
 
 **What to look for:**
 
-- This works for **TLS 1.2 RSA key exchange only**.
+- This works for **TLS 1.2 RSA key exchange only**, with an AES-GCM suite.
   - Those are the handshakes with no forward secrecy.
   - The client encrypts the pre-master secret to the server's key. So that key recovers it afterwards.
 - If the decryption produces nothing, look at the cipher suite in the handshake before suspecting the key.
   - An ECDHE or DHE suite is doing exactly the job it exists to do.
+  - Up to 0.5.303, sipnab also decrypts nothing when both ends agreed on the extended master secret, the default of OpenSSL 3. From 0.5.304 it does.
 
 **Pitfalls:**
 
@@ -5612,13 +5621,17 @@ sudo sipnab -N -d eth0 -O /var/capture/sip.pcapng --pcapng \
 - So anything else in `/var/capture` stays.
 - Leave it off whenever the capture is evidence you cannot retake.
 
-Decrypt SIPS signaling with a TLS key log, and export decryptable pcapng.
+Decrypt SIPS signaling with a TLS key log, and export a pcapng that holds the keys.
 `--keylog` is the SIP/TLS NSS keylog. It covers signaling only, and it does not decrypt media.
 
 ```bash
 sudo sipnab -N -d eth0 --keylog /tmp/sslkeys.log --keylog-watch \
-     -O decrypted.pcapng --pcapng
+     -O with-keys.pcapng --pcapng --pcap-export-mode encrypted+dsb
 ```
+
+- Anyone who has that file can read the calls in it.
+- For plain SIP in the file and no keys, use `--pcap-export-mode decrypted`.
+- Without `--pcap-export-mode`, the file holds the encrypted packets and no keys.
 
 SRTP needs media keys instead:
 

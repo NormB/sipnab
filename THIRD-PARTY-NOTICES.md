@@ -238,7 +238,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | lab | 0.11.0 | MIT |
 | lazy_static | 1.5.0 | MIT OR Apache-2.0 |
 | leb128fmt | 0.1.0 | MIT OR Apache-2.0 |
-| libc | 0.2.191 | MIT OR Apache-2.0 |
+| libc | 0.2.192 | MIT OR Apache-2.0 |
 | libloading | 0.8.9 | ISC |
 | libloading | 0.9.1 | ISC |
 | libm | 0.2.16 | MIT |

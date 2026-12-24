@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 
-use crate::capture::sweep::SweepOutcome;
+use crate::capture::sweep::{READ_IN_PART, SweepOutcome};
 use crate::output::ReportFormat;
 
 /// The files `paths` name, in order: a file as given, a directory as the
@@ -48,8 +48,20 @@ pub fn render(answer: &SweepOutcome, format: ReportFormat) -> String {
         answer.matches.len(),
         super::plural(answer.files_total as u64, "file"),
     );
+    let in_part = answer
+        .unreadable
+        .iter()
+        .filter(|f| f.reason.starts_with(READ_IN_PART))
+        .count();
     if answer.complete {
         out.push_str("every file was read.\n");
+    } else if in_part > 0 {
+        let _ = writeln!(
+            out,
+            "not complete: {} of {} read, {in_part} of them only in part, so what was not read \
+             may hold a match.",
+            answer.files_examined, answer.files_total
+        );
     } else {
         let _ = writeln!(
             out,
@@ -76,15 +88,54 @@ pub fn render(answer: &SweepOutcome, format: ReportFormat) -> String {
         ));
     }
     for file in &answer.unreadable {
+        let (heading, why) = match file.reason.strip_prefix(READ_IN_PART) {
+            Some(why) => ("Read in part", why),
+            None => ("Not read", file.reason.as_str()),
+        };
         let _ = writeln!(
             out,
-            "Not read: {}: {}",
+            "{heading}: {}: {}",
             super::clean(&file.filename),
-            super::clean(&file.reason)
+            super::clean(why)
         );
     }
     if let Some(why) = answer.stopped_because {
         let _ = writeln!(out, "Stopped early: {}", why.as_str());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::sweep::{outcome, unreadable_file};
+
+    /// A file read in part was read: the summary says so, and does not send
+    /// the reader to look for a file that would not open.
+    #[test]
+    fn a_file_read_in_part_is_not_called_unread() {
+        let partial = unreadable_file("a.pcap", &format!("{READ_IN_PART}9 records are encrypted"));
+        let text = render(
+            &outcome(Vec::new(), 2, 2, vec![partial], None),
+            ReportFormat::Text,
+        );
+        assert!(
+            text.contains("not complete: 2 of 2 read, 1 of them only in part"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Read in part: a.pcap: 9 records are encrypted"),
+            "{text}"
+        );
+
+        let closed = unreadable_file("b.pcap", "permission denied");
+        let text = render(
+            &outcome(Vec::new(), 1, 2, vec![closed], None),
+            ReportFormat::Text,
+        );
+        assert!(
+            text.contains("Not read: b.pcap: permission denied"),
+            "{text}"
+        );
+    }
 }

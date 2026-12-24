@@ -31,8 +31,9 @@
 //!   level explicitly (or explicitly clearing it) means ambient shell state can
 //!   never leak into a run — the latent inconsistency the copies suffered.
 //!
-//! * **No user config.** `HOME`, `XDG_CONFIG_HOME` and `SIPNAB_CONFIG` point
-//!   into an empty directory made for the run ([`config_isolation`]). Without
+//! * **No user config.** `HOME` and `XDG_CONFIG_HOME` point into an empty
+//!   directory made for the run and `SIPNAB_CONFIG` is empty
+//!   ([`config_isolation`]). Without
 //!   them a caller that passed no `-f` read whatever `~/.sipnabrc` the machine
 //!   running it held, so a result depended on whose machine ran it.
 //!
@@ -49,9 +50,9 @@ use std::process::Command;
 ///
 /// `Config::load` searches, from the environment, `$SIPNAB_CONFIG`, then
 /// `$XDG_CONFIG_HOME/sipnab/sipnab.toml` (or `$HOME/.config/...` when it is
-/// unset), then `$HOME/.sipnabrc`. Each one is pinned inside `home`, and
-/// `SIPNAB_CONFIG` names a file there that is never created, so all three
-/// miss. Pinning by value rather than removing keeps the list usable by the
+/// unset), then `$HOME/.sipnabrc`. The last two are pinned inside `home`, and
+/// `SIPNAB_CONFIG` is empty, which sipnab reads as unset, so all three miss.
+/// Pinning by value rather than removing keeps the list usable by the
 /// golden runner (`support/golden_cases.rs`), which sets variables and
 /// removes none.
 ///
@@ -62,10 +63,7 @@ pub fn config_isolation(home: &Path) -> [(&'static str, std::ffi::OsString); 3] 
     [
         ("HOME", home.as_os_str().to_owned()),
         ("XDG_CONFIG_HOME", home.join(".config").into_os_string()),
-        (
-            "SIPNAB_CONFIG",
-            home.join("no-such-config.toml").into_os_string(),
-        ),
+        ("SIPNAB_CONFIG", std::ffi::OsString::new()),
     ]
 }
 

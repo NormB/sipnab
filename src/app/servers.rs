@@ -60,6 +60,9 @@ pub struct Selection {
     /// Whether this run starts a HEP listener, resolved by the caller with
     /// `cli.hep_listen(config).is_some()` (`--hep-listen` / `[hep] listen`).
     pub hep_listening: bool,
+    /// What a run with no `-I` reads, from [`live_source_name`]: the name
+    /// `capture_status` and `GET /v1/stats` give the capture.
+    pub live_source: String,
     /// The REST API's certificate and key, resolved by the caller with
     /// `cli.api_tls_files(config)` (`--api-tls-cert` / `[api] tls_cert` and
     /// the key's pair).
@@ -654,23 +657,9 @@ pub fn start_servers(
     // beats `-d`, exactly as bootstrap resolves it.
     #[cfg(any(feature = "api", feature = "mcp"))]
     let capture_state = {
-        let (live, name) = match (cli.primary_input(), cli.capture_args.device.as_deref()) {
-            (Some(path), _) => (false, path.to_string()),
-            (None, Some(dev)) => (true, dev.to_string()),
-            // No -d and no -I: the capture layer picks a default. On Linux
-            // that is the "any" pseudo-device -- ALL interfaces at once,
-            // loopback included -- and on macOS/BSD a single device from the
-            // routing table. Name it as the capture layer will resolve it, so
-            // a reader is not told "auto" and left to guess whether that means
-            // one interface or every one.
-            (None, None) => (
-                true,
-                if cfg!(target_os = "linux") {
-                    "any (all interfaces)".to_string()
-                } else {
-                    "default (one interface, chosen by libpcap)".to_string()
-                },
-            ),
+        let (live, name) = match cli.primary_input() {
+            Some(path) => (false, path.to_string()),
+            None => (true, selection.live_source.clone()),
         };
         let mut state = crate::capture::session::CaptureState::describing(
             crate::capture::session::CaptureContext {
@@ -1206,6 +1195,38 @@ fn read_signing_key_file(path: &str, flag: &str) -> Vec<u8> {
     }
 }
 
+/// What a run with no `-I` reads, in the words of its flags.
+///
+/// Follows the order `bootstrap` plans a source in: an interface, with a HEP
+/// listener beside it when there is one, else the TLS libraries, else the
+/// listener alone. Only a run with none of them opens the default interface.
+#[must_use]
+pub fn live_source_name(cli: &Cli, config: &crate::config::Config) -> String {
+    let device = cli
+        .capture_args
+        .device
+        .as_deref()
+        .or(config.capture.device.as_deref());
+    let listener = cli
+        .hep_listen(config)
+        .map(|addr| format!("HEP listener on {addr}"));
+    match (device, listener) {
+        (Some(device), Some(listener)) => format!("{device} and {listener}"),
+        (Some(device), None) => device.to_string(),
+        (None, _) if cli.tls_args.uprobe_tls || !cli.tls_args.uprobe_library.is_empty() => {
+            "TLS libraries (uprobes)".to_string()
+        }
+        (None, Some(listener)) => listener,
+        // The capture layer picks a default. On Linux that is the "any"
+        // pseudo-device -- ALL interfaces at once, loopback included -- and on
+        // macOS/BSD a single device from the routing table. Named as the
+        // capture layer will resolve it, so a reader is not told "auto" and
+        // left to guess whether that means one interface or every one.
+        (None, None) if cfg!(target_os = "linux") => "any (all interfaces)".to_string(),
+        (None, None) => "default (one interface, chosen by libpcap)".to_string(),
+    }
+}
+
 /// Resolve the REST API auth config (signing keys + static secret +
 /// revocation file) from the CLI into a `crate::auth::VerifierConfig`.
 /// The `--api-signing-key-file` key is loaded first so it becomes the
@@ -1309,6 +1330,29 @@ pub fn resolve_mcp_verifier_config(cli: &Cli) -> crate::auth::VerifierConfig {
 
 #[cfg(all(test, feature = "api"))]
 mod tests {
+    /// A run names the source it reads: a HEP listener alone is not a capture
+    /// on every interface, and an interface from the config file counts.
+    #[test]
+    fn a_live_source_is_named_as_planned() {
+        let name = |args: &[&str], device: Option<&str>| {
+            let mut config = crate::config::Config::default();
+            config.capture.device = device.map(str::to_string);
+            let args = [&["sipnab", "-N"][..], args].concat();
+            super::live_source_name(&crate::cli::Cli::parse_from_args(args), &config)
+        };
+        let listen = &["-L", "127.0.0.1:9060"][..];
+        let both = "eth1 and HEP listener on 127.0.0.1:9060";
+        for (args, device, want) in [
+            (listen, None, "HEP listener on 127.0.0.1:9060"),
+            (listen, Some("eth1"), both),
+            (&["-d", "eth0"], Some("eth1"), "eth0"),
+            (&[], Some("eth1"), "eth1"),
+            (&["--uprobe-tls"], None, "TLS libraries (uprobes)"),
+        ] {
+            assert_eq!(name(args, device), want, "{args:?}, config {device:?}");
+        }
+    }
+
     /// Only a HEP listener with a secret has an authenticated path; the mode
     /// names it, and every other combination reports none.
     #[cfg(feature = "mcp")]
@@ -1336,6 +1380,7 @@ mod tests {
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
             hep_listening: false,
+            live_source: "eth0".to_string(),
             api_tls: (None, None),
             mcp_tls: (None, None),
             metrics_tls: (None, None),

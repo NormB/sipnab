@@ -12,11 +12,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-/// Maximum TLS record payload length (16384 + 2048 for expansion).
-const MAX_TLS_RECORD_LENGTH: u16 = 18432;
-
-/// Minimum TLS record header size: 1 (type) + 2 (version) + 2 (length).
-const TLS_RECORD_HEADER_LEN: usize = 5;
+pub use super::tls_header::application_data_headers;
+use super::tls_header::{
+    MAX_TLS_RECORD_LENGTH, TLS_RECORD_HEADER_LEN, is_plausible_version, is_record_type,
+    record_header_at,
+};
 
 /// A parsed TLS record from the record layer.
 #[derive(Debug, Clone)]
@@ -58,11 +58,6 @@ impl TlsContentType {
             _ => Self::Unknown(b),
         }
     }
-
-    /// Returns `true` if this is a recognized TLS content type.
-    fn is_valid(b: u8) -> bool {
-        matches!(b, 20..=23)
-    }
 }
 
 /// TLS protocol versions as declared in the record layer.
@@ -92,11 +87,6 @@ impl TlsVersion {
             _ => Self::Unknown(v),
         }
     }
-
-    /// Returns `true` if this looks like a plausible TLS version for the record layer.
-    fn is_plausible(v: u16) -> bool {
-        matches!(v, 0x0300..=0x0304)
-    }
 }
 
 /// Parse TLS records from a TCP payload.
@@ -112,47 +102,6 @@ impl TlsVersion {
 /// [`parse_tls_records_with_consumed`] instead.
 pub fn parse_tls_records(data: &[u8]) -> Vec<TlsRecord> {
     parse_tls_records_with_consumed(data).0
-}
-
-/// The record header at `offset` in `data`: content type byte, version and
-/// declared length; `None` when the bytes there are not a record header.
-///
-/// The one rule for where a record begins, read by
-/// [`parse_tls_records_with_consumed`] and [`application_data_headers`].
-fn record_header_at(data: &[u8], offset: usize) -> Option<(u8, u16, u16)> {
-    let header = data.get(offset..offset.checked_add(TLS_RECORD_HEADER_LEN)?)?;
-    let content_type_byte = header[0];
-    if !TlsContentType::is_valid(content_type_byte) {
-        return None;
-    }
-
-    let version = u16::from_be_bytes([header[1], header[2]]);
-    if !TlsVersion::is_plausible(version) {
-        return None;
-    }
-
-    let length = u16::from_be_bytes([header[3], header[4]]);
-    if length > MAX_TLS_RECORD_LENGTH {
-        return None;
-    }
-    // RFC 5246 §6.2.1: "Implementations MUST NOT send zero-length
-    // fragments of Handshake, Alert, or ChangeCipherSpec content types."
-    // RFC 8446 §5.1 repeats it for Handshake and says an Alert record
-    // "MUST contain exactly one message".
-    //
-    // Three types, not four, and the omission is the RFC's: "Zero-length
-    // fragments of Application data MAY be sent as they are potentially
-    // useful as a traffic analysis countermeasure." Applying the rule to
-    // all four would discard a countermeasure the specification invites.
-    //
-    // Worth refusing rather than merely recording, because this walk has
-    // to decide where one record ends and the next begins from the header
-    // alone. A shape no conformant peer emits is the only evidence
-    // available at that offset.
-    if length == 0 && matches!(content_type_byte, 20..=22) {
-        return None;
-    }
-    Some((content_type_byte, version, length))
 }
 
 /// Same as [`parse_tls_records`], but also returns how many leading bytes of
@@ -487,12 +436,12 @@ pub fn is_tls(data: &[u8]) -> bool {
     }
 
     let content_type = data[0];
-    if !TlsContentType::is_valid(content_type) {
+    if !is_record_type(content_type) {
         return false;
     }
 
     let version = u16::from_be_bytes([data[1], data[2]]);
-    if !TlsVersion::is_plausible(version) {
+    if !is_plausible_version(version) {
         return false;
     }
 
@@ -519,33 +468,6 @@ pub fn opens_record(segment: &[u8]) -> bool {
         return record_header_at(segment, next).is_some();
     }
     true
-}
-
-/// Count the ApplicationData record headers in one TCP segment.
-///
-/// For a run with no TLS key, which installs no decryptor and holds no
-/// stream state: it lets the run say that the capture holds TLS records it
-/// did not read. The walk starts at the first byte of the segment and follows
-/// the declared lengths, so the count is a lower bound: a record that begins
-/// in the middle of a segment, after the tail of a record from an earlier
-/// segment, is not seen. A record whose header is in the segment and whose
-/// body runs past its end is counted, because the header is the evidence.
-///
-/// # Returns
-///
-/// The number of ApplicationData headers found; 0 for a segment that does
-/// not begin with a TLS record header.
-#[must_use]
-pub fn application_data_headers(segment: &[u8]) -> u64 {
-    let mut count = 0;
-    let mut offset = 0usize;
-    while let Some((content_type_byte, _, length)) = record_header_at(segment, offset) {
-        if TlsContentType::from_byte(content_type_byte) == TlsContentType::ApplicationData {
-            count += 1;
-        }
-        offset += TLS_RECORD_HEADER_LEN + usize::from(length);
-    }
-    count
 }
 
 // ---------------------------------------------------------------------------

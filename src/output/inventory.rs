@@ -28,7 +28,8 @@
 //! anything, and nothing here detects that. In particular the record never
 //! says its binary is a verified release: [`SIGNATURE_STATE`] is always
 //! `unverified`, and the controller compares [`BinaryInfo::sha256`] with the
-//! release's attested `SHA256SUMS.txt`.
+//! binary inside the release's attested tarball or package: `SHA256SUMS.txt`
+//! lists those files, not the binary.
 
 use std::sync::OnceLock;
 
@@ -45,7 +46,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// A process cannot verify the binary it is running against a release
 /// attestation without the attestation's trust root, and a process that
 /// could be tampered with would report "verified" as easily as anything
-/// else. The check belongs to whoever holds the release's `SHA256SUMS.txt`.
+/// else. The check belongs to whoever holds the release's attested files.
 pub const SIGNATURE_STATE: &str = "unverified";
 
 /// The most HEP senders one inventory lists.
@@ -650,9 +651,10 @@ pub fn config_info(record: Option<&RunRecord>) -> ConfigInfo {
 pub fn signature_info() -> SignatureInfo {
     SignatureInfo {
         state: SIGNATURE_STATE.to_string(),
-        note: "sipnab does not verify its own binary. Compare binary.sha256 \
-               with SHA256SUMS.txt of the release, after `gh attestation \
-               verify SHA256SUMS.txt --repo NormB/sipnab`."
+        note: "sipnab does not verify its own binary. Verify the release's \
+               tarball or package for this host with `gh attestation verify \
+               <file> --repo NormB/sipnab`, unpack it, and compare the sha256 \
+               of its sipnab with binary.sha256."
             .to_string(),
     }
 }

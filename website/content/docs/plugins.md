@@ -228,7 +228,7 @@ INCOMPLETE RUN — this report does not describe the whole capture:
 |---|---|
 | `plugin <path>: cannot read plugin: <path>: No such file or directory (os error 2)` | The path is wrong. `cargo build` writes the module under `target/wasm32-unknown-unknown/release/`. |
 | `plugin <path>: not a valid WASM module:`, then the parser's report | The file is not a WebAssembly module. Build with `--target wasm32-unknown-unknown`, and pass the `.wasm` file. |
-| `Error: unexpected argument '--plugin' found`, and exit `2` | The build left out the `plugins` feature, so the binary has no `--plugin` flag. `sipnab --version` lists the features. The gnu tarballs, the full `.deb`/`.rpm` and the macOS tarball have `plugins`, through `full`; the musl tarballs and the `-noaudio` packages do not. A source build needs `--features plugins` or `--features full`. |
+| `error: unexpected argument '--plugin' found`, and exit `2` | The build left out the `plugins` feature, so the binary has no `--plugin` flag. `sipnab --version` lists the features. The gnu tarballs, the full `.deb`/`.rpm` and the macOS tarball have `plugins`, through `full`; the musl tarballs and the `-noaudio` packages do not. A source build needs `--features plugins` or `--features full`. |
 
 A plugin that loads and then fails on one dialog drops only its findings for
 that dialog, and the run goes on: see `plugin {} on {}: {e}` in

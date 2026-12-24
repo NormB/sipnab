@@ -861,6 +861,22 @@ fn from_history(
             &stop,
         );
         read.bytes_read = read.bytes_read.saturating_add(file.bytes);
+        // The file the writer holds open ends in a record it has not finished,
+        // which is no reason to call the answer partial.
+        let partial = (newest.as_ref() != Some(&file.path))
+            .then(|| outcome.why_partial())
+            .flatten();
+        if outcome.error.is_none()
+            && let Some(why) = partial
+        {
+            read.unread.push(Unread {
+                file: crate::capture::sweep::bound(&name),
+                reason: crate::capture::sweep::bound(&format!(
+                    "{}{why}",
+                    crate::capture::sweep::READ_IN_PART
+                )),
+            });
+        }
         match outcome.error {
             None => read.files_read += 1,
             Some(_) if Instant::now() >= deadline => {

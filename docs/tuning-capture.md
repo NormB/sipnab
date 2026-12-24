@@ -132,8 +132,9 @@ The REST API and MCP report the same pair on the capture-quality object:
 - `unwritten_packets` counts the captured packets a stop left behind or `-O` did
   not take. It moves when the capture ends. In Prometheus it is
   `sipnab_capture_unwritten_packets_total`.
-- They sit beside the `invalid_timestamps`, `undecodable_frames` and
-  snapped-frame counts. Those make up the rest of a capture's quality.
+- They sit beside the `invalid_timestamps`, `undecodable_frames`,
+  `undecrypted_tls_records` (from 0.5.304) and snapped-frame counts. Those make
+  up the rest of a capture's quality.
 - See [`GET /v1/stats`](rest-api.md#get-v1stats).
 
 > **What a drop does to the analysis.**
@@ -264,8 +265,8 @@ it does this:
 - It compiles one from `--portrange` (default 5060-5061).
 - It then adds an arm that reaches SIP inside one VLAN tag, QinQ, a PPPoE
   Session header or an MPLS label stack.
-- It logs the expression it installed. So `-v` shows you exactly what the
-  kernel is running.
+- It logs the expression it installed, on standard error, in the line that
+  starts `Auto-generated BPF filter:`. Any live `-N` run shows it.
 
 The baseline is therefore signaling-only already. This section is about
 narrowing further or about letting media back in.
@@ -334,7 +335,7 @@ recognize as an option is the filter. sipnab refuses an option that comes
 after it, with exit `2`:
 
 ```text
-Error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
+error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
 ```
 
 A SIP word as the filter, as `sngrep` and `sipgrep` take, does not compile

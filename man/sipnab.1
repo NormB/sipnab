@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.5.303" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.5.304" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -737,7 +737,7 @@ Also read from \fBSIPNAB_API_SIGNING_KEY\fR.
 Read one REST API HMAC signing key from a file (contents trimmed). Prepended to any \-\-api\-signing\-key values so it is the minting key.
 .TP
 \fB\-\-api\-revoked\-file\fR \fIFILE\fR
-Revocation denylist file for REST API tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
+Revocation denylist file for REST API tokens, one entry per line (blanks and \fB#\fR comments ignored): a token \fBid\fR, \fBjti:<jti>\fR for one token, or \fB<id> not\-before=<RFC 3339 time>\fR for those minted before it. Reloaded when the file changes.
 .TP
 \fB\-\-api\-token\-ttl\fR \fISECS\fR
 TTL in seconds for a minted REST API token (used with \-\-mint\-token). 3600 when not given, except that a \fB\-\-token\-scope fleet\-report\fR token needs it given.
@@ -839,7 +839,7 @@ Also read from \fBSIPNAB_MCP_SIGNING_KEY\fR.
 Read one HTTP MCP HMAC signing key from a file (contents trimmed). Prepended to any \-\-mcp\-signing\-key values so it is the minting key.
 .TP
 \fB\-\-mcp\-revoked\-file\fR \fIFILE\fR
-Revocation denylist file for HTTP MCP tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
+Revocation denylist file for HTTP MCP tokens, one entry per line, in the form of \fB\-\-api\-revoked\-file\fR (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
 .TP
 \fB\-\-mcp\-token\-ttl\fR \fISECS\fR
 TTL in seconds for a minted HTTP MCP token (used with \-\-mint\-token). 3600 when not given.
@@ -923,7 +923,7 @@ Let an agent ask the live relay what it is holding (\fBquery_relay\fR).
 Let an agent read a vCon from the operator's \fB[vcon_fetch]\fR store by uuid (\fBfetch_vcon\fR), which connects to it.
 .TP
 \fB\-\-mcp\-allow\-tls\-capture\fR
-Let an agent install kernel uprobes and read TLS plaintext (\fBstart_tls_capture\fR, \fBstop_tls_capture\fR).
+Let an agent install kernel uprobes and read TLS plaintext (\fBstart_tls_capture\fR). \fBstop_tls_capture\fR answers without it.
 .TP
 \fB\-\-mcp\-allow\-save\-findings\fR
 Permit the \fBsave_findings\fR MCP tool to record an agent's conclusion.
@@ -1145,15 +1145,15 @@ Default: \fB1\fR.
 Mint a signed bearer token from the first configured signing key, print it to stdout, and exit. TTL comes from \-\-api\-token\-ttl (or \-\-mcp\-token\-ttl); id from \-\-token\-id (or auto\-derived). Does NOT start capture or any server.
 .TP
 \fB\-\-token\-id\fR \fIID\fR
-Token id (jti) for \-\-mint\-token. Defaults to a derived unique id.
+Token id for \-\-mint\-token: the \fBid\fR that \fB\-\-api\-revoked\-file\fR and \fB\-\-mcp\-revoked\-file\fR name to refuse every token minted for it. Defaults to a derived unique id. Each token also carries a random \fBjti\fR of its own.
 .TP
 \fB\-\-token\-scope\fR \fISCOPE\fR
-Scope for \-\-mint\-token: \fBfull\fR (default), \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR or \fBinventory\fR.
+Scope for \-\-mint\-token: \fBfull\fR (default), \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR, \fBinventory\fR, \fBfleet\-report\fR, \fBfleet\-admin\fR or \fBfleet\-drill\fR.
 Values: \fBfull\fR, \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR, \fBinventory\fR, \fBfleet\-report\fR, \fBfleet\-admin\fR, \fBfleet\-drill\fR.
 Default: \fBfull\fR.
 .TP
 \fB\-\-token\-audience\fR \fIAUDIENCE\fR
-The surface the token is for: \fBapi\fR or \fBmcp\fR, which the signing key sets when this is absent, or \fBfleet\fR, a fleet center (\fBsipnab fleet serve\fR), minted from the center's key given as \fB\-\-api\-signing\-key\-file\fR. \fBfleet\-report\fR and \fBfleet\-admin\fR tokens are always \fBfleet\fR; a center's \fBinventory\fR, \fBfull\fR or \fBadmin\fR reader needs \fB\-\-token\-audience fleet\fR. An instance's REST API refuses a \fBfleet\fR token, and a center an instance's.
+The surface the token is for: \fBapi\fR or \fBmcp\fR, which the signing key sets when this is absent, or \fBfleet\fR, a fleet center (\fBsipnab fleet serve\fR), minted from the center's key given as \fB\-\-api\-signing\-key\-file\fR. \fBfleet\-report\fR and \fBfleet\-admin\fR tokens are always \fBfleet\fR; a center's \fBinventory\fR, \fBmetrics\fR, \fBfull\fR or \fBadmin\fR reader needs \fB\-\-token\-audience fleet\fR. An instance's REST API refuses a \fBfleet\fR token, and a center an instance's.
 Values: \fBapi\fR, \fBmcp\fR, \fBfleet\fR.
 .TP
 \fB\-\-token\-members\fR \fIPATTERNS\fR
@@ -1579,13 +1579,13 @@ System-wide configuration file.
 Success.
 .TP
 .B 1
-Runtime failure \(em capture error, I/O error, a capture file that was not read in full (a truncated pcap, a member that would not open, a BPF filter that would not compile against one), a \fB\-\-plugin\fR that would not load, or sipnab could not produce a requested report (e.g. \fB\-\-call\-report\fR Call\-ID not found). Also a refused configuration: a config file sipnab cannot read, or a value in it sipnab refuses, whichever startup step refuses it.
+Runtime failure \(em capture error, I/O error, a capture file that was not read in full (a truncated pcap, a member that would not open, a BPF filter that would not compile against one), a \fB\-\-plugin\fR that would not load, or sipnab could not produce a requested report (e.g. \fB\-\-call\-report\fR Call\-ID not found). From 0.5.304, also a run over capture files that read no SIP and no RTP and could not read what was there. Also a refused configuration: a config file sipnab cannot read, or a value in it sipnab refuses, whichever startup step refuses it.
 .TP
 .B 2
 Invalid usage \(em bad flag value or combination given on the command line, or a flag whose feature is not compiled into this binary. A refusal that a flag takes part in (a flag value, or a pair with one half from a flag and the other from the config file) is this code. A relay question the run cannot ask also exits \fB2\fR before the run reads anything: \fB\-\-relay\-stats\fR, \fB\-\-relay\-stats\-call\fR, \fB\-\-relay\-stats\-list\fR, \fB\-\-relay\-stats\-interval\fR or \fB\-\-relay\-compare\fR with no \fB\-\-rtpengine\-control\fR, on a run that reads a capture file, or naming an address that is not \fBIP:port\fR.
 .TP
 .B 3
-A check failed \(em the tool worked and the input failed a check you asked for. \fB\-\-lint \-\-lint\-fail\-on <severity>\fR found a conformance finding at or above that severity, an \fB\-\-expect\fR rule failed, \fB\-\-vcon\-validate\fR found the container invalid, or the vCon forwarder stopped because the store answered \fB401\fR or \fB403\fR (\fB\-\-vcon\-forward\fR). Distinct from \fB1\fR on purpose: \fB1\fR means the tool failed, \fB3\fR means the input did.
+A check failed \(em the tool worked and the input failed a check you asked for. \fB\-\-lint \-\-lint\-fail\-on <severity>\fR found a conformance finding at or above that severity, an \fB\-\-expect\fR rule failed, \fB\-\-vcon\-validate\fR found the container invalid, or the vCon forwarder or fetcher stopped because the store answered \fB401\fR or \fB403\fR (\fB\-\-vcon\-forward\fR, \fB\-\-vcon\-fetch\fR). Distinct from \fB1\fR on purpose: \fB1\fR means the tool failed, \fB3\fR means the input did.
 .TP
 .B 101
 Internal failure \(em sipnab panicked. Its panic hook writes a crash report and ends the process with \fB101\fR. With \fB[crash] core = true\fR it aborts instead, so the kernel can write a core dump, and the shell reports the signal (\fB134\fR for \fBSIGABRT\fR).

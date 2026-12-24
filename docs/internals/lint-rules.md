@@ -244,7 +244,7 @@ Measured on 2026-08-28 against the local validation corpus:
 | Rule | Dialogs | Reading |
 |---|---|---|
 | `SIP-3261-17.1.1.3-ACK-BRANCH-MISMATCH` | 129 (0.3%) | Real hits, and the rate is the one that matters: a rule that read every `ACK` rather than only the non-2xx ones would have fired on a large share of the 39,239. |
-| `SIP-3261-12.1.1-RECORD-ROUTE-NOT-COPIED` | 55 (0.1%) | Real hits. |
+| `SIP-3261-12.1.1-RECORD-ROUTE-NOT-COPIED` | 55 (0.1%) | Counted before 0.5.304, when the rule also took the `200` to a `CANCEL` for the answer to the `INVITE`. Some of the 55 can be that false alarm. |
 | `SDP-7587-7-OPUS-RTPMAP-RATE` | 16 | Real hits. |
 | `SDP-3264-8.3.2-DYNAMIC-PT-REBOUND` | 2 | Real hits, and rare, which is what a rule about a re-`INVITE` changing a codec binding should be. |
 | `SIP-3261-16.6-RECORD-ROUTE-NOT-LOOSE` | 0 | **Exercised and declined.** `RECORD-ROUTE-NOT-COPIED` fires 55 times on the same corpus, and it only reaches its own body when a request carries a bracketed `Record-Route` — the exact values this rule reads. So the corpus does hold recorded routes, and every one of them carries `lr`. |

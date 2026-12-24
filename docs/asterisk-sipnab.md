@@ -199,7 +199,7 @@ sipnab ties the two legs by their timing. To tie them on a header instead, see
 
 - its SIP transactions with their timings,
 - for each audio stream, its packets, jitter, loss and estimated
-  [MOS](glossary.md#mos) (call quality on a scale from 1 to 5).
+  [MOS](glossary.md#mos) (estimated call quality, from 1.0 to 4.5).
 
 Reading a file needs no root. The first line finds the caller's leg in the
 capture from "Watch a call through Asterisk":
@@ -272,6 +272,9 @@ The answer names Asterisk's leg:
   ]
 }
 ```
+
+The answer also has `th_callid`, `null` here: it is about OpenSIPS
+[topology hiding](opensips-sipnab.md#calls-through-topology-hiding).
 
 `timing_heuristic` means that sipnab matched the legs for two reasons:
 

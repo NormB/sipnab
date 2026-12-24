@@ -28,7 +28,7 @@ With Kamailio, this is how a vCon server gets vCons at all.
 
 - No released Kamailio (6.1 and earlier) has a SIPREC module to record with,
   as [the vCon server guide](@/docs/vcon-server.md#with-kamailio-a-gap) explains. A
-  `siprec` module reached Kamailio's development branch on 2026-12-02;
+  `siprec` module reached Kamailio's development branch on 2026-12-11;
   Kamailio has not shipped it in a release yet.
 - [With Kamailio](#with-kamailio) says what changes.
 

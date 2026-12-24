@@ -44,7 +44,40 @@ test.describe('homepage', () => {
     // whole page, and the homepage writes every version as `v0.5.x` -- there
     // is no word boundary between the `v` and the `0`, so it could never match,
     // and no workflow ran it to find that out.
-    await expect(page.locator('.hero-title .version-badge')).toHaveText(/^v\d+\.\d+\.\d+$/);
+    await expect(page.locator('.hero-facts .version-badge')).toHaveText(/^v\d+\.\d+\.\d+$/);
+  });
+
+  // The bar's entries, the hero's command and the footer's groups all have to
+  // fit the narrowest screen WCAG 1.4.10 names, and one row where the bar shows.
+  test('the homepage never scrolls sideways, and the bar is one row where it shows', async ({ page }) => {
+    for (const width of [320, 390, 768, 901, 1100, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/');
+      const over = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(over, `at ${width} px`).toBeLessThanOrEqual(0);
+      if (width > 900) {
+        const fits = await page.locator('.nav-inner').evaluate((e) => e.scrollWidth <= e.clientWidth);
+        expect(fits, `the bar's entries fit at ${width} px`).toBe(true);
+        await expect(page.locator('#nav-toggle')).toBeHidden();
+      }
+    }
+  });
+
+  test('on a phone the Docs menu opens in place and the links after it stay in reach', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+    await page.locator('#nav-toggle').click();
+    const github = page.locator('#nav-links > a', { hasText: 'GitHub' });
+    await expect(github).toBeInViewport();
+    await expect(page.locator('.nav-drop-menu')).toBeHidden();
+    await page.locator('#nav-drop-btn').click();
+    await expect(page.locator('.nav-drop-menu')).toBeVisible();
+    await github.scrollIntoViewIfNeeded();
+    await expect(github).toBeInViewport();
+    await page.locator('#nav-drop-btn').click();
+    await expect(page.locator('.nav-drop-menu')).toBeHidden();
   });
 
   test('every download link points at a real release asset host', async ({ page }) => {

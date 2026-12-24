@@ -588,7 +588,7 @@ pub fn run_to_exit(args: &[&str], log: &str, wait: Duration) -> Result<Finished,
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", home.path().join(".config"))
-        .env("SIPNAB_CONFIG", home.path().join("no-such-config.toml"))
+        .env("SIPNAB_CONFIG", "")
         .env("SIPNAB_LOG", log)
         .env("NO_COLOR", "1")
         .stdin(Stdio::null())

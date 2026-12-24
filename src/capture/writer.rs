@@ -176,6 +176,17 @@ impl RecordFile {
         Ok(())
     }
 
+    /// Replace everything written so far with `bytes`, in the file and in the
+    /// buffer.
+    fn restart(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.on_disk = 0;
+        self.take_back()?;
+        self.buf.clear();
+        self.packets = 0;
+        self.buf.extend_from_slice(bytes);
+        Ok(())
+    }
+
     /// Cut the file back to its last whole record.
     fn take_back(&mut self) -> std::io::Result<()> {
         use std::io::{Seek, SeekFrom};
@@ -234,22 +245,29 @@ struct RawPcapWriter {
     out: RecordFile,
 }
 
+/// The classic pcap global header: little-endian, version 2.4, microsecond
+/// timestamps, `link_type`.
+fn global_header(link_type: i32) -> [u8; 24] {
+    let mut header = [0u8; 24];
+    header[0..4].copy_from_slice(&0xA1B2_C3D4u32.to_le_bytes());
+    header[4..6].copy_from_slice(&2u16.to_le_bytes()); // version major
+    header[6..8].copy_from_slice(&4u16.to_le_bytes()); // version minor
+    // thiszone + sigfigs stay zero
+    header[16..20].copy_from_slice(&RAW_PCAP_SNAPLEN.to_le_bytes());
+    header[20..24].copy_from_slice(&(link_type as u32).to_le_bytes());
+    header
+}
+
 impl RawPcapWriter {
     /// Create the file and write the canonical little-endian global header
     /// (magic `d4c3b2a1`, version 2.4, microsecond timestamps).
     fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode) -> Result<Self> {
         use std::io::Write;
+        // Classic pcap has no block for keys, so no export mode puts any here.
         let file = crate::new_file::open_for_write(path, mode, 0o666)
             .with_context(|| format!("Failed to create output file '{}'", path.display()))?;
         let mut out = RecordFile::new(file);
-        let mut header = [0u8; 24];
-        header[0..4].copy_from_slice(&0xA1B2_C3D4u32.to_le_bytes());
-        header[4..6].copy_from_slice(&2u16.to_le_bytes()); // version major
-        header[6..8].copy_from_slice(&4u16.to_le_bytes()); // version minor
-        // thiszone + sigfigs stay zero
-        header[16..20].copy_from_slice(&RAW_PCAP_SNAPLEN.to_le_bytes());
-        header[20..24].copy_from_slice(&(link_type as u32).to_le_bytes());
-        out.write_all(&header)
+        out.write_all(&global_header(link_type))
             .with_context(|| format!("Failed to write pcap header to '{}'", path.display()))?;
         Ok(Self { out })
     }
@@ -316,6 +334,9 @@ pub struct PcapWriter {
     base_path: PathBuf,
     /// Link-layer type (pcap integer value).
     link_type_raw: i32,
+    /// Whether `link_type_raw` stands in for the one the first packet names:
+    /// the file was opened before any packet came.
+    link_type_to_follow: bool,
     /// Whether to use PCAP-NG format.
     use_pcapng: bool,
     /// Current file sequence number (0 for the first file).
@@ -559,7 +580,13 @@ impl PcapWriter {
         // counts the SHB + IDB header bytes so rotation fires at the real
         // file size.
         let (backend, header_bytes) = if pcapng {
-            create_pcapng_backend(path, &interfaces, provenance.as_deref(), create)?
+            create_pcapng_backend(
+                path,
+                &interfaces,
+                provenance.as_deref(),
+                create,
+                export_mode,
+            )?
         } else {
             (
                 WriterBackend::Pcap(RawPcapWriter::create(path, link_type, create)?),
@@ -578,6 +605,7 @@ impl PcapWriter {
             backend,
             base_path: path.to_path_buf(),
             link_type_raw: link_type,
+            link_type_to_follow: false,
             use_pcapng: pcapng,
             sequence: 0,
             bytes_written: header_bytes,
@@ -658,6 +686,39 @@ impl PcapWriter {
     pub fn rotate_on_signal(mut self) -> Self {
         self.on_signal = true;
         self
+    }
+
+    /// Take the link type from the first packet, for a file opened before one
+    /// came; and put the header in the file now.
+    ///
+    /// A live run's output exists from the start, so what waits for the file
+    /// finds it, a rotation has something to rotate, and a link that stays
+    /// silent leaves a valid file with no packets.
+    ///
+    /// # Errors
+    ///
+    /// The header could not be written.
+    pub fn before_the_first_packet(mut self) -> Result<Self> {
+        self.link_type_to_follow = true;
+        self.flush_at(Instant::now())?;
+        Ok(self)
+    }
+
+    /// Declare `link_type` in the open file when it is the first packet's and
+    /// the file named another in its place. No packet is in the file yet, so
+    /// the header is all there is to change; pcapng states a link type with
+    /// each interface, and that is written later.
+    fn adopt_link_type(&mut self, link_type: i32) -> Result<()> {
+        if !std::mem::take(&mut self.link_type_to_follow) || link_type == self.link_type_raw {
+            return Ok(());
+        }
+        self.link_type_raw = link_type;
+        if let WriterBackend::Pcap(w) = &mut self.backend {
+            w.out
+                .restart(&global_header(link_type))
+                .context("pcap header write")?;
+        }
+        Ok(())
     }
 
     /// Write each packet to the file as it arrives (`--packet-buffered`)
@@ -808,6 +869,7 @@ impl PcapWriter {
             );
         }
         self.offered += 1;
+        self.adopt_link_type(packet.link_type)?;
         // A frame the kernel truncated at snaplen goes into the output at its
         // captured length, and nothing in the file says the rest existed. The
         // count is right, every frame is there, and each one stops early —
@@ -1269,6 +1331,7 @@ impl PcapWriter {
                 &self.interfaces,
                 self.provenance.as_deref(),
                 self.create,
+                self.export_mode,
             )?
         } else {
             (
@@ -1434,9 +1497,16 @@ fn create_pcapng_backend(
     interfaces: &[InterfaceEntry],
     provenance: Option<&str>,
     mode: crate::new_file::CreateMode,
+    export_mode: PcapExportMode,
 ) -> Result<(WriterBackend, u64)> {
-    let file = crate::new_file::open_for_write(path, mode, 0o666)
-        .with_context(|| format!("Failed to create output file '{}'", path.display()))?;
+    // The session keys in the file open every call it holds, and sipnab
+    // refuses to read a key log other users can read.
+    let file = if export_mode.include_dsb() {
+        crate::new_file::open_owner_only(path, mode)
+    } else {
+        crate::new_file::open_for_write(path, mode, 0o666)
+    }
+    .with_context(|| format!("Failed to create output file '{}'", path.display()))?;
     let buf_writer = RecordFile::new(file);
 
     // Section Header Block with producer + OS, so the file is self-describing.
@@ -1527,12 +1597,19 @@ fn describe_link_type(link_type: i32) -> String {
     match link_type {
         0 => "NULL/loopback (DLT 0)".to_string(),
         1 => "Ethernet (DLT 1)".to_string(),
-        12 => "raw IP (DLT 12)".to_string(),
+        12 | 14 | 101 => format!("raw IP (DLT {link_type})"),
         108 => "OpenBSD loopback (DLT 108)".to_string(),
         113 => "Linux SLL (DLT 113)".to_string(),
         276 => "Linux SLL2 (DLT 276)".to_string(),
         other => format!("DLT {other}"),
     }
+}
+
+/// Whether an output at `path` can be opened before there is anything to write:
+/// a regular file, or a name nothing holds yet.
+#[must_use]
+pub fn opens_before_the_first_packet(path: &Path) -> bool {
+    std::fs::metadata(path).map_or(true, |m| m.is_file())
 }
 
 /// The operator-facing report for an output file that could not be created or
@@ -2971,6 +3048,62 @@ mod tests {
             let bytes = std::fs::read(&path)?;
             assert!(bytes.len() > 28, "file should have content");
             assert_eq!(&bytes[0..4], &0x0A0D0D0Au32.to_le_bytes());
+            Ok(())
+        }
+
+        /// A file that holds session keys is its owner's alone, and so is every
+        /// file it rotates to; one without keys has the umask's mode.
+        #[cfg(unix)]
+        #[test]
+        fn a_file_with_session_keys_is_owner_only() -> Result<(), TestError> {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| -> std::io::Result<u32> {
+                Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
+            };
+            let dir = tempfile::tempdir()?;
+            let by_umask = dir.path().join("umask");
+            std::fs::write(&by_umask, b"")?;
+            for (name, export_mode, want) in [
+                ("keys.pcapng", PcapExportMode::EncryptedWithDsb, 0o600),
+                ("raw.pcapng", PcapExportMode::Raw, mode(&by_umask)?),
+            ] {
+                let path = dir.path().join(name);
+                let mut w = PcapWriter::with_format(&path, 1, None, None, true, export_mode)?;
+                w.write(&pkt(0, 40))?;
+                w.rotate()?;
+                w.write(&pkt(1, 40))?;
+                w.finish()?;
+                assert_eq!(mode(&path)?, want, "{name}");
+                assert_eq!(mode(&rotated_path(&path, 1))?, want, "{name}, rotated");
+            }
+            Ok(())
+        }
+
+        /// A file opened before the first packet takes that packet's link type,
+        /// in either format, and is read back whole.
+        #[test]
+        fn a_file_opened_early_takes_the_first_packets_link_type() -> Result<(), TestError> {
+            for pcapng in [false, true] {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().join("early");
+                let mut w =
+                    PcapWriter::with_format(&path, 1, None, None, pcapng, PcapExportMode::Raw)?
+                        .before_the_first_packet()?;
+                assert!(std::fs::metadata(&path)?.len() >= 24, "the header is there");
+                for n in 0..2 {
+                    let mut packet = pkt(n, 40);
+                    packet.link_type = 113;
+                    w.write(&packet)?;
+                }
+                w.finish()?;
+                let mut read = pcap::Capture::from_file(&path)?;
+                assert_eq!(read.get_datalink().0, 113, "pcapng: {pcapng}");
+                let mut packets = 0;
+                while read.next_packet().is_ok() {
+                    packets += 1;
+                }
+                assert_eq!(packets, 2, "pcapng: {pcapng}");
+            }
             Ok(())
         }
 

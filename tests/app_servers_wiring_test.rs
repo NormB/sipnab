@@ -49,6 +49,7 @@ fn metrics_only() -> Selection {
         metrics_allowed_hosts: Vec::new(),
         api_console: false,
         hep_listening: false,
+        live_source: "eth0".to_string(),
         api_tls: (None, None),
         mcp_tls: (None, None),
         metrics_tls: (None, None),

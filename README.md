@@ -375,10 +375,9 @@ Next:
     - The gnu `-noaudio` packages carry it from 0.5.253.
     - The static musl builds do not.
   - `--vcon-forward-kind vcon-store` adds vcon.store's ingest path and header.
-    - It changes only the copy it sends.
-    - The reason: vcon.store's validator rejects the string-array `extensions`
-      that both vCon drafts define
-      ([Send sipnab's vCons to vcon.store](docs/vcon-store.md)).
+    - It does not change the container it sends.
+    - [Send sipnab's vCons to vcon.store](docs/vcon-store.md) says which
+      containers that store accepts.
   - Export rules (`[[vcon.rule]]`) pick calls by filter. They write them
     per leg or per call.
   - A call can go to your own transcriber first (`[[vcon.enrich]]`).

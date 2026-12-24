@@ -334,7 +334,7 @@ fn encrypted_macsec_is_named_rather_than_invented() -> Result<(), TestError> {
         .err()
         .ok_or("encrypted MACsec carries no readable flow")?;
     assert!(
-        matches!(err, CaptureError::NotIp { what } if what.contains("MACsec")),
+        matches!(err, CaptureError::NotIp { what, .. } if what.contains("MACsec")),
         "the refusal must name MACsec, got {err:?}"
     );
     Ok(())

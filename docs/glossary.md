@@ -83,7 +83,7 @@ Mean opinion score. An estimate of how the audio sounded, on a scale from 1.0
 
 ## NER
 
-Network effectiveness ratio (ITU-T E.411). Of the INVITEs that reached a final
+Network effectiveness ratio (ITU-T E.425). Of the INVITEs that reached a final
 response, the percentage the network delivered to the far end. That is:
 
 - answered calls,

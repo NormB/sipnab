@@ -437,7 +437,7 @@ mod before_the_launch {
         ("bootstrap::run_vcon_resign(", &["--vcon-resign"]),
         ("bootstrap::run_vcon_audio_fetch(", &["--vcon-audio-fetch"]),
         ("panic_selftest", &["--panic-selftest"]),
-        ("bootstrap::refuse_invalid_config(", &["--dump-config"]),
+        ("bootstrap::refuse_what_a_run_would(", &["--dump-config"]),
         ("bootstrap::dump_config(", &["--dump-config"]),
         (
             "bootstrap::run_journal_command(",

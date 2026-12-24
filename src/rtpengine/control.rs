@@ -955,7 +955,19 @@ impl ControlClient {
             sock.set_read_timeout(Some(left))?;
             sock.recv(&mut buf)
         })
-        .with_context(|| format!("no reply from {} within {:?}", self.addr, self.timeout))?;
+        .map_err(|e| {
+            // The socket is connected, so the ICMP error of a closed port comes
+            // back here, at once: not the silence a timeout reports.
+            let what = if e.kind() == std::io::ErrorKind::ConnectionRefused {
+                format!(
+                    "{} refused the request: nothing listens on that port",
+                    self.addr
+                )
+            } else {
+                format!("no reply from {} within {:?}", self.addr, self.timeout)
+            };
+            anyhow::Error::new(e).context(what)
+        })?;
         buf.truncate(n);
 
         // The reply is framed exactly as the request: cookie, space, bencode.
@@ -1366,6 +1378,27 @@ mod tests {
             "a silent relay is unreachable, not suspect"
         );
         drop(sock);
+        Ok(())
+    }
+
+    /// A closed control port is said to be closed, at once: it was reported as
+    /// two seconds of silence, which sends an operator to look for a firewall.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    #[test]
+    fn a_closed_control_port_is_not_called_a_silent_one() -> Result<(), TestError> {
+        let addr = std::net::UdpSocket::bind("127.0.0.1:0")?.local_addr()?;
+        let err = ControlClient::new(addr, Duration::from_secs(5))
+            .list(&live_permit()?, 32)
+            .err()
+            .ok_or("nothing listens there")?;
+        let said = err.to_string();
+        assert!(said.contains("nothing listens on that port"), "{said}");
+        assert!(!said.contains("within"), "{said}");
+        assert_eq!(
+            crate::relay::types::fetch_error_outcome(&err),
+            crate::stats_vocab::StatisticsOutcome::Unreachable,
+            "asked, and nothing valid came back"
+        );
         Ok(())
     }
 

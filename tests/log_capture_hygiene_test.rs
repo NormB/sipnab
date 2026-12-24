@@ -30,8 +30,13 @@ use std::path::{Path, PathBuf};
 /// The one file allowed to call `with_default`: the helper.
 const HELPER: &str = "src/test_utils.rs";
 
+/// A subscriber that keeps nothing: a call with it silences and captures no
+/// log, so no event can be missing from what it returns.
+const SILENCE: &str = "subscriber::with_default(tracing::subscriber::NoSubscriber";
+
 /// Every `path:line` in `files` that calls `tracing::subscriber::with_default`
-/// outside the helper. Pure, so both directions are driven from fixtures.
+/// outside the helper, to capture. Pure, so both directions are driven from
+/// fixtures.
 fn raw_calls(files: &[(String, String)]) -> Vec<String> {
     let mut out = Vec::new();
     for (path, text) in files {
@@ -40,7 +45,7 @@ fn raw_calls(files: &[(String, String)]) -> Vec<String> {
         }
         for (n, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("");
-            if code.contains("subscriber::with_default(") {
+            if code.contains("subscriber::with_default(") && !code.contains(SILENCE) {
                 out.push(format!("{path}:{}", n + 1));
             }
         }
@@ -80,6 +85,10 @@ fn the_scan_finds_a_raw_call_and_spares_the_helper_and_comments() {
         (
             HELPER.to_owned(),
             "tracing::subscriber::with_default(sub, f);\n".to_owned(),
+        ),
+        (
+            "src/c.rs".to_owned(),
+            format!("tracing::{SILENCE}::default(), f);\n"),
         ),
         (
             "src/b.rs".to_owned(),

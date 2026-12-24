@@ -25,6 +25,15 @@ pub struct TimelineParams {
     /// Bucket width in seconds. Defaults to 60.
     #[serde(default)]
     pub bucket_seconds: Option<u64>,
+    /// Most buckets. Default: `--mcp-max-rows`.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// The previous page's `next_cursor`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// Byte ceiling of the answer.
+    #[serde(default)]
+    pub max_response_bytes: Option<u64>,
 }
 
 /// One `timeline` answer, as an object rather than a bare array.
@@ -37,10 +46,9 @@ pub struct TimelineParams {
 /// that describes itself -- a client reading `result.content[0]` alone got the
 /// rows and no idea how much of the capture they covered.
 ///
-/// There is no `truncated` or cursor here because `timeline` takes no `limit`:
-/// it returns every bucket in the capture. `returned` is still carried so
-/// counting the array is never necessary, and the object gives the stamp
-/// somewhere to land.
+/// The page is bounded like every other: the timestamps come from the capture,
+/// so whoever wrote it chooses how many buckets the span holds, and two calls
+/// thirty years apart once answered 14 MB past a 64 KiB ceiling.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct TimelinePage {
@@ -50,6 +58,16 @@ pub struct TimelinePage {
     pub buckets: Vec<crate::mcp::server::TimelineBucket>,
     /// Rows in `buckets`.
     pub returned: usize,
+    /// Buckets the whole capture spans at this width.
+    pub total_buckets: usize,
+    /// Whether buckets remain after this page. Pass `next_cursor` back to
+    /// continue.
+    pub truncated: bool,
+    /// What ended the page early: `rows` or `bytes`. Null on the last page.
+    pub truncated_by: Option<String>,
+    /// The start of the last bucket here, to pass to the next call. Null on
+    /// the last page.
+    pub next_cursor: Option<String>,
     /// The width actually used, echoed because the caller may have omitted it.
     pub bucket_seconds: u64,
     /// Which capture this answer came from, and which revision of its stores.
@@ -265,14 +283,54 @@ impl SipnabMcp {
             drop(state);
             (buckets, capture_identity)
         };
+        let after = params
+            .cursor
+            .as_deref()
+            .map(chrono::DateTime::parse_from_rfc3339)
+            .transpose()
+            .map_err(|_| {
+                errors::refuse_param(
+                    Reason::InvalidValue,
+                    "cursor",
+                    "cursor is not one timeline gave: pass next_cursor back as it came",
+                )
+            })?;
+        let total_buckets = buckets.len();
+        let mut page: Vec<_> = buckets
+            .into_iter()
+            .skip_while(|b| after.is_some_and(|after| b.start <= after))
+            .collect();
+        // Every bucket by default, up to the ceiling: a histogram cut at the
+        // usual 50 rows would hide the outage it is drawn to show.
+        let limit = match params.limit {
+            None | Some(0) => self.row_cap,
+            limit => resolve_limit_with_cap(limit, self.row_cap),
+        };
+        let truncated = page.len() > limit;
+        page.truncate(limit);
+        let row_cursors: Vec<String> = page.iter().map(|b| b.start.to_rfc3339()).collect();
         let page = TimelinePage {
             schema_version: 1,
-            returned: buckets.len(),
+            returned: page.len(),
+            total_buckets,
+            truncated,
+            truncated_by: truncated.then(|| crate::mcp::budget::TRUNCATED_BY_ROWS.to_string()),
+            next_cursor: truncated.then(|| row_cursors.last().cloned()).flatten(),
             bucket_seconds: width,
-            buckets,
+            buckets: page,
             capture_identity,
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(page)?]))
+        let mut value = serde_json::to_value(&page).map_err(|e| {
+            rmcp::ErrorData::internal_error(format!("timeline serialization failed: {e}"), None)
+        })?;
+        self.fit_to_budget(
+            &mut value,
+            "buckets",
+            &row_cursors,
+            params.max_response_bytes,
+            false,
+        )?;
+        Ok(CallToolResult::success(vec![ContentBlock::json(value)?]))
     }
 
     /// Carrier metrics per group, computed inside the store.
@@ -1419,6 +1477,7 @@ mod tests {
         let err = server
             .timeline(Parameters(TimelineParams {
                 bucket_seconds: Some(0),
+                ..TimelineParams::default()
             }))
             .await
             .err()
@@ -1442,6 +1501,7 @@ mod tests {
         let err = server
             .timeline(Parameters(TimelineParams {
                 bucket_seconds: Some(60),
+                ..TimelineParams::default()
             }))
             .await
             .err()

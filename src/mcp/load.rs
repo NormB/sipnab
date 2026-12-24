@@ -183,6 +183,7 @@ pub fn spawn(
     // life of the process, and `open_capture` has already rotated the identity
     // every later answer carries.
     super::completeness::clear_source_stopped_early();
+    crate::capture::unread::UnreadInput::capture_replaced();
     // Likewise the vCon containers the previous capture was rebuilt from: the
     // stores they filled are the ones being replaced.
     crate::capture::vcon_input::reset_read_report();
@@ -310,7 +311,7 @@ pub(crate) fn read_into_stores(
             packets: 0,
             error: Some(format!("cannot open {}: {e}", path.display())),
             stopped_early: true,
-            vcon_inputs: Vec::new(),
+            ..crate::capture::replay::ReadOutcome::default()
         },
     };
     if outcome.stopped_early {

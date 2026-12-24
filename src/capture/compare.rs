@@ -40,8 +40,8 @@ pub struct CaptureSide {
     /// Dialogs the scratch store's capacity refused. Non-zero means this side is
     /// TRUNCATED and every count below it is a floor.
     pub dialogs_dropped: u64,
-    /// Why the read stopped early, when it did. A truncated pcap is the normal
-    /// state of a rotating capture's newest member, so a partial read is
+    /// Why the file was read only in part, when it was: the read stopped early,
+    /// or records in it are encrypted. A truncated pcap is the normal state of a rotating capture's newest member, so a partial read is
     /// reported rather than refused.
     pub read_error: Option<String>,
 }
@@ -257,9 +257,14 @@ fn snapshot(
         }
         None
     };
-    let outcome = crate::capture::replay::read_member_into_stores_until(
-        member, opts, &ds, &ss, &progress, &stop,
-    );
+    // Untallied: neither file is the loaded capture.
+    let outcome = crate::capture::untallied(|| {
+        crate::capture::replay::read_member_into_stores_until(
+            member, opts, &ds, &ss, &progress, &stop,
+        )
+    });
+
+    let partial = outcome.error.clone().or_else(|| outcome.why_partial());
 
     let dialogs_read = ds.read();
     let streams_read = ss.read();
@@ -286,7 +291,7 @@ fn snapshot(
             dialogs: dialogs_read.len(),
             streams: streams_read.len(),
             dialogs_dropped: dialogs_read.total_capacity_dialogs_dropped(),
-            read_error: outcome.error,
+            read_error: partial,
         },
         tallies,
     }

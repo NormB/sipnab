@@ -119,7 +119,7 @@ choose_artifact() {
   case "$_os" in
     darwin)
       if [ "$_arch" = "x86_64" ] && [ "$(version_at_most "$_ver" "$SIPNAB_LAST_INTEL_MAC")" != "yes" ]; then
-        printf 'sipnab-install: error: sipnab %s has no prebuilt archive for Intel Macs; %s is the last release with one. Build %s from source with "cargo install sipnab --locked" (install Rust first from rustup), or install the last archive with SIPNAB_VERSION=%s. See the Intel Macs section of the install docs\n' \
+        printf 'sipnab-install: error: sipnab %s has no prebuilt archive for Intel Macs; %s is the last release with one. Build %s from source with "cargo install sipnab --features full --locked" (install Rust first from rustup), or install the last archive with SIPNAB_VERSION=%s. See the Intel Macs section of the install docs\n' \
           "$_ver" "$SIPNAB_LAST_INTEL_MAC" "$_ver" "$SIPNAB_LAST_INTEL_MAC" >&2
         return 1
       fi

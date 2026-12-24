@@ -147,9 +147,10 @@ docker run -d --name sipnab --net=host --cap-add NET_RAW --cap-add NET_ADMIN \
   "ghcr.io/normb/sipnab:$TAG" -N -d eth0 -O /out/sip.pcap --sandbox required
 ```
 
-`/out/sip.pcap` can stay at 0 bytes for a while: sipnab buffers a classic
-pcap file 512 KiB at a time and writes the rest when the run ends, so on light
-traffic the file grows only at the end of the capture. Read it after
+From 0.5.302, a captured packet is in `/out/sip.pcap` within about a tenth of
+a second. In earlier images, such as the 0.5.286 above, the file can stay at 0
+bytes on light traffic, because sipnab wrote a classic pcap file 512 KiB at a
+time and the rest when the run ended. With those, read the file after
 `docker stop sipnab`.
 
 For the filter, set `TAG` to 0.5.291 or later and fetch the script of that

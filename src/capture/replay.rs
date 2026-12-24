@@ -33,6 +33,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What one capture read produced.
+#[derive(Debug, Default)]
 pub struct ReadOutcome {
     /// Packets read before the loop ended.
     pub packets: u64,
@@ -49,6 +50,40 @@ pub struct ReadOutcome {
     /// own stores records them, and one reading a capture beside them for a
     /// comparison does not.
     pub vcon_inputs: Vec<super::vcon_input::VconProvenance>,
+    /// Frames of `packets` that no decoder could read.
+    pub undecodable: u64,
+    /// TLS records of application data in the file, a lower bound. This reader
+    /// holds no keys, so all of them stayed encrypted.
+    pub encrypted_records: u64,
+}
+
+impl ReadOutcome {
+    /// Why a call that is in the file may still not be in the stores, beyond
+    /// [`Self::error`]; `None` when the file was read whole and understood.
+    ///
+    /// Some frames without an IP layer are on every Ethernet capture, so they
+    /// count from half of the file, as in the end-of-run notice. An encrypted
+    /// record always counts: SIP over TLS looks like any other.
+    #[must_use]
+    pub fn why_partial(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.stopped_early && self.error.is_none() {
+            parts.push("the file ends before its last packet does".to_string());
+        }
+        if self.undecodable > 0 && self.undecodable.saturating_mul(2) >= self.packets {
+            parts.push(format!(
+                "{} of {} frame(s) could not be decoded",
+                self.undecodable, self.packets
+            ));
+        }
+        if self.encrypted_records > 0 {
+            parts.push(format!(
+                "at least {} TLS application-data record(s) are encrypted",
+                self.encrypted_records
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
 }
 
 /// Read every packet of `path` into the two stores, classified with `opts`.
@@ -156,7 +191,7 @@ pub(crate) fn read_member_into_stores_until(
                 packets: 0,
                 error: Some(format!("{e:#}")),
                 stopped_early: true,
-                vcon_inputs: Vec::new(),
+                ..ReadOutcome::default()
             };
         }
     };
@@ -164,7 +199,7 @@ pub(crate) fn read_member_into_stores_until(
         packets: 0,
         error: None,
         stopped_early: set.incomplete(),
-        vcon_inputs: Vec::new(),
+        ..ReadOutcome::default()
     };
     for input in set.iter() {
         let before = total.packets;
@@ -181,6 +216,8 @@ pub(crate) fn read_member_into_stores_until(
         total.packets = before + one.packets;
         progress.store(total.packets, Ordering::Relaxed);
         total.stopped_early |= one.stopped_early;
+        total.undecodable += one.undecodable;
+        total.encrypted_records += one.encrypted_records;
         total.vcon_inputs.extend(one.vcon_inputs);
         if one.error.is_some() {
             total.error = one.error;
@@ -215,31 +252,29 @@ fn read_one(
                 packets: 0,
                 error: Some(format!("{e:#}")),
                 stopped_early: true,
-                vcon_inputs: Vec::new(),
+                ..ReadOutcome::default()
             };
         }
     };
     let link_type = cap.get_datalink().0;
     let mut rtp_heuristic = crate::rtp::heuristic::RtpHeuristic::new();
-    let mut packets = 0u64;
+    let mut read = ReadOutcome::default();
 
     loop {
         // A load must not outlive a SIGTERM. Without this a multi-gigabyte read
         // holds the process open long after the operator asked it to stop.
         if crate::signals::shutdown_requested() {
             return ReadOutcome {
-                packets,
                 error: Some("shutdown requested during the load".to_string()),
                 stopped_early: true,
-                vcon_inputs: Vec::new(),
+                ..read
             };
         }
         if let Some(reason) = stop() {
             return ReadOutcome {
-                packets,
                 error: Some(reason),
                 stopped_early: true,
-                vcon_inputs: Vec::new(),
+                ..read
             };
         }
         let pkt = match cap.next_packet() {
@@ -253,19 +288,18 @@ fn read_one(
             // outcome now says the read is partial.
             Err(e) => {
                 tracing::warn!(
-                    "capture '{}' stopped early after {packets} packet(s): {e}",
-                    super::archive::source_name(path)
+                    "capture '{}' stopped early after {} packet(s): {e}",
+                    super::archive::source_name(path),
+                    read.packets
                 );
                 return ReadOutcome {
-                    packets,
-                    error: None,
                     stopped_early: true,
-                    vcon_inputs: Vec::new(),
+                    ..read
                 };
             }
         };
-        packets += 1;
-        progress.store(packets, Ordering::Relaxed);
+        read.packets += 1;
+        progress.store(read.packets, Ordering::Relaxed);
 
         // The shared, hardened converter: an out-of-range or nanosecond
         // tv_usec (crafted or high-precision capture) is rejected and counted
@@ -281,8 +315,14 @@ fn read_one(
         );
         // Counted exactly as the `-I` reader counts: a snapped frame as
         // snapped, a frame that produced nothing as undecodable.
-        let Ok(parsed) = crate::capture::decode_captured_frame(&packet) else {
-            continue;
+        let parsed = match crate::capture::decode_captured_frame(&packet) {
+            Ok(parsed) => parsed,
+            // Read: its quote is evidence against a call.
+            Err(crate::error::CaptureError::Icmp) => continue,
+            Err(_) => {
+                read.undecodable += 1;
+                continue;
+            }
         };
         if parsed.payload.is_empty() {
             continue;
@@ -294,6 +334,8 @@ fn read_one(
         let Some(parsed) = crate::pipeline::apply_hep_parse(&parsed, opts.hep_parse) else {
             continue;
         };
+        read.encrypted_records += crate::capture::unkeyed_records_in(&parsed);
+        crate::capture::note_unkeyed_tls(&parsed);
         // No decryption keys on this path, so no substituted plaintext.
         let mut decrypt = crate::pipeline::MediaDecrypt::default();
         crate::pipeline::process_packet(
@@ -308,12 +350,7 @@ fn read_one(
             None,
         );
     }
-    ReadOutcome {
-        packets,
-        error: None,
-        stopped_early: false,
-        vcon_inputs: Vec::new(),
-    }
+    read
 }
 
 /// Read one stored vCon container into the stores. See [`read_into_stores`].
@@ -348,6 +385,7 @@ fn read_container(
                 error: None,
                 stopped_early: false,
                 vcon_inputs: vec![rebuilt.provenance],
+                ..ReadOutcome::default()
             }
         }
         #[cfg(not(feature = "vcon"))]
@@ -357,14 +395,14 @@ fn read_container(
                 packets: 0,
                 error: None,
                 stopped_early: false,
-                vcon_inputs: Vec::new(),
+                ..ReadOutcome::default()
             }
         }
         Err(e) => ReadOutcome {
             packets: 0,
             error: Some(format!("'{name}': {e}")),
             stopped_early: true,
-            vcon_inputs: Vec::new(),
+            ..ReadOutcome::default()
         },
     }
 }

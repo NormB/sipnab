@@ -788,7 +788,9 @@ token of at most 256 bytes (see [Parser constraints](#parser-constraints)).
 
 Notes:
 - Boolean fields only support `==` and `!=`.
-- Regex (`=~`) is not applicable to numeric or boolean fields.
+- Regex (`=~`) is not applicable to numeric or boolean fields: sipnab refuses the
+  filter. Up to 0.5.303 it accepted `=~` on a numeric field, and the filter
+  matched nothing.
 - `in_subnet` takes a CIDR literal on the right and an address-valued field on the left (`src.ip`, `dst.ip`).
   - It uses the same rule as `--hep-allow`.
   - So IPv4, IPv6 and IPv4-mapped IPv6 addresses ([RFC 4291 section 2.5.5.2](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.5.2)) all compare as the allowlist compares them.
@@ -818,7 +820,7 @@ The field on the left decides how sipnab reads the text:
 | Numeric | A finite number (f64) | `3.0`, `100`, `'5060'` |
 | Boolean | `true` or `false`, in any case | `true`, `FALSE` |
 | `time` | An [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) instant | `2026-10-09T10:00:00Z`, `'2026-10-09T12:00:00+02:00'` |
-| Any field, with `=~` | A regex | `^100[0-9]$`, `'friendly.*scanner'` |
+| String, with `=~` | A regex | `^100[0-9]$`, `'friendly.*scanner'` |
 
 - A number-shaped value on a string field is text. `to.user == 1001` selects
   the user `1001`.

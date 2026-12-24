@@ -693,7 +693,7 @@ SDP. Then **nothing in the signaling proves the two legs are one call**.
 `check_codec_negotiation`, `diagnose_registration`, `media_diagnostics`,
 `siprec_metadata`, `compare_dialogs`, `validate_filter`, `export_vcon`,
 `validate_vcon`, `generate_wireshark_filter`, `explain_attribution`,
-`reconcile_orphans` and `evaluate_expectations`. Some cases differ:
+`reconcile_orphans`, `th_mappings` and `evaluate_expectations`. Some cases differ:
 
 | Answer | Where the identity is |
 |---|---|
@@ -850,7 +850,7 @@ full how-to.
   that node.
 
 Every field is the node's own claim. `signature.state` is always `unverified`:
-compare `binary.sha256` with the release's attested `SHA256SUMS.txt`, as
+compare `binary.sha256` with the program in a verified release package, as
 [Check a binary against its release](fleet.md#check-a-binary-against-its-release)
 shows.
 

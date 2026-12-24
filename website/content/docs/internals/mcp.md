@@ -303,9 +303,10 @@ fails with "tool not found" in the middle of the workflow.
   stay invisible in its own answer should not call itself read-only.
 - **`build_evidence_package` refuses an existing name** so a second call fails
   instead of replacing evidence someone may already have sent.
-- **Why elicitation.** Before it, a convention guarded `shutdown_server` and
-  `open_capture`: `dry_run` defaulted to the safe value, so stopping took a
-  deliberate second call. That has a structural hole: the second call comes
+- **Why elicitation.** Before it, a convention guarded `shutdown_server`:
+  `dry_run` defaulted to the safe value, so stopping took a deliberate second
+  call. `open_capture` has no `dry_run`, so its flag alone guarded it. The
+  convention has a structural hole: the second call comes
   from the same agent on the same reasoning. It rate-limits an accident. It
   does not introduce a second party.
 - **A dry run asks nobody.** A confirmation with no consequence behind it
@@ -1192,10 +1193,11 @@ attach because the attach happens on a background thread and its failure would
 otherwise reach the agent minutes later as an empty capture. The one-writer
 check runs under the same lock that records the new capture.
 
-The `flavors` parameter keeps the serde alias `flavors` (the spelling through
-0.5.104). The `--uprobe-flavor` flag dropped its alias in 0.5.157. The
-parameter keeps it because clap refuses an unknown flag while serde ignores an
-unknown key. Dropping it would silently widen the probe to every library.
+The `flavors` parameter keeps the spelling it had through 0.5.104, the British
+one, as a serde alias. serde ignores an unknown key, so dropping the alias would
+silently widen the probe to every library. The `--uprobe-flavor` flag keeps its
+old spelling as an alias too. 0.5.157 dropped that one, and a later release
+restored it.
 
 ## Notes for [vCon bundle](@/docs/mcp-tools-vcon.md)
 
@@ -1234,7 +1236,7 @@ unknown key. Dropping it would silently widen the probe to every library.
 - `validate_vcon` response `schema_version` 1 also had `deviations`,
   `explanations` and a third verdict, `valid-except-documented-deviation`, for
   the empty Dialog Object `{}` that core-03 allowed in prose and rejected in
-  its schema. core-05 section 4.5 replaced it with a typed placeholder, so
+  its schema. core-04 section 4.3 replaced it with a typed placeholder, so
   version 2 dropped them. A validation pass over 4,216 real containers found 2
   the schema rejects, with nothing on any surface saying so. The validator
   walks the vendored schema itself (the draft-07 subset the file uses) because

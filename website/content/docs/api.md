@@ -201,7 +201,8 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 Here:
 
 - `payload` is compact JSON
-  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>"}`.
+  `{"id":"<token id>","exp":<unix_seconds>,"aud":"<api|mcp|fleet>","iat":<unix_seconds>,"jti":"<random id>"}`,
+  with `"scope"` when the token is not `full`.
 - The signature is
   `HMAC-SHA256(signing_key, "s2." + base64url(payload))`.
 
@@ -288,7 +289,7 @@ PY
 A token minted with `--token-scope metrics` prints:
 
 ```json
-{"id":"tok-1792151388671087","exp":1792154988,"aud":"api","scope":"metrics"}
+{"id":"tok-1798014163114947","exp":1798017763,"aud":"api","scope":"metrics","iat":1798014163,"jti":"CfbEAxNQm3HEtXc8S0L_SQ"}
 ```
 
 Against a server holding the same signing key, that token gets `200` on
@@ -595,8 +596,9 @@ Requests are additionally rate-limited to 100 per second per source IP
 
 sipnab can answer a request before it reads the request's body: a missing or
 wrong token (`401`), a `Host` it does not answer (`403`), a method the route
-does not take (`405`), a body that is not JSON (`400`) or too large (`413`),
-or the rate limit (`503`). Such an answer carries `Connection: close`, and
+does not take (`405`), a body that is not JSON (`400`), or the rate limit
+(`503`). A body over 1 MiB gets its `413` as soon as sipnab has read that much
+of it. Such an answer carries `Connection: close`, and
 sipnab then reads and drops the rest of the body before it closes the
 connection, so a client that reuses connections opens a new one for its next
 request. Over HTTPS the close ends with a TLS `close_notify`.
@@ -612,7 +614,9 @@ Limits:
   closed connection with the rest of its body unread. No flag or
   configuration setting changes either limit.
 - A request with `Expect: 100-continue` gets its refusal before it sends the
-  body. sipnab does not ask for the body, and closes the connection.
+  body. sipnab does not ask for the body, and closes the connection. For a
+  `413` this holds from 0.5.304, when the request declares a `Content-Length`
+  over the limit. Up to 0.5.303 sipnab asks for that body first.
 
 Before you start: sipnab with `--api` and `--api-key`, as in
 [Getting started](#getting-started), and `curl`.
@@ -1515,7 +1519,8 @@ and the detection threshold behind each.
     - The SDP `c=` line offered an [RFC 1918](https://www.rfc-editor.org/rfc/rfc1918.html) or link-local address to a peer that is not itself private.
     - That stays correct inside one LAN.
     - It also stays correct behind an SBC or media proxy that rewrites the SDP downstream.
-  - Two further keys drop out rather than reading null:
+  - Three further keys drop out rather than reading null:
+    - `amplitude`, what the audio itself held. It is present only on a run with `--retain-audio`.
     - `stun_sdp_mismatch`, the STUN evidence that settles `private_media_address`. It is absent on a capture holding no STUN.
     - `media_relay`, the TURN relay this call's media crossed. It is absent on a capture holding no relay.
   - [Output Formats](@/docs/output-formats.md#stun-evidence-inside-the-media-diagnosis) covers both field by field.
@@ -1942,7 +1947,7 @@ Four absences follow from that:
     this API means "no RTP reached this capture". A vCon says nothing at all
     about audio.
   - With `--retain-audio`, the export decodes the dialog's RTP. It
-    emits the WAV **inline as base64**, up to a 5 MiB budget.
+    emits the WAV **inline as base64url**, up to a 5 MiB budget.
   - Above that budget it refuses with a note. It does not truncate.
   - That is call CONTENT, not metadata, and
     the operator opted into it. Treat such a container as a recording for every
@@ -3201,7 +3206,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
 ```
 
 It is the same analysis in a different encoding. The YANG section of
@@ -3225,7 +3230,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 64 Prometheus metrics. The listener that serves them is off
+sipnab exports 65 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -3354,15 +3359,10 @@ of host memory. `note` states the share and the threshold.
     tighter filter.
 - The handle counter on its own cannot tell you which.
 
-**The capture-queue fields are absent without a capture.**
-
-- A run replaying a
-  file through the API owns no capture meter.
-- So `capture_queue_depth_packets`
-  and `capture_backpressure_blocks_total` do not appear at all. They do not
-  appear as `0`.
-- Zero there would read as "the queue is clear". That is the one thing a
-  saturated pipeline must never say.
+**The capture-queue fields say something only on a live capture.** On a run
+that reads a file, `capture_queue_depth_packets` and
+`capture_backpressure_blocks_total` appear as `0`. That is not a measurement of
+a capture.
 
 **Occupancy, not just counts.** `dialogs.used` alone is a number. Beside
 `capacity` it is a decision. An operator who cannot see occupancy learns about
@@ -3852,7 +3852,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_INVENTORY_TOKEN" http://127.0.0.1:8080
   },
   "signature": {
     "state": "unverified",
-    "note": "sipnab does not verify its own binary. Compare binary.sha256 with SHA256SUMS.txt of the release, after `gh attestation verify SHA256SUMS.txt --repo NormB/sipnab`."
+    "note": "sipnab does not verify its own binary. Verify the release's tarball or package for this host with `gh attestation verify <file> --repo NormB/sipnab`, unpack it, and compare the sha256 of its sipnab with binary.sha256."
   },
   "config": {
     "recorded": true,
@@ -3923,8 +3923,9 @@ shows the stamp of the file the run read. `--keylog` (it grows while the run rea
 revocation lists (token ids, not secrets) are not listed.
 
 **`signature.state` is always `unverified`.** A process cannot prove which
-binary it is. Compare `binary.sha256` with the release's `SHA256SUMS.txt`,
-after verifying that file's attestation with `gh attestation verify`.
+binary it is. [Check a binary against its release](@/docs/fleet.md#check-a-binary-against-its-release)
+shows how to compare `binary.sha256` with the program in a verified release
+package.
 sipnab reads `binary.sha256` from `/proc/self/exe` on Linux, so after an upgrade
 replaces the file it still names the binary that is running.
 
@@ -4135,6 +4136,7 @@ console.log(`PDD p50: ${timing.pdd_p50_ms}ms, p95: ${timing.pdd_p95_ms}ms`);
     "unwritten_packets": 0,
     "invalid_timestamps": 0,
     "undecodable_frames": 0,
+    "undecrypted_tls_records": 0,
     "snapped_frames": 0,
     "incomplete_ip_datagrams": 0,
     "unanswered_nat_requests": 0,
@@ -4177,13 +4179,17 @@ When a decryptor ran:
   "app_data_records": 900,
   "decrypted_records": 895,
   "undecrypted_records": 5,
+  "unread_records": 0,
   "late_recovered": 0,
   "late_evicted": 0,
   "read_nothing": false
 }
 ```
 
-**Read `read_nothing`, not the arithmetic.**
+`unread_records`, from 0.5.304, counts the records that did not open and
+hold application data. The rest are handshake messages, which carry none.
+
+**Read `unread_records` and `read_nothing`, not the arithmetic.**
 
 - A TLS handshake carries records
   sipnab never loads keys for.
@@ -4398,6 +4404,15 @@ proportion is `sipnab_capture_undecoded_fraction`.
 
 It is **not** part of `degraded`. ARP frames count as undecodable, and nearly
 every Ethernet capture holds some.
+
+`undecrypted_tls_records`, from 0.5.304, counts the TLS records that hold
+application data and that no key opened.
+
+- The SIP inside them is in no dialog and in no count.
+- It is not part of `degraded` either, because a link that also carries HTTPS
+  always has some.
+- On `/metrics` it is `sipnab_capture_undecrypted_tls_records`.
+- [Capture SIP over TLS](@/docs/tls-capture.md) shows how to get the keys.
 
 `snapped_frames` is a fifth channel. It is neither loss nor a decode failure.
 
@@ -4786,7 +4801,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dia
   carries everything past `top_n`. So the groups plus it account for
   `total_matched`.
 - NER credits a far-end decline (a busy or an explicit reject)
-  that ASR does not, per ITU-T E.411.
+  that ASR does not, per ITU-T E.425.
 
 ---
 
@@ -5116,7 +5131,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/end
   "user_agents": [
     { "header": "User-Agent", "value": "Grandstream GXP2140 1.0.11.3", "count": 208 }
   ],
-  "stack": { "vendor": "grandstream", "confidence": "high" },
+  "stack": { "branch_cookie": "z9hG4bK", "branch_shape": "other", "callid_has_host": true, "confidence": 0, "mixed": false, "requests_read": 208, "tag_shape": "hex" },
   "contact_rewrite": null,
   "streams": {
     "count": 38,

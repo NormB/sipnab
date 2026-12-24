@@ -66,7 +66,7 @@ On this page:
 
 These are outside this page, and [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)
 says why each stays as it is: decrypting captured TLS from a keylog
-(`--keylog`, which works whatever group the peers agreed) or with an RSA key
+(`--keylog`, which works whatever group the peers agreed, for AES-GCM suites) or with an RSA key
 (`--tls-key`, TLS 1.2 only), SRTP, eBPF plaintext capture, and vCon JOSE
 (JWS and JWE with RSA-OAEP or ECDH-ES).
 

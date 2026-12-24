@@ -1710,6 +1710,21 @@ pub struct ListDialogsParams {
     pub max_response_bytes: Option<u64>,
 }
 
+/// Paging parameters for `list_captures`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct ListCapturesParams {
+    /// Most files. Default: `--mcp-max-rows`.
+    #[serde(default)]
+    pub limit: Option<u32>,
+    /// The previous page's `next_cursor`.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    /// Byte ceiling of the answer.
+    #[serde(default)]
+    pub max_response_bytes: Option<u64>,
+}
+
 /// Parameters for `get_dialog_report`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -1739,18 +1754,8 @@ pub struct AggregateDialogsParams {
     pub filter: Option<String>,
     /// A `[filters]` name or alias, instead of `filter`.
     pub named: Option<String>,
-    /// Buckets to return, largest first. Bounded by `--mcp-max-rows`, the same
-    /// knob that bounds dialog rows, and defaulted the same way.
-    ///
-    /// Not a separate ceiling of its own: `--mcp-max-rows` exists because "the
-    /// right ceiling belongs to the CONSUMER, not to sipnab", and a second
-    /// invented limit here would overrule the operator who already answered
-    /// that question. A bucket is a value and a count -- far smaller than a
-    /// dialog row -- so anywhere N rows are allowed, N buckets cost less.
-    ///
-    /// Everything past it is summed into `other_count` rather than dropped: a
-    /// truncated aggregate that does not say what it left out is a wrong
-    /// total, not a partial one.
+    /// Buckets to return, largest first, bounded by `--mcp-max-rows` and
+    /// defaulted to it. Everything past it is summed into `other_count`.
     pub top_n: Option<u32>,
 }
 
@@ -2293,17 +2298,11 @@ pub struct TlsCaptureResponse {
 pub struct StartTlsCaptureParams {
     /// Probe only these TLS flavors: "openssl", "wolfssl". Empty means every
     /// one found, which is the default because an ordinary host runs both.
-    ///
-    /// The field shipped under the British spelling through 0.5.104 and the
-    /// alias below still accepts it. The `--uprobe-flavor` FLAG lost its alias
-    /// in 0.5.157; this one keeps it, and the difference is not inconsistency:
-    /// clap refuses an unknown flag out loud, while serde ignores an unknown
-    /// key in silence. Dropping this alias would not tell an agent anything —
-    /// it would quietly widen the probe from the one library it asked for to
-    /// every library found, which is a worse outcome than a spelling.
-    ///
-    /// `alias = "flavours"` is exempted by token in
-    /// `the_tree_spells_in_us_english`, so the word stays forbidden in prose.
+    // The field shipped under the British spelling through 0.5.104, and the
+    // alias still accepts it, so a client written for that release keeps
+    // probing the one library it asked for. `ARGUMENT_ALIASES` names it too:
+    // the schema does not. `alias = "flavours"` is exempted by token in
+    // `the_tree_spells_in_us_english`, so the word stays forbidden in prose.
     #[serde(default, alias = "flavours")]
     pub flavors: Vec<String>,
     /// Probe only these libraries. Each must be a `path` or `probe_path` that
@@ -2334,9 +2333,7 @@ pub struct SaveFindingsParams {
     /// One-line conclusion. Required.
     pub summary: String,
     /// Call-ID this is about, when it is about one. Not checked against the
-    /// store: a note about a call that has since been evicted is still the note
-    /// that mattered, and refusing it would lose exactly the record worth
-    /// keeping.
+    /// store, so a call since evicted can be named.
     pub call_id: Option<String>,
     /// Supporting text.
     pub detail: Option<String>,
@@ -3340,6 +3337,10 @@ pub struct CaptureQualityJson {
     /// messages: the requests are missing while their replies are not, and
     /// every other count here reads zero.
     pub incomplete_ip_datagrams: u64,
+    /// TLS records that hold application data and that no key opened. Non-zero
+    /// means SIP may be in them and in no dialog: pass a key log, or read a
+    /// zero elsewhere in this response as "unknown".
+    pub undecrypted_tls_records: u64,
     /// STUN/TURN transactions sent with no reply.
     ///
     /// The only field here about the NETWORK rather than the capture: these
@@ -3391,6 +3392,7 @@ impl From<crate::output::prometheus::CaptureQuality> for CaptureQualityJson {
             undecodable_frames: q.undecodable_frames,
             snapped_frames: q.snapped_frames,
             incomplete_ip_datagrams: q.incomplete_ip_datagrams,
+            undecrypted_tls_records: q.undecrypted_tls_records,
             unanswered_nat_requests: q.unanswered_nat_requests,
             lapsed_turn_allocations: q.lapsed_turn_allocations,
             lapsed_turn_allocation_streams: q.lapsed_turn_allocation_streams,
@@ -3878,6 +3880,9 @@ pub struct CaptureCounters {
     /// Frames that arrived intact and produced nothing, because no decoder
     /// here could read them.
     pub undecodable_frames: u64,
+    /// TLS records that hold application data and that no key opened: the SIP
+    /// in them is in no dialog.
+    pub undecrypted_tls_records: u64,
 }
 
 impl CaptureCounters {
@@ -3899,6 +3904,10 @@ impl CaptureCounters {
             undecodable_frames: self
                 .undecodable_frames
                 .saturating_sub(earlier.undecodable_frames),
+            // Zero when a late key opened more than the window added.
+            undecrypted_tls_records: self
+                .undecrypted_tls_records
+                .saturating_sub(earlier.undecrypted_tls_records),
         }
     }
 }
@@ -4068,6 +4077,7 @@ impl HealthSample {
                 // the breakdown below it come from one read and cannot
                 // disagree about the same window.
                 undecodable_frames: report.frames,
+                undecrypted_tls_records: quality.undecrypted_tls_records,
             },
             reasons: report.reasons,
             reasons_dropped: report.reasons_dropped,
@@ -5902,7 +5912,13 @@ impl SipnabMcp {
         Parameters(params): Parameters<FindProblemsParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let limit = resolve_limit_with_cap(params.limit, self.row_cap);
-        let kinds = params.kinds.unwrap_or_else(|| vec!["problems".to_string()]);
+        // An empty list reads as omitted: a client that builds the list from a
+        // form sends one when nothing was picked, and "no kind" matching
+        // nothing would answer "no problems".
+        let kinds = params
+            .kinds
+            .filter(|kinds| !kinds.is_empty())
+            .unwrap_or_else(|| vec!["problems".to_string()]);
 
         // Compile each kind individually so a bad alias is reported by name.
         let mut compiled: Vec<FilterExpr> = Vec::with_capacity(kinds.len());
@@ -8598,9 +8614,13 @@ impl SipnabMcp {
                        .vcon.json.gz) in the server's configured file root, \
                        with sizes; kind says which. Requires \
                        --mcp-file-root.",
+        input_schema = schema_for_input::<ListCapturesParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    pub async fn list_captures(&self) -> Result<CallToolResult, rmcp::ErrorData> {
+    pub async fn list_captures(
+        &self,
+        Parameters(params): Parameters<ListCapturesParams>,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
         let root = self.file_root.as_ref().ok_or_else(|| {
             errors::refuse(
                 Reason::NotEnabled,
@@ -8616,8 +8636,23 @@ impl SipnabMcp {
         let listed = crate::capture::archive::listed_files(root).map_err(|e| {
             rmcp::ErrorData::internal_error(format!("cannot read {}: {e}", root.display()), None)
         })?;
-        for (path, kind) in listed {
-            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let total = listed.len();
+        // Already sorted by path, and one directory has one prefix, so the
+        // name alone is the position.
+        let mut rest: Vec<(&str, &std::path::Path, _)> = listed
+            .iter()
+            .filter_map(|(path, kind)| Some((path.file_name()?.to_str()?, path.as_path(), *kind)))
+            .filter(|(name, ..)| params.cursor.as_deref().is_none_or(|after| *name > after))
+            .collect();
+        // Every file by default, up to the ceiling.
+        let limit = match params.limit {
+            None | Some(0) => self.row_cap,
+            limit => resolve_limit_with_cap(limit, self.row_cap),
+        };
+        let truncated = rest.len() > limit;
+        rest.truncate(limit);
+        for &(name, path, kind) in &rest {
+            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             // First packet time, which costs one open and one record read. It
             // is what lets an agent narrow forty rotated files to the two that
             // could hold the call it is asking about, instead of calling
@@ -8627,7 +8662,7 @@ impl SipnabMcp {
             // Deliberately NOT dialog_count or a last-packet time: both need
             // the whole file parsed or seeked, and a listing that costs a full
             // read of every capture in the root is a listing nobody runs.
-            let first_packet = crate::capture::input_set::first_packet_time(&path)
+            let first_packet = crate::capture::input_set::first_packet_time(path)
                 .ok()
                 .flatten()
                 .and_then(|secs| chrono::DateTime::from_timestamp(secs as i64, 0))
@@ -8636,26 +8671,38 @@ impl SipnabMcp {
             // so a listing can never become a guessing loop.
             #[cfg(feature = "archive")]
             let encrypted = matches!(
-                crate::capture::archive::container_format(&path),
+                crate::capture::archive::container_format(path),
                 Ok(Some(crate::capture::archive::Format::Zip))
-            ) && crate::capture::archive::zipped::has_encrypted_members(&path)
+            ) && crate::capture::archive::zipped::has_encrypted_members(path)
                 .unwrap_or(false);
             #[cfg(not(feature = "archive"))]
             let encrypted = false;
             files.push(serde_json::json!({
-                "filename": path.file_name().and_then(|n| n.to_str()).unwrap_or_default(),
+                "filename": name,
                 "kind": kind.as_str(),
                 "bytes": size,
                 "first_packet": first_packet,
                 "encrypted": encrypted,
             }));
         }
-        crate::sort::sort_by_dyn(&mut files, &mut |a, b| {
-            a["filename"].as_str().cmp(&b["filename"].as_str())
+        let row_cursors: Vec<String> = rest.iter().map(|(name, ..)| (*name).to_string()).collect();
+        let mut page = serde_json::json!({
+            "schema_version": 1,
+            "returned": files.len(),
+            "captures": files,
+            "total": total,
+            "truncated": truncated,
+            "truncated_by": truncated.then_some(super::budget::TRUNCATED_BY_ROWS),
+            "next_cursor": truncated.then(|| row_cursors.last()).flatten(),
         });
-        Ok(CallToolResult::success(vec![ContentBlock::json(
-            serde_json::json!({ "schema_version": 1, "captures": files }),
-        )?]))
+        self.fit_to_budget(
+            &mut page,
+            "captures",
+            &row_cursors,
+            params.max_response_bytes,
+            false,
+        )?;
+        Ok(CallToolResult::success(vec![ContentBlock::json(page)?]))
     }
 
     /// Which of the capture files holds a call, without opening any of them.
@@ -9591,7 +9638,7 @@ impl SipnabMcp {
     ///
     /// # Why this is a tool rather than a metrics scrape
     ///
-    /// sipnab exports 64 Prometheus metrics and the listener that serves them
+    /// sipnab exports 65 Prometheus metrics and the listener that serves them
     /// is off by default, so on most deployments those numbers exist in-process
     /// and nothing can read them. An agent asked "is this server healthy"
     /// cannot enable a listener to find out.
@@ -10285,6 +10332,41 @@ fn password_argument_refusal(
     ))
 }
 
+/// Other spellings a tool takes for one of its parameters, which its schema
+/// does not list: `(tool, spelling)`.
+const ARGUMENT_ALIASES: &[(&str, &str)] = &[("start_tls_capture", "flavours")];
+
+/// The refusal for a call that names an argument the tool does not take, or
+/// `None`.
+///
+/// Dropped without a word, a mistyped `filter` answered about the whole capture
+/// a question that was about one trunk. The MCP specification has a server
+/// validate every tool input. A tool with no parameters takes any: there is
+/// nothing a caller can have meant to narrow, and some clients send a
+/// placeholder there.
+fn unknown_argument_refusal(
+    tool: &rmcp::model::Tool,
+    arguments: Option<&rmcp::model::JsonObject>,
+) -> Option<rmcp::ErrorData> {
+    let known = tool.input_schema.get("properties")?.as_object()?;
+    if known.is_empty() {
+        return None;
+    }
+    let unknown = arguments?.keys().find(|given| {
+        !known.contains_key(*given) && !ARGUMENT_ALIASES.contains(&(&tool.name, given.as_str()))
+    })?;
+    let takes: Vec<&str> = known.keys().map(String::as_str).collect();
+    Some(errors::refuse_param(
+        Reason::InvalidArguments,
+        unknown,
+        format!(
+            "unknown argument '{unknown}': {} takes {}",
+            tool.name,
+            takes.join(", ")
+        ),
+    ))
+}
+
 /// Render the tool arguments for the audit line, bounded.
 ///
 /// The arguments are the caller's own input, and recording them is the point
@@ -10734,7 +10816,10 @@ impl ServerHandler for SipnabMcp {
             }
         };
 
-        let mut result = match scope_refusal(&scope, &tool, self.tool_router.get(&tool)) {
+        let registered = self.tool_router.get(&tool);
+        let refused = scope_refusal(&scope, &tool, registered)
+            .or_else(|| unknown_argument_refusal(registered?, request.arguments.as_ref()));
+        let mut result = match refused {
             Some(refusal) => Err(refusal),
             None => {
                 // The caller's own progress token, reachable to the handler as
@@ -11307,7 +11392,7 @@ mod tests {
         )?;
         let srv = server_with_dialog("caps@x")?.with_file_root(&root);
         let result = srv
-            .list_captures()
+            .list_captures(Parameters(ListCapturesParams::default()))
             .await
             .map_err(|e| format!("list_captures: {e:?}"))?;
         let v: serde_json::Value =
@@ -11344,7 +11429,7 @@ mod tests {
             .map_err(|e| format!("symlink: {e:?}"))?;
         let srv = server_with_dialog("caps@x")?.with_file_root(&root);
         let result = srv
-            .list_captures()
+            .list_captures(Parameters(ListCapturesParams::default()))
             .await
             .map_err(|e| format!("list_captures: {e:?}"))?;
         let v: serde_json::Value =
@@ -11467,7 +11552,7 @@ mod tests {
         }
         let srv = server_with_dialog("caps@x")?.with_file_root(&root);
         let result = srv
-            .list_captures()
+            .list_captures(Parameters(ListCapturesParams::default()))
             .await
             .map_err(|e| format!("list_captures: {e:?}"))?;
         let v: serde_json::Value =
@@ -15035,7 +15120,7 @@ mod tests {
 
         let srv = server_with_dialog("caps@x")?.with_file_root(&root);
         let result = srv
-            .list_captures()
+            .list_captures(Parameters(ListCapturesParams::default()))
             .await
             .map_err(|e| format!("list_captures: {e:?}"))?;
         let v: serde_json::Value = serde_json::from_str(&text_of(&result)?)?;
@@ -17352,6 +17437,7 @@ mod tests {
             // did (issue #926): a SIP request lost to a port-based capture
             // filter, which no other count here showed.
             "incomplete_ip_datagrams",
+            "undecrypted_tls_records",
             // About the NETWORK, not the capture: STUN/TURN transactions sent
             // with no reply. An agent reading a one-way-audio complaint needs
             // this, and it used to exist only as a log line.
@@ -18720,6 +18806,7 @@ mod tests {
                 interface_dropped: 3,
                 invalid_timestamps: 1,
                 undecodable_frames: 250_000,
+                undecrypted_tls_records: 0,
             },
             in_window: CaptureCounters {
                 packets: 40_000,
@@ -18727,6 +18814,7 @@ mod tests {
                 interface_dropped: 1,
                 invalid_timestamps: 0,
                 undecodable_frames: 10_000,
+                undecrypted_tls_records: 0,
             },
             undecoded_fraction: 0.25,
             undecoded_fraction_in_window: 0.25,
@@ -18827,8 +18915,11 @@ mod tests {
         //
         // Raised 50 -> 53 by `capture_sources`: held, limit, refused, all
         // integers. The source names are capture identity and stay out.
+        //
+        // Raised 53 -> 55 by `undecrypted_tls_records`, an integer in each of
+        // the two counter blocks.
         /// Leaf values the response shape is expected to carry.
-        const EXPECTED_LEAVES: usize = 53;
+        const EXPECTED_LEAVES: usize = 55;
         assert_eq!(
             leaves, EXPECTED_LEAVES,
             "the response shape changed: {EXPECTED_LEAVES} leaf values were \
@@ -18961,6 +19052,7 @@ mod tests {
                 interface_dropped: 2,
                 invalid_timestamps: 3,
                 undecodable_frames: 50,
+                undecrypted_tls_records: 0,
             },
             reasons: vec![UndecodableTally {
                 reason: R::NotIp(Some(0x8847)),
@@ -18975,6 +19067,7 @@ mod tests {
                 interface_dropped: 6,
                 invalid_timestamps: 3,
                 undecodable_frames: 200,
+                undecrypted_tls_records: 0,
             },
             reasons: vec![
                 UndecodableTally {
@@ -19016,6 +19109,7 @@ mod tests {
                 interface_dropped: 6,
                 invalid_timestamps: 3,
                 undecodable_frames: 200,
+                undecrypted_tls_records: 0,
             }
         );
         assert_eq!(
@@ -19026,6 +19120,7 @@ mod tests {
                 interface_dropped: 4,
                 invalid_timestamps: 0,
                 undecodable_frames: 150,
+                undecrypted_tls_records: 0,
             }
         );
 
@@ -19207,6 +19302,7 @@ mod tests {
                     "kernel_dropped",
                     "packets",
                     "undecodable_frames",
+                    "undecrypted_tls_records",
                 ],
                 "{block} lost or gained a counter"
             );
@@ -22509,7 +22605,7 @@ mod archive_password_tests {
         let server = server_on(&root);
         let v: serde_json::Value = serde_json::from_str(&tests_text(
             &server
-                .list_captures()
+                .list_captures(Parameters(ListCapturesParams::default()))
                 .await
                 .map_err(|e| format!("list: {e:?}"))?,
         )?)

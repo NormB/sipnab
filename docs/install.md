@@ -52,10 +52,15 @@ minute.
   capture needs root or the capabilities that
   [Capture live traffic without root](#capture-live-traffic-without-root)
   grants.
-- **No change on any other system.** The host must reach three names over
-  HTTPS (TCP port 443) during the install: `sipnab.com` for the script,
-  `api.github.com` for the latest version number and `github.com` for the
-  release files. On a network that filters outbound traffic, allow those or
+- **No change on any other system.** The host must reach four names over
+  HTTPS (TCP port 443) during the install:
+  - `sipnab.com` for the script,
+  - `api.github.com` for the latest version number,
+  - `github.com` for the release files,
+  - `release-assets.githubusercontent.com`, where `github.com` redirects each
+    release file.
+
+  On a network that filters outbound traffic, allow those or
   [download a release binary yourself](#download-a-release-binary-yourself) on
   another host and copy it over.
 
@@ -83,7 +88,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.302 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.303 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -106,7 +111,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.302` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.303` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -168,7 +173,7 @@ ready-made links for the current release.
 
 Substitute the release version for `<version>` throughout.
 
-- `SHA256SUMS.txt` covers every file.
+- `SHA256SUMS.txt` covers every package, tarball, symbol file and SBOM.
 - The tarballs additionally ship an individual `.sha256` sidecar.
 
 | File | CPU | Runs on | Notes |
@@ -339,7 +344,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.302) | Plugin | `Recommends` |
+| Artifact (0.5.303) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -379,11 +384,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.302 for the
+it first, in the same shell, to the release you want, e.g. 0.5.303 for the
 latest:
 
 ```bash
-VERSION=0.5.302
+VERSION=0.5.303
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -489,8 +494,9 @@ libasound2 is not installed`. The plugin also needs `libasound2`
 (`libasound2t64` on Debian 13 and Ubuntu 24.04).
 
 - They require glibc >= 2.36 (Debian 12+, Ubuntu 23.04+) and libpcap.
-- On an older distribution they fail with
-  `` version `GLIBC_2.36' not found ``. Use the static musl build there.
+- On an older distribution they can fail with
+  `` version `GLIBC_2.NN' not found ``, where `NN` is the first version the
+  host lacks. Use the static musl build there.
 
 ## Install with cargo
 
@@ -523,13 +529,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.302, as in
+you want, e.g. 0.5.303, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.302
+   VERSION=0.5.303
    ```
 
 - Download the package:
@@ -650,25 +656,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.302-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.303-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.302-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.303-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.302-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.303-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.302-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.303-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -1159,14 +1165,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.302
+docker pull ghcr.io/normb/sipnab:0.5.303
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.302` | That release |
+| `0.5.303` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -1203,7 +1209,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.302 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.303 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -1216,11 +1222,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.302 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.303 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.302` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.302`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.303` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.303`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -1422,7 +1428,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.303 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.304 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -1646,7 +1652,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.302
+docker pull ghcr.io/normb/sipnab:0.5.303
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -1675,9 +1681,11 @@ sudo sipnab --setup-caps
 The `.deb` and `.rpm` service unit needs no such step: it grants the
 capabilities itself each time it starts.
 
-**A running service keeps the old binary until it restarts.** Neither package
-restarts it for you. If you enabled the systemd unit, restart it after the
-upgrade:
+**The package restarts a running service.** Both packages, from 0.5.245,
+restart `sipnab.service` at the end of an upgrade when it is running, so it
+runs the new binary. Neither starts a service that is not running. After an
+upgrade by any other route, a running service keeps the old binary until you
+restart it:
 
 ```bash
 sudo systemctl restart sipnab

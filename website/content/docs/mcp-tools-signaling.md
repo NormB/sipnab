@@ -21,7 +21,7 @@ the other bundles and finds any tool by name.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| [`timeline`](#timeline) | `bucket_seconds?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
+| [`timeline`](#timeline) | `bucket_seconds?`, `limit?`, `cursor?`, `max_response_bytes?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
 | [`group_dialogs`](#group-dialogs) | `by`, `metrics?`, `filter?`, `named?`, `top_n?` | Carrier metrics per group — ASR, NER, ACD, post-dial delay, MOS, retransmissions — each beside the population it rests on |
 | [`search_by_time`](#search-by-time) | `start`, `end?`, `filter?`, `named?`, `limit?`, `cursor?`, `fields?`, `max_response_bytes?` | Dialogs whose first message falls in an [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) window |
 | [`validate_filter`](#validate-filter) | `expr` | Whether a filter DSL expression parses, the parser's message and position when it does not, and how many dialogs it selects — with no rows |
@@ -34,7 +34,7 @@ the other bundles and finds any tool by name.
 | [`compare_dialogs`](#compare-dialogs) | `call_id_a`, `call_id_b` | Two calls side by side, with the differences named |
 | [`get_dialog_report`](#get-dialog-report) | `call_id`, `format?` | Structured per-call report (JSON / Markdown / text) |
 | [`get_message`](#get-message) | `call_id`, `index` | Single SIP message at a given index |
-| [`render_ladder`](#render-ladder) | `call_id`, `format?` | Call-flow ladder (Markdown / text), or an annotated Mermaid diagram |
+| [`render_ladder`](#render-ladder) | `call_id`, `format?` | One call's report (Markdown / text), or its call flow as an annotated Mermaid diagram |
 | [`get_sdp_timeline`](#get-sdp-timeline) | `call_id` | SDP offer/answer exchanges in order: codecs, ptime, direction |
 | [`check_codec_negotiation`](#check-codec-negotiation) | `call_id` | Codecs offered vs answered and whether they intersect — for 488s |
 | [`lint_dialog`](#lint-dialog) | `call_id`, `rulesets?`, `severity_min?`, `suppression_file?` | Conformance findings for one call, declaration against observation included, each with its RFC and section |
@@ -62,6 +62,9 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
 | `bucket_seconds?` | integer? | Greater than zero. `0` fails with `invalid_params`. | 60. |
+| `limit?` | u32? | From 0.5.304. Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every bucket, up to the ceiling. |
+| `cursor?` | string? | From 0.5.304. The previous response's `next_cursor`, passed back verbatim with the same `bucket_seconds`. | The first page. |
+| `max_response_bytes?` | u64? | From 0.5.304. Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](@/docs/mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **Returns** — an object wrapping the series, not a bare array:
 
@@ -69,14 +72,17 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 |---|---|---|
 | `buckets` | object[] | One row per interval, oldest first. Each carries `start` (inclusive, RFC 3339), `bucket_seconds` and `dialogs`. |
 | `returned` | u64 | Rows in `buckets`, so counting the array is never necessary. |
+| `total_buckets` | u64 | Buckets the whole capture spans at this width. |
+| `truncated` | bool | `true` when buckets remain after this page. |
+| `truncated_by` | string? | What ended the page: `rows` or `bytes`. `null` on the last page. |
+| `next_cursor` | string? | The start of the last bucket, to pass back as `cursor`. `null` on the last page. |
 | `bucket_seconds` | u64 | The width actually used, echoed because you may have omitted it. |
 | `capture_identity` | object | Which capture answered — see [`capture_status`](@/docs/mcp-tools-core.md#capture-status). |
 | `source_exhausted` | bool | `true` once sipnab has read the capture source to its end. |
 | `source_stopped_early` | bool | `true` when a source's read ended before the source did. |
 | `schema_version` | u32 | `1` for this shape. |
 
-There is no `truncated` and no cursor: this tool takes no `limit` and returns
-every bucket in the capture, up to 100,000. When the dialogs span more intervals
+One series holds at most 100,000 buckets. When the dialogs span more intervals
 of the width than that, the call fails with reason `limit_exceeded` on
 `bucket_seconds`, and the message names a width that fits. Ask again with that
 width or a wider one.
@@ -95,6 +101,10 @@ which holds five calls over about fifteen seconds:
     { "start": "2023-11-14T22:13:30Z", "bucket_seconds": 5, "dialogs": 1 }
   ],
   "returned": 3,
+  "total_buckets": 3,
+  "truncated": false,
+  "truncated_by": null,
+  "next_cursor": null,
   "bucket_seconds": 5,
   "capture_identity": {
     "node": "capture-01", "instance": "12de3118df112f1a869f03-2",
@@ -201,7 +211,7 @@ The eight metrics, and what each one measures:
 |---|---|---|---|
 | `count` | dialogs | Dialogs in the group. | `dialogs` |
 | `asr` | percent | Answer-seizure ratio: 2xx answers over seizures. | `seizures` |
-| `ner` | percent | Network effectiveness ratio ([ITU-T E.411](https://www.itu.int/rec/T-REC-E.411)): seizures the network delivered over seizures. | `seizures` |
+| `ner` | percent | Network effectiveness ratio ([ITU-T E.425](https://www.itu.int/rec/T-REC-E.425)): seizures the network delivered over seizures. | `seizures` |
 | `acd` | seconds | Average call duration: mean CONVERSATION time, not dialog span. | `completed_calls` |
 | `pdd_p50`, `pdd_p95` | milliseconds | Post-dial delay percentiles, nearest rank. | `pdd_measured` |
 | `mos_p10` | mos | Tenth-percentile MOS across dialogs holding a stream sipnab can score, worst stream per dialog. | `mos_grounded_dialogs` |
@@ -417,7 +427,8 @@ in the config file's `[filters]` table: each name and its definition as
 written. It takes no arguments and reads no dialog. The answer is the one
 [`GET /v1/filters`](@/docs/api.md#get-v1-filters) serializes.
 
-Every tool that takes `filter` also takes `named`: the name of one entry, or
+Every tool that takes `filter`, except `await_condition` and
+`find_in_captures`, also takes `named`: the name of one entry, or
 of a diagnostic alias, in place of `filter`. `named: "lab-failed"` selects
 what `filter: "@lab-failed"` selects, and sipnab accepts a leading `@`. The
 tools are [`list_dialogs`](@/docs/mcp-tools-core.md#list-dialogs),
@@ -811,8 +822,9 @@ the two later calls, tied by timing alone:
 }
 ```
 
-**Read `strategy`, not just `score`.** Two strategies score 100 and they are not
-the same claim:
+**Read `strategy`, not just `score`.** Four strategies score 100
+(`session_id`, `x_call_id`, `th_callid_decoded` and `th_callid_mapping`), and
+they are not the same claim:
 
 | `strategy` | What it means | Survives a B2BUA? |
 |---|---|---|
@@ -1306,7 +1318,9 @@ headers or a header line longer than 8 KiB.
 
 ### `render_ladder`
 
-Call-flow ladder for one Call-ID.
+The call flow of one Call-ID, as a diagram. Only `format: "mermaid"` draws the
+flow. `"markdown"` and `"text"` return the call report, the same text
+[`get_dialog_report`](#get-dialog-report) returns.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
@@ -1339,8 +1353,8 @@ sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --call-report 1-1966@10.0.2.20
 
 Over a capture that was not read in full — still loading, or a read that
 stopped before the file's end — the tool appends an `INCOMPLETE RUN` block
-after the ladder, which `--call-report` does not. The block does not change
-the ladder above it.
+after the report, which `--call-report` does not. The block does not change
+the report above it.
 
 ```text
 # Call Report: 1-1966@10.0.2.20

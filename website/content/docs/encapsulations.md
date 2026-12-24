@@ -33,6 +33,7 @@ Whenever the answer is no, sipnab says so.
 
 - It counts the frames it cannot decode in a `NOT DECODED` line at the end of the run.
 - The line gives the number that identifies each: the link type, the EtherType or the IP protocol.
+  Up to 0.5.303 it names no EtherType, and prints `not IP (EtherType not recorded)` instead.
 - [What sipnab says when
   it cannot read a frame](#what-sipnab-says-when-it-cannot-read-a-frame) shows
   that line.
@@ -115,6 +116,8 @@ happens to use UDP port 4789.
 | 0 | BSD loopback (`DLT_NULL`) | decoded — address family in host byte order |
 | 108 | OpenBSD loopback (`DLT_LOOP`) | decoded — address family always big-endian |
 | 12 | Raw IP (`DLT_RAW`) | decoded — the version nibble picks v4 or v6 |
+| 101 | Raw IP (`LINKTYPE_RAW`), the number tcpdump writes to a file for a tun or WireGuard interface | decoded, from 0.5.304 in a classic pcap. Up to 0.5.303 sipnab counts it as `unsupported link type 101`; convert the file first with `editcap -F pcapng old.pcap new.pcapng` |
+| 14 | Raw IP on OpenBSD | decoded, from 0.5.304 |
 | 113 | Linux cooked v1 (`SLL`) | decoded |
 | 276 | Linux cooked v2 (`SLL2`) | decoded |
 | 9 | PPP (`DLT_PPP`) | decoded — with or without [RFC 1662](https://www.rfc-editor.org/rfc/rfc1662.html) HDLC-like framing |

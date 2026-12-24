@@ -9,7 +9,7 @@
 `run` starts four checks at once, each on its own thread, and none of them
 through heavy-run, because none of them builds anything:
 
-- bpf:  copies scripts/verify-bpf-load.sh to a fresh /tmp directory on the
+- bpf:  copies scripts/verify-bpf-load.sh to a fresh /var/tmp directory on the
         OpenSIPS VM, runs it there under sudo for the version, and removes
         the directory.
 - deb:  downloads the amd64 .deb and SHA256SUMS.txt of the release, checks
@@ -78,7 +78,7 @@ UPDATE_FORMULA = SCRIPTS.parent / "packaging" / "homebrew" / "update-formula.sh"
 Result = collections.namedtuple("Result", "rc out")
 
 SSH_OPTS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=15")
-REMOTE_DIR = re.compile(r"^/tmp/sipnab-post\.[A-Za-z0-9]+$")
+REMOTE_DIR = re.compile(r"^/var/tmp/sipnab-post\.[A-Za-z0-9]+$")
 WITHDRAW_ATTEMPTS = 3
 WITHDRAW_DELAY = 10.0
 BPF_TIMEOUT = 240
@@ -225,13 +225,17 @@ def ssh(cfg, run, command, timeout=60):
 
 
 def remote_dir(cfg, run) -> str:
-    """A fresh /tmp directory on the host, or raise naming why not."""
-    r = ssh(cfg, run, "mktemp -d /tmp/sipnab-post.XXXXXX", 30)
+    """A fresh directory on the host, or raise naming why not.
+
+    Below /var/tmp, on the disk: /tmp can be a small memory file system. It
+    was full of other work when 0.5.303 was checked, and the release was
+    withdrawn for it."""
+    r = ssh(cfg, run, "mktemp -d /var/tmp/sipnab-post.XXXXXX", 30)
     if r.rc != 0:
         raise RuntimeError(f"no directory on {cfg.host}: {r.out.strip()}")
     d = r.out.strip()
     if not REMOTE_DIR.match(d):
-        raise RuntimeError(f"the directory {cfg.host} gave, {d!r}, is not a fresh /tmp/sipnab-post.* one")
+        raise RuntimeError(f"the directory {cfg.host} gave, {d!r}, is not a fresh /var/tmp/sipnab-post.* one")
     return d
 
 
@@ -276,7 +280,7 @@ def _verify_bpf(cfg, run) -> tuple[bool, str]:
         cp = run(["scp", *SSH_OPTS, str(VERIFIER), f"{cfg.host}:{d}/"], 60)
         if cp.rc != 0:
             return False, f"copying the verifier failed: {cp.out.strip()}"
-        r = ssh(cfg, run, f"sudo bash {d}/verify-bpf-load.sh {cfg.version}", BPF_TIMEOUT)
+        r = ssh(cfg, run, f"sudo TMPDIR={d} bash {d}/verify-bpf-load.sh {cfg.version}", BPF_TIMEOUT)
     finally:
         remove_remote(cfg, run, d)
     verdict = [line for line in r.out.splitlines() if line.startswith(("ATTACHED: ", "REFUSED: ", "NO VERDICT: "))]

@@ -456,14 +456,15 @@ the run used.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
   - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
-    the answer is `503` with `Retry-After: 1`. A member's check-in for asks
-    stops counting once its token passes, since it waits up to a minute.
+    the answer is `503` with `Retry-After: 1`. A member's check-in for asks,
+    from 0.5.303, stops counting once its token passes, since it waits up to
+    a minute.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
     the one heard from longest ago to take a new one, so a flood from many
     addresses cannot lock a member out.
   - A request without a token the center accepts gets `401`. The ingest
-    and the check-in for asks take a `fleet-report` token only.
+    and, from 0.5.303, the check-in for asks take a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
     addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
@@ -969,6 +970,7 @@ rollup interval.
   ```
 
   The capture held two ended calls. The member sent the one that got a `486`.
+  `verified` has `duplicates` from 0.5.303.
 
 - **[center]** The intake is a sealed file. Its first four bytes are `SNFS`:
 
@@ -2409,6 +2411,8 @@ answer with this page.
   {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
+  `versions` is a parameter from 0.5.303. A 0.5.302 center does not list it.
+
 - **`501` and `this build has no history store`.** The center runs a build
   without the history store. Install a build that has it, as
   **Before you start** lists, and start the center on the same store. The
@@ -3699,7 +3703,7 @@ The center answers four routes about itself beside the fleet's:
 |---|---|---|
 | `GET /healthz` | none | `200` `{"status":"alive"}` while the process answers, while it opens too |
 | `GET /readyz` | none | `200` `{"status":"ready"}` when it serves and can write its store; `503` with the reason and `Retry-After` while it opens or cannot write |
-| `GET /metrics` | `metrics` | Its series in the Prometheus text format |
+| `GET /metrics` | `metrics` | Its series in the Prometheus text format. Mint the token with `--token-audience fleet`. Up to 0.5.303 sipnab refuses to mint that one: use a `full` token there |
 | `GET /v1/inventory` | `inventory` | Its build (`build`, as an instance's inventory has it), process, settings, and what it holds |
 
 Name the center in a `sipnab fleet inventory` hosts file with an
@@ -3865,16 +3869,42 @@ Every instance reports `signature.state` as `unverified`. A process cannot
 prove which binary it is, and one that someone had tampered with would report
 "verified" too.
 
-- Download `SHA256SUMS.txt` from the release the instance claims, and verify
-  it:
+`binary.sha256` is the hash of the `sipnab` program itself. `SHA256SUMS.txt`
+does not list that hash: it lists the packages and tarballs that hold the
+program. So hash the program from a package or tarball you verified.
+
+- Download the file the instance installed from, out of the release the
+  instance claims, and verify it:
 
   ```bash
-  gh attestation verify SHA256SUMS.txt --repo NormB/sipnab
+  gh attestation verify sipnab-0.5.302-aarch64-unknown-linux-gnu.tar.gz --repo NormB/sipnab
   ```
 
-- Compare the instance's `binary.sha256` with the line for its artifact. On
-  Linux the instance hashes `/proc/self/exe`, so after an upgrade replaces the
-  file the digest still names the binary that is running.
+- Hash the program inside it. For a tarball:
+
+  ```bash
+  tar -xzOf sipnab-0.5.302-aarch64-unknown-linux-gnu.tar.gz \
+    sipnab-0.5.302-aarch64-unknown-linux-gnu/sipnab | sha256sum
+  ```
+
+  ```text
+  975b587a9922ff489e2a63a94d486bb0c1a8b911ee993808ab4b70ca9883641a  -
+  ```
+
+  For a `.deb`:
+
+  ```bash
+  # Run all of these, in order.
+  dpkg-deb -x sipnab_0.5.302_arm64.deb unpacked
+  sha256sum unpacked/usr/bin/sipnab
+  ```
+
+  In 0.5.302 the `.deb` and the `-gnu` tarball of one CPU hold the same
+  program, so both commands print the same hash.
+
+- Compare that hash with the instance's `binary.sha256`. On Linux the instance
+  hashes `/proc/self/exe`, so after an upgrade replaces the file the digest
+  still names the binary that is running.
 
 ## What it cannot tell you
 

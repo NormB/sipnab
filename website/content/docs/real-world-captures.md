@@ -371,7 +371,7 @@ SIP Transactions:
 Media Streams:
   None
 
-Issues Detected: None
+Issues Detected: None in the media; see the signaling issues below
 
 Signaling Issues:
   - No response to OPTIONS: 11 transmissions over 31.5s
@@ -1048,7 +1048,8 @@ The reverse effect is just as instructive.
 
 - Narrowing to the access hop hides the core-side messages.
 - Then 38 `RECORD-ROUTE-NOT-COPIED` errors appear that the two-hop reading never
-  produced.
+  produced. Part of them can be false: up to 0.5.303 the rule also fired on the
+  `200` to a CANCEL.
 - A conformance verdict is a statement about where you stood as much as about
   what crossed the wire.
 
@@ -1270,19 +1271,18 @@ Everything downstream of that reads badly without it.
   minutes and twenty-five seconds after the edge had already given up.
 - The second node's attempt lasted 30 ms before its own CANCEL.
 
-`--lint` names the fork mechanically. Two findings follow, each on one line:
-the Call-ID, the rule's own explanation of the RFC section, the citation, and
-then the evidence in `observed=` and `expected=`:
+`--lint` names the fork mechanically. The finding is one line: the Call-ID, the
+rule's own explanation of the RFC section, the citation, and then the evidence
+in `observed=` and `expected=`:
 
 ```bash
 sipnab -N -I inbound.pcap --portrange 1-65535 --lint --no-cli-print 2>/dev/null
 ```
 
-The findings print on standard output. `2>/dev/null` leaves out the log and the
+The finding prints on standard output. `2>/dev/null` leaves out the log and the
 `Lint:` count, which print on standard error:
 
 ```text
-error: SIP-3261-12.1.1-RECORD-ROUTE-NOT-COPIED [708134922_51772608@203.0.113.53] §12.1.1 makes the UAS copy every Record-Route value from the request into the response and keep their order. §12.1.2 then has the caller build its route set from the response, in reverse — so a value dropped here is a proxy removed from the path it recorded itself into, and a value reordered sends the BYE through the hops backwards. Both fail after the call is up, which is why they are read as a network fault rather than a signaling one. (RFC 3261 §12.1.1) observed=request recorded ["sip:203.0.113.41;lr", "sip:203.0.113.52;lr"], the 2xx returned [] expected=the 2xx ending with ["sip:203.0.113.41;lr", "sip:203.0.113.52;lr"], in that order
 error: SIP-3261-17.1.1.3-ACK-BRANCH-MISMATCH [708134922_51772608@203.0.113.53] §17.1.1.3 makes the ACK to a non-2xx carry a single Via equal to the top Via of the INVITE, so it reuses that branch and completes the same transaction hop by hop. On a new branch it is a new transaction to every element in the path: the INVITE server transaction never absorbs it, retransmits its final response until Timer H, and the stray ACK arrives at a proxy that has no matching transaction for it. (RFC 3261 §17.1.1.3) observed=ACK branch=z9hG4bK4f3e.5d3ab8146fc70e29d5b1938ae0c6274b.0, INVITE branch=z9hG4bK4f3e.b7e94c1052d8a3f6417c02be95d3ff81.0 expected=ACK branch=z9hG4bK4f3e.b7e94c1052d8a3f6417c02be95d3ff81.0
 ```
 
@@ -1294,12 +1294,13 @@ The ACK carries the **second** node's branch. The recorded INVITE branch is the
 - Except here the two branches come from two boxes rather than two hops.
 - That makes it the finding rather than an artifact.
 
-The Record-Route error is separate and real.
+Releases up to 0.5.303 also print
+`SIP-3261-12.1.1-RECORD-ROUTE-NOT-COPIED` for this call. That finding is false.
 
-- A `2xx` returns an empty Record-Route set when the request recorded two
-  entries.
-- That leaves the caller with no route set.
-- So any in-dialog request afterwards has nowhere to go.
+- The `200 canceling` answers the CANCEL, not the INVITE, and it need not copy
+  the Record-Route entries.
+- Those releases matched the `200` to the INVITE because a CANCEL has the
+  INVITE's CSeq number. From 0.5.304 sipnab compares the method too.
 
 **What to do next.** A duplicate INVITE may arrive on an established Call-ID.
 Before treating it as a retransmission, compare the top Via host and its branch

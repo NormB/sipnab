@@ -324,7 +324,8 @@ sudo systemctl restart tfps
 sudo tfps_ctl status
 ```
 
-**Upgrade** by running the installer again with the newer tarball.
+**Upgrade** by checking out the newer commit in `/usr/local/src/tfps`, building
+it, and running the installer again, as in the install steps above.
 
 - It replaces the binaries, the XDP program and the unit.
 - It keeps `/etc/tfps/config.json` and `/var/lib/tfps`.

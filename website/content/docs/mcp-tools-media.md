@@ -26,7 +26,7 @@ the other bundles and finds any tool by name.
 | [`reconcile_orphans`](#reconcile-orphans) | `limit?`, `cursor?`, `max_response_bytes?` | Why each RTP stream with no dialog lacks one: a relay named the endpoint but no signaling arrived, SDP named it but no dialog claims it, or nothing named it at all |
 | [`media_diagnostics`](#media-diagnostics) | `call_id` | The facts under the MOS: QoS marking, jitter grounding, delay provenance, silence, and what the far end reported |
 | [`explain_attribution`](#explain-attribution) | `call_id` | Where each of a call's media endpoints came from and how much that path is worth — asked directly, HMAC-verified, plain secret, port-gated only, or the parties' own SDP |
-| [`export_audio`](#export-audio) | `call_id`, `filename` | Writes a call's RTP audio to a WAV in `--mcp-file-root`; needs the server started with `--retain-audio` |
+| [`export_audio`](#export-audio) | `call_id`, `filename`, `ssrc?`, `src?`, `dst?`, `session?` | Writes a call's RTP audio to a WAV in `--mcp-file-root`; needs the server started with `--retain-audio` |
 
 
 ## Survey — what is in this capture
@@ -214,7 +214,7 @@ The example runs against
   "capture_identity": {
     "instance": "11c00618df002918a6c463-2",
     "node": "sbc-1",
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "stream_generation": 2
   },
   "dialog_seen": true,
@@ -292,7 +292,7 @@ The example runs against
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "572e018dfa940a777835e-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -348,10 +348,10 @@ setting, not a finding that the call was silent.
 |---|---|---|---|
 | `call_id` | string | A Call-ID whose streams carry audio sipnab can decode. The capture need not hold the dialog: a media-relay host exports the streams the relay named. | Required — the call fails. |
 | `filename` | string | A bare filename inside `--mcp-file-root`, under the same rule `export_capture` applies. sipnab writes a WAV whatever extension you give it. | Required — the call fails. |
-| `ssrc` | string | The SSRC of one stream of the call, hex, with or without `0x`, as `rtp_stats` gives it. The file then holds that stream alone, mono. | The whole call. |
-| `src` | string | With `ssrc`: the sender's socket, `IP:port` (`[IPv6]:port`). Picks among streams sharing the SSRC. | Any sender. |
-| `dst` | string | With `ssrc`: the receiver's socket, `IP:port`. | Any receiver. |
-| `session` | integer | With `ssrc`: the stream's session; 0 is the first stream on an SSRC and socket pair. | Any session. |
+| `ssrc?` | string? | The SSRC of one stream of the call, hex, with or without `0x`, as `rtp_stats` gives it. The file then holds that stream alone, mono. | The whole call. |
+| `src?` | string? | With `ssrc`: the sender's socket, `IP:port` (`[IPv6]:port`). Picks among streams sharing the SSRC. | Any sender. |
+| `dst?` | string? | With `ssrc`: the receiver's socket, `IP:port`. | Any receiver. |
+| `session?` | integer? | With `ssrc`: the stream's session; 0 is the first stream on an SSRC and socket pair. | Any session. |
 
 An `ssrc` no stream of the call has fails with `invalid_params` and
 `data.reason: "not_found"` and `data.param: "ssrc"`. The message lists the

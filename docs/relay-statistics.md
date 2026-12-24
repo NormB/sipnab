@@ -1220,6 +1220,8 @@ the relay reports 542 RTP packet(s) for call 1-61@192.0.2.21, but this capture m
   configuration, and check that sipnab can reach it. For the same cause,
   `--relay-holdings` exits 1 with
   `--relay-holdings: unreachable: relay (rtpengine at 127.0.0.1:22222) did not answer (no reply from 127.0.0.1:22222 within 2s); asked, nothing came back`.
+  From 0.5.304, a closed port has its own text: `<address> refused the request:
+  nothing listens on that port`.
 - **`Permission denied on 'eth0'`** and exit 1. The capture needs privileges.
   Run with `sudo`, or grant them once with `sudo sipnab --setup-caps`.
 - **`not_permitted` from every `/v1/relay/` route.** You started the server

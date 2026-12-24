@@ -7,8 +7,11 @@ description = "TOML configuration file format and all configurable sections."
 
 {{ recording_law_callout() }}
 
-sipnab reads configuration from a TOML file. A CLI flag ([cli-reference.md](@/docs/cli.md)) overrides the config file value it matches, with three kinds of exception, each stated in its key's row:
+sipnab reads configuration from a TOML file. A CLI flag ([cli-reference.md](@/docs/cli.md)) overrides the config file value it matches. Some flags add to the value instead. Each key's row says so:
 
+- `--drop-method` and `--only-method` add methods to `[capture] drop_methods` and `only_methods`.
+- `--exec-pass-env` adds names to `[security] exec_pass_env`.
+- `--rtpengine-engine` and `--rtpengine-ng-engine` add rows to `[relay] engines` and `ng_engines`.
 - `--names` adds files to `[names] hosts_file`. Where both name one address, the `hosts_file` entry wins.
 - `--allow-action` adds surfaces to `[actions] tfps`.
 - `--alert-json` and `--syslog` turn their alert channel on beside the channels `[security] alert` lists.
@@ -60,7 +63,7 @@ sipnab reads configuration from the first file it finds in this order:
 | Priority | Source |
 |----------|--------|
 | 1 | `--config <FILE>` (must exist; errors if missing) |
-| 2 | `$SIPNAB_CONFIG` environment variable |
+| 2 | `$SIPNAB_CONFIG` environment variable (must exist, from 0.5.304; up to 0.5.303 sipnab skips a missing one without a word). Empty counts as unset |
 | 3 | `$XDG_CONFIG_HOME/sipnab/sipnab.toml`, or `~/.config/sipnab/sipnab.toml` when `$XDG_CONFIG_HOME` is unset, empty or not an absolute path |
 | 4 | `~/.sipnabrc` |
 | 5 | `/etc/sipnab/sipnab.toml` |
@@ -1624,7 +1627,9 @@ column_selector = "F10"
 >     override.
 >   - Compare against the [CLI reference](@/docs/cli.md) for that.
 > - **There is no environment-variable override layer.** `SIPNAB_CONFIG` only
->   selects which file to read.
+>   selects which file to read. The
+>   [CLI reference](@/docs/cli.md#environment-variables) lists the variables
+>   that stand in for a flag.
 >
 > So `-D` answers "did sipnab read the file I meant, and does it know my
 > keys?". It does not answer "what value is this setting running with?". It

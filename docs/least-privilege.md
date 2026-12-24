@@ -116,7 +116,7 @@ started as root changes in nothing.
 | `sipnab fleet serve` | Reads its key files and binds as root, then runs as `--user`, else `nobody`, before it opens the store or accepts |
 | `sipnab fleet inventory` | Reads the hosts file and every token file as root, then asks each instance as `--user`, else `nobody` |
 | `sipnab fleet verify` | Reads its key files as root, then lists and reads the history files as `--user`, else `nobody` |
-| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls`, `sipnab fleet dialogs` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
+| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls`, `sipnab fleet dialogs` (from 0.5.303) | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
 | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` | Reads its credential, key and CA files as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it creates a directory or connects |
 | `--relay-holdings`, `--relay-sessions` | Runs as `--user`, else `[privilege] user`, else `nobody`, before it asks the relay |
 | `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures` | Since 0.5.257: names and opens its capture files (and the notes file) as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it unpacks or parses any of them |

@@ -25,7 +25,8 @@ Every query flag:
 
 - counts the calls the run's filter admits: `--filter`, a
   [diagnostic alias](filter-dsl.md#named-aliases) such as `--problems`, and
-  `--since`/`--until`;
+  `--since`/`--until`. `--endpoint-ip` and `--endpoint-user` are the
+  exception: `--filter` does not narrow them;
 - makes the run headless, so `-N` is optional;
 - prints a table, or the same table in Markdown with `--markdown`;
 - with `--json`, prints one JSON object on the last line of standard output.

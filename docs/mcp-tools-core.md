@@ -30,8 +30,8 @@ Start here when you have a capture and no particular suspect. These answer "what
 
 ### `capture_status`
 
-**Ask this first.** It says what the server reads: a live interface
-or a capture file. No other tool reports that.
+**Ask this first.** It says what the server reads: a live interface, a HEP
+listener or a capture file. No other tool reports that.
 
 No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap) it returns:
 
@@ -59,6 +59,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
     "snapped_frames": 0,
     "unanswered_nat_requests": 0,
     "undecodable_frames": 0,
+    "undecrypted_tls_records": 0,  // from 0.5.304
     "unwritten_packets": 0
   },
   "caveats": {
@@ -66,7 +67,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
   },
   "dialog_count": 2,
   "load": null,                    // an open_capture load in progress, if any
-  "name": "tests/pcap-samples/sip-rtp-g711.pcap",   // interface, or file path
+  "name": "tests/pcap-samples/sip-rtp-g711.pcap",   // interface, `HEP listener on <address>`, or file path
   "orphaned_stream_count": 0,      // streams no dialog claims
   "schema_version": 2,
   "source": "file",                // "live" | "file" | "unknown"

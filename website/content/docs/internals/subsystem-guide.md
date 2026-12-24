@@ -71,7 +71,7 @@ The hardening step is in `main()` rather than in `launch()`. Two reasons:
 
 [`plan()`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs) decides *everything* up front and touches nothing. It decides:
 
-- capture-source precedence (`-I file` > `-d device` > config device > `--hep-listen` > auto-detect)
+- capture-source precedence (`-I file`, then `-d device` or the config device, with `--hep-listen` beside it or alone, then auto-detect)
 - capture config
 - port range
 - output and autostop policy
@@ -118,7 +118,7 @@ Only who performs hop 5 (**Apply**) differs.
   - A HEP packet arrives pre-parsed.
     - Its addresses, ports and IP protocol number come from HEP chunks.
     - `parse_packet_unstamped` maps the number to a transport in `hep_transport`.
-    - `--hep-parse`'s `unwrap_hep` in [`app/batch.rs`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs) calls it too.
+    - `--hep-parse`'s `unwrap_hep` in [`pipeline.rs`](https://github.com/NormB/sipnab/blob/main/src/pipeline.rs) calls it too.
     - Only for a packet a HEP wrapper delivered:
       - 22 reads as TLS and 50 as WS.
         These are the fake numbers OpenSIPS and Kamailio send for decrypted TLS and WebSocket legs.

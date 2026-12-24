@@ -1,7 +1,7 @@
 +++
 title = "Observer vCon export and validation"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-23
 description = "What a vCon that sipnab writes says and does not say about a call, how to export one from a capture, and how to check it against the vCon schema before you send it to a store."
 
 [extra]
@@ -60,8 +60,10 @@ What the container says:
   - sipnab adds a `tel` identifier only when the SIP user part is `+` followed
     by digits.
   - A short extension such as `1001` gets none.
-- **sipnab signs and encrypts nothing.** The container has no JWS signature
-  and no JWE encryption.
+- **The export is not signed and not encrypted.** The container has no JWS
+  signature and no JWE encryption. An export rule can add either one
+  ([Export a call as a vCon](@/docs/vcon.md)): it takes `sign_key` and
+  `encrypt_to`.
 - **Audio is inline or absent.**
   - The run may keep the audio payload (`--retain-audio`). Then the dialog
     object carries it in its body with a `sha512-` content hash.

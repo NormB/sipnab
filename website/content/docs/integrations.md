@@ -153,7 +153,7 @@ Without one of them armed, no alert fires. Each alert always prints an
 
 | Channel | Flags | What it writes |
 |---|---|---|
-| syslog | `--alert syslog --syslog` | the `[ALERT]` text to syslog, facility `LOCAL0`; a scanner alert at priority `warning` |
+| syslog | `--alert syslog`, or `--syslog` | the `[ALERT]` text to syslog, facility `LOCAL0`; a scanner alert at priority `warning` |
 | JSON | `--alert-json` | one JSON object per alert on standard error, beside the `[ALERT]` line |
 | command | `--alert exec --alert-exec <CMD>` | runs `<CMD>` with `SIPNAB_RULE`, `SIPNAB_SRC` and `SIPNAB_DETAIL` in its environment |
 
@@ -161,7 +161,7 @@ This run reads a capture that holds a scanner, with all three:
 
 ```sh
 sipnab -N --no-cli-print -I tests/fixtures/sip-scanner-and-register-flood.pcap \
-  --kill-scanner --alert syslog --syslog --alert-json \
+  --kill-scanner --alert syslog --alert-json \
   --alert exec --alert-exec /usr/local/bin/sip-alert.sh
 ```
 
@@ -218,7 +218,8 @@ sets the detector's own thresholds. On the same capture, with
 - sipnab stops with exit `2` and
   `--alert: Unknown alert rule 'bogus': expected one of digest, fraud, reg_flood, scanner (reg-flood is accepted for reg_flood)`:
   the rule names no detector.
-- Nothing in the journal: `--alert syslog` needs `--syslog` as well.
+- Nothing in the journal: no detector fired. The `[ALERT]` lines on standard
+  error show what did.
 
 ## Block scanners with fail2ban
 
@@ -323,5 +324,5 @@ them.
 | `--alert: Unknown alert channel 'pager': expected one of syslog, json, exec, or a rule written name:threshold/window`, exit 2 | The channel name is wrong |
 | `--alert: Unknown alert rule 'bogus': expected one of digest, fraud, reg_flood, scanner (reg-flood is accepted for reg_flood)`, exit 2 | The rule names no detector |
 | No alert on any channel | You armed no detector, or none fired. `--alert` selects where alerts go, and a detector flag such as `--kill-scanner` or `--reg-flood` raises them |
-| Nothing in the journal | `--alert syslog` needs `--syslog` as well |
+| Nothing in the journal | No detector fired, or the run has neither `--alert syslog` nor `--syslog`. The `[ALERT]` lines on standard error show what fired |
 | The fail2ban log stays empty | `--fail2ban` selects a format and detects nothing. Add a detector flag |

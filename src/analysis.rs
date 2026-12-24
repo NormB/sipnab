@@ -180,6 +180,11 @@ pub enum FindingKind {
     /// SIP messages dropped at ingest on purpose, by `--drop-method` /
     /// `--only-method`.
     DroppedByMethod,
+    /// TLS records that hold application data and that no key opened.
+    UndecryptedTls,
+    /// Packets, frames or messages the capture lost or cut short before
+    /// sipnab could analyze them.
+    CaptureLoss,
 
     // ── Critical: nobody could hear ──────────────────────────────────
     /// An answered call negotiated media that was expected to flow, and none
@@ -198,7 +203,8 @@ pub enum FindingKind {
     // ── Major: the call failed, or the path is damaged ───────────────
     /// RTP arrived from an address no SDP in the dialog advertised.
     NatMismatch,
-    /// The dialog ended on a `5xx` or `6xx`.
+    /// The dialog ended on a `5xx`, or a `6xx` that is not the callee
+    /// declining.
     ServerFailure,
     /// Repeated `401`/`407` challenges with no `2xx`.
     AuthLoop,
@@ -219,7 +225,7 @@ pub enum FindingKind {
     IcmpUnreachableEndpoint,
 
     // ── Minor: degradation, or an outcome to rule out ────────────────
-    /// The dialog ended on a `4xx`.
+    /// The dialog ended on a `4xx`, or on a `6xx` by which the callee declined.
     RequestFailure,
     /// The dialog never reached a final response.
     Abandoned,
@@ -247,13 +253,15 @@ impl FindingKind {
     /// [`Self::ordinal`] is an exhaustive `match`, a new variant does not
     /// compile until it has an arm there, and the assertion below this `impl`
     /// fails the build unless every entry here sits at its own ordinal.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 31] = [
         Self::RebuiltFromVcon,
         Self::UndecodableFrames,
         Self::SipDiscardedByPortRange,
         Self::SipDiscardedByWebSocketPorts,
         Self::RetentionLoss,
         Self::DroppedByMethod,
+        Self::UndecryptedTls,
+        Self::CaptureLoss,
         Self::NoMedia,
         Self::OneWayAudio,
         Self::StunSdpMismatch,
@@ -294,29 +302,31 @@ impl FindingKind {
             Self::SipDiscardedByWebSocketPorts => 3,
             Self::RetentionLoss => 4,
             Self::DroppedByMethod => 5,
-            Self::NoMedia => 6,
-            Self::OneWayAudio => 7,
-            Self::StunSdpMismatch => 8,
-            Self::IcmpUnreachableSignaling => 9,
-            Self::IcmpUnreachableMedia => 10,
-            Self::NatMismatch => 11,
-            Self::ServerFailure => 12,
-            Self::AuthLoop => 13,
-            Self::Retransmissions => 14,
-            Self::AckMissing => 15,
-            Self::RegistrationFailure => 16,
-            Self::UnansweredStunProbe => 17,
-            Self::TurnAllocationLapsed => 18,
-            Self::IceRoleConflict => 19,
-            Self::IcmpUnreachableEndpoint => 20,
-            Self::RequestFailure => 21,
-            Self::Abandoned => 22,
-            Self::PostDialDelay => 23,
-            Self::LateMedia => 24,
-            Self::CodecAsymmetry => 25,
-            Self::PtimeAsymmetry => 26,
-            Self::PayloadTypeAsymmetry => 27,
-            Self::DurationAsymmetry => 28,
+            Self::UndecryptedTls => 6,
+            Self::CaptureLoss => 7,
+            Self::NoMedia => 8,
+            Self::OneWayAudio => 9,
+            Self::StunSdpMismatch => 10,
+            Self::IcmpUnreachableSignaling => 11,
+            Self::IcmpUnreachableMedia => 12,
+            Self::NatMismatch => 13,
+            Self::ServerFailure => 14,
+            Self::AuthLoop => 15,
+            Self::Retransmissions => 16,
+            Self::AckMissing => 17,
+            Self::RegistrationFailure => 18,
+            Self::UnansweredStunProbe => 19,
+            Self::TurnAllocationLapsed => 20,
+            Self::IceRoleConflict => 21,
+            Self::IcmpUnreachableEndpoint => 22,
+            Self::RequestFailure => 23,
+            Self::Abandoned => 24,
+            Self::PostDialDelay => 25,
+            Self::LateMedia => 26,
+            Self::CodecAsymmetry => 27,
+            Self::PtimeAsymmetry => 28,
+            Self::PayloadTypeAsymmetry => 29,
+            Self::DurationAsymmetry => 30,
         }
     }
 
@@ -397,6 +407,25 @@ impl FindingKind {
                  started by a refused method. They are in no dialog and no other count. Run \
                  without those settings to analyze every dialog.",
             ),
+            Self::UndecryptedTls => m(
+                "undecrypted_tls",
+                Severity::Blind,
+                "TLS records not decrypted",
+                "record",
+                "These records hold application data that no key sipnab was given opens, so \
+                 the SIP in them is in no dialog and no count above. Pass the key log the \
+                 endpoint wrote during this capture (--keylog); a run that had one says on \
+                 stderr why it did not open them.",
+            ),
+            Self::CaptureLoss => m(
+                "capture_loss",
+                Severity::Blind,
+                "Part of the traffic is not in the capture",
+                "item",
+                "Packets were dropped, cut short or left behind before sipnab could analyze \
+                 them, so a message or a packet can be missing from any count above. Each \
+                 row names what was lost and what to change.",
+            ),
             Self::NoMedia => m(
                 "no_media",
                 Severity::Critical,
@@ -465,7 +494,8 @@ impl FindingKind {
                 "call",
                 "The call ended on a server-class or global failure (RFC 3261 §21.5, §21.6). \
                  Unlike a 4xx these are never an ordinary call outcome: something on the path \
-                 or at the far end was unable to serve the request.",
+                 or at the far end was unable to serve the request. A callee who declined \
+                 (600, 603, 607, 608) is not among them.",
             ),
             Self::AuthLoop => m(
                 "auth_loop",
@@ -551,11 +581,12 @@ impl FindingKind {
             Self::RequestFailure => m(
                 "request_failure",
                 Severity::Minor,
-                "Call failed 4xx",
+                "Call failed 4xx, or declined",
                 "call",
-                "The call ended on a request failure (RFC 3261 §21.4). Many 4xx codes are \
-                 ordinary call outcomes — 486 Busy Here, 404 for a misdialed number, 480 for a \
-                 phone that is off — so this is listed to be ruled out rather than acted on. The \
+                "The call ended on a request failure (RFC 3261 §21.4), or the callee declined it \
+                 (600, 603, 607, 608). Many of these are ordinary call outcomes — 486 Busy \
+                 Here, 603 Decline, 404 for a misdialed number, 480 for a phone that is off — so \
+                 this is listed to be ruled out rather than acted on. The \
                  codes are named below; a run of 403 or 408 is not an ordinary outcome.",
             ),
             Self::Abandoned => m(
@@ -1219,6 +1250,8 @@ pub struct CaptureFacts {
     pub websocket: crate::pipeline::WsPortSkipReport,
     /// What STUN said.
     pub stun: crate::stun::StunReport,
+    /// What was lost or left encrypted before anything here could count it.
+    pub unread: crate::capture::unread::UnreadInput,
     /// ICMP errors quoting SIP.
     pub icmp: crate::pipeline::IcmpEvidenceReport,
     /// ICMP errors quoting media, resolved against the stream store.
@@ -1271,6 +1304,7 @@ impl CaptureFacts {
             portrange: crate::pipeline::portrange_skip_report(),
             websocket: crate::pipeline::ws_port_skip_report(),
             stun: crate::stun::report(),
+            unread: crate::capture::unread::UnreadInput::observed(),
             icmp: crate::pipeline::icmp_evidence_report(),
             icmp_media: crate::pipeline::icmp_media_report(stream_store),
             retention: RetentionCounts::of_stores(dialog_store, stream_store),
@@ -1563,11 +1597,15 @@ fn fold_signaling(
         // 4xx and 5xx/6xx are split because RFC 3261 gives them different
         // meanings and an operator reads them differently: a 4xx is a request
         // failure at this server and is routinely an ordinary call outcome
-        // (486 Busy, 603 Decline), while a 5xx is the server admitting it
-        // could not serve a valid request and a 6xx is a global refusal.
+        // (486 Busy), while a 5xx is the server admitting it could not serve a
+        // valid request and a 6xx is a global refusal. A callee who declined
+        // is on the first side whatever the number: 600 Busy Everywhere and 603
+        // Decline say the call reached the person called, who did not take it.
         // Ranking every 4xx alongside them would bury the ones that matter
         // under the busy signals, which is how a ranked list stops being read.
-        let kind = if f.code >= 500 {
+        let declined = crate::sip::response_codes::response_class(f.code)
+            == crate::sip::response_codes::ResponseClass::Declined;
+        let kind = if f.code >= 500 && !declined {
             FindingKind::ServerFailure
         } else {
             FindingKind::RequestFailure
@@ -1868,6 +1906,22 @@ fn collect_incompleteness(acc: &mut Accumulator, facts: &CaptureFacts) {
             ev = ev.count(CountLabel::ReasonsNotRetained, undecodable.reasons_dropped);
         }
         acc.bump(FindingKind::UndecodableFrames, undecodable.frames, ev);
+    }
+
+    // ── What the capture lost, and what stayed encrypted ─────────────
+    if let Some(cause) = facts.unread.encrypted() {
+        acc.bump(
+            FindingKind::UndecryptedTls,
+            cause.count,
+            Evidence::default().note(cause.sentence),
+        );
+    }
+    for cause in facts.unread.causes() {
+        acc.bump(
+            FindingKind::CaptureLoss,
+            cause.count,
+            Evidence::default().note(cause.sentence),
+        );
     }
 
     // ── SIP a port gate threw away ───────────────────────────────────
@@ -3100,14 +3154,18 @@ mod tests {
     /// [RFC 3261 section 21](https://www.rfc-editor.org/rfc/rfc3261.html#section-21) splits final failures at 500: a 4xx is a request failure
     /// that is routinely an ordinary outcome, a 5xx or 6xx is a server or a
     /// global refusal. The boundary codes on either side prove the split sits
-    /// exactly there.
+    /// exactly there. A callee who declined is an ordinary outcome too, though
+    /// its codes are 6xx (section 21.6.2).
     #[test]
     fn a_final_failure_splits_at_500_into_request_and_server_failure() -> Result<(), TestError> {
         for (code, kind) in [
             (486, FindingKind::RequestFailure),
             (499, FindingKind::RequestFailure),
             (500, FindingKind::ServerFailure),
-            (603, FindingKind::ServerFailure),
+            (600, FindingKind::RequestFailure),
+            (603, FindingKind::RequestFailure),
+            (604, FindingKind::ServerFailure),
+            (608, FindingKind::RequestFailure),
         ] {
             let found = signaling_findings(failed_on(code, "Done"))?;
             assert_eq!(found.len(), 1, "{code}: {found:?}");

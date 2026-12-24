@@ -259,7 +259,7 @@ Terms used on this page:
   - [Choose an output format](/docs/output-formats/#yang-export-yang-analyze)
 - **Save from the terminal UI in several formats.** PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, Mermaid/HTML, Markdown, WAV, SIPp XML and RTP JSON. Use the save dialog (`F2`). [Look up a key binding](/docs/keybindings/)
 - **Mermaid sequence diagrams.** In a call's ladder, `E` copies the call as a Mermaid diagram. [Look up a key binding](/docs/keybindings/)
-- **Group output.** `--group-by call-id|from|method` groups messages by a field. [Look up a command-line flag](/docs/cli/#output)
+- **Group output.** `--group-by` groups messages by `call-id`, `from`, `to`, `method`, `src` or `dst`. [Look up a command-line flag](/docs/cli/#output)
 - **vCon export.**
   - `--export-vcon <call-id>` writes one dialog as a vCon. A vCon is a JSON container for one conversation, defined by IETF drafts.
   - `--export-vcon-when "<filter>"` writes one for every matching dialog into `--export-vcon-dir`.
@@ -348,7 +348,7 @@ Terms used on this page:
 - **One server per capture host, many hosts per agent.** `--node-name` labels every MCP and REST answer with the machine that saw it. [Use MCP across many servers](/docs/mcp-estate/)
 - **Token authentication.**
   - `--mint-token` issues signed bearer tokens for the REST API and MCP.
-  - Each token has an expiry and a scope: `full`, `metrics`, `read`, `actions`, `admin`, `audio`, `inventory` or `fleet-report`.
+  - Each token has an expiry and a scope: `full`, `metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report`, `fleet-admin` or, from 0.5.303, `fleet-drill`.
   - [Authenticate API and MCP clients](/docs/auth/)
 - **Client certificates.**
   - The REST API, MCP over HTTP and the fleet center can refuse any client without a certificate from your own CA, and still check its token.

@@ -201,8 +201,8 @@ Only for the split arrangement. The co-located invocation is above.
 
 Build with the features you need:
 
-- `vcon` to produce containers,
-- `audio` to carry media,
+- `vcon` to produce containers, with WAV recordings,
+- `opus` for recordings in Ogg Opus,
 - `hep` to decode the control plane.
 
 A build without `hep` refuses `--hep-parse` outright.
@@ -634,7 +634,7 @@ indistinguishable.
 
 ### Build and start
 
-The sipnab image must carry `vcon`, `audio` and `hep`. Without `hep` the relay
+The sipnab image must carry `vcon` and `hep`. Without `hep` the relay
 cannot decode the control plane at all.
 
 ```bash
@@ -736,7 +736,7 @@ Four stream records for two audio streams is correct, not duplication.
 
 ## The three clients
 
-Both run on the host, outside the containers. Read-only.
+All three run on the host, outside the containers. Read-only.
 
 | Client | Door | What it proves |
 |---|---|---|
@@ -889,9 +889,10 @@ A running harness answered `/v1/stats` with this.
 - Two clients pointed at one sipnab otherwise agree with each other perfectly.
 
 The `capture_quality` block above shows the keys this page uses. The block
-also carries `invalid_timestamps`, `unanswered_nat_requests`,
-`lapsed_turn_allocations`, `lapsed_turn_allocation_streams` and
-`ice_role_conflicts`. The [REST API reference](@/docs/api.md) describes each.
+also carries `invalid_timestamps`, `incomplete_ip_datagrams`,
+`unanswered_nat_requests`, `lapsed_turn_allocations`,
+`lapsed_turn_allocation_streams`, `ice_role_conflicts` and, from 0.5.302,
+`unwritten_packets`. The [REST API reference](@/docs/api.md) describes each.
 
 ```
 1-141@172.28.0.21  172.28.0.20:6000  -> 172.28.0.11:30006  PCMA  4500p  jitter=0.00ms  mos=4.36

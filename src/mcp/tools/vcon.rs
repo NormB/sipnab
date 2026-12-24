@@ -93,6 +93,9 @@ pub struct ExportVconParams {
     /// reader of the container learns that the export left the audio out,
     /// not that the call had none.
     pub media: Option<VconMedia>,
+    /// Byte ceiling of the answer. One container always comes back.
+    #[serde(default)]
+    pub max_response_bytes: Option<u64>,
 }
 
 /// Whether an export carries the audio the run retained.
@@ -119,16 +122,13 @@ pub struct ValidateVconParams {
     ///
     /// Give this or `container`, never both.
     pub call_id: Option<String>,
-    /// A container to validate, supplied by the caller.
-    ///
-    /// Anything at all: one sipnab exported earlier, one another producer
-    /// wrote, one a store rejected. The schema does not care where it came
-    /// from, and neither does this.
-    /// Advertised as an object rather than as "anything at all". `schemars`
-    /// renders `serde_json::Value` as a schema with no validation keyword,
-    /// which the MCP Inspector's strict lint calls out as the object-literal
-    /// spelling of a bare `true` -- a client is told nothing about the shape,
-    /// including the one thing that is always true of it.
+    /// A container to validate, supplied by the caller: one sipnab exported,
+    /// one another producer wrote, one a store rejected.
+    // Advertised as an object rather than as "anything at all". `schemars`
+    // renders `serde_json::Value` as a schema with no validation keyword,
+    // which the MCP Inspector's strict lint calls out as the object-literal
+    // spelling of a bare `true` -- a client is told nothing about the shape,
+    // including the one thing that is always true of it.
     #[schemars(with = "Option<std::collections::BTreeMap<String, serde_json::Value>>")]
     pub container: Option<serde_json::Value>,
 }
@@ -251,6 +251,8 @@ pub struct ExportVconResponse {
     /// Whether matches remain after this page. Pass `next_cursor` back to
     /// continue.
     pub truncated: bool,
+    /// What ended the page early: `rows` or `bytes`. Null on the last page.
+    pub truncated_by: Option<String>,
     /// Opaque cursor (`<RFC 3339 created_at>|<Call-ID>` of the last container)
     /// to pass to the next call. Null on the final page.
     pub next_cursor: Option<String>,
@@ -788,7 +790,7 @@ impl SipnabMcp {
             })?),
             None => None,
         };
-        let response = self.export_containers(&ExportRequest {
+        let (response, row_cursors) = self.export_containers(&ExportRequest {
             selection,
             limit: resolve_limit_with_cap(params.limit, self.row_cap),
             cursor,
@@ -801,12 +803,19 @@ impl SipnabMcp {
         // JSON, failed to parse the prose that came back, and fell through to
         // a text block -- so every agent that took the default format got
         // prose and nothing saying the structure it asked for was never there.
-        let value = serde_json::to_value(&response).map_err(|e| {
+        let mut value = serde_json::to_value(&response).map_err(|e| {
             rmcp::ErrorData::internal_error(
                 format!("vCon response serialization failed: {e}"),
                 None,
             )
         })?;
+        self.fit_to_budget(
+            &mut value,
+            "containers",
+            &row_cursors,
+            params.max_response_bytes,
+            true,
+        )?;
         // A container carries `sip_display_name` and `sip_contact` verbatim:
         // whatever the sender wrote in its own headers. The note says so
         // rather than fencing the document, because fencing it would tell the
@@ -864,7 +873,7 @@ impl SipnabMcp {
                 ));
             }
             (Some(call_id), None) => {
-                let exported = self.export_containers(&ExportRequest::one(call_id.clone()))?;
+                let (exported, _) = self.export_containers(&ExportRequest::one(call_id.clone()))?;
                 let container = exported
                     .containers
                     .first()
@@ -1003,6 +1012,10 @@ impl SipnabMcp {
     /// [`crate::analysis::analyze`] gives: an undecodable frame belongs to no
     /// dialog.
     ///
+    /// # Returns
+    ///
+    /// The page, and the cursor that resumes after each of its containers.
+    ///
     /// # Errors
     ///
     /// `invalid_params` (-32602) when a NAMED Call-ID is not in the store. A
@@ -1018,7 +1031,7 @@ impl SipnabMcp {
     fn export_containers(
         &self,
         request: &ExportRequest,
-    ) -> Result<ExportVconResponse, rmcp::ErrorData> {
+    ) -> Result<(ExportVconResponse, Vec<String>), rmcp::ErrorData> {
         let selection = &request.selection;
         use crate::output::vcon::{
             ExportContext, ObservedAudio, container_digest, export_dialog_and_completeness, seal,
@@ -1089,10 +1102,11 @@ impl SipnabMcp {
         };
         let truncated = remaining.len() > request.limit;
         let page = &remaining[..remaining.len().min(request.limit)];
-        let next_cursor = truncated
-            .then(|| page.last())
-            .flatten()
-            .map(|d| crate::mcp::shape::format_cursor(d.created_at, &d.call_id));
+        let row_cursors: Vec<String> = page
+            .iter()
+            .map(|d| crate::mcp::shape::format_cursor(d.created_at, &d.call_id))
+            .collect();
+        let next_cursor = truncated.then(|| row_cursors.last().cloned()).flatten();
 
         // The related legs of the whole page from one correlation pass: one
         // pass per container read every dialog's SDP once per container.
@@ -1169,18 +1183,20 @@ impl SipnabMcp {
             ));
         }
 
-        Ok(ExportVconResponse {
+        let response = ExportVconResponse {
             // Still 1: `next_cursor` is an added member, and every member a
             // version-1 reader knows keeps its meaning.
             schema_version: 1,
             returned: containers.len(),
             truncated,
+            truncated_by: truncated.then(|| crate::mcp::budget::TRUNCATED_BY_ROWS.to_string()),
             next_cursor,
             containers,
             total_matched,
             withheld_by_deny,
             capture_identity,
-        })
+        };
+        Ok((response, row_cursors))
     }
 
     /// The text `sipnab://vcon/{call_id}` reads as: the container
@@ -1201,7 +1217,7 @@ impl SipnabMcp {
         call_id: &str,
         max_bytes: u64,
     ) -> Result<String, rmcp::ErrorData> {
-        let exported = self.export_containers(&ExportRequest::one(call_id.to_owned()))?;
+        let (exported, _) = self.export_containers(&ExportRequest::one(call_id.to_owned()))?;
         let container = exported
             .containers
             .into_iter()

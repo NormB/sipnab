@@ -40,7 +40,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 64 Prometheus metrics, and the listener that serves them is off by
+exports 65 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -83,7 +83,7 @@ The example runs against
   "uptime_seconds": 0,
   "capture_identity": {
     "node": "capture-01", "instance": "12e28118df11310000ef0c-2",
-    "dialog_generation": 13, "stream_generation": 2
+    "dialog_generation": 14, "stream_generation": 2
   },
   "source_exhausted": true,
   "source_stopped_early": false
@@ -473,7 +473,7 @@ with `--node-name edge-a --no-config`:
   },
   "signature": {
     "state": "unverified",
-    "note": "sipnab does not verify its own binary. Compare binary.sha256 with SHA256SUMS.txt of the release, after `gh attestation verify SHA256SUMS.txt --repo NormB/sipnab`."
+    "note": "sipnab does not verify its own binary. Verify the release's tarball or package for this host with `gh attestation verify <file> --repo NormB/sipnab`, unpack it, and compare the sha256 of its sipnab with binary.sha256."
   },
   "config": {
     "recorded": true, "source": null, "shadowed": [], "file_sha256": null,
@@ -497,7 +497,9 @@ with `--node-name edge-a --no-config`:
 - No configuration value and no command-line argument is in the answer, only
   their SHA-256 digests. A secret in either changes a digest and never appears.
 - `signature.state` is always `unverified`. Compare `binary.sha256` with the
-  release's attested `SHA256SUMS.txt`.
+  program in a verified release package, as
+  [Check a binary against its release](@/docs/fleet.md#check-a-binary-against-its-release)
+  shows.
 - Every field is the process's own claim.
 
 `GET /v1/inventory` returns the same document, from the same builder. Unlike
@@ -631,7 +633,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.303",
+  "version": "0.5.304",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls

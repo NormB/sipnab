@@ -62,6 +62,10 @@
       "labels": [],
       "type": "gauge"
     },
+    "sipnab_capture_undecrypted_tls_records": {
+      "labels": [],
+      "type": "gauge"
+    },
     "sipnab_capture_unwritten_packets_total": {
       "labels": [],
       "type": "counter"
