@@ -40,11 +40,14 @@ pub enum Access {
 }
 
 /// The flag of `open(2)` that refuses a link in any component of the path.
-#[cfg(target_os = "macos")]
+///
+/// The vendor is named because `scripts/check-non-linux.sh` compiles the
+/// macOS arms on Linux, whose `libc` has no such flag.
+#[cfg(all(target_os = "macos", target_vendor = "apple"))]
 const NO_FOLLOW: i32 = libc::O_NOFOLLOW_ANY;
 /// The flag of `open(2)` that refuses a link in the last component; the check
 /// after the open finds one above it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(all(target_os = "macos", target_vendor = "apple")))]
 const NO_FOLLOW: i32 = libc::O_NOFOLLOW;
 
 /// Open `path`, a canonical path, as `access` says, through no symbolic
