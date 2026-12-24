@@ -6002,6 +6002,7 @@ mod relay_handler_tests {
     fn decoding(root: &std::path::Path) -> SipnabMcp {
         empty()
             .with_file_root(root)
+            .with_export()
             .with_control_decoder(Arc::new(ToyDecoder))
     }
 
@@ -6185,7 +6186,7 @@ mod relay_handler_tests {
         )?;
         let confined = decoding(dir.path());
         let unconfined = empty().with_control_decoder(Arc::new(ToyDecoder));
-        let no_decoder = empty().with_file_root(dir.path());
+        let no_decoder = empty().with_file_root(dir.path()).with_export();
 
         for (server, pointer, says) in [
             (&confined, "no-ordinal-here", "no-ordinal-here"),
@@ -6478,7 +6479,9 @@ mod relay_handler_tests {
         call_id: &str,
     ) -> Result<(Result<serde_json::Value, String>, tempfile::TempDir), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("a temp dir: {e:?}"))?;
-        let srv = server(ds, relay_host_streams(RELAY_CALL)).with_file_root(dir.path());
+        let srv = server(ds, relay_host_streams(RELAY_CALL))
+            .with_file_root(dir.path())
+            .with_export();
         let r = srv
             .export_audio(Parameters(crate::mcp::server::ExportAudioParams {
                 call_id: call_id.to_string(),

@@ -130,7 +130,14 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("alert-json", Link::Key("security", "alert", Merge::Either)),
     ("allow-action", Link::Key("actions", "tfps", Merge::Union)),
+    (
+        "allow-classical-tls",
+        Link::Key("tls", "allow_classical_tls", Merge::Override),
+    ),
     ("allow-coredump", Link::Pending),
+    // One run's intent for every destination; each destination has its own
+    // `allow_http` key.
+    ("allow-http", Link::PerRun),
     ("analyze", Link::PerRun),
     ("api", Link::Pending),
     ("api-accept-archive-passwords", Link::Pending),
@@ -142,11 +149,19 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("api-console", Link::Key("api", "console", Merge::Override)),
     ("api-file-root", Link::Pending),
+    (
+        "api-insecure-plain-http-on-network",
+        Link::Key("api", "insecure_plain_http_on_network", Merge::Override),
+    ),
     ("api-key", Link::Secret),
     ("api-max-conn", Link::Pending),
     (
         "api-max-rows",
         Link::Key("limits", "api_max_rows", Merge::Override),
+    ),
+    (
+        "api-plain-http",
+        Link::Key("api", "plain_http", Merge::Override),
     ),
     (
         "api-rate-limit-per-peer",
@@ -269,6 +284,14 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "fleet-report-ca-file",
         Link::Key("fleet", "report_ca_file", Merge::Override),
+    ),
+    (
+        "fleet-report-client-cert-file",
+        Link::Key("fleet", "report_client_cert_file", Merge::Override),
+    ),
+    (
+        "fleet-report-client-key-file",
+        Link::Key("fleet", "report_client_key_file", Merge::Override),
     ),
     (
         "fleet-report-token-file",
@@ -484,6 +507,7 @@ pub const FLAGS: &[(&str, Link)] = &[
         Link::Key("limits", "max_tcp_buffer", Merge::Override),
     ),
     ("mcp", Link::PerRun),
+    ("mcp-allow-export", Link::PerRun),
     ("mcp-allow-open-capture", Link::Pending),
     ("mcp-allow-relay-query", Link::Pending),
     ("mcp-allow-vcon-fetch", Link::PerRun),
@@ -495,6 +519,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("mcp-bind", Link::Pending),
     ("mcp-evidence-ring", Link::Pending),
     ("mcp-file-root", Link::Pending),
+    (
+        "mcp-insecure-plain-http-on-network",
+        Link::Key("mcp", "insecure_plain_http_on_network", Merge::Override),
+    ),
     (
         "mcp-max-body-bytes",
         Link::Key("limits", "mcp_max_body_bytes", Merge::Override),
@@ -519,6 +547,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "mcp-output-schemas",
         Link::Key("mcp", "output_schemas", Merge::Override),
+    ),
+    (
+        "mcp-plain-http",
+        Link::Key("mcp", "plain_http", Merge::Override),
     ),
     ("mcp-rate-limit-per-peer", Link::Pending),
     ("mcp-resource-url", Link::Pending),
@@ -572,8 +604,16 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("metrics-auth", Link::Secret),
     ("metrics-auth-file", Link::Pending),
     (
+        "metrics-insecure-plain-http-on-network",
+        Link::Key("metrics", "insecure_plain_http_on_network", Merge::Override),
+    ),
+    (
         "metrics-max-conn",
         Link::Key("limits", "metrics_max_conn", Merge::Override),
+    ),
+    (
+        "metrics-plain-http",
+        Link::Key("metrics", "plain_http", Merge::Override),
     ),
     (
         "metrics-tls-cert",
@@ -595,6 +635,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("multi-device", Link::Pending),
     ("names", Link::Key("names", "hosts_file", Merge::Union)),
     ("nat-issues", Link::PerRun),
+    (
+        "no-classical-tls",
+        Link::Key("tls", "allow_classical_tls", Merge::Off),
+    ),
     ("no-cli-print", Link::PerRun),
     ("no-config", Link::PerRun),
     (
@@ -809,6 +853,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("stir-shaken", Link::Pending),
     ("strip-secrets", Link::Action),
     ("stun", Link::PerRun),
+    (
+        "signature-algorithms",
+        Link::Key("signatures", "algorithms", Merge::Override),
+    ),
     ("syslog", Link::Key("security", "alert", Merge::Either)),
     ("tag", Link::PerRun),
     ("talkers", Link::PerRun),
@@ -858,6 +906,14 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "vcon-fetch-ca",
         Link::Key("vcon_fetch", "ca", Merge::Override),
+    ),
+    (
+        "vcon-fetch-client-cert",
+        Link::Key("vcon_fetch", "client_cert", Merge::Override),
+    ),
+    (
+        "vcon-fetch-client-key",
+        Link::Key("vcon_fetch", "client_key", Merge::Override),
     ),
     (
         "vcon-fetch-decrypt-key",
@@ -918,6 +974,14 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "vcon-forward-ca",
         Link::Key("vcon_forward", "ca", Merge::Override),
+    ),
+    (
+        "vcon-forward-client-cert",
+        Link::Key("vcon_forward", "client_cert", Merge::Override),
+    ),
+    (
+        "vcon-forward-client-key",
+        Link::Key("vcon_forward", "client_key", Merge::Override),
     ),
     (
         "vcon-forward-content-type",
@@ -1044,6 +1108,9 @@ pub const FILE_ONLY: &[(&str, &str, FileOnly)] = &[
     ("fleet", "history_hours", FileOnly::Tuning),
     ("fleet", "drill_max_mib", FileOnly::Tuning),
     ("fleet", "answer_asks", FileOnly::Tuning),
+    ("fleet", "allow_http", FileOnly::Tuning),
+    ("vcon_forward", "allow_http", FileOnly::Tuning),
+    ("vcon_fetch", "allow_http", FileOnly::Tuning),
     ("media", "codec_ie", FileOnly::Table),
     ("media", "listening_context", FileOnly::Tuning),
     ("crash", "reports", FileOnly::Tuning),
@@ -1976,6 +2043,7 @@ mod tests {
         for (off, key) in [
             ("no-hep-parse", ("capture", "hep_parse")),
             ("rtp", ("capture", "no_rtp")),
+            ("no-classical-tls", ("tls", "allow_classical_tls")),
             ("no-delta-time", ("display", "delta_time")),
             ("no-sngrep-mode", ("display", "sngrep_mode")),
             ("priv-drop", ("privilege", "no_priv_drop")),
@@ -2001,6 +2069,7 @@ mod tests {
         let keys = [
             "capture.hep_parse",
             "capture.no_rtp",
+            "tls.allow_classical_tls",
             "display.delta_time",
             "privilege.no_priv_drop",
             "security.fraud_detect",

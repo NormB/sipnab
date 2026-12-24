@@ -177,7 +177,7 @@ Then, from another terminal:
 
 ```bash
 printf 'Sipnab-Archive-Password: %s\n' "$(pass show pcaps/lab)" \
-  | curl -s -H @- "http://127.0.0.1:18080/v1/captures/compare?a=evidence.zip&b=sample-call.pcap" | jq .a
+  | curl --cacert tls/ca.pem -s -H @- "https://127.0.0.1:18080/v1/captures/compare?a=evidence.zip&b=sample-call.pcap" | jq .a
 ```
 
 ```json

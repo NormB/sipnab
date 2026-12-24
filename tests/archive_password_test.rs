@@ -518,6 +518,7 @@ fn api_server(
         capture.to_str().unwrap_or_default(),
         "--api",
         "0.0.0.0:0",
+        "--api-insecure-plain-http-on-network",
         "--api-key",
         &key,
         "--api-file-root",

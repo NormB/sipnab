@@ -127,10 +127,11 @@ pub const MAX_KNOWN_ABI: u32 = 5;
 /// **`REFER` (ABI 2) is not handled, and the omission is the strict choice.**
 /// When a ruleset does not handle `REFER`, the kernel denies every
 /// cross-directory rename and link outright, for backward compatibility. That
-/// is safe here because this tree performs exactly one rename —
-/// `write_container_atomically`, whose staging file is created with
-/// `with_file_name` and is therefore a sibling. A same-directory rename is not
-/// a cross-directory one and stays permitted.
+/// is safe here because every atomic write stages a sibling of its file: a
+/// same-directory rename is not a cross-directory one and stays permitted. The
+/// one move between directories, of a refused delivery into the fleet member's
+/// `failed/`, falls back to a copy when the kernel refuses it
+/// (`app::spool::move_private`).
 ///
 /// **`IOCTL_DEV` (ABI 5) is not handled.** It governs ioctls on character and
 /// block devices, which a capture legitimately touches, and denying them would
@@ -345,17 +346,42 @@ pub fn requirement_verdict(mode: SandboxMode, status: &LandlockStatus) -> Result
 pub struct SandboxPaths {
     /// Captures being read: `-I`, a directory, or a glob's matches.
     pub inputs: Vec<PathBuf>,
-    /// Directories written to: `-O`'s parent, `--split` siblings, the vCon
-    /// export directory, `--mcp-file-root`.
+    /// Directories written to: for a capture run, those of
+    /// `app::run_paths::written`.
     pub output_dirs: Vec<PathBuf>,
-    /// Files read for the life of the run: the TLS keylog, signing keys.
+    /// Files read for the life of the run, such as the TLS keylog, and the
+    /// directories of files read again when they are renewed.
     pub read_files: Vec<PathBuf>,
     /// Where a crash report may be written.
     pub crash_dir: Option<PathBuf>,
     /// A plugin that will be `dlopen`ed, which needs execute as well as read.
     pub plugins: Vec<PathBuf>,
-    /// Resolver configuration, only when reverse DNS is on.
+    /// Resolver configuration, only when the run looks up host names.
     pub resolver_files: Vec<PathBuf>,
+}
+
+/// The files the system's name lookup reads, for a sandbox that must let
+/// the process resolve one. `resolv_conf` is often a link to a file
+/// that its owner replaces whenever the network changes, so when it leads
+/// out of its directory the directory it leads to is listed too.
+#[must_use]
+pub fn resolver_paths(resolv_conf: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = ["hosts", "nsswitch.conf", "host.conf", "gai.conf"]
+        .iter()
+        .map(|name| resolv_conf.with_file_name(name))
+        .collect();
+    paths.push(resolv_conf.to_path_buf());
+    let real = std::fs::canonicalize(resolv_conf).ok();
+    let real_dir = real.as_deref().and_then(Path::parent);
+    let own_dir = resolv_conf
+        .parent()
+        .and_then(|dir| std::fs::canonicalize(dir).ok());
+    if let Some(dir) = real_dir
+        && own_dir.as_deref() != Some(dir)
+    {
+        paths.push(dir.to_path_buf());
+    }
+    paths
 }
 
 /// One path and the access it is granted.
@@ -780,6 +806,35 @@ mod abi_tests {
     use super::*;
 
     type TestError = Box<dyn std::error::Error>;
+
+    /// The resolver's files are listed, and the directory a linked
+    /// `resolv.conf` leads to, not the one a plain file is in.
+    #[cfg(unix)]
+    #[test]
+    fn success_the_resolver_paths_follow_a_linked_resolv_conf() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (etc, run) = (dir.path().join("etc"), dir.path().join("run"));
+        std::fs::create_dir(&etc)?;
+        std::fs::create_dir(&run)?;
+        let conf = etc.join("resolv.conf");
+        std::fs::write(&conf, "")?;
+        let plain = resolver_paths(&conf);
+        assert!(
+            plain.contains(&conf) && plain.contains(&etc.join("hosts")),
+            "the files themselves: {plain:?}"
+        );
+        assert!(!plain.contains(&etc), "never all of its directory");
+        std::fs::remove_file(&conf)?;
+        std::fs::write(run.join("stub.conf"), "")?;
+        std::os::unix::fs::symlink(run.join("stub.conf"), &conf)?;
+        let linked = resolver_paths(&conf);
+        let run = std::fs::canonicalize(&run)?;
+        assert!(
+            linked.contains(&run) && !linked.contains(&etc),
+            "the directory the link leads to: {linked:?}"
+        );
+        Ok(())
+    }
 
     /// A kernel that reports no Landlock governs nothing, and every access
     /// helper agrees.

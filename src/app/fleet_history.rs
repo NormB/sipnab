@@ -40,7 +40,7 @@
 //! # No clear text on disk
 //!
 //! A Parquet file is built in memory ([`encode`]) and written as a sealed
-//! log of kind calls ([`super::fleet_seal`]): the first record is the
+//! log of kind calls ([`sipnab_common::seal`]): the first record is the
 //! file's own path under the directory, the next records are the Parquet
 //! bytes in pieces. A file moved to another path does not open
 //! ([`unseal`]). The staged file a write goes through holds sealed bytes
@@ -85,7 +85,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fleet_center::{MemberRecord, is_valid_id};
 use super::fleet_intake::IntakeRecord;
-use super::fleet_seal::{Keys, Kind};
+use sipnab_common::seal::{Keys, Kind};
 
 mod compact;
 pub use compact::{
@@ -211,7 +211,7 @@ pub const GROUP_ROWS: usize = 128;
 const COL_MEMBER: usize = 1;
 
 /// The bytes of Parquet one sealed record carries, under the sealed
-/// layer's bound for a record ([`super::fleet_seal::MAX_RECORD_BYTES`]).
+/// layer's bound for a record ([`sipnab_common::seal::MAX_RECORD_BYTES`]).
 pub const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
 /// The rows `GET /v1/fleet/calls` returns when `limit` is not given.
@@ -671,7 +671,7 @@ impl Row for MemberRecord {
                     },
                     heartbeat_secs: count(long_at(intervals, row)?),
                     inventory,
-                    positions: super::fleet_positions::Positions::default(),
+                    positions: sipnab_common::positions::Positions::default(),
                     call_records: count(long_at(call_records, row)?),
                     calls,
                 })
@@ -2235,7 +2235,7 @@ pub fn sealed_lines(rel: &str, parquet: &[u8], chunk: usize) -> Vec<Vec<u8>> {
 /// not loaded, modified, truncated), or the file was written for another
 /// path than `rel`. The message starts with `rel` and names the layer.
 pub fn unseal(rel: &str, bytes: &[u8], keys: &Keys, kind: Kind) -> Result<Vec<u8>, String> {
-    let log = super::fleet_seal::open_log(bytes, keys, kind)
+    let log = sipnab_common::seal::open_log(bytes, keys, kind)
         .map_err(|e| format!("{rel}: sealed layer: the file {e}"))?;
     if log.torn_tail {
         return Err(format!(
@@ -3497,7 +3497,7 @@ pub fn builds_row(held_ns: Option<i64>, received_ns: i64) -> bool {
 #[cfg(test)]
 mod store_tests {
     use super::*;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -4358,7 +4358,7 @@ mod store_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::fleet_seal::{LogSealer, MasterKey, system_draw};
+    use sipnab_common::seal::{LogSealer, MasterKey, system_draw};
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -4912,6 +4912,27 @@ mod tests {
     }
 
     #[test]
+    fn edge_a_number_of_many_digits_reads_back_as_filed() -> TestResult {
+        for text in [
+            "56666666666666666666666666666666666666666666666666666666666666603",
+            "9007199254740993.0000000001",
+            "0.1000000000000000055511151231257827021181583404541015625",
+            "2.2250738585072011e-308",
+        ] {
+            let mut filed = row("edge-a", 0, 1);
+            filed.call = serde_json::from_str(&format!("{{\"final_status\":{text}}}"))?;
+            assert_eq!(
+                filed.call["final_status"].as_f64(),
+                Some(text.parse::<f64>()?),
+                "{text} is read as the nearest float"
+            );
+            let read = decode(encode(std::slice::from_ref(&filed))?, &Query::all())?;
+            assert_eq!(read.rows, [filed], "{text}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn success_rows_in_several_row_groups_read_back_in_order() -> TestResult {
         let written = rows(25);
         let decoded = decode(encode_grouped(&written, 10)?, &Query::all())?;
@@ -5217,7 +5238,7 @@ mod tests {
         for at in [
             0,
             20,
-            crate::app::fleet_seal::HEADER_BYTES + 10,
+            sipnab_common::seal::HEADER_BYTES + 10,
             sealed.len() / 2,
             sealed.len() - 1,
         ] {
@@ -5239,7 +5260,7 @@ mod tests {
         for keep in [
             0,
             10,
-            crate::app::fleet_seal::HEADER_BYTES,
+            sipnab_common::seal::HEADER_BYTES,
             sealed.len() / 2,
             sealed.len() - 1,
         ] {
@@ -5642,7 +5663,7 @@ mod members_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -5676,7 +5697,7 @@ mod members_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com", "count": count}),
             call_records: count + 5,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 1,
@@ -6551,8 +6572,8 @@ mod codec_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
     use parquet::basic::Compression;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -6664,7 +6685,7 @@ mod codec_tests {
                 "counters": {"capture_packets_total": count * 7919, "capture_sources_refused_total": 0},
             }),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -8371,7 +8392,7 @@ mod wanted_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
     use std::fmt::Debug;
 
     /// What a test returns.
@@ -8474,7 +8495,7 @@ mod wanted_tests {
             heartbeat_secs: 60,
             inventory: serde_json::json!({"schema_version": 1, "node_name": member}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -9822,7 +9843,7 @@ mod layout_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -9872,7 +9893,7 @@ mod layout_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -11373,7 +11394,7 @@ mod rebuild_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -11407,7 +11428,7 @@ mod rebuild_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com", "count": count}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -11972,7 +11993,7 @@ mod stop_tests {
     use super::*;
     use crate::app::fleet_calls::CallCounts;
     use crate::app::fleet_center::Cursor;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
     use std::cell::Cell;
 
     /// What a test returns.
@@ -11999,7 +12020,7 @@ mod stop_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,

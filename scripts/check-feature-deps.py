@@ -31,6 +31,21 @@ def optional_crates(cargo: str) -> set[str]:
     return set(re.findall(r'(?m)^([A-Za-z0-9_-]+) = \{[^\n]*optional = true', cargo))
 
 
+def dev_crates(cargo: str) -> set[str]:
+    """Crates of `[dev-dependencies]`, which every test build has whatever its
+    features. A crate can be here and optional too: `rcgen` issues the tests'
+    certificates in every build, and makes `sipnab cert create`'s in some."""
+    section = re.split(r"(?m)^\[dev-dependencies\]$", cargo)
+    if len(section) < 2:
+        return set()
+    return set(re.findall(r"(?m)^([A-Za-z0-9_-]+) = ", section[1].split("\n[", 1)[0]))
+
+
+def shipped(text: str) -> str:
+    """A source file without its test module, which closes the file."""
+    return re.split(r"(?m)^#\[cfg\((?:test|all\(test\b.*)\)\]\nmod ", text, maxsplit=1)[0]
+
+
 def feature_table(cargo: str) -> dict[str, list[str]]:
     """`[features]` as a map, entries verbatim."""
     section = cargo.split("[features]", 1)[1].split("\n[", 1)[0]
@@ -116,6 +131,7 @@ def gated_modules() -> dict[pathlib.Path, list[set[str]]]:
 def main() -> int:
     cargo = (ROOT / "Cargo.toml").read_text()
     optional = optional_crates(cargo)
+    dev = dev_crates(cargo)
     feats = feature_table(cargo)
     modules = gated_modules()
 
@@ -143,7 +159,10 @@ def main() -> int:
         used = {
             crate
             for crate in optional
-            if re.search(rf'(?m)^\s*use {re.escape(crate)}(::|\s|;)', text)
+            if re.search(
+                rf'(?m)^\s*use {re.escape(crate)}(::|\s|;)',
+                shipped(text) if crate in dev else text,
+            )
         }
         for alternative in names:
             supplied: set[str] = set()

@@ -102,7 +102,7 @@ fn config(dir: &Path, store: &Store) -> Result<PathBuf, TestError> {
     std::fs::write(
         &toml,
         format!(
-            "[vcon_fetch]\nkind = \"conserver\"\nurl = \"{}\"\nauth_file = {:?}\n",
+            "[vcon_fetch]\nallow_http = true\nkind = \"conserver\"\nurl = \"{}\"\nauth_file = {:?}\n",
             store.url,
             key.display().to_string()
         ),

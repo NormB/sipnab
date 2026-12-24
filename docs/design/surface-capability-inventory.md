@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 429, TUI 25, REST 54, MCP 82.
+Totals: CLI 446, TUI 25, REST 54, MCP 82.
 
-## CLI flags (429)
+## CLI flags (446)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -22,7 +22,9 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--alert-exec`
 - `--alert-json`
 - `--allow-action`
+- `--allow-classical-tls`
 - `--allow-coredump`
+- `--allow-http`
 - `--analyze`
 - `--api`
 - `--api-accept-archive-passwords`
@@ -31,9 +33,11 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--api-allowed-host`
 - `--api-console`
 - `--api-file-root`
+- `--api-insecure-plain-http-on-network`
 - `--api-key`
 - `--api-max-conn`
 - `--api-max-rows`
+- `--api-plain-http`
 - `--api-rate-limit-per-peer`
 - `--api-revoked-file`
 - `--api-signing-key`
@@ -106,6 +110,8 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--find-in-files`
 - `--findings-history`
 - `--fleet-report-ca-file`
+- `--fleet-report-client-cert-file`
+- `--fleet-report-client-key-file`
 - `--fleet-report-token-file`
 - `--fleet-report-url`
 - `--fleet-spool-dir`
@@ -193,6 +199,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--max-streams`
 - `--max-tcp-buffer`
 - `--mcp`
+- `--mcp-allow-export`
 - `--mcp-allow-open-capture`
 - `--mcp-allow-relay-query`
 - `--mcp-allow-save-findings`
@@ -204,6 +211,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--mcp-bind`
 - `--mcp-evidence-ring`
 - `--mcp-file-root`
+- `--mcp-insecure-plain-http-on-network`
 - `--mcp-max-body-bytes`
 - `--mcp-max-concurrent`
 - `--mcp-max-findings`
@@ -211,6 +219,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--mcp-max-rows`
 - `--mcp-max-wait-seconds`
 - `--mcp-output-schemas`
+- `--mcp-plain-http`
 - `--mcp-rate-limit-per-peer`
 - `--mcp-resource-url`
 - `--mcp-revoked-file`
@@ -235,7 +244,9 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--metrics-allowed-host`
 - `--metrics-auth`
 - `--metrics-auth-file`
+- `--metrics-insecure-plain-http-on-network`
 - `--metrics-max-conn`
+- `--metrics-plain-http`
 - `--metrics-tls-cert`
 - `--metrics-tls-key`
 - `--min-free-disk`
@@ -245,6 +256,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--multi-device`
 - `--names`
 - `--nat-issues`
+- `--no-classical-tls`
 - `--no-cli-print`
 - `--no-config`
 - `--no-delta-time`
@@ -342,6 +354,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--short-calls`
 - `--show-empty`
 - `--show-frame`
+- `--signature-algorithms`
 - `--since`
 - `--single-line`
 - `--slow-setup`
@@ -391,6 +404,8 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--vcon-fetch`
 - `--vcon-fetch-auth-file`
 - `--vcon-fetch-ca`
+- `--vcon-fetch-client-cert`
+- `--vcon-fetch-client-key`
 - `--vcon-fetch-decrypt-key`
 - `--vcon-fetch-extra-ca`
 - `--vcon-fetch-kind`
@@ -408,6 +423,8 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--vcon-forward-backoff-cap`
 - `--vcon-forward-backoff-first`
 - `--vcon-forward-ca`
+- `--vcon-forward-client-cert`
+- `--vcon-forward-client-key`
 - `--vcon-forward-content-type`
 - `--vcon-forward-done`
 - `--vcon-forward-extra-ca`

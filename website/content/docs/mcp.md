@@ -75,7 +75,7 @@ printf '%s\n' \
   "final_status_code": 486,
   "signaling": {
     "hints": [
-      "Call failed: 486 Busy Here."
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
     ],
     "problem": true
   }
@@ -111,7 +111,7 @@ demos/mcp-stdio.sh tests/pcap-samples/sip-problem-call.pcap \
   "schema_version": 1,
   "signaling": {
     "hints": [
-      "Call failed: 486 Busy Here."
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
     ],
     "problem": true
   },
@@ -211,21 +211,28 @@ Start sipnab with the HTTP transport and without `-N`.
 - It names a port so that it does not collide with a headless MCP server
   already on the default `127.0.0.1:8731`:
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 ```bash
-sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735
+sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem
 ```
 
 The TUI opens as usual. The status line under the header says where MCP is
 listening:
 
 ```text
- MCP over HTTP at http://127.0.0.1:8735/mcp
+ MCP over HTTP at https://127.0.0.1:8735/mcp
 ```
 
 With `--mcp-bind 127.0.0.1:0` the kernel picks a free port, and the status line
 shows the port it picked.
 
-Point your agent at that URL. For Claude Code, use the `claude mcp add` command
+Point your agent at that URL. An agent on Node.js, such as Claude Code, trusts
+the certificate when it starts with `NODE_EXTRA_CA_CERTS=tls/ca.pem` in its
+environment. For Claude Code, use the `claude mcp add` command
 in [MCP deployment](@/docs/mcp-deploy.md).
 
 To check the server from a second terminal with `curl` and `jq`:
@@ -236,13 +243,13 @@ To check the server from a second terminal with `curl` and `jq`:
 
 ```bash
 # Run all of these, in order.
-URL=http://127.0.0.1:8735/mcp
+URL=https://127.0.0.1:8735/mcp
 H=(-H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream')
-SID=$(curl -s -D - -o /dev/null "${H[@]}" "$URL" \
+SID=$(curl --cacert tls/ca.pem -s -D - -o /dev/null "${H[@]}" "$URL" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"0"}}}' \
   | tr -d '\r' | awk 'tolower($1) == "mcp-session-id:" {print $2}')
-curl -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-curl -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" \
+curl --cacert tls/ca.pem -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+curl --cacert tls/ca.pem -s "${H[@]}" -H "Mcp-Session-Id: $SID" "$URL" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_dialogs","arguments":{}}}' \
   | sed -n 's/^data: //p' | jq '.result.content[0].text | fromjson | {returned, source_exhausted, call_ids: [.dialogs[].call_id]}'
 ```
@@ -294,7 +301,8 @@ What differs from a headless MCP server:
   the server's log lines, send them to a file:
 
   ```bash
-  SIPNAB_LOG=info sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 2>sipnab.log
+  SIPNAB_LOG=info sipnab -I sip-problem-call.pcap --mcp --mcp-transport http --mcp-bind 127.0.0.1:8735 \
+    --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem 2>sipnab.log
   ```
 
   `sipnab.log` then holds `MCP HTTP server listening on 127.0.0.1:8735` and
@@ -397,27 +405,29 @@ the second column:
 
 ## Tools that write or act
 
-Most tools only read what sipnab holds. Thirteen write a file or act on the
-host or on TFPS. None of them can do either until you start the server
+Most tools only read what sipnab holds. Fourteen write a file, stop a job or
+act on the host or on TFPS. None of them can do either until you start the server
 with the flag that allows it:
 
 | Tool | What it does | Allowed by |
 |---|---|---|
-| `export_capture` | Writes the held SIP messages to a pcap file | `--mcp-file-root` |
-| `export_audio` | Writes a call's audio to a WAV file | `--mcp-file-root` |
+| `export_capture` | Writes the held SIP messages to a pcap file | `--mcp-allow-export` and `--mcp-file-root` |
+| `export_audio` | Writes a call's audio to a WAV file | `--mcp-allow-export` and `--mcp-file-root` |
 | `compare_captures` | Reads two capture files and compares them | `--mcp-file-root` |
-| `build_evidence_package` | Writes a directory of evidence for the calls it names | `--mcp-file-root` |
-| `generate_repro` | Returns a SIPp scenario; writes it to a file only when given a `filename` | `--mcp-file-root`, for the file |
+| `build_evidence_package` | Writes a directory of evidence for the calls it names | `--mcp-allow-export` and `--mcp-file-root` |
+| `generate_repro` | Returns a SIPp scenario; writes it to a file only when given a `filename` | `--mcp-allow-export` and `--mcp-file-root`, for the file |
+| `cancel_find_in_captures` | Stops a `find_in_captures` job by its random id | `--mcp-file-root` |
 | `open_capture` | Replaces the capture the server is reading with a file from the file root | `--mcp-allow-open-capture` and `--mcp-file-root` |
 | `save_findings` | Writes findings to the log | `--mcp-allow-save-findings` |
-| `shutdown_server` | Stops the capture and the servers | `--mcp-allow-shutdown` |
+| `shutdown_server` | Stops the capture and the servers; with `save_to`, first writes the capture to a file | `--mcp-allow-shutdown`, and for `save_to` `--mcp-allow-export` and `--mcp-file-root` |
 | `start_tls_capture` | Starts a uprobe TLS capture on this host | `--mcp-allow-tls-capture` |
 | `stop_tls_capture` | Stops the capture `start_tls_capture` began | `--mcp-allow-tls-capture`, to have started one |
 | `tfps_ban` | Asks TFPS to ban one source | `--allow-action tfps:mcp` |
 | `tfps_unban` | Asks TFPS to lift a ban sipnab placed | `--allow-action tfps:mcp` |
 | `actions_revert` | Backs out bans sipnab placed | `--allow-action tfps:mcp` |
 
-Over HTTP, the three TFPS tools also need a token with the actions scope.
+Over HTTP, the three TFPS tools, `start_tls_capture` and `stop_tls_capture`
+also need a token with the actions scope.
 
 ## Explore the tools with MCP Inspector
 
@@ -467,7 +477,7 @@ Start sipnab with the HTTP transport as [MCP deployment](@/docs/mcp-deploy.md)
 describes, then give Inspector the URL rather than a command:
 
 ```bash
-npx @modelcontextprotocol/inspector --server-url http://127.0.0.1:8731/mcp --transport http
+npx @modelcontextprotocol/inspector --server-url https://127.0.0.1:8731/mcp --transport http
 ```
 
 A bind that is not loopback demands a bearer token, so send the header the
@@ -643,6 +653,7 @@ the fence above to the binary and reads the same two fields. On Ubuntu 24.04
 | A tool call answers `tool not found`, with `reason` `unknown_tool` | The server does not register that tool: the name has a spelling error, or the build or the loaded bundles leave the tool out. `valid_values` in the same answer lists the tools the server registers |
 | A tool call answers `call_id '<id>' not found`, with `reason` `not_found` | The capture holds no call with that Call-ID. Ask `list_dialogs` for the Call-IDs it holds |
 | `MCP HTTP refuses to start: --mcp-bind 192.0.2.1:8731 is non-loopback` and a list of token flags, exit 2 | An HTTP bind on an address other than loopback needs a token or a signing key. Bind `127.0.0.1`, or give one of the flags the message lists, as [MCP deployment](@/docs/mcp-deploy.md) describes |
+| `MCP HTTP refuses to start: --mcp-bind 127.0.0.1:8731 has no certificate`, exit 2 | MCP over HTTP serves HTTPS. Make a certificate and add `--mcp-tls-cert` and `--mcp-tls-key`, as [MCP TLS](@/docs/mcp-deploy.md#mcp-tls) describes |
 | The client lists no sipnab tools, and sipnab works in a shell | Run the client's command by hand, with the arguments of its configuration. A live capture without capture rights stops at startup with a permission message: see [Install sipnab](@/docs/install.md) |
 
 ## Where to go next

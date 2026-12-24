@@ -243,11 +243,13 @@ impl Rig {
         std::fs::write(&auth_file, line)?;
         std::fs::set_permissions(&auth_file, std::fs::Permissions::from_mode(0o600))?;
         let settings = FetchSettings {
-            url: read_url(&Endpoint::parse(base, UrlUse::FETCHER)?, kind)?,
+            url: read_url(&Endpoint::parse(base, UrlUse::FETCHER, true)?, kind)?,
             kind,
             auth: AuthHeader::read_file_for(&auth_file, "--vcon-fetch-auth-file", kind)?,
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             timeout: Duration::from_secs(5),
             limits: FetchLimits {
                 response_head: 64 * 1024,
@@ -610,6 +612,69 @@ fn an_https_store_is_read_with_the_named_ca() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The configuration of a store that serves with `pki` and requires a client
+/// certificate `ca` issued.
+fn mutual_tls(
+    pki: &tls_pki::TestPki,
+    ca: &tls_pki::ClientCa,
+) -> Result<Arc<rustls::ServerConfig>, TestError> {
+    use rustls::pki_types::pem::PemObject;
+    let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
+    let mut roots = rustls::RootCertStore::empty();
+    for issuer in rustls::pki_types::CertificateDer::pem_file_iter(&ca.ca_file)? {
+        roots.add(issuer?)?;
+    }
+    let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        tls_pki::provider(),
+    )
+    .build()?;
+    Ok(Arc::new(
+        rustls::ServerConfig::builder_with_provider(tls_pki::provider())
+            .with_safe_default_protocol_versions()?
+            .with_client_cert_verifier(clients)
+            .with_single_cert(chain, key)?,
+    ))
+}
+
+/// A store that requires a client certificate is read by a fetcher that
+/// presents one; without one the refusal says which settings name it, and a
+/// certificate without its key is refused before anything is asked.
+#[test]
+fn a_store_that_requires_a_client_certificate_is_read() -> Result<(), TestError> {
+    let pki = tls_pki::test_pki("vcon-fetch-mtls")?;
+    let ca = tls_pki::client_ca("vcon-fetch-mtls")?;
+    let own = ca.issue("fetcher", tls_pki::Validity::Current)?;
+    let answer = container(UUID);
+    let store = FakeStore::start_with(
+        Arc::new(move |_: &Recorded| Reply::Json(200, answer.clone())),
+        Some(mutual_tls(&pki, &ca)?),
+    )?;
+    let mut rig = Rig::new(&format!("https://{}", store.addr), StoreKind::Conserver)?;
+    rig.settings.ca = Some(PathBuf::from(&pki.ca_file));
+    let refused = format!("{:?}", rig.fetch(UUID)?);
+    assert!(
+        refused.contains("name one with --vcon-fetch-client-cert and its key with"),
+        "{refused}"
+    );
+    rig.settings.client_cert = Some(PathBuf::from(&own.cert_file));
+    let half = rig
+        .fetch(UUID)
+        .err()
+        .ok_or("a certificate without its key")?;
+    assert!(
+        half.to_string()
+            .contains("--vcon-fetch-client-cert needs --vcon-fetch-client-key"),
+        "{half}"
+    );
+    rig.settings.client_key = Some(PathBuf::from(&own.key_file));
+    let read = rig.fetch(UUID)?;
+    assert!(matches!(read, Fetched::Saved { .. }), "{read:?}");
+    Ok(())
+}
+
 // ── Encrypted containers ────────────────────────────────────────────────
 
 const JOSE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vcon-jose");
@@ -877,6 +942,7 @@ fn fetch_args(rig: &Rig, url: &str, uuids: &[&str]) -> Vec<String> {
         "--no-config".to_string(),
         "--vcon-fetch-kind".into(),
         "conserver".into(),
+        "--allow-http".into(),
         "--vcon-fetch-url".into(),
         url.into(),
         "--vcon-fetch-auth-file".into(),

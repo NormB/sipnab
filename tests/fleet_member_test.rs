@@ -68,6 +68,7 @@ fn center(dir: &std::path::Path, listen: &str, extra: &[&str]) -> Result<Center,
     let mut args: Vec<String> = [
         "--listen",
         listen,
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -101,7 +102,7 @@ fn member(dir: &std::path::Path, name: &str, center: &str) -> Result<Member, Tes
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\n",
             tok.to_str().ok_or("utf-8")?,
             spool.to_str().ok_or("utf-8")?,
@@ -370,10 +371,7 @@ fn a_bad_member_setting_stops_the_run() -> Result<(), TestError> {
         spool.to_str().ok_or("utf-8")?,
     ])?;
     assert_eq!(code, 2, "{err}");
-    assert!(
-        err.contains("plain HTTP is refused except to loopback"),
-        "{err}"
-    );
+    assert!(err.contains("is plain HTTP: use https://"), "{err}");
     assert!(!spool.exists(), "refused before the spool was made");
     let cfg = dir.path().join("bad.toml");
     std::fs::write(
@@ -414,13 +412,14 @@ fn a_token_file_others_can_read_stops_the_member_not_the_run() -> Result<(), Tes
             pcap,
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--config",
             "/dev/null",
         ])
         .args(["--api-signing-key", MEMBER_KEY])
         .args([
             "--fleet-report-url",
-            "http://127.0.0.1:9",
+            "https://127.0.0.1:9",
             "--fleet-report-token-file",
         ])
         .arg(&tok)

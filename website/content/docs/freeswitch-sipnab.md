@@ -54,6 +54,9 @@ Every block on this page ran as written, in order, on 2026-10-12.
 
 The examples use `192.0.2.10` as the machine's address.
 
+Release 0.6.0 moved the REST API and metrics commands here to HTTPS. Those
+blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Install sipnab
 
 ```bash
@@ -205,6 +208,10 @@ The call list shows the two dialogs, `Dialogs: 2 shown of 2`.
   - There, `Esc` asks `Are you sure you want to
     quit?`, and `Y` quits.
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 **Over the REST API.** sipnab answers HTTP requests about what it captured.
 The route `/correlated` names the other legs of a call:
 
@@ -213,9 +220,10 @@ The route `/correlated` names the other legs of a call:
 CALL=$(sipnab -N -I /tmp/freeswitch-call.pcap --portrange 5060-5080 --json-dialogs --no-cli-print --quiet \
   | jq -r 'select(.call_id | startswith("1-")) | .call_id')
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
-sipnab -N -I /tmp/freeswitch-call.pcap --portrange 5060-5080 --api 127.0.0.1:8080 --no-cli-print --quiet &
+sipnab -N -I /tmp/freeswitch-call.pcap --portrange 5060-5080 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print --quiet &
 sleep 2
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/$CALL/correlated" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/$CALL/correlated" | jq .
 kill %1
 ```
 

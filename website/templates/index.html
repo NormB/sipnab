@@ -153,7 +153,7 @@
     <header class="section-head">
       <h2>Post-quantum TLS</h2>
     </header>
-    <p class="pq-text">Under the default TLS profile, every TLS connection sipnab makes offers the hybrid key exchange <code>X25519MLKEM768</code> (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client that lists it first. A peer that lacks it gets a classical group. The hybrid group protects a connection that agrees on it against decryption later by a quantum computer, while certificates stay classical. The opt-in CNSA 2.0 profile, <code>--tls-profile cnsa2</code>, uses ML-KEM-1024 alone for key exchange and refuses a peer without it.</p>
+    <p class="pq-text">Under the default TLS profile, every TLS connection sipnab makes offers the hybrid key exchange <code>X25519MLKEM768</code> (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client that lists it first. A peer that lacks it gets a classical group. The hybrid group protects a connection that agrees on it against decryption later by a quantum computer. <code>--no-classical-tls</code> refuses a peer without it. <code>sipnab cert create</code> makes a certificate with ML-DSA (FIPS 204) beside a classical one, and a listener serves both. The opt-in CNSA 2.0 profile, <code>--tls-profile cnsa2</code>, uses ML-KEM-1024 alone for key exchange and refuses a peer without it.</p>
     <p class="pq-links"><a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum TLS</a> lists each connection and how to check the agreed group. <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">Use the CNSA 2.0 TLS profile</a> turns that profile on.</p>
   </div>
 </section>
@@ -278,8 +278,8 @@
         <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h8M12 8v8M3 12a9 9 0 1018 0 9 9 0 00-18 0"/></svg></span>Integrations and output</h3>
         <p class="cap-lede">For dashboards, scripts and AI agents.</p>
         <ul class="cap-list">
-          <li><a class="cap-name" href="{{ get_url(path='@/docs/api.md') }}">REST API</a> <span class="cap-text">Query dialogs, streams and stats over HTTP, with scoped tokens and TLS.</span></li>
-          <li><a class="cap-name" href="{{ get_url(path='@/docs/mcp.md') }}">MCP server</a> <span class="cap-text">Lets an AI agent such as Claude Code query captures over stdio or HTTP. 82 tools cover dialogs, RTP, diagnostics, and security findings. 69 are read-only. Of <a href="{{ get_url(path='@/docs/mcp.md') }}#tools-that-write-or-act">the thirteen that write files or act on the host</a>, each refuses to until you start the server with the flag that allows it.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/api.md') }}">REST API</a> <span class="cap-text">Query dialogs, streams and stats over HTTPS, with scoped tokens and TLS.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/mcp.md') }}">MCP server</a> <span class="cap-text">Lets an AI agent such as Claude Code query captures over stdio or HTTP. 82 tools cover dialogs, RTP, diagnostics, and security findings. 68 are read-only. Of <a href="{{ get_url(path='@/docs/mcp.md') }}#tools-that-write-or-act">the fourteen that write files or act on the host</a>, each refuses to until you start the server with the flag that allows it.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/metrics.md') }}">Prometheus metrics</a> <span class="cap-text">Series for calls, SIP responses, MOS and jitter, and security alerts, and counters for what sipnab captured, lost and could not read.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/keybindings.md') }}#save-popup">Export formats</a> <span class="cap-text">PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, WAV audio, SIPp XML and RTP JSON from the terminal UI, and <a href="{{ get_url(path='@/docs/output-formats.md') }}#yang-export-yang-analyze">YANG (RFC 7951)</a> and <a href="{{ get_url(path='@/docs/vcon.md') }}">vCon</a> from the command line.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/plugins.md') }}">WASM plugins</a> <span class="cap-text">Loads your own dialog detections as sandboxed WebAssembly (<code>--plugin</code>). Off by default, and only in builds with the <code>plugins</code> feature: the gnu and macOS builds carry it, the static musl builds and the gnu no-audio packages do not.</span></li>
@@ -483,7 +483,7 @@ Issues Detected:
   "schema_version": 1,
   "signaling": {
     "hints": [
-      "Call failed: 486 Busy Here."
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
     ],
     "problem": true
   },

@@ -193,11 +193,10 @@ fn values_hash_of_file(path: &Path) -> Option<String> {
 #[cfg(feature = "g729")]
 #[must_use]
 pub fn values_hash(bytes: &[u8]) -> Option<String> {
-    use sha2::{Digest, Sha256};
     if bytes.len() != g729::FILE_LEN || bytes.get(..8)? != g729::tables::FILE_MAGIC {
         return None;
     }
-    let mut hasher = Sha256::new();
+    let mut hasher = crate::crypto::Sha256::new();
     let mut at = 12;
     for _ in 0..g729::tables::ENTRIES.len() {
         let count = u32::from_le_bytes(bytes.get(at + 2..at + 6)?.try_into().ok()?) as usize;
@@ -205,7 +204,7 @@ pub fn values_hash(bytes: &[u8]) -> Option<String> {
         hasher.update(bytes.get(at..at + 2 * count)?);
         at += 2 * count;
     }
-    Some(hex(&hasher.finalize()))
+    Some(hex(&hasher.finish()))
 }
 
 /// The tables loaded once for the process, after the first successful load.

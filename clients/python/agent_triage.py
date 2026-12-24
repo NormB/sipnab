@@ -5,7 +5,7 @@
 """Triage a capture the way an agent does it: over MCP, to one verdict.
 
     agent_triage.py capture.pcap [more.pcap ...] [--sipnab PATH]
-    agent_triage.py --url http://127.0.0.1:8731 --token-file agent.token
+    agent_triage.py --url https://127.0.0.1:8731 --token-file agent.token
 
 With captures, sipnab is started as an MCP stdio child (no network, no
 token). With --url, the program reaches a sipnab already serving MCP over

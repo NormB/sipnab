@@ -339,7 +339,7 @@ fn cited_ci_gates_exist_and_are_strict() -> Result<(), TestError> {
 #[test]
 fn named_crypto_crates_are_real_dependencies() -> Result<(), TestError> {
     let manifest = read("Cargo.toml")?;
-    for krate in ["rustls", "ring", "aes", "hmac", "sha2"] {
+    for krate in ["rustls", "aws-lc-rs", "aes", "cbc", "rsa"] {
         assert!(
             manifest.contains(&format!("\n{krate} = ")),
             "the sheet answers the crypto criteria by naming `{krate}`; it must \

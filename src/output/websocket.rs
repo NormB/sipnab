@@ -62,8 +62,8 @@ pub fn accept_key(key: &str) -> String {
     use base64::Engine as _;
     let mut input = key.trim().as_bytes().to_vec();
     input.extend_from_slice(GUID.as_bytes());
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY, &input);
-    base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
+    let digest = crate::crypto::sha1_for_names(&input);
+    base64::engine::general_purpose::STANDARD.encode(digest)
 }
 
 /// One whole, unfragmented frame a server sends: never masked, which

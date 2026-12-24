@@ -125,6 +125,11 @@ const FOREIGN_TOML: &[(&str, &str, &str)] = &[
          tests/fleet_inventory_test.rs parses with the command's own parser",
     ),
     (
+        "docs/mtls.md",
+        "host",
+        "a `sipnab fleet` center file, as on docs/fleet.md",
+    ),
+    (
         "docs/mcp-tools-security.md",
         "rules",
         "an expectation suite: the text `evaluate_expectations` takes in `rules_toml`",

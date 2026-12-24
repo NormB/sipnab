@@ -59,8 +59,6 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use sha2::Digest;
-
 use crate::no_links::{self, Access};
 
 /// The record format version this build writes and reads.
@@ -632,7 +630,7 @@ fn check_link(
 
 /// A line's hash, as the next record's `prev` names it.
 fn line_hash(line: &[u8]) -> String {
-    let digest = sha2::Sha256::digest(line);
+    let digest = crate::crypto::sha256(line);
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     format!("sha256:{hex}")
 }

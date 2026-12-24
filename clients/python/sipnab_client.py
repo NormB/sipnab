@@ -11,7 +11,7 @@ from typing import Any
 
 import requests
 
-API = os.environ.get("SIPNAB_URL", "http://localhost:8080")
+API = os.environ.get("SIPNAB_URL", "https://localhost:8080")
 KEY = os.environ["SIPNAB_API_KEY"]  # raises KeyError if unset
 
 

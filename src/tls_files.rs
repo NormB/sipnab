@@ -25,8 +25,8 @@ use anyhow::{Context, Result, ensure};
 /// The crypto provider every TLS configuration sipnab builds is based on.
 ///
 /// aws-lc-rs, with the key-exchange groups in [`HYBRID_KX_ORDER`]:
-/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. A sipnab
-/// client offers the hybrid group first; a sipnab server takes the first
+/// the two hybrid groups first, X25519MLKEM768 before SecP256r1MLKEM768, then
+/// X25519, secp256r1 and secp384r1. A sipnab client offers them in that order; a sipnab server takes the first
 /// group in the client's list that it supports. The `post_quantum` tests
 /// below hold the order.
 ///
@@ -38,51 +38,115 @@ use anyhow::{Context, Result, ensure};
 /// takes [`provider_for`] with the profile it was given.
 #[cfg(any(feature = "hep", all(test, any(feature = "api", feature = "metrics"))))]
 pub(crate) fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    provider_for(active_profile())
+    provider_for(active_rules())
 }
 
 pub(crate) use crate::config::TlsProfile;
 
-/// The profile [`install_profile`] set for this run.
-static ACTIVE_PROFILE: std::sync::OnceLock<TlsProfile> = std::sync::OnceLock::new();
+/// What every TLS client and listener of a run holds to: the profile, and
+/// whether a key exchange without ML-KEM will do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TlsRules {
+    /// `--tls-profile`, `[tls] profile`.
+    pub profile: TlsProfile,
+    /// `--allow-classical-tls` / `--no-classical-tls`, `[tls]
+    /// allow_classical_tls`. `cnsa2` has no classical key exchange whatever
+    /// this says.
+    pub allow_classical: bool,
+}
 
-/// Set this run's TLS profile, once, before any TLS configuration is built.
+impl From<TlsProfile> for TlsRules {
+    /// The profile as it is without the other setting.
+    fn from(profile: TlsProfile) -> Self {
+        Self {
+            profile,
+            allow_classical: true,
+        }
+    }
+}
+
+impl std::fmt::Display for TlsRules {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let classical = if self.allow_classical {
+            ""
+        } else {
+            " without classical key exchange"
+        };
+        write!(f, "{}{classical}", self.profile)
+    }
+}
+
+/// The rules [`install_rules`] set for this run.
+static ACTIVE_RULES: std::sync::OnceLock<TlsRules> = std::sync::OnceLock::new();
+
+/// Set this run's TLS rules, once, before any TLS configuration is built.
 ///
 /// # Errors
 ///
-/// A different profile was installed before.
-pub(crate) fn install_profile(profile: TlsProfile) -> Result<()> {
-    let set = *ACTIVE_PROFILE.get_or_init(|| profile);
+/// Different rules were installed before.
+pub(crate) fn install_rules(rules: TlsRules) -> Result<()> {
+    let set = *ACTIVE_RULES.get_or_init(|| rules);
     ensure!(
-        set == profile,
-        "the TLS profile is already {set}; it cannot change to {profile} in a run"
+        set == rules,
+        "the TLS profile is already {set}; it cannot change to {rules} in a run"
     );
     Ok(())
 }
 
-/// This run's TLS profile: the one [`install_profile`] set, else `hybrid`.
-pub(crate) fn active_profile() -> TlsProfile {
-    ACTIVE_PROFILE.get().copied().unwrap_or_default()
+/// This run's TLS rules: those [`install_rules`] set, else `hybrid`'s.
+pub(crate) fn active_rules() -> TlsRules {
+    ACTIVE_RULES
+        .get()
+        .copied()
+        .unwrap_or_else(|| TlsProfile::default().into())
 }
 
-/// The TLS versions a listener under `profile` serves, as its startup line
-/// names them: `hybrid` keeps rustls's TLS 1.2 and 1.3; `cnsa2` has a TLS
-/// 1.3 suite only, so it serves TLS 1.3 alone.
+/// The TLS versions a listener under `rules` serves, as its startup line
+/// names them: `hybrid` and `approved` keep rustls's TLS 1.2 and 1.3 while a
+/// classical key exchange is allowed; without one, and under `cnsa2`, there
+/// are TLS 1.3 suites only.
 #[cfg(any(feature = "api", feature = "metrics"))]
-pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
-    match profile {
-        TlsProfile::Hybrid => "TLS 1.2/1.3",
-        TlsProfile::Cnsa2 => "TLS 1.3, CNSA 2.0 profile",
+pub(crate) fn served_versions(rules: TlsRules) -> &'static str {
+    match (rules.profile, rules.allow_classical) {
+        (TlsProfile::Hybrid, true) => "TLS 1.2/1.3",
+        (TlsProfile::Hybrid, false) => "TLS 1.3, post-quantum key exchange only",
+        (TlsProfile::Approved, true) => "TLS 1.2/1.3, approved profile",
+        (TlsProfile::Approved, false) => {
+            "TLS 1.3, approved profile, post-quantum key exchange only"
+        }
+        (TlsProfile::Cnsa2, _) => "TLS 1.3, CNSA 2.0 profile",
     }
 }
 
-/// The crypto provider of `profile`. The one place a profile becomes
-/// algorithms: every client, listener and verifier is built from it.
-pub(crate) fn provider_for(profile: TlsProfile) -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(match profile {
-        TlsProfile::Hybrid => hybrid_provider(),
-        TlsProfile::Cnsa2 => cnsa2::provider(),
+/// The crypto provider of `rules`. The one place they become algorithms:
+/// every client, listener and verifier is built from it.
+pub(crate) fn provider_for(
+    rules: impl Into<TlsRules>,
+) -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    let rules = rules.into();
+    std::sync::Arc::new(match (rules.profile, rules.allow_classical) {
+        (TlsProfile::Hybrid, true) => hybrid_provider(),
+        (TlsProfile::Hybrid, false) => post_quantum_only(hybrid_provider()),
+        (TlsProfile::Approved, true) => approved_provider(),
+        (TlsProfile::Approved, false) => post_quantum_only(approved_provider()),
+        (TlsProfile::Cnsa2, _) => cnsa2::provider(),
     })
+}
+
+/// `base` with a key exchange that needs ML-KEM (FIPS 203) alone, in the
+/// order of preference. The groups are defined for TLS 1.3 only; without a
+/// TLS 1.2 suite, rustls neither offers nor accepts that version.
+fn post_quantum_only(base: rustls::crypto::CryptoProvider) -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    rustls::crypto::CryptoProvider {
+        cipher_suites: base
+            .cipher_suites
+            .into_iter()
+            .filter(|suite| suite.tls13().is_some())
+            .collect(),
+        kx_groups: vec![kx_group::X25519MLKEM768, kx_group::SECP256R1MLKEM768],
+        ..base
+    }
 }
 
 /// The key-exchange groups of the `hybrid` profile, in sipnab's order.
@@ -90,23 +154,29 @@ pub(crate) fn provider_for(profile: TlsProfile) -> std::sync::Arc<rustls::crypto
 /// Named here, not taken from rustls's default list: rustls 0.23.48 moved
 /// secp384r1 ahead of X25519 in that list (rustls PR 3491), which changed the
 /// group a classical peer agreed with sipnab in a patch release.
-pub(crate) const HYBRID_KX_ORDER: [rustls::NamedGroup; 4] = [
+///
+/// SecP256r1MLKEM768 is second for the peer that has it and no
+/// X25519MLKEM768: without it that peer would agree a classical group.
+pub(crate) const HYBRID_KX_ORDER: [rustls::NamedGroup; 5] = [
     rustls::NamedGroup::X25519MLKEM768,
+    rustls::NamedGroup::secp256r1MLKEM768,
     rustls::NamedGroup::X25519,
     rustls::NamedGroup::secp256r1,
     rustls::NamedGroup::secp384r1,
 ];
 
-/// The `hybrid` profile's provider: aws-lc-rs's default provider, with its
-/// own group objects put in [`HYBRID_KX_ORDER`].
+/// The `hybrid` profile's provider: aws-lc-rs's default provider, with
+/// aws-lc-rs's groups put in [`HYBRID_KX_ORDER`]. They come from the list of
+/// all its groups: the default list has no SecP256r1MLKEM768.
 ///
-/// When the default provider lacks a named group, the provider is kept as
+/// When aws-lc-rs lacks a named group, the provider is kept as
 /// rustls ships it, with every group it has, and the run logs an error naming
 /// the missing group; no group is dropped. The test
-/// `the_default_provider_has_every_named_group` fails on such a rustls.
+/// `aws_lc_rs_has_every_named_group` fails on such a rustls.
 fn hybrid_provider() -> rustls::crypto::CryptoProvider {
-    let base = rustls::crypto::aws_lc_rs::default_provider();
-    match ordered_kx_groups(&base.kx_groups, &HYBRID_KX_ORDER) {
+    use rustls::crypto::aws_lc_rs::{ALL_KX_GROUPS, default_provider};
+    let base = default_provider();
+    match ordered_kx_groups(ALL_KX_GROUPS, &HYBRID_KX_ORDER) {
         Ok(kx_groups) => rustls::crypto::CryptoProvider { kx_groups, ..base },
         Err(missing) => {
             tracing::error!(
@@ -115,6 +185,32 @@ fn hybrid_provider() -> rustls::crypto::CryptoProvider {
             );
             base
         }
+    }
+}
+
+/// The `approved` profile's provider: X25519MLKEM768,
+/// SecP256r1MLKEM768, secp256r1 and secp384r1 with AES-GCM.
+///
+/// Written out, so that a suite or group a later aws-lc-rs adds is not taken
+/// before someone has looked for its standard.
+fn approved_provider() -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::{cipher_suite, default_provider, kx_group};
+    rustls::crypto::CryptoProvider {
+        cipher_suites: vec![
+            cipher_suite::TLS13_AES_256_GCM_SHA384,
+            cipher_suite::TLS13_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+        ],
+        kx_groups: vec![
+            kx_group::X25519MLKEM768,
+            kx_group::SECP256R1MLKEM768,
+            kx_group::SECP256R1,
+            kx_group::SECP384R1,
+        ],
+        ..default_provider()
     }
 }
 
@@ -139,29 +235,100 @@ fn ordered_kx_groups(
         .collect()
 }
 
-/// The requirement of `profile` that the rustls error `e` failed, for the
-/// refusal message; `None` when `e` is not a profile refusal.
-pub(crate) fn refusal_reason(profile: TlsProfile, e: &rustls::Error) -> Option<&'static str> {
-    match profile {
+/// The requirement of `rules` that the rustls error `e` failed, for the
+/// refusal message; `None` when `e` is not a refusal by them.
+pub(crate) fn refusal_reason(
+    rules: impl Into<TlsRules>,
+    e: &rustls::Error,
+) -> Option<&'static str> {
+    let rules = rules.into();
+    if !rules.allow_classical
+        && rules.profile != TlsProfile::Cnsa2
+        && let Some(reason) = post_quantum_reason(e)
+    {
+        return Some(reason);
+    }
+    match rules.profile {
         TlsProfile::Hybrid => None,
+        TlsProfile::Approved => approved_reason(e),
         TlsProfile::Cnsa2 => cnsa2::reason(e),
     }
 }
 
-/// The message for a TLS error `e` under `profile`: `e`, then the profile
-/// requirement it failed when a rustls error in its source chain is a
-/// profile refusal ([`refusal_reason`]).
-pub(crate) fn describe_for(profile: TlsProfile, e: &(dyn std::error::Error + 'static)) -> String {
-    match cnsa2::find_rustls(e).and_then(|r| refusal_reason(profile, r)) {
+/// The requirement of `--no-classical-tls` a rustls error `e` is the refusal
+/// of, if any.
+fn post_quantum_reason(e: &rustls::Error) -> Option<&'static str> {
+    use rustls::{
+        AlertDescription as Alert, Error, PeerIncompatible as Peer, PeerMisbehaved as Misbehaved,
+    };
+    match e {
+        Error::PeerIncompatible(
+            Peer::NoKxGroupsInCommon
+            | Peer::KeyShareExtensionRequired
+            | Peer::NamedGroupsExtensionRequired
+            | Peer::SupportedVersionsExtensionRequired
+            | Peer::Tls12NotOffered
+            | Peer::Tls12NotOfferedOrEnabled
+            | Peer::ServerTlsVersionIsDisabledByOurConfig
+            | Peer::ServerDoesNotSupportTls12Or13,
+        )
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => Some(
+            "--no-classical-tls ([tls] allow_classical_tls = false) requires TLS 1.3 and a \
+             post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 \
+             or SecP256r1MLKEM768",
+        ),
+        Error::AlertReceived(
+            Alert::HandshakeFailure | Alert::ProtocolVersion | Alert::InsufficientSecurity,
+        ) => Some(
+            "the peer refused the handshake; --no-classical-tls ([tls] allow_classical_tls = \
+             false) offers only TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203), \
+             so the peer may have none",
+        ),
+        _ => None,
+    }
+}
+
+/// The requirement of the `approved` profile a rustls error `e` is the
+/// refusal of, if any.
+fn approved_reason(e: &rustls::Error) -> Option<&'static str> {
+    use rustls::{
+        AlertDescription as Alert, Error, PeerIncompatible as Peer, PeerMisbehaved as Misbehaved,
+    };
+    match e {
+        Error::PeerIncompatible(Peer::NoKxGroupsInCommon)
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedKxGroup) => Some(
+            "--tls-profile approved requires the key-exchange group X25519MLKEM768, \
+             SecP256r1MLKEM768, secp256r1 or secp384r1",
+        ),
+        Error::PeerIncompatible(Peer::NoCipherSuitesInCommon)
+        | Error::PeerMisbehaved(Misbehaved::SelectedUnofferedCipherSuite) => {
+            Some("--tls-profile approved requires a cipher suite with AES-GCM")
+        }
+        Error::AlertReceived(Alert::HandshakeFailure) => Some(
+            "--tls-profile approved requires AES-GCM and one of X25519MLKEM768, \
+             SecP256r1MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake",
+        ),
+        _ => None,
+    }
+}
+
+/// The message for a TLS error `e` under `rules`: `e`, then the requirement
+/// it failed when a rustls error in its source chain is a refusal by them
+/// ([`refusal_reason`]).
+pub(crate) fn describe_for(
+    rules: impl Into<TlsRules>,
+    e: &(dyn std::error::Error + 'static),
+) -> String {
+    match cnsa2::find_rustls(e).and_then(|r| refusal_reason(rules, r)) {
         Some(reason) => format!("{e}: {reason}"),
         None => e.to_string(),
     }
 }
 
-/// [`describe_for`] under this run's profile: what every TLS surface logs
+/// [`describe_for`] under this run's rules: what every TLS surface logs
 /// or returns for a failed handshake.
 pub(crate) fn describe(e: &(dyn std::error::Error + 'static)) -> String {
-    describe_for(active_profile(), e)
+    describe_for(active_rules(), e)
 }
 
 /// `e` with the profile requirement it failed added to its message, for a
@@ -177,6 +344,14 @@ pub(crate) fn explain_io(e: std::io::Error) -> std::io::Error {
     }
 }
 
+/// The rustls error behind `e`, if there is one.
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) fn rustls_error_in<'a>(
+    e: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a rustls::Error> {
+    cnsa2::find_rustls(e)
+}
+
 /// Check that every certificate of a chain this run presents meets
 /// `profile`.
 ///
@@ -184,18 +359,28 @@ pub(crate) fn explain_io(e: std::io::Error) -> std::io::Error {
 ///
 /// A certificate whose key or signature is not one the profile allows, or
 /// which cannot be parsed.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 pub(crate) fn check_own_chain(
     profile: TlsProfile,
     chain: &[rustls::pki_types::CertificateDer<'_>],
 ) -> Result<()> {
     match profile {
-        TlsProfile::Hybrid => Ok(()),
+        TlsProfile::Hybrid | TlsProfile::Approved => Ok(()),
         TlsProfile::Cnsa2 => cnsa2::check_chain(chain),
     }
 }
 
 mod cnsa2;
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+pub(crate) mod expiry;
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) mod identity;
+pub(crate) mod unapproved;
 
 /// One DER TLV at the start of `input`: `(tag, contents, the rest)`; `None`
 /// when it is truncated, uses a high tag number, or a length past four bytes.
@@ -220,6 +405,68 @@ pub(crate) fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     };
     let (contents, rest) = rest.split_at_checked(len)?;
     Some((tag, contents, rest))
+}
+
+/// The validity period of a DER certificate
+/// ([RFC 5280 section 4.1.2.5](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5)),
+/// `notBefore` and `notAfter` in seconds since the Unix epoch.
+///
+/// # Errors
+///
+/// A certificate that is not DER X.509, or a time that does not parse.
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+pub(crate) fn certificate_validity(certificate: &[u8]) -> std::result::Result<(u64, u64), String> {
+    const BAD: &str = "the certificate is not DER X.509";
+    let (0x30, body, _) = der_tlv(certificate).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let (0x30, tbs, _) = der_tlv(body).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let mut rest = tbs;
+    if rest.first() == Some(&0xA0) {
+        rest = der_tlv(rest).ok_or(BAD)?.2;
+    }
+    // serialNumber, signature, issuer
+    for _ in 0..3 {
+        rest = der_tlv(rest).ok_or(BAD)?.2;
+    }
+    let (0x30, validity, _) = der_tlv(rest).ok_or(BAD)? else {
+        return Err(BAD.into());
+    };
+    let (tag, first, after) = der_tlv(validity).ok_or(BAD)?;
+    let (tag2, second, _) = der_tlv(after).ok_or(BAD)?;
+    Ok((x509_time(tag, first)?, x509_time(tag2, second)?))
+}
+
+/// A `UTCTime` (tag 0x17, `YYMMDDHHMMSSZ`, years 1950 to 2049) or
+/// `GeneralizedTime` (tag 0x18, `YYYYMMDDHHMMSSZ`) in seconds since the
+/// Unix epoch (RFC 5280 sections 4.1.2.5.1 and 4.1.2.5.2).
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+fn x509_time(tag: u8, text: &[u8]) -> std::result::Result<u64, String> {
+    let text = std::str::from_utf8(text).map_err(|_| "a certificate time is not ASCII")?;
+    let full = match (tag, text.len()) {
+        (0x17, 13) => {
+            let year: u32 = text[..2].parse().map_err(|_| "a UTCTime year")?;
+            format!("{}{text}", if year >= 50 { "19" } else { "20" })
+        }
+        (0x18, 15) => text.to_owned(),
+        _ => return Err("a certificate time is neither UTCTime nor GeneralizedTime".into()),
+    };
+    let parsed = chrono::NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%SZ")
+        .map_err(|e| format!("a certificate time does not parse: {e}"))?;
+    u64::try_from(parsed.and_utc().timestamp())
+        .map_err(|_| "a certificate time is before 1970".to_owned())
 }
 
 /// CA bundles a host may keep, tried in order when no CA file is named
@@ -472,18 +719,16 @@ pub(crate) fn server_config_with_clients(
     alpn: Vec<Vec<u8>>,
     clients: Option<ClientVerifier>,
 ) -> Result<std::sync::Arc<rustls::ServerConfig>> {
-    server_config_for(
-        active_profile(),
-        cert,
-        key,
-        surface,
-        settings,
-        alpn,
-        clients,
-    )
+    server_config_for(active_rules(), cert, key, surface, settings, alpn, clients)
 }
 
-/// [`server_config_with_clients`] under `profile` rather than this run's.
+/// [`server_config_with_clients`] under `rules` rather than this run's.
+///
+/// The two files hold one certificate and its key, or two pairs for the same
+/// names: one with an ML-DSA key (FIPS 204) and one with a classical key, in
+/// any order, each certificate before those between it and its CA. A client
+/// that checks ML-DSA gets the first, and any other client the classical one
+/// ([`BothKinds`]).
 ///
 /// Under `cnsa2` the chain and the key are checked against the profile
 /// before the listener is built, so a listener whose certificate the
@@ -495,7 +740,7 @@ pub(crate) fn server_config_with_clients(
 /// does not allow, named by its setting.
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 pub(crate) fn server_config_for(
-    profile: TlsProfile,
+    rules: impl Into<TlsRules>,
     cert: &std::path::Path,
     key: &std::path::Path,
     surface: &str,
@@ -503,14 +748,48 @@ pub(crate) fn server_config_for(
     alpn: Vec<Vec<u8>>,
     clients: Option<ClientVerifier>,
 ) -> Result<std::sync::Arc<rustls::ServerConfig>> {
-    let chain = pem_certificates(cert).map_err(|e| named_by(settings.0, &e))?;
-    let private = pem_private_key(key, surface).map_err(|e| named_by(settings.1, &e))?;
-    let provider = provider_for(profile);
+    let rules = rules.into();
+    let profile = rules.profile;
+    let mut chain = pem_certificates(cert).map_err(|e| named_by(settings.0, &e))?;
+    let mut keys = pem_private_keys(key, surface).map_err(|e| named_by(settings.1, &e))?;
+    let provider = provider_for(rules);
     check_own_chain(profile, &chain)
         .map_err(|e| named_by(settings.0, &e.context(cert.display().to_string())))?;
-    if profile != TlsProfile::Hybrid {
-        // The profile's own key rule, named by the key's setting; under
-        // `hybrid` rustls's pairing check below keeps its message. The
+    let both = if keys.len() > 1 {
+        let both = BothKinds::of(
+            std::mem::take(&mut chain),
+            std::mem::take(&mut keys),
+            &provider,
+        )
+        .map_err(|e| {
+            named_by(
+                settings.0,
+                &e.context(format!("{} with {}", cert.display(), key.display())),
+            )
+        })?;
+        tracing::info!(
+            "{surface}: {} has a certificate with an ML-DSA key (FIPS 204), for clients that \
+             check it, and a classical one for the others",
+            cert.display()
+        );
+        Some(both)
+    } else {
+        None
+    };
+    let leaves = match &both {
+        Some(both) => both.leaves(),
+        None => chain
+            .first()
+            .map(|leaf| ("the certificate", leaf))
+            .into_iter()
+            .collect(),
+    };
+    expiry::serving(surface, cert, &leaves);
+    if profile == TlsProfile::Cnsa2
+        && let Some(private) = keys.first()
+    {
+        // The profile's own key rule, named by the key's setting; under the
+        // others rustls's pairing check below keeps its message. The
         // profile's refusal is a `General` error, whose Display adds
         // "unexpected error: "; it is expected, so its text goes out alone.
         provider
@@ -531,15 +810,140 @@ pub(crate) fn server_config_for(
         Some(verifier) => builder.with_client_cert_verifier(verifier),
         None => builder.with_no_client_auth(),
     };
-    let mut config = builder.with_single_cert(chain, private).with_context(|| {
-        format!(
-            "{surface} listener: {} does not go with {}",
-            cert.display(),
-            key.display()
-        )
-    })?;
+    let mut config = match (both, keys.pop()) {
+        (Some(both), _) => builder.with_cert_resolver(std::sync::Arc::new(both)),
+        (None, Some(private)) => builder.with_single_cert(chain, private).with_context(|| {
+            format!(
+                "{surface} listener: {} does not go with {}",
+                cert.display(),
+                key.display()
+            )
+        })?,
+        (None, None) => anyhow::bail!("{}: no private key in this file", key.display()),
+    };
     config.alpn_protocols = alpn;
     Ok(std::sync::Arc::new(config))
+}
+
+/// The two certificates of a listener that has one of each kind.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[derive(Debug)]
+struct BothKinds {
+    /// The one with an ML-DSA key.
+    ml_dsa: std::sync::Arc<rustls::sign::CertifiedKey>,
+    /// The one with an RSA, ECDSA or Ed25519 key.
+    classical: std::sync::Arc<rustls::sign::CertifiedKey>,
+}
+
+/// Whether `key` signs with ML-DSA and the client that offers `schemes`
+/// checks what it signs.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+fn signs_ml_dsa(key: &dyn rustls::sign::SigningKey, schemes: &[rustls::SignatureScheme]) -> bool {
+    use rustls::SignatureScheme as S;
+    [S::ML_DSA_44, S::ML_DSA_65, S::ML_DSA_87]
+        .iter()
+        .any(|s| schemes.contains(s) && key.choose_scheme(&[*s]).is_some())
+}
+
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+impl BothKinds {
+    /// The two pairs in `certs` and `keys`: each key goes with the certificate
+    /// that names it, and with those after it up to the next such one.
+    ///
+    /// # Errors
+    ///
+    /// Another number of keys than two, a key that is no certificate's, two
+    /// keys of one kind, or a certificate before the first pair.
+    fn of(
+        mut certs: Vec<rustls::pki_types::CertificateDer<'static>>,
+        keys: Vec<rustls::pki_types::PrivateKeyDer<'static>>,
+        provider: &rustls::crypto::CryptoProvider,
+    ) -> Result<Self> {
+        use rustls::SignatureScheme as S;
+        use rustls::sign::CertifiedKey;
+        ensure!(
+            keys.len() == 2,
+            "there are {} private keys; a listener takes one, or two: one for ML-DSA (FIPS 204) \
+             and a classical one",
+            keys.len()
+        );
+        let mut found = Vec::with_capacity(keys.len());
+        for key in keys {
+            let key = provider.key_provider.load_private_key(key)?;
+            let at = certs
+                .iter()
+                .position(|cert| {
+                    CertifiedKey::new(vec![cert.clone()], std::sync::Arc::clone(&key))
+                        .keys_match()
+                        .is_ok()
+                })
+                .context("one of the two private keys is no certificate's in the file")?;
+            found.push((at, key));
+        }
+        // From the last, so that each cut leaves the chain before it whole.
+        found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        let (mut ml_dsa, mut classical) = (None, None);
+        for (at, key) in found {
+            let is_ml_dsa = signs_ml_dsa(key.as_ref(), &[S::ML_DSA_44, S::ML_DSA_65, S::ML_DSA_87]);
+            let slot = if is_ml_dsa {
+                &mut ml_dsa
+            } else {
+                &mut classical
+            };
+            ensure!(
+                slot.is_none(),
+                "both private keys are {}; two are for one with ML-DSA (FIPS 204) and a \
+                 classical one",
+                if is_ml_dsa { "for ML-DSA" } else { "classical" }
+            );
+            *slot = Some(std::sync::Arc::new(CertifiedKey::new(
+                certs.split_off(at),
+                key,
+            )));
+        }
+        ensure!(
+            certs.is_empty(),
+            "the file does not begin with the certificate of one of the two private keys"
+        );
+        let (Some(ml_dsa), Some(classical)) = (ml_dsa, classical) else {
+            anyhow::bail!("the file does not have a certificate for each of the two private keys");
+        };
+        Ok(Self { ml_dsa, classical })
+    }
+
+    /// The certificate of each key, with what a message calls it.
+    fn leaves(&self) -> Vec<(&'static str, &rustls::pki_types::CertificateDer<'static>)> {
+        [
+            ("the ML-DSA certificate in", &self.ml_dsa),
+            ("the classical certificate in", &self.classical),
+        ]
+        .into_iter()
+        .filter_map(|(which, pair)| Some((which, pair.cert.first()?)))
+        .collect()
+    }
+}
+
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+impl rustls::server::ResolvesServerCert for BothKinds {
+    /// The ML-DSA pair for a client that checks its signature. That is over
+    /// TLS 1.3 alone: TLS 1.2 has no suite for such a key. The hello names no
+    /// versions here, so the suites tell which the client has.
+    fn resolve(
+        &self,
+        hello: rustls::server::ClientHello<'_>,
+    ) -> Option<std::sync::Arc<rustls::sign::CertifiedKey>> {
+        let tls13 = hello.cipher_suites().iter().any(|suite| {
+            rustls::crypto::aws_lc_rs::ALL_CIPHER_SUITES
+                .iter()
+                .any(|known| known.suite() == *suite && known.tls13().is_some())
+        });
+        let pair = if tls13 && signs_ml_dsa(self.ml_dsa.key.as_ref(), hello.signature_schemes()) {
+            &self.ml_dsa
+        } else {
+            &self.classical
+        };
+        Some(std::sync::Arc::clone(pair))
+    }
 }
 
 /// The verifier a listener checks client certificates with, or `None` when
@@ -578,10 +982,10 @@ pub(crate) fn client_verifier(
     mode: crate::config::ClientAuthMode,
     surface: &str,
 ) -> Result<Option<ClientVerifier>> {
-    client_verifier_for(active_profile(), ca, mode, surface)
+    client_verifier_for(active_rules(), ca, mode, surface)
 }
 
-/// [`client_verifier`] under `profile` rather than this run's: under
+/// [`client_verifier`] under `rules` rather than this run's: under
 /// `cnsa2` it accepts only ML-DSA-87 client chains and handshake signatures.
 ///
 /// # Errors
@@ -589,7 +993,7 @@ pub(crate) fn client_verifier(
 /// As [`client_verifier`].
 #[cfg(feature = "api")]
 pub(crate) fn client_verifier_for(
-    profile: TlsProfile,
+    rules: impl Into<TlsRules>,
     ca: &std::path::Path,
     mode: crate::config::ClientAuthMode,
     surface: &str,
@@ -621,7 +1025,7 @@ pub(crate) fn client_verifier_for(
     }
     let builder = rustls::server::WebPkiClientVerifier::builder_with_provider(
         std::sync::Arc::new(roots),
-        provider_for(profile),
+        provider_for(rules),
     );
     let builder = match mode {
         ClientAuthMode::Optional => builder.allow_unauthenticated(),
@@ -673,7 +1077,7 @@ pub(crate) fn pem_blocks(pem: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
             {
                 let der = base64::engine::general_purpose::STANDARD
                     .decode(body.as_bytes())
-                    .with_context(|| format!("PEM block '{open}' is not valid base64"))?;
+                    .map_err(|_| anyhow::anyhow!("PEM block '{open}' is not valid base64"))?;
                 out.push((open, der));
             }
             body.clear();
@@ -699,7 +1103,19 @@ pub(crate) fn pem_certificates(
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
     // Read before the privilege drop when this run drops; see
     // `crate::secret_files`.
-    let pem = crate::secret_files::read(path).with_context(|| format!("{}", path.display()))?;
+    certificates_in(path, crate::secret_files::read(path))
+}
+
+/// [`pem_certificates`] of `pem`, what reading `path` gave.
+///
+/// # Errors
+///
+/// As [`pem_certificates`].
+fn certificates_in(
+    path: &std::path::Path,
+    pem: std::io::Result<Vec<u8>>,
+) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
+    let pem = pem.with_context(|| format!("{}", path.display()))?;
     let certs: Vec<_> = pem_blocks(&pem)
         .with_context(|| format!("{}", path.display()))?
         .into_iter()
@@ -714,7 +1130,8 @@ pub(crate) fn pem_certificates(
     Ok(certs)
 }
 
-/// The first private key in a PEM file, refusing one every user can read.
+/// The private keys in a PEM file, at least one, refusing a file every user
+/// can read.
 ///
 /// A key file the world can read is not a private key, and a tool that loads
 /// it anyway lets the operator believe the listener is authenticated when any
@@ -732,15 +1149,34 @@ pub(crate) fn pem_certificates(
 /// The file cannot be read or stat'd, it is world-readable, it holds no
 /// private key, or a block does not decode.
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
-pub(crate) fn pem_private_key(
+pub(crate) fn pem_private_keys(
     path: &std::path::Path,
     surface: &str,
-) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
+) -> Result<Vec<rustls::pki_types::PrivateKeyDer<'static>>> {
     // The owner, mode and bytes as the read before the privilege drop found
     // them, when this run drops: a root-only key is unreadable after it.
     // Judged by `privilege::secret_file_refusal`, the rule of every secret
     // file. See `crate::secret_files::read_private`.
-    let pem = crate::secret_files::read_private(path).map_err(|e| {
+    private_keys_in(path, surface, crate::secret_files::read_private(path))
+}
+
+/// [`pem_private_keys`] of `pem`, what reading `path` as a secret file gave.
+///
+/// # Errors
+///
+/// As [`pem_private_keys`].
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+fn private_keys_in(
+    path: &std::path::Path,
+    surface: &str,
+    pem: std::io::Result<Vec<u8>>,
+) -> Result<Vec<rustls::pki_types::PrivateKeyDer<'static>>> {
+    let pem = pem.map_err(|e| {
         // A refusal by the rule (no OS error) names the key's role; an OS
         // error keeps the `path: reason` shape every reader gives.
         if e.kind() == std::io::ErrorKind::PermissionDenied && e.raw_os_error().is_none() {
@@ -749,19 +1185,21 @@ pub(crate) fn pem_private_key(
             anyhow::Error::new(e).context(format!("{}", path.display()))
         }
     })?;
+    let mut keys = Vec::new();
     for (label, der) in pem_blocks(&pem).with_context(|| format!("{}", path.display()))? {
-        let key = match label.as_str() {
+        keys.push(match label.as_str() {
             "PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Pkcs8(der.into()),
             "RSA PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Pkcs1(der.into()),
             "EC PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Sec1(der.into()),
             _ => continue,
-        };
-        return Ok(key);
+        });
     }
-    anyhow::bail!(
+    ensure!(
+        !keys.is_empty(),
         "{}: no PRIVATE KEY, RSA PRIVATE KEY or EC PRIVATE KEY block in this file",
         path.display()
-    )
+    );
+    Ok(keys)
 }
 
 /// A self-signed certificate and its key, written into `dir` as
@@ -938,6 +1376,11 @@ pub(crate) mod tls_pki;
 #[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
 mod cnsa2_tests;
 
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+mod approved_tests;
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+mod post_quantum_tests;
+
 /// Post-quantum key exchange: every TLS configuration sipnab builds offers and
 /// prefers the hybrid group X25519MLKEM768, and still agrees on a classical
 /// group with a peer that lacks it.
@@ -1068,7 +1511,7 @@ pub(crate) mod post_quantum {
         versions: &[&'static SupportedProtocolVersion],
     ) -> Result<Arc<ServerConfig>, TestError> {
         let chain = super::pem_certificates(Path::new(&pki.cert))?;
-        let key = super::pem_private_key(Path::new(&pki.key), "peer TLS")?;
+        let key = super::pem_private_keys(Path::new(&pki.key), "peer TLS")?.remove(0);
         Ok(Arc::new(
             ServerConfig::builder_with_provider(peer_provider(groups))
                 .with_protocol_versions(versions)?
@@ -1102,7 +1545,8 @@ pub(crate) mod post_quantum {
                 extra: "--test-extra-ca",
                 issuer: "the test server's issuer",
             },
-        )?)
+        )?
+        .config())
     }
 
     /// Assert that both ends agreed on `group`.
@@ -1215,7 +1659,7 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// After the hybrid group come the classical groups, X25519 first, so a
+    /// After the two hybrid groups come the classical groups, X25519 first, so a
     /// peer without the hybrid group still meets sipnab on X25519.
     #[test]
     fn the_provider_lists_the_classical_groups_after_it_in_order() {
@@ -1224,6 +1668,7 @@ pub(crate) mod post_quantum {
             groups,
             vec![
                 HYBRID,
+                NamedGroup::secp256r1MLKEM768,
                 NamedGroup::X25519,
                 NamedGroup::secp256r1,
                 NamedGroup::secp384r1
@@ -1232,10 +1677,11 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// rustls 0.23.48's aws-lc-rs default order: the hybrid group, then
+    /// The groups sipnab names in the order rustls 0.23.48 lists them:
     /// secp384r1 ahead of X25519 and secp256r1 (rustls PR 3491).
-    const RUSTLS_0_23_48_ORDER: [&'static dyn SupportedKxGroup; 4] = [
+    const RUSTLS_0_23_48_ORDER: [&'static dyn SupportedKxGroup; 5] = [
         kx_group::X25519MLKEM768,
+        kx_group::SECP256R1MLKEM768,
         kx_group::SECP384R1,
         kx_group::X25519,
         kx_group::SECP256R1,
@@ -1255,6 +1701,7 @@ pub(crate) mod post_quantum {
             got.as_deref().map(names),
             Ok(vec![
                 HYBRID,
+                NamedGroup::secp256r1MLKEM768,
                 NamedGroup::X25519,
                 NamedGroup::secp256r1,
                 NamedGroup::secp384r1
@@ -1268,6 +1715,7 @@ pub(crate) mod post_quantum {
     fn ordered_kx_groups_name_a_missing_group() {
         let without_p256 = [
             kx_group::X25519MLKEM768,
+            kx_group::SECP256R1MLKEM768,
             kx_group::SECP384R1,
             kx_group::X25519,
         ];
@@ -1299,6 +1747,7 @@ pub(crate) mod post_quantum {
             kx_group::SECP384R1,
             kx_group::X25519,
             kx_group::SECP256R1,
+            kx_group::SECP256R1MLKEM768,
             kx_group::X25519MLKEM768,
         ];
         let got = super::ordered_kx_groups(&with_extra, &super::HYBRID_KX_ORDER);
@@ -1309,18 +1758,18 @@ pub(crate) mod post_quantum {
         );
     }
 
-    /// The aws-lc-rs default provider this rustls ships has every group
+    /// The aws-lc-rs provider this rustls ships has every group
     /// sipnab names, so the hybrid profile never falls back to rustls's own
     /// order. A rustls that drops one turns this red.
     #[test]
-    fn the_default_provider_has_every_named_group() {
-        let base = rustls::crypto::aws_lc_rs::default_provider();
-        let got = super::ordered_kx_groups(&base.kx_groups, &super::HYBRID_KX_ORDER);
+    fn aws_lc_rs_has_every_named_group() {
+        let all = rustls::crypto::aws_lc_rs::ALL_KX_GROUPS;
+        let got = super::ordered_kx_groups(all, &super::HYBRID_KX_ORDER);
         assert!(
             got.is_ok(),
-            "rustls's aws-lc-rs default provider lacks {got:?} of {:?}; it lists {:?}",
+            "rustls's aws-lc-rs provider lacks {got:?} of {:?}; it lists {:?}",
             super::HYBRID_KX_ORDER,
-            names(&base.kx_groups)
+            names(all)
         );
     }
 

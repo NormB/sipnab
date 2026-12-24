@@ -3677,6 +3677,7 @@ fn server_selection(
         api_allowed_hosts: cli.api_allowed_hosts(config),
         metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
         api_console: cli.api_console(config),
+        plain_http: cli.plain_http(config),
         hep_listening: cli.hep_listen(config).is_some(),
         live_source: crate::app::servers::live_source_name(cli, config),
         api_tls: cli.api_tls_files(config),
@@ -3837,7 +3838,7 @@ fn build_tls_decryptor(
     } else {
         cli.tls_args.keylog.as_deref().map(std::path::Path::new)
     };
-    let crypto = crate::crypto::default_backend();
+    let crypto = crate::analysis_crypto::default_backend();
     let mut d = TlsDecryptor::new(keylog_path, crypto).map_err(|e| {
         // `{:#}`: the whole chain. `{}` printed only the outermost
         // context, "Loading keylog from <path>", which reads the same for
@@ -3924,12 +3925,11 @@ fn load_tls_rsa_key(
     d: &mut TlsDecryptor,
     keyfile: &str,
 ) -> Result<(), crate::app::bootstrap::PlanError> {
-    let k = crate::capture::rsa_key::RsaKey::from_pem_file(std::path::Path::new(keyfile)).map_err(
-        |e| crate::app::bootstrap::PlanError {
-            exit_code: 1,
-            message: format!("Failed to load --tls-key {keyfile}: {e:#}"),
-        },
-    )?;
+    let k = crate::analysis_crypto::rsa_key::RsaKey::from_pem_file(std::path::Path::new(keyfile))
+        .map_err(|e| crate::app::bootstrap::PlanError {
+        exit_code: 1,
+        message: format!("Failed to load --tls-key {keyfile}: {e:#}"),
+    })?;
     d.set_rsa_key(k);
     tracing::info!(
         "sipnab: TLS decryption active (--tls-key loaded; \
@@ -3963,7 +3963,7 @@ fn decryptor_from_embedded_secrets(path: &std::path::Path) -> Option<TlsDecrypto
     if meta.tls_secrets.is_empty() {
         return None;
     }
-    let mut d = TlsDecryptor::new(None, crate::crypto::default_backend()).ok()?;
+    let mut d = TlsDecryptor::new(None, crate::analysis_crypto::default_backend()).ok()?;
     let added: usize = meta.tls_secrets.iter().map(|s| d.add_keylog_text(s)).sum();
     if added == 0 {
         return None;
@@ -4000,12 +4000,12 @@ fn load_srtp_context(
         // and let `add_sdes` populate it as `a=crypto` lines are seen.
         return Ok(Some(crate::rtp::srtp::SrtpContext::new(
             Vec::new(),
-            crate::crypto::default_backend(),
+            crate::analysis_crypto::default_backend(),
         )));
     };
     let ctx = crate::rtp::srtp::SrtpContext::from_key_file(
         std::path::Path::new(keyfile),
-        crate::crypto::default_backend(),
+        crate::analysis_crypto::default_backend(),
     )
     .map_err(|e| crate::app::bootstrap::PlanError {
         exit_code: 1,
@@ -4039,7 +4039,7 @@ fn load_dtls_extractor(
     };
     let ex = crate::capture::dtls::DtlsSrtpExtractor::from_keylog_file(
         std::path::Path::new(keylog),
-        crate::crypto::default_backend(),
+        crate::analysis_crypto::default_backend(),
     )
     .map_err(|e| crate::app::bootstrap::PlanError {
         exit_code: 1,
@@ -11229,7 +11229,7 @@ fn vcon_file_name(call_id: &str) -> String {
     //
     // Sixteen hex characters of SHA-256. Short enough to leave the Call-ID
     // legible, and far past what a capture's worth of dialogs could collide on.
-    let digest = <sha2::Sha256 as sha2::Digest>::digest(call_id.as_bytes());
+    let digest = crate::crypto::sha256(call_id.as_bytes());
     let short: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
     format!("{safe}-{short}.vcon.json")
 }
@@ -14653,7 +14653,7 @@ mod tests {
             hep: None,
         };
         let mut decryptor = Some(
-            TlsDecryptor::new(None, crate::crypto::default_backend())
+            TlsDecryptor::new(None, crate::analysis_crypto::default_backend())
                 .map_err(|e| format!("a decryptor: {e:?}"))?,
         );
         let mut reassembler = tls::TlsRecordReassembler::new(16);
@@ -22097,7 +22097,7 @@ mod tests {
             media_addr: None,
             media_port: None,
         };
-        let mut srtp = SrtpContext::new(vec![key], crate::crypto::default_backend());
+        let mut srtp = SrtpContext::new(vec![key], crate::analysis_crypto::default_backend());
 
         // Ordinary RTP: 12-byte header (V=2, PT=0/PCMU) + 20 bytes payload.
         let mut payload = vec![0x80u8, 0x00, 0x00, 0x2A, 0x00, 0x00, 0x10, 0x00];
@@ -22197,8 +22197,10 @@ mod tests {
             Ok(pps)
         };
 
-        let mut srtp =
-            crate::rtp::srtp::SrtpContext::new(Vec::new(), crate::crypto::default_backend());
+        let mut srtp = crate::rtp::srtp::SrtpContext::new(
+            Vec::new(),
+            crate::analysis_crypto::default_backend(),
+        );
         let keyed = media(invite_with_srtp_offer(
             "srtp-keyed@test",
             "RTP/SAVP",
@@ -22217,8 +22219,10 @@ mod tests {
             "the kept payload is the plaintext, not the ciphertext"
         );
 
-        let mut srtp =
-            crate::rtp::srtp::SrtpContext::new(Vec::new(), crate::crypto::default_backend());
+        let mut srtp = crate::rtp::srtp::SrtpContext::new(
+            Vec::new(),
+            crate::analysis_crypto::default_backend(),
+        );
         let unkeyed = media(invite_with_srtp_offer(
             "srtp-dtls@test",
             "UDP/TLS/RTP/SAVP",

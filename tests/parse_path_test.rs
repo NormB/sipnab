@@ -113,6 +113,7 @@ fn batch_json_output_matches_batch_with_api_json_output() -> Result<(), TestErro
             "--json",
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--autostop",
             "duration:1",
         ],

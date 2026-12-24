@@ -75,6 +75,16 @@ one host and `server_name` set, because the certificate named
 
 The examples use `192.0.2.10` as the machine's address.
 
+Release 0.6.0 moved some commands here to HTTPS. Every block ran as the page now
+shows it, except those under these sections:
+
+- [Run sipnab with its metrics on a free port](#run-sipnab-with-its-metrics-on-a-free-port),
+- [Scrape sipnab](#scrape-sipnab),
+- [With OpenSIPS and Kamailio on one machine](#with-opensips-and-kamailio-on-one-machine),
+- [Check that it worked](#check-that-it-worked).
+
+Those blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Install sipnab
 
 ```bash
@@ -91,6 +101,9 @@ sipnab --version
 
 ## Run sipnab with its metrics on a free port
 
+These blocks ran over plain HTTP, before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 sipnab's package runs it under systemd as the `sipnab` user, with its metrics
 on `127.0.0.1:9090`. That is Prometheus's own port. So move sipnab's to
 `127.0.0.1:9091` in a drop-in.
@@ -98,10 +111,15 @@ on `127.0.0.1:9090`. That is Prometheus's own port. So move sipnab's to
 The call counts need only the SIP, which sipnab captures by default. The media
 series (MOS, jitter, loss) need the audio too:
 
-- sipnab 0.5.192 and earlier capture it only when a capture filter names its
+- release 0.5.192 and earlier capture it only when a capture filter names its
   ports, as the [rtpengine guide](rtpengine-sipnab.md#let-sipnab-see-the-media)
   does.
 - Later versions capture it by default.
+
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](auth.md#make-a-certificate).
 
 ```bash
 # Run all of these, in order.
@@ -109,14 +127,15 @@ sudo mkdir -p /etc/systemd/system/sipnab.service.d
 sudo tee /etc/systemd/system/sipnab.service.d/metrics.conf >/dev/null <<'EOF'
 [Service]
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9091
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9091 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem
 EOF
 sudo systemctl daemon-reload
 sudo systemctl enable sipnab
 sudo systemctl restart sipnab
 systemctl is-active sipnab
-until curl -fs -o /dev/null 127.0.0.1:9091/metrics; do sleep 1; done
-curl -s 127.0.0.1:9091/metrics | awk '/^sipnab_/ && n++ < 3'
+until curl --cacert /etc/sipnab/tls/ca.pem -fs -o /dev/null https://127.0.0.1:9091/metrics; do sleep 1; done
+curl --cacert /etc/sipnab/tls/ca.pem -s https://127.0.0.1:9091/metrics | awk '/^sipnab_/ && n++ < 3'
 ```
 
 The empty `ExecStart=` line clears the package's command before the next line
@@ -125,14 +144,22 @@ uses only the last one it reads. So put all the flags in one drop-in.
 
 ## Scrape sipnab
 
+These blocks ran over plain HTTP, before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 Add sipnab to Prometheus's targets. Restart Prometheus so that it reads
-the change. The `until` line waits for Prometheus to scrape sipnab once:
+the change. The job holds a copy of sipnab's `ca.pem`, which it trusts.
+The `until` line waits for Prometheus to scrape sipnab once:
 
 ```bash
 # Run all of these, in order.
 cd /opt/monitoring
-cat >> prometheus.yml <<'EOF'
+cat >> prometheus.yml <<EOF
   - job_name: sipnab
+    scheme: https
+    tls_config:
+      ca: |
+$(sed 's/^/        /' /etc/sipnab/tls/ca.pem)
     static_configs:
       - targets: ["127.0.0.1:9091"]
 EOF
@@ -191,7 +218,7 @@ counted the same call in its own series:
 The steps above keep sipnab's metrics on `127.0.0.1`. When Prometheus runs on
 another machine, open the port to it with a password, and serve it over HTTPS
 so the password does not cross the network in the clear. sipnab refuses a
-non-loopback `--metrics` bind that has no credential.
+non-loopback `--metrics` bind that has no credential or no certificate.
 
 What changes on each side:
 
@@ -267,6 +294,13 @@ sipnab itself stops at startup, naming the file, when:
 
 ## With OpenSIPS and Kamailio on one machine
 
+These blocks ran over plain HTTP, before release 0.6.0, as
+[Tested on](#tested-on) says.
+
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 With Kamailio on 5062, as
 [OpenSIPS and Kamailio on one machine](kamailio.md#opensips-and-kamailio-on-one-machine)
 sets it up, sipnab's default capture of ports 5060-5061 misses Kamailio's
@@ -275,7 +309,7 @@ metrics on a free port step:
 
 ```bash
 # Run all of these, in order.
-sudo sed -i 's|--metrics 127.0.0.1:9091$|--metrics 127.0.0.1:9091 --portrange 5060-5062|' /etc/systemd/system/sipnab.service.d/metrics.conf
+sudo sed -i 's|--metrics 127.0.0.1:9091 |--portrange 5060-5062 &|' /etc/systemd/system/sipnab.service.d/metrics.conf
 grep '^ExecStart=/' /etc/systemd/system/sipnab.service.d/metrics.conf
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab
@@ -286,11 +320,14 @@ The Scrape sipnab step then prints three targets, `opensips`, `kamailio` and
 
 ## Check that it worked
 
+These blocks ran over plain HTTP, before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 After a test call, ask sipnab's endpoint and then Prometheus:
 
 ```bash
 # Run all of these, in order.
-curl -s 127.0.0.1:9091/metrics | grep -c '^sipnab_'
+curl --cacert /etc/sipnab/tls/ca.pem -s https://127.0.0.1:9091/metrics | grep -c '^sipnab_'
 curl -s localhost:9090/api/v1/query --data-urlencode 'query=sum(sipnab_dialogs_total{state="completed"})' \
   | python3 -c 'import sys,json; print(json.load(sys.stdin)["data"]["result"][0]["value"][1])'
 ```
@@ -311,5 +348,5 @@ curl -s localhost:9090/api/v1/query --data-urlencode 'query=sum(sipnab_dialogs_t
     use` means something else, here Prometheus, holds the port. systemd then
     keeps restarting sipnab.
   - Check the drop-in's `--metrics` port.
-- **The `sipnab` target is `down`.** Check `curl 127.0.0.1:9091/metrics` on
+- **The `sipnab` target is `down`.** Check `curl --cacert /etc/sipnab/tls/ca.pem https://127.0.0.1:9091/metrics` on
   the machine. Then check the target in `/opt/monitoring/prometheus.yml`.

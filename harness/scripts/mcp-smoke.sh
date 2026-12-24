@@ -4,6 +4,7 @@
 
 # Exercise the sipnab MCP HTTP endpoint: initialize -> tools/list -> a tool call.
 # Usage: mcp-smoke.sh <url> <token>
+# curl trusts the harness's certificate, or the file CURL_CA_BUNDLE names.
 set -euo pipefail
 URL="${1:?usage: mcp-smoke.sh <url> <token>}"
 TOKEN="${2:?usage: mcp-smoke.sh <url> <token>}"
@@ -12,12 +13,13 @@ HDRS=(-H "Authorization: Bearer ${TOKEN}"
       -H "Content-Type: application/json"
       -H "Accept: application/json, text/event-stream")
 HDRDUMP="$(mktemp)"
+CA="${CURL_CA_BUNDLE:-$(dirname "$0")/../secrets/tls/ca.pem}"
 SID=""
 
 req() { # <json-body>
   local extra=()
   [ -n "$SID" ] && extra=(-H "Mcp-Session-Id: ${SID}")
-  curl -sS -D "$HDRDUMP" "${HDRS[@]}" "${extra[@]}" -X POST "$URL" --data "$1"
+  curl -sS --cacert "$CA" -D "$HDRDUMP" "${HDRS[@]}" "${extra[@]}" -X POST "$URL" --data "$1"
 }
 
 echo "== initialize =="

@@ -44,6 +44,21 @@ fn stores() -> (
     )
 }
 
+/// `--api-plain-http`, `--mcp-plain-http` and `--metrics-plain-http`, for the
+/// tests that start a listener without a certificate.
+#[cfg(any(feature = "api", feature = "metrics", feature = "mcp-http"))]
+fn plain_http_on_loopback() -> sipnab::plain_http::PlainHttpListeners {
+    let allowed = sipnab::plain_http::PlainHttp {
+        on_loopback: true,
+        on_network: false,
+    };
+    sipnab::plain_http::PlainHttpListeners {
+        api: allowed,
+        mcp: allowed,
+        metrics: allowed,
+    }
+}
+
 /// Nothing enabled → no thread is spawned and the call succeeds. This is the
 /// common path for every plain capture invocation.
 #[test]
@@ -62,6 +77,7 @@ fn nothing_enabled_spawns_nothing() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -130,6 +146,7 @@ fn selection_gates_configured_servers() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -199,6 +216,7 @@ fn invalid_api_addr_is_an_error() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -266,6 +284,7 @@ fn api_on_ephemeral_port_starts_servers_thread() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: plain_http_on_loopback(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -342,6 +361,7 @@ fn api_port_in_use_is_a_startup_error() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: plain_http_on_loopback(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -417,6 +437,7 @@ fn api_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -496,6 +517,7 @@ fn an_unreadable_api_tls_file_is_a_startup_error_naming_it() -> Result<(), TestE
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             // Resolved the way tui_mode and batch resolve it: the flags,
@@ -574,6 +596,7 @@ fn mcp_http_transport_without_feature_is_a_startup_error() -> Result<(), TestErr
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -649,6 +672,7 @@ fn invalid_mcp_bind_is_a_startup_error() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -786,6 +810,7 @@ fn metrics_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestErro
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: sipnab::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -860,6 +885,7 @@ fn metrics_on_loopback_ephemeral_port_starts() -> Result<(), TestError> {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: plain_http_on_loopback(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),
@@ -931,6 +957,7 @@ fn start_mcp_http(bind: &str) -> anyhow::Result<Option<servers::ServerHandles>> 
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: plain_http_on_loopback(),
             hep_listening: false,
             live_source: "eth0".to_string(),
             api_tls: (None, None),

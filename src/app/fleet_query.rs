@@ -902,10 +902,10 @@ fn with_center(
     ask: impl FnOnce(&CenterClient) -> i32,
 ) -> i32 {
     use std::io::Write as _;
-    crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-        flags.tls_profile,
-        None,
-    ));
+    crate::app::bootstrap::install_tls_rules(
+        crate::config::TlsProfile::effective(flags.tls_profile, None),
+        !flags.no_classical_tls,
+    );
     // The files first, then the drop, then the network (COMMANDS-KEEP-ROOT).
     let client = match CenterClient::open(&flags.center, Duration::from_secs(flags.timeout)) {
         Ok(client) => client,
@@ -1026,7 +1026,7 @@ mod tests {
         std::fs::write(
             &path,
             format!(
-                "[[host]]\nname = \"c\"\nurl = \"http://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
+                "[[host]]\nname = \"c\"\nurl = \"https://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
                 dir.path().join("absent.token").display()
             ),
         )?;

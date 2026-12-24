@@ -236,6 +236,7 @@ Terms used on this page:
   - Under the default TLS profile, `hybrid`, its clients offer the hybrid post-quantum group X25519MLKEM768 first, and its listeners agree on it with a client that lists it first.
   - A peer without it gets a classical group.
   - [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange)
+  - `--tls-profile approved` leaves out X25519 alone and ChaCha20-Poly1305, which no NIST standard approves. It becomes the default in a later release. [The coming default](/docs/post-quantum-tls/#the-coming-default)
   - `--tls-profile cnsa2` limits every TLS listener and client to TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 (CNSA 2.0). [Use the CNSA 2.0 TLS profile](/docs/tls-cnsa2/)
 - **Private keys checked at startup.**
   - sipnab refuses to start with a TLS listener's private key that every user can read, and names the file.
@@ -289,7 +290,7 @@ Terms used on this page:
   - dialog and message counts,
   - MOS, jitter, loss and post-dial delay histograms,
   - and capture drop counters.
-  - Basic authentication is optional (`--metrics-auth-file`). So is HTTPS (`--metrics-tls-cert`).
+  - It serves HTTPS (`--metrics-tls-cert`). Basic authentication is optional on loopback (`--metrics-auth-file`).
   - [Scrape Prometheus metrics](/docs/metrics/)
 - **Grafana dashboard.** An importable dashboard ships in the repository's `contrib` directory. [Add sipnab's metrics to Prometheus](/docs/prometheus-sipnab/)
 - **Forward vCons to a vCon server.**
@@ -327,7 +328,7 @@ Terms used on this page:
 - **Remappable keys and colors.** The `[keybindings]` and `[theme]` sections of the config file change the key bindings and the colors of the terminal UI. [Change the terminal UI colors](/docs/theme/)
 - **REST API.** `--api <addr>` serves dialogs, streams and statistics over HTTP.
   - Authentication is by API key or signed bearer token.
-  - HTTPS is optional (`--api-tls-cert`).
+  - It serves HTTPS, on loopback too. `sipnab cert create` makes a certificate for a first try.
   - sipnab generates its OpenAPI 3.1 document from the request handlers.
   - [Query the REST API](/docs/api/), [OpenAPI reference](/api-reference/)
 - **MCP server for AI agents.**

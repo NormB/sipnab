@@ -6,7 +6,7 @@ import os
 
 import requests
 
-API = os.environ.get("SIPNAB_URL", "http://127.0.0.1:8080")
+API = os.environ.get("SIPNAB_URL", "https://127.0.0.1:8080")
 HEADERS = {"Authorization": f"Bearer {os.environ['SIPNAB_API_KEY']}"}
 
 offset = 0

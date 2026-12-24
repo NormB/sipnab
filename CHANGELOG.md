@@ -8,6 +8,159 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [0.6.0] - 2026-12-24
+
+### Deprecated
+
+- **X25519 alone and ChaCha20-Poly1305 leave the default TLS profile in a later release.**
+  - Effect: Nothing changes yet. The log names each peer that used one of the two; `GET /metrics` says when.
+  - Do: Try `--tls-profile approved`, which leaves both out, or set `hybrid` to keep them after the change.
+  - Limit: Only a peer without secp256r1, secp384r1 and a hybrid group, or without AES-GCM, loses its connection.
+  - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
+
+### Added
+
+- **`--no-classical-tls` refuses every TLS peer without a post-quantum key exchange.**
+  - Effect: Listeners and sipnab's own connections take TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768 only (ML-KEM, FIPS 203).
+  - Effect: `[tls] allow_classical_tls = false` sets it for every run; `--allow-classical-tls` overrides that; the refusal names the setting.
+  - Limit: The default still lets classical peers in.
+  - Docs: [Refuse a classical key exchange](docs/post-quantum-tls.md#refuse-a-classical-key-exchange)
+- **A TLS listener serves an ML-DSA certificate (FIPS 204) beside a classical one.**
+  - Effect: The certificate and key files can hold both pairs; each client gets the certificate it can check.
+  - Limit: A key file with two keys of one kind now stops the listener; before, the first was used.
+  - Docs: [A post-quantum certificate](docs/post-quantum-tls.md#a-post-quantum-certificate)
+- **A TLS listener warns once a day before its certificate expires, and `/metrics` counts down.**
+  - Effect: the log names the certificate from 14 days before its end; before, only the start of a run did.
+  - Effect: `sipnab_tls_certificate_expiry_seconds{listener}` has the seconds that are left, below zero once it has expired.
+  - Effect: of two certificates, sipnab watches both, and the metric takes the earlier end.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
+- **`sipnab cert create` makes a certificate for a first try or a private network.**
+  - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
+  - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
+  - Effect: `--algorithm` picks ML-DSA-65 (post-quantum, FIPS 204), ECDSA P-256 or, by default, one of each in the same files.
+  - Effect: a client that trusts `ca.pem` trusts these certificates alone; the keys that signed them are not kept.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
+- **sipnab signs and verifies vCons and SCITT statements with ML-DSA, a post-quantum signature.**
+  - Effect: An ML-DSA key in `sign_key`, `--vcon-resign-key` or `--vcon-forward-scitt-sign-key` signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` (FIPS 204, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
+  - Effect: scitt-server 0.2.0 registers the `ML-DSA-65` statements under its default policy.
+  - Limit: Encryption stays RSA or P-256: no final standard says how JOSE uses ML-KEM.
+  - Docs: [Use a post-quantum signature](docs/vcon.md#use-a-post-quantum-signature)
+- **`--signature-algorithms` and `[signatures] algorithms` say which signatures count.**
+  - Effect: A vCon signed with another algorithm is refused, and so is a signing key of another one; without the setting all count.
+  - Effect: Logs, answers (`signature_algorithm`) and the SCITT record name the algorithm of each signature.
+  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
+- **sipnab's own HTTPS clients present a client certificate to a server that asks for one.**
+  - Was: a center with `--tls-client-auth required` refused every member that runs sipnab, and every `sipnab fleet` command.
+  - Effect: `--fleet-report-client-cert-file` and `--fleet-report-client-key-file` name a member's; `client_cert_file` and `client_key_file` a hosts file entry's.
+  - Effect: for a vCon store: `--vcon-forward-client-cert`, `--vcon-forward-client-key`, `--vcon-fetch-client-cert`, `--vcon-fetch-client-key`; a renewed pair needs no restart.
+  - Limit: `[[vcon.enrich]]`, SCITT, a center's drill-downs and HEP over TLS present none.
+  - Docs: [Give sipnab's own clients a certificate](docs/mtls.md#give-sipnabs-own-clients-a-certificate)
+- **A TLS listener warns when its certificate has expired or soon expires.**
+  - Effect: at the start, from 14 days before the end; the log line names the listener, the file and the date.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
+- **An enrichment service can have its own CA.**
+  - Effect: `ca` in a `[[vcon.enrich]]` names the only CA file trusted for its `https://` URL.
+  - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
+- **`--tls-profile approved` offers only TLS algorithms that a NIST standard approves.**
+  - Effect: X25519MLKEM768, SecP256r1MLKEM768, secp256r1 and secp384r1 with AES-GCM, on every TLS listener and client, `[tls] profile` included.
+  - Effect: `sipnab_tls_unapproved_last_use_timestamp_seconds` shows when a connection last used an algorithm the profile leaves out.
+  - Docs: [The coming default](docs/post-quantum-tls.md#the-coming-default)
+
+### Changed
+
+- **TLS offers a second post-quantum key exchange, SecP256r1MLKEM768, after X25519MLKEM768.**
+  - Effect: a peer that has it and no X25519MLKEM768 now agrees it, and not a classical group ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)).
+  - Limit: `cnsa2` stays with ML-KEM-1024 alone.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
+- **Breaking: the MCP tools write a file only with `--mcp-allow-export`.**
+  - Was: `--mcp-file-root` alone let `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to` write there.
+  - Do: add `--mcp-allow-export` to a server whose clients save files.
+  - Docs: [Tools that write or act](docs/mcp.md#tools-that-write-or-act)
+- **Breaking: `start_tls_capture` and `stop_tls_capture` over HTTP need the `actions` scope.**
+  - Was: a `full` token was enough, and the tools declared that they stay inside sipnab.
+  - Effect: `open_capture` no longer declares itself idempotent, and `cancel_find_in_captures` no longer read-only.
+  - Do: mint a token with `--token-scope actions` for a client that starts a TLS capture.
+  - Docs: [What the write verbs do](docs/mcp-protocol.md#what-the-write-verbs-do)
+- **An MCP answer over `--mcp-max-response-bytes` that has no pages is refused.**
+  - Was: a report, a ladder or a lint result had no size limit.
+  - Effect: resource reads and completions count against the call limits and are in the audit log.
+  - Docs: [Limits](docs/mcp-tools.md#response-bounding)
+- **An MCP "not found" says how far sipnab looked.**
+  - Effect: the error data has `dialogs_searched`, `source_exhausted` and `source_stopped_early`; `list_dialogs`, `search_messages`, `search_by_time` and `find_problems` have `dialogs_examined`.
+  - Docs: [MCP tools](docs/mcp-tools.md)
+- **A SCITT statement holds the hash of what it says, not the text (breaking).**
+  - Was: the payload was the JSON object itself, which a log for hashes alone, such as scitt-server, refuses.
+  - Effect: The payload is the SHA-512 of the JSON object ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)); `<name>.scitt` keeps the statement and the JSON.
+  - Effect: `--vcon-forward-scitt-sign-cert` is optional; without it the statement names the key by its thumbprint ([RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html)).
+  - Do: Keep the `.scitt` files, and check your service's policy: it has to admit a hash envelope.
+  - Docs: [Register lifecycle statements](docs/vcon.md#register-lifecycle-statements-with-a-transparency-service)
+- **Breaking: the REST API, MCP over HTTP, metrics and the fleet center need HTTPS.**
+  - Was: they served plain HTTP on loopback, and all but the center off loopback with a credential set.
+  - Effect: without a certificate sipnab does not start, exit 2, and the message holds the commands to run.
+  - Do: run `sipnab cert create --dir tls`, add the two flags the message names, and have clients use `https://` and trust `tls/ca.pem`.
+  - Do: for a TLS proxy on this host use `--api-plain-http`, `--mcp-plain-http` or `--metrics-plain-http`; in another container, `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network` or `--metrics-insecure-plain-http-on-network`; sipnab warns at each start.
+  - Docs: [Secure every listener](docs/auth.md#secure-every-listener)
+- **Breaking: sipnab sends vCons, fleet reports and enrichment requests over `https://` only.**
+  - Was: `http://` was accepted; the vCon forwarder and fetcher warned when it left the machine.
+  - Effect: `--allow-http`, or `allow_http = true` beside the URL, allows `http://` to this machine only; every address of the host must be loopback.
+  - Do: use `https://`, with the store's CA file where it has its own; for a service on this machine, add `--allow-http`.
+  - Do: in a `sipnab fleet` hosts file, add `allow_http = true` to a `[[host]]` on this machine that has no HTTPS.
+  - Docs: [Secure every listener](docs/auth.md#secure-every-listener)
+- **Breaking: the packaged unit serves its metrics over HTTPS.**
+  - Effect: its first start makes `cert.pem`, `key.pem` and `ca.pem` in `/etc/sipnab/tls` for the loopback names, and leaves files that are there.
+  - Do: scrape `https://127.0.0.1:9090` with that `ca.pem` as `ca_file`; in a drop-in with its own `ExecStart=`, add the two `--metrics-tls-` flags.
+  - Docs: [Start the packaged unit](docs/run-as-a-service.md#start-the-packaged-unit)
+- **One cryptographic library, aws-lc-rs, protects all of sipnab's own data.**
+  - Effect: Tokens, HEP authentication, redaction, vCon signing and encryption keep their formats; older files and tokens still work.
+  - Effect: In the library crate, capture decryption moved from `sipnab::crypto` and `sipnab::capture::rsa_key` to `sipnab::analysis_crypto`.
+  - Do: Encrypt vCons to an RSA key of 2048 bits or more, or to an EC P-256 key.
+  - Limit: `--vcon-key` and `--vcon-fetch-decrypt-key` no longer take an RSA key under 2048 bits.
+  - Docs: [Legacy Cryptography in Captured Traffic](SECURITY.md#legacy-cryptography-in-captured-traffic)
+- **The Rust library's fleet modules `fleet_seal` and `fleet_positions` move to the new crate `sipnab-common`.**
+  - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
+  - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.
+  - Effect: No command, setting or stored file changes.
+
+### Security
+
+- **MCP answers mark more of the text a caller wrote.**
+  - Was: SIPREC names and ids, codec names, diagnosis hints, release causes and retained frames came unmarked, some without a limit.
+  - Docs: [Security model](docs/mcp-protocol.md#security-model)
+- **No MCP tool fetches a certificate from a URL inside a vCon.**
+  - Was: with `--vcon-x5u-ca`, a container given to `analyze_vcon` or `validate_vcon` could make sipnab connect to a server it names.
+  - Docs: [vCon tools](docs/mcp-tools-vcon.md)
+- **The MCP lint tools read a `.sipnablint` only beside the capture.**
+  - Was: they climbed to the project root, followed links and answered with the file's words.
+  - Effect: `pattern_count` replaces `patterns`.
+  - Docs: [Suppression](docs/mcp-tools-signaling.md#suppression-and-what-it-must-tell-you)
+- **The id of a `find_in_captures` job is random.**
+  - Was: ids counted up, so one client could stop another's sweep or take its result.
+  - Docs: [Find in captures](docs/mcp-tools-captures.md#find_in_captures)
+
+### Fixed
+
+- **An error in a configuration, hosts or expectations file names its line, column and key.**
+  - Effect: each message has the same form: the file, the place, then what is wrong.
+- **The vCon forwarder registers SCITT statements for signed and encrypted containers.**
+  - Was: it registered none, and the record said that the container has no uuid.
+  - Limit: an encrypted container gets `vcon_sent` alone, because its creation date is inside the encryption.
+  - Docs: [Register lifecycle statements](docs/vcon.md#register-lifecycle-statements-with-a-transparency-service)
+- **A decimal number of many digits in JSON keeps its last digit.**
+  - Was: sipnab could read a neighboring number, and the fleet history then returned another one than it was sent.
+- **A run that dropped root, or is in its sandbox, still opens encrypted vCons.**
+  - Was: `--vcon-key`, `--vcon-signer-ca` and `--vcon-x5u-ca` were read with the first container, when the run could no longer read them.
+  - Docs: [vCon](docs/vcon.md)
+- **sipnab refuses a signed or encrypted vCon with a `crit` header.**
+  - Was: it read the container as if the header, which names what a reader must understand, was not there.
+  - Effect: a signature by an algorithm sipnab does not know no longer refuses a vCon that another one verifies.
+  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
+- **`--sandbox` lets a run write every directory its settings name.**
+  - Was: a fleet member wrote no heartbeat under it, and a run with `--allow-action` stopped because its journal was denied.
+  - Was: vCon export directories, `--evidence-out`, the audit files and a bare `-O` file name were denied too.
+  - Effect: the vCon, spool and journal directories are created before the sandbox installs.
+  - Limit: programs sipnab starts still cannot run under it; a warning at the start names them.
+  - Docs: [What each control blocks](docs/confine.md#what-each-control-blocks)
+
 ## [0.5.304] - 2026-12-24
 
 ### Added

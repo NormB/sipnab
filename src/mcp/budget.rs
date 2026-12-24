@@ -225,10 +225,60 @@ fn serialized_len(v: &Value) -> Result<usize, String> {
         .map_err(|e| format!("page does not serialize: {e}"))
 }
 
+/// The size of `result` when it is over `ceiling` and no page of its own kept
+/// it under. A page is a JSON object with a `next_cursor`, null on the last
+/// one: it is under the ceiling already ([`fit`]), but for one row that is
+/// over it alone. `vcon_spool_status` has a cursor and is not fitted.
+///
+/// The size is that of its text blocks.
+#[must_use]
+pub fn over_ceiling(
+    tool: &str,
+    result: &rmcp::model::CallToolResult,
+    ceiling: usize,
+) -> Option<usize> {
+    let texts = || {
+        result.content.iter().filter_map(|block| match block {
+            rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+    };
+    let size = texts().map(str::len).sum();
+    let paged = || {
+        tool != "vcon_spool_status"
+            && texts()
+                .next()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                .is_some_and(|page| page.get("next_cursor").is_some())
+    };
+    (size > ceiling && !paged()).then_some(size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     type TestError = Box<dyn std::error::Error>;
+
+    /// An answer without pages is over at one byte past the ceiling; a page
+    /// holds one row that alone is over it.
+    #[test]
+    fn an_answer_without_pages_has_the_ceiling_too() {
+        let answer = |text: &str| {
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)])
+        };
+        let over = |tool: &str, text: &str| over_ceiling(tool, &answer(text), 8);
+        assert_eq!(over("t", "12345678"), None, "at the ceiling");
+        assert_eq!(over("t", "123456789"), Some(9), "one byte over");
+        let page = r#"{"rows":["one large"],"next_cursor":null}"#;
+        assert_eq!(over("t", page), None, "the last page, of one large row");
+        assert!(over("vcon_spool_status", page).is_some(), "not fitted");
+        for not_a_page in [
+            r#"a report that quotes "next_cursor": from a header"#,
+            r#"{"hint":"\"truncated_by\": \"next_cursor\""}"#,
+        ] {
+            assert!(over("t", not_a_page).is_some(), "{not_a_page}");
+        }
+    }
 
     /// A page of `n` rows, each `{"id":"<i>","pad":"<width x's>"}`.
     fn page(n: usize, width: usize) -> (Value, Vec<String>) {

@@ -111,9 +111,9 @@ pub fn prepare(args: &crate::cli::VconResignArgs) -> Result<Prepared, (i32, Stri
         .signer;
     if signer.alg() != crate::output::vcon_jose::JWS_ALG {
         tracing::warn!(
-            "--vcon-resign-key is an EC P-256 key, which signs ES256, where \
-             draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key \
-             of 2048 bits or more signs RS256"
+            "--vcon-resign-key signs {}, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says \
+             alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256",
+            signer.alg()
         );
     }
     let opener = crate::capture::vcon_input::opener().map_err(|e| (BAD_SETTINGS, e))?;

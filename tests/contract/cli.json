@@ -76,7 +76,25 @@
           "value": "<TARGET:SURFACE[,SURFACE]>",
           "values": null
         },
+        "--allow-classical-tls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--allow-coredump": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--allow-http": {
           "default": null,
           "env": null,
           "repeated": false,
@@ -160,6 +178,18 @@
           "value": "<DIR>",
           "values": null
         },
+        "--api-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--api-key": {
           "default": null,
           "env": "SIPNAB_API_KEY",
@@ -186,6 +216,18 @@
           "short": null,
           "value": "<N>",
           "values": null
+        },
+        "--api-plain-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
         },
         "--api-rate-limit-per-peer": {
           "default": null,
@@ -844,6 +886,24 @@
           "values": null
         },
         "--fleet-report-ca-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--fleet-report-client-cert-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--fleet-report-client-key-file": {
           "default": null,
           "env": null,
           "repeated": false,
@@ -1653,6 +1713,15 @@
           "value": null,
           "values": null
         },
+        "--mcp-allow-export": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--mcp-allow-open-capture": {
           "default": null,
           "env": null,
@@ -1752,6 +1821,18 @@
           "value": "<DIR>",
           "values": null
         },
+        "--mcp-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--mcp-max-body-bytes": {
           "default": null,
           "env": null,
@@ -1807,6 +1888,18 @@
           "values": null
         },
         "--mcp-output-schemas": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
+        "--mcp-plain-http": {
           "default": null,
           "env": null,
           "repeated": false,
@@ -2041,6 +2134,18 @@
           "value": "<FILE>",
           "values": null
         },
+        "--metrics-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--metrics-max-conn": {
           "default": null,
           "env": null,
@@ -2049,6 +2154,18 @@
           "short": null,
           "value": "<N>",
           "values": null
+        },
+        "--metrics-plain-http": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
         },
         "--metrics-tls-cert": {
           "default": null,
@@ -2123,6 +2240,15 @@
           "values": null
         },
         "--nat-issues": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-classical-tls": {
           "default": null,
           "env": null,
           "repeated": false,
@@ -3026,6 +3152,21 @@
           "value": "<POINTER>",
           "values": null
         },
+        "--signature-algorithms": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<ALGS>",
+          "values": [
+            "RS256",
+            "ES256",
+            "ML-DSA-44",
+            "ML-DSA-65",
+            "ML-DSA-87"
+          ]
+        },
         "--since": {
           "default": null,
           "env": null,
@@ -3224,6 +3365,7 @@
           "value": "<PROFILE>",
           "values": [
             "hybrid",
+            "approved",
             "cnsa2"
           ]
         },
@@ -3503,6 +3645,24 @@
           "value": "<FILE>",
           "values": null
         },
+        "--vcon-fetch-client-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-client-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--vcon-fetch-decrypt-key": {
           "default": null,
           "env": null,
@@ -3653,6 +3813,24 @@
           "values": null
         },
         "--vcon-forward-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-client-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-client-key": {
           "default": null,
           "env": null,
           "repeated": false,

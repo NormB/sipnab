@@ -511,7 +511,7 @@ def module_gates(sources: dict[str, str]) -> dict[str, list[frozenset[str]]]:
 
 
 # Changed paths that can change what a feature row compiles.
-_BUILD_ROOTS = ("src/", "tests/", "benches/", "examples/", ".cargo/")
+_BUILD_ROOTS = ("src/", "tests/", "benches/", "examples/", "crates/sipnab-common/", ".cargo/")
 _BUILD_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
 
 

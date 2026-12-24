@@ -34,18 +34,23 @@ A deployment can use both.
 
 ## Scrape the metrics of a capture file
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 With `--api`, sipnab keeps serving after it has read a file, until you stop
 it. On a loopback address with no API key, `/metrics` needs no token. Start
 it:
 
 ```bash
-sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 --no-cli-print
+sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print
 ```
 
 From a second terminal, read it:
 
 ```bash
-curl -s http://127.0.0.1:19392/metrics | head -n 16
+curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 16
 ```
 
 The first 16 lines of the scrape:
@@ -83,14 +88,14 @@ The Python, Go and JavaScript examples are the core of the `metrics` programs in
 [`clients/`](https://github.com/NormB/sipnab/blob/main/clients). CI compiles and runs those programs against a sipnab
 replaying a committed capture. Those programs read:
 
-- the base URL from `SIPNAB_URL`, default `http://127.0.0.1:8080`;
+- the base URL from `SIPNAB_URL`, default `https://127.0.0.1:8080`;
 - the token from `SIPNAB_API_KEY`, default `my-secret-token`.
 
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/metrics
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/metrics
 ```
 
 **Python:**
@@ -191,6 +196,8 @@ The metric families:
 | `sipnab_hep_export_reconnects_total` | counter | Times the collector became reachable again after an outage, a collector down at startup included. Present only on a run that exports. |
 | `sipnab_hep_export_dropped_total{reason}` | counter | Packets discarded undelivered, by why: `queue_full` (the queue was at `--hep-send-queue` while the collector was unreachable, and this was the oldest packet in it), `stopped` (still queued when a signal stopped the run; sipnab flushes nothing at a stop), `unsent_at_exit` (the input ended and the collector stayed unreachable for the grace period). Every reason appears, at `0` where sipnab dropped nothing, so an alert on `queue_full` reads zero rather than no-data. Present only on a run that exports. |
 | `sipnab_hep_export_queue_depth` | gauge | Packets queued for the collector now, neither sent nor dropped. Near zero while the collector keeps up; it climbs through an outage and falls as the queue replays. Present only on a run that exports. |
+| `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](@/docs/post-quantum-tls.md#the-coming-default). |
+| `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
 | `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
 | `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
@@ -325,11 +332,18 @@ through your browser.
 # prometheus.yml
 scrape_configs:
   - job_name: sipnab
-    bearer_token: your-api-key
+    scheme: https
+    tls_config:
+      ca_file: /etc/prometheus/sipnab-ca.pem
+    authorization:
+      credentials: your-api-key
     static_configs:
       - targets: ['127.0.0.1:8080']
     scrape_interval: 15s
 ```
+
+`ca_file` is a copy of the certificate sipnab presents, or of the CA that
+issued it ([Make a certificate](@/docs/auth.md#make-a-certificate)).
 
 A scrape interval of 5 to 15 seconds suits the endpoint. Scrape cost grows
 with the number of tracked dialogs (see `sipnab_diagnosis_total`).
@@ -393,9 +407,10 @@ each of these cases:
   Group-readable stays allowed.
 - the key does not belong to the certificate.
 
-A non-loopback bind still needs `--metrics-auth` or `--metrics-auth-file`.
-Without TLS, sipnab also warns that the credential crosses the network
-unencrypted. With TLS, it does not.
+Every bind needs a certificate, and a non-loopback bind also `--metrics-auth`
+or `--metrics-auth-file`: sipnab does not start without them.
+[Secure every listener](@/docs/auth.md#secure-every-listener) has the two options
+that allow plain HTTP for a TLS proxy.
 
 Each read and each write on a scrape connection times out after 5 seconds, as
 on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`

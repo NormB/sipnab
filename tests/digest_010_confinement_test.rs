@@ -159,7 +159,7 @@ fn rsa_is_past_0_9_and_sha1_0_10_is_gone() -> Result<(), TestError> {
     Ok(())
 }
 
-/// No source file names `sha1_oaep`: every SHA-1 is `sha1` 0.11.
+/// No source file names `sha1_oaep`: SHA-1 comes from `crate::crypto`.
 #[test]
 fn no_source_names_the_removed_sha1_0_10_dependency() -> Result<(), TestError> {
     let sources = tracked_rust_sources()?;
@@ -175,7 +175,7 @@ fn no_source_names_the_removed_sha1_0_10_dependency() -> Result<(), TestError> {
     }
     assert!(
         found.is_empty(),
-        "`sha1_oaep` (sha1 0.10) is removed; hash with `sha1` (0.11):\n{}",
+        "`sha1_oaep` (sha1 0.10) is removed; hash through `crate::crypto`:\n{}",
         found.join("\n")
     );
     Ok(())

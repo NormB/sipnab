@@ -4042,6 +4042,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "signature_algorithm": {
+            "description": "The algorithm of the signature that verified, by its JOSE name, such\nas `RS256` or `ML-DSA-65`; `null` when `signature_verified` is `false`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "signature_verified": {
             "description": "Whether the container's signature verified and passed\n`[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets\nthem: the signed form inside a decrypted container, or a signed\ncontainer that is not encrypted. `false` for an unsigned container\nand for one left encrypted.",
             "type": "boolean"
@@ -14483,7 +14490,7 @@
                 }
               }
             },
-            "description": "The container, `stored_form`, `decrypted`, `signature_verified`, `signer_sha256` and `schema_findings`."
+            "description": "The container, `stored_form`, `decrypted`, `signature_verified`, `signature_algorithm`, `signer_sha256` and `schema_findings`."
           },
           "400": {
             "content": {
@@ -14794,7 +14801,7 @@
   "servers": [
     {
       "description": "The default bind, which is loopback on purpose",
-      "url": "http://127.0.0.1:8080"
+      "url": "https://127.0.0.1:8080"
     }
   ],
   "tags": [

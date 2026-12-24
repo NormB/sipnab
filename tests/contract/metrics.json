@@ -277,6 +277,19 @@
       "labels": [],
       "type": "gauge"
     },
+    "sipnab_tls_certificate_expiry_seconds": {
+      "labels": [
+        "listener"
+      ],
+      "type": "gauge"
+    },
+    "sipnab_tls_unapproved_last_use_timestamp_seconds": {
+      "labels": [
+        "direction",
+        "algorithm"
+      ],
+      "type": "gauge"
+    },
     "sipnab_vcon_spool_failed_containers": {
       "labels": [
         "rule"

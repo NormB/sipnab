@@ -161,8 +161,8 @@ def correlate(proxy: dict, relay: dict) -> list[dict]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--proxy", default="http://127.0.0.1:8080")
-    ap.add_argument("--relay", default="http://127.0.0.1:8081")
+    ap.add_argument("--proxy", default="https://127.0.0.1:8080")
+    ap.add_argument("--relay", default="https://127.0.0.1:8081")
     ap.add_argument("--key-file", type=pathlib.Path, default=DEFAULT_KEY)
     ap.add_argument("--json", action="store_true", help="emit JSON, not a table")
     args = ap.parse_args()

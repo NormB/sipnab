@@ -21,7 +21,7 @@
 
 use chrono::{DateTime, Utc};
 
-use super::fleet_seal::{Draw, Keys, MasterKey, SealError};
+use sipnab_common::seal::{Draw, Keys, MasterKey, SealError};
 
 /// The value of `kind` in a call record.
 pub const KIND_CALL: &str = "call";
@@ -547,7 +547,7 @@ pub fn is_batch_file(name: &str) -> bool {
 /// `source` failed, a line is over the sealed layer's record bound, or the
 /// cipher failed.
 pub fn seal_batch(key: &MasterKey, lines: &[String], source: Draw<'_>) -> Result<Vec<u8>, String> {
-    use super::fleet_seal::{Kind, LogSealer};
+    use sipnab_common::seal::{Kind, LogSealer};
     let (mut sealer, header) = LogSealer::new(key, Kind::Spool, source)?;
     let mut out = header.to_vec();
     for line in lines {
@@ -566,7 +566,7 @@ pub fn seal_batch(key: &MasterKey, lines: &[String], source: Draw<'_>) -> Result
 /// whole before it is renamed into the spool, so one that ends in a partly
 /// written record is refused as truncated.
 pub fn open_batch(bytes: &[u8], keys: &Keys) -> Result<Vec<u8>, SealError> {
-    let log = super::fleet_seal::open_log(bytes, keys, super::fleet_seal::Kind::Spool)?;
+    let log = sipnab_common::seal::open_log(bytes, keys, sipnab_common::seal::Kind::Spool)?;
     if log.torn_tail {
         return Err(SealError::Truncated);
     }
@@ -1079,7 +1079,7 @@ mod tests {
         seal_batch(
             keys(1).current(),
             &two_lines(),
-            &super::super::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )
     }
 
@@ -1099,7 +1099,7 @@ mod tests {
         let bytes = sealed_two()?;
         assert_eq!(
             bytes[4],
-            super::super::fleet_seal::FORMAT,
+            sipnab_common::seal::FORMAT,
             "success a sealed delivery is a format 2 file"
         );
         assert_eq!(bytes[4], 2, "the format with count slots");
@@ -1112,12 +1112,12 @@ mod tests {
         // files, and are delivered as they are.
         let lines = two_lines();
         let records: Vec<&[u8]> = lines.iter().map(String::as_bytes).collect();
-        let old = super::super::fleet_seal::sealed_format_1(
-            super::super::fleet_seal::Kind::Spool,
+        let old = sipnab_common::seal::sealed_format_1(
+            sipnab_common::seal::Kind::Spool,
             keys(1).current(),
             &records,
             &[],
-            &super::super::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         assert_eq!(old[4], 1, "the file is format 1");
         let body = open_batch(&old, &keys(1)).map_err(|e| e.to_string())?;
@@ -1131,7 +1131,7 @@ mod tests {
 
     #[test]
     fn failure_a_delivery_whose_counts_were_damaged_is_refused() -> TestResult {
-        use super::super::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+        use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
         let mut bytes = sealed_two()?;
         bytes[KEY_HEADER_BYTES + 2] ^= 1;
         bytes[KEY_HEADER_BYTES + COUNT_SLOT_BYTES + 2] ^= 1;
@@ -1196,7 +1196,7 @@ mod tests {
 
     #[test]
     fn failure_a_sealed_file_of_another_kind_is_not_a_delivery() -> TestResult {
-        use super::super::fleet_seal::{Kind, LogSealer, system_draw};
+        use sipnab_common::seal::{Kind, LogSealer, system_draw};
         let (mut sealer, header) = LogSealer::new(keys(1).current(), Kind::Registry, &system_draw)?;
         let mut bytes = header.to_vec();
         bytes.extend(sealer.record(two_lines()[0].as_bytes())?);

@@ -506,7 +506,8 @@ fn note_in_prose(result: &mut CallToolResult, source_exhausted: bool, stopped_ea
 /// The byte budget in [`crate::mcp::budget`] is applied inside a tool, before
 /// this module stamps the result, so it reserves the stamp's bytes in advance
 /// instead of measuring them. The stamp's largest growth is both facts
-/// inserted at `false` (the longer spelling), plus `complete: true` turned to
+/// inserted at `false` (the longer spelling) and the longest
+/// `dialogs_examined` ([`stamp_examined`]), plus `complete: true` turned to
 /// `false` — one byte. Removing `truncated: false` only shrinks a page.
 ///
 /// Derived by serializing the facts rather than written as a number, so a
@@ -515,6 +516,8 @@ fn note_in_prose(result: &mut CallToolResult, source_exhausted: bool, stopped_ea
 pub fn stamp_growth_bound() -> usize {
     let mut facts = Map::new();
     insert_facts(&mut facts, false, false);
+    // What `stamp_examined` adds, at its longest.
+    facts.insert(DIALOGS_EXAMINED_KEY.into(), u64::MAX.into());
     // `{"a":false,"b":false}` inserted into a non-empty object costs its
     // members plus one separating comma: the braces (2) are not paid, the
     // comma (1) is.
@@ -560,6 +563,24 @@ fn is_instance_document(map: &Map<String, Value>) -> bool {
     !map.is_empty() && map.keys().all(|k| k.contains(':'))
 }
 
+/// The key [`stamp_examined`] writes.
+const DIALOGS_EXAMINED_KEY: &str = "dialogs_examined";
+
+/// Add `dialogs_examined`, how many dialogs the store held, to a page of
+/// dialogs or messages: an empty page then says how far it looked.
+pub fn stamp_examined(result: &mut CallToolResult, dialogs: usize) {
+    let Some(ContentBlock::Text(block)) = result.content.first() else {
+        return;
+    };
+    let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&block.text) else {
+        return;
+    };
+    map.insert(DIALOGS_EXAMINED_KEY.into(), dialogs.into());
+    if let Ok(text) = serde_json::to_string(&Value::Object(map)) {
+        result.content[0] = ContentBlock::text(text);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,6 +616,7 @@ mod tests {
             {
                 let mut result = json_result(shape);
                 stamp("get_dialog", exhausted, stopped, &mut result);
+                stamp_examined(&mut result, usize::MAX);
                 let ContentBlock::Text(block) = &result.content[0] else {
                     return Err("text block".into());
                 };

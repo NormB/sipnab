@@ -442,9 +442,9 @@ fn the_fleet_command_reads_two_instances_and_reports_one_down() -> Result<(), Te
     std::fs::write(
         &hosts,
         format!(
-            "[[host]]\nname = \"edge-a\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
-             [[host]]\nname = \"edge-b\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
-             [[host]]\nname = \"edge-down\"\nurl = \"http://127.0.0.1:{down}\"\ntoken_file = \"{tok}\"\n",
+            "[[host]]\nname = \"edge-a\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
+             [[host]]\nname = \"edge-b\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
+             [[host]]\nname = \"edge-down\"\nallow_http = true\nurl = \"http://127.0.0.1:{down}\"\ntoken_file = \"{tok}\"\n",
             a.addr, b.addr
         ),
     )?;
@@ -495,8 +495,8 @@ fn the_fleet_command_reads_two_instances_and_reports_one_down() -> Result<(), Te
     std::fs::write(
         &hosts,
         format!(
-            "[[host]]\nname = \"edge-a\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
-             [[host]]\nname = \"edge-b\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
+            "[[host]]\nname = \"edge-a\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n\
+             [[host]]\nname = \"edge-b\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
             a.addr, b.addr
         ),
     )?;
@@ -559,8 +559,8 @@ fn no_secret_appears_in_any_inventory_output() -> Result<(), TestError> {
     std::fs::write(
         &hosts,
         format!(
-            "[[host]]\nname = \"edge-s\"\nurl = \"http://{}\"\ntoken_file = \"{}\"\n\
-             [[host]]\nname = \"edge-refused\"\nurl = \"http://{}\"\ntoken_file = \"{}\"\n",
+            "[[host]]\nname = \"edge-s\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{}\"\n\
+             [[host]]\nname = \"edge-refused\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{}\"\n",
             srv.addr,
             tok.display(),
             srv.addr,
@@ -637,7 +637,7 @@ fn the_fleet_command_refuses_unsafe_or_unusable_input() -> Result<(), TestError>
         std::fs::write(
             &hosts,
             format!(
-                "[[host]]\nname = \"a\"\nurl = \"http://127.0.0.1:{}\"\ntoken_file = \"{}\"\n",
+                "[[host]]\nname = \"a\"\nallow_http = true\nurl = \"http://127.0.0.1:{}\"\ntoken_file = \"{}\"\n",
                 closed.port(),
                 open.display()
             ),
@@ -777,7 +777,13 @@ impl Collector {
         use std::io::BufRead as _;
         let mut child = Command::new(env!("CARGO_BIN_EXE_sipnab"))
             .args(["-N", "--hep-listen", &format!("{ip}:0")])
-            .args(["--api", &format!("{ip}:0"), "--config", "/dev/null"])
+            .args([
+                "--api",
+                &format!("{ip}:0"),
+                "--api-plain-http",
+                "--config",
+                "/dev/null",
+            ])
             .args(extra)
             .env("SIPNAB_LOG", "info")
             .env("NO_COLOR", "1")
@@ -922,11 +928,11 @@ fn a_listed_sender_the_collector_refuses_is_reported_and_exits_1() -> Result<(),
     let tok = tok.display();
     let hosts = dir.path().join("hosts.toml");
     let hub_row = format!(
-        "[[host]]\nname = \"hub\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
+        "[[host]]\nname = \"hub\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
         hub.api
     );
     let edge_row = format!(
-        "[[host]]\nname = \"edge-a\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
+        "[[host]]\nname = \"edge-a\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
         edge.addr
     );
     std::fs::write(&hosts, format!("{hub_row}{edge_row}"))?;
@@ -1003,7 +1009,7 @@ fn a_listed_sender_the_collector_refuses_is_reported_and_exits_1() -> Result<(),
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     let edge_row = format!(
-        "[[host]]\nname = \"edge-a\"\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
+        "[[host]]\nname = \"edge-a\"\nallow_http = true\nurl = \"http://{}\"\ntoken_file = \"{tok}\"\n",
         edge.addr
     );
     std::fs::write(&hosts, format!("{hub_row}{edge_row}"))?;

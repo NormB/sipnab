@@ -95,6 +95,10 @@ max_audio_bytes = 1073741824
 # [metrics]
 # tls_cert = "/etc/sipnab/metrics.pem"
 # tls_key = "/etc/sipnab/metrics.key"
+# A listener on an address that is not loopback does not start without a
+# certificate. For a TLS proxy in another container, this key in [api], [mcp]
+# or [metrics] allows plain HTTP, with a warning at each start:
+# insecure_plain_http_on_network = true
 
 # [hep]
 # The HEP listener: the address it binds and the senders it admits. `listen`
@@ -120,7 +124,7 @@ max_audio_bytes = 1073741824
 
 # [vcon_forward]
 # kind = "conserver"
-# url = "http://127.0.0.1:8000"
+# url = "https://vcon.example.net:8443"
 # auth_file = "/etc/sipnab/conserver.key"
 # done = "/var/spool/sipnab-vcon-sent"
 # failed = "/var/spool/sipnab-vcon-held"

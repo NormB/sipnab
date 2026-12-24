@@ -99,7 +99,13 @@ whatever algorithms those systems used:
 - TLS 1.2 CBC suites and RSA key exchange (`--tls-key`),
 - HMAC-SHA1 in SRTP `AES_CM_128_HMAC_SHA1_*` suites.
 
-sipnab never selects these for its own protection. Its own endpoints use
+sipnab never selects these for its own protection. The code that computes them
+is one module, [`src/analysis_crypto.rs`](src/analysis_crypto.rs), which only
+reads captured traffic and protects nothing. What protects sipnab's own data
+(API tokens, HEP authentication, redaction, signed and encrypted vCons, hashes
+and random numbers) is in [`src/crypto.rs`](src/crypto.rs), on one library,
+aws-lc-rs. [`tests/crypto_seam_test.rs`](tests/crypto_seam_test.rs) fails when
+another file names a cryptographic crate. Its own endpoints use
 rustls (TLS 1.2/1.3, AEAD only), with the key exchange described in
 [Post-quantum key exchange](#post-quantum-key-exchange).
 
@@ -114,9 +120,10 @@ aws-lc-rs. Under the default TLS profile, `hybrid`, its key-exchange groups,
 in order, are:
 
 1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
-2. X25519,
-3. secp256r1,
-4. secp384r1.
+2. SecP256r1MLKEM768 (the hybrid of secp256r1 and ML-KEM-768),
+3. X25519,
+4. secp256r1,
+5. secp384r1.
 
 That covers every listener (HEP over TLS, the REST API and its WebSocket
 routes, MCP over HTTP, the metrics endpoint, the fleet center) and every
@@ -125,15 +132,27 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
 `sipnab g729 install`).
 
 - **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,
-  plus an X25519 share, in the first ClientHello. A server with the hybrid
-  group agrees on it; a server without it agrees on a classical group, with no
-  extra round trip when that group is X25519.
+  plus an X25519 share, in the first ClientHello. A server with that
+  group agrees on it. A server with SecP256r1MLKEM768 instead agrees on that,
+  after one more round trip. A server with neither agrees on a classical group,
+  with no extra round trip when that group is X25519.
 - **As a server**, sipnab takes the first group in the client's list that it
   supports. A client that lists X25519MLKEM768 first gets it. A client that
   ranks a classical group first, or has no hybrid group, gets that classical
   group.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
+- **`--no-classical-tls`**, or `[tls] allow_classical_tls = false`, refuses
+  every peer without a post-quantum key exchange, on listeners and on sipnab's
+  own connections. It leaves TLS 1.3 with X25519MLKEM768 or
+  SecP256r1MLKEM768, and no fallback. The tests are in
+  `src/tls_files/post_quantum_tests.rs` and `tests/tls_profile_test.rs`
+  ([Refuse a classical key exchange](docs/post-quantum-tls.md#refuse-a-classical-key-exchange)).
+
+The cipher suites under `hybrid` are AES-GCM and ChaCha20-Poly1305.
+`--tls-profile approved` leaves out X25519 alone and ChaCha20-Poly1305, which
+no NIST standard approves. It becomes the default in a later release
+([The coming default](docs/post-quantum-tls.md#the-coming-default)).
 
 The hybrid group protects the confidentiality of a connection that agrees on
 it, recorded today, against a future quantum computer ("harvest now, decrypt
@@ -162,12 +181,14 @@ These parts stay classical under the `hybrid` profile:
 
 | Item | Why it stays classical |
 |---|---|
-| Server and client certificates (RSA, ECDSA, Ed25519) | Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026), and aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
+| Server and client certificates (RSA, ECDSA, Ed25519) | With an ML-DSA key (FIPS 204) a certificate is post-quantum: `sipnab cert create` makes one, a listener serves it beside a classical one, and sipnab takes one from a peer ([A post-quantum certificate](docs/post-quantum-tls.md#a-post-quantum-certificate)). The classical ones stay for peers without ML-DSA. Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026), and aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
 | Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
 | TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |
 | SRTP (SDES keys from SDP, DTLS-SRTP keys from a keylog) | Symmetric decryption of other systems' media. Those keys are as safe as the SIP-TLS or DTLS hop that carried them, which sipnab does not control. |
-| vCon JOSE: JWS RS256, PS256 and ES256; JWE RSA-OAEP and ECDH-ES | The vCon draft names these algorithms. An encrypted vCon wraps its content key with RSA-OAEP or ECDH-ES, so it is exposed to "harvest now, decrypt later". A change waits for a KEM-based algorithm in the vCon and JOSE standards. |
+| vCon encryption: JWE RSA-OAEP and ECDH-ES | The vCon draft names these algorithms, and no final standard says how JOSE uses ML-KEM (FIPS 203). An encrypted vCon wraps its content key with RSA-OAEP or ECDH-ES, so it is exposed to "harvest now, decrypt later". sipnab makes no format of its own: a change waits for that standard. |
+| vCon and SCITT signatures with an RSA or EC key: RS256 and ES256 | The vCon draft recommends RS256. With an ML-DSA key (FIPS 204) sipnab signs and verifies ML-DSA-44, ML-DSA-65 and ML-DSA-87 instead, and `[signatures] algorithms` refuses the classical ones ([Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)). |
+| HEP authentication and API tokens: HMAC-SHA256 | Symmetric. No known quantum attack makes a key of 256 bits too short. |
 
 ## Secrets and credentials
 
@@ -252,7 +273,7 @@ OpenVEX form.
   accepts, with the reason: `not_affected`, or `affected` with what to do.
 - RUSTSEC-2023-0071 (the `rsa` crate) affects releases through 0.5.247, at
   low risk; [the vCon guide](docs/vcon.md) says what to do on those. Later
-  releases use `rsa` 0.10.0, which fixes it, so the document no longer lists
+  releases use `rsa` 0.10.0 or later, which fixes it, so the document no longer lists
   it.
 - [`deny.toml`](deny.toml) and [`osv-scanner.toml`](osv-scanner.toml)
   configure the same exceptions with the same reasons.

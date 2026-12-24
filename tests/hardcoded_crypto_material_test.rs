@@ -832,11 +832,14 @@ fn rust_sources() -> Result<Vec<PathBuf>, TestError> {
     }
     let mut v = Vec::new();
     walk(&repo().join("src"), &mut v)?;
+    walk(&repo().join("crates/sipnab-common/src"), &mut v)?;
+    let seal = repo().join("crates/sipnab-common/src/seal.rs");
+    assert!(v.contains(&seal), "the sealed files' code is read");
     v.sort();
     Ok(v)
 }
 
-/// Every `fn` declared under `src/`, so a test's literal is matched against
+/// Every `fn` declared in those files, so a test's literal is matched against
 /// the parameter it reaches in production code as well as in its own module.
 fn crate_functions() -> Result<Signatures, TestError> {
     let mut sigs = Signatures::default();
@@ -927,7 +930,7 @@ fn the_matcher_reports_byte_strings_and_const_declarations() -> Result<(), TestE
 /// test existed, the last of them alert 465, `let master_key = vec![0x11u8; 16];`
 /// in `src/app/batch.rs`: a BYTE ARRAY, which no string-literal rule sees.
 /// The helper signatures at the end are the parameters the literals reach,
-/// as they are declared in the crate (`src/crypto.rs`, `src/rtp/srtp.rs`,
+/// as they are declared in the crate (`src/analysis_crypto.rs`, `src/rtp/srtp.rs`,
 /// `src/capture/hep.rs`).
 #[test]
 fn the_matcher_reports_every_shape_codeql_flagged_in_tests() -> Result<(), TestError> {

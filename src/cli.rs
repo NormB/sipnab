@@ -13,6 +13,7 @@ use clap::Parser;
 mod aggregate_args;
 pub mod argv_order;
 mod call_query_args;
+pub mod cert_args;
 mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
@@ -944,6 +945,19 @@ pub struct CaptureArgs {
         value_parser = parse_signer_sha256
     )]
     pub vcon_signer_sha256: Option<String>,
+
+    /// The signature algorithms that count, comma-separated: RS256, ES256,
+    /// ML-DSA-44, ML-DSA-65, ML-DSA-87 (default: all). ML-DSA is post-quantum
+    /// (FIPS 204). A signed vCon whose signature uses another one is refused,
+    /// and so is a signing key of another one. Overrides
+    /// `[signatures] algorithms`.
+    #[arg(
+        help_heading = "Capture",
+        long = "signature-algorithms",
+        value_name = "ALGS",
+        value_delimiter = ','
+    )]
+    pub signature_algorithms: Option<Vec<crate::config::SignatureAlgorithm>>,
 
     /// Fetch the certificate chain of a signed vCon container that names it
     /// only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over
@@ -3415,15 +3429,46 @@ fn parse_env_name(s: &str) -> Result<String, String> {
 #[derive(clap::Args, Debug, Clone)]
 pub struct ListenerArgs {
     /// TLS profile of every TLS listener and client: hybrid (default; TLS 1.3
-    /// and 1.2, X25519MLKEM768 first with classical fallback) or cnsa2 (TLS
-    /// 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; anything
-    /// else is refused). Overrides `[tls] profile`.
+    /// and 1.2, X25519MLKEM768 first with classical fallback), approved (the
+    /// same without X25519 alone and ChaCha20-Poly1305; the coming default) or
+    /// cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only;
+    /// anything else is refused). Overrides `[tls] profile`.
     #[arg(help_heading = "Network listeners", long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
 
-    /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A
-    /// non-loopback bind (e.g. "0.0.0.0:9090") is refused unless
-    /// --metrics-auth / --metrics-auth-file is also set.
+    /// Let TLS peers in that have no post-quantum key exchange (ML-KEM, FIPS
+    /// 203), and TLS 1.2, even when `[tls] allow_classical_tls = false` says
+    /// not to. This is the default. Whoever records such a connection now can
+    /// read it once a quantum computer can break elliptic curves. The last of
+    /// `--allow-classical-tls` / `--no-classical-tls` typed wins.
+    #[arg(
+        help_heading = "Network listeners",
+        long,
+        overrides_with = "no_classical_tls"
+    )]
+    pub allow_classical_tls: bool,
+
+    /// Refuse every TLS peer, client or server, that has no post-quantum key
+    /// exchange: only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    /// Sets `[tls] allow_classical_tls` to false.
+    #[arg(
+        help_heading = "Network listeners",
+        long,
+        overrides_with = "allow_classical_tls"
+    )]
+    pub no_classical_tls: bool,
+
+    /// Take `http://` in the URLs this run sends to, to this machine only:
+    /// every address the URL's host resolves to must be loopback. For
+    /// --vcon-forward-url, --vcon-fetch-url, --fleet-report-url and the
+    /// `[[vcon.enrich]]` services. Each has its own `allow_http` key.
+    #[arg(help_heading = "Network listeners", long)]
+    pub allow_http: bool,
+
+    /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). Needs
+    /// --metrics-tls-cert and --metrics-tls-key (`sipnab cert create` makes
+    /// both), or on loopback --metrics-plain-http. A non-loopback bind (e.g.
+    /// "0.0.0.0:9090") also needs --metrics-auth-file or --metrics-auth.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub metrics: Option<String>,
 
@@ -3456,7 +3501,7 @@ pub struct ListenerArgs {
     pub metrics_allowed_host: Vec<String>,
 
     /// Report this run's heartbeat to a fleet center (`sipnab fleet serve`)
-    /// at this URL: `https://HOST:PORT`, or `http://` to loopback only. Each
+    /// at this URL: `https://HOST:PORT`. Each
     /// heartbeat carries this run's inventory (`GET /v1/inventory`) and
     /// waits in --fleet-spool-dir until the center takes it. Overrides
     /// `[fleet] report_url`. See docs/fleet.md.
@@ -3474,6 +3519,21 @@ pub struct ListenerArgs {
     /// bundle. Overrides `[fleet] report_ca_file`.
     #[arg(help_heading = "Fleet", long, value_name = "FILE")]
     pub fleet_report_ca_file: Option<std::path::PathBuf>,
+
+    /// The client certificate (PEM chain, this member's own first) this
+    /// member presents to a center that asks for one
+    /// (`sipnab fleet serve --tls-client-auth`). Needs
+    /// --fleet-report-client-key-file. Both files are read again when they
+    /// change, so a renewed certificate needs no restart. Overrides
+    /// `[fleet] report_client_cert_file`.
+    #[arg(help_heading = "Fleet", long, value_name = "FILE")]
+    pub fleet_report_client_cert_file: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --fleet-report-client-cert-file: an ECDSA,
+    /// Ed25519, RSA or ML-DSA key. Refused when every user can read or write
+    /// it. Overrides `[fleet] report_client_key_file`.
+    #[arg(help_heading = "Fleet", long, value_name = "FILE")]
+    pub fleet_report_client_key_file: Option<std::path::PathBuf>,
 
     /// The directory heartbeats wait in until the center takes them,
     /// created when absent. It keeps at most `[fleet] spool_max_files` of
@@ -3506,7 +3566,41 @@ pub struct ListenerArgs {
     )]
     pub metrics_tls_key: Option<String>,
 
-    /// Enable REST API endpoint (e.g., "0.0.0.0:8080").
+    /// Serve the metrics endpoint over plain HTTP on a loopback address,
+    /// without --metrics-tls-cert. While sipnab is down, any local program
+    /// can take the port; sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "metrics-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "metrics"
+    )]
+    pub metrics_plain_http: Option<bool>,
+
+    /// Serve the metrics endpoint over plain HTTP on an address that is not
+    /// loopback, without --metrics-tls-cert: only for a TLS proxy in front,
+    /// as in a container. The credential and the metrics then cross that
+    /// network in clear text, and sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "metrics-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "metrics"
+    )]
+    pub metrics_insecure_plain_http_on_network: Option<bool>,
+
+    /// Enable REST API endpoint (e.g., "127.0.0.1:8080"). Needs
+    /// --api-tls-cert and --api-tls-key (`sipnab cert create` makes both), or
+    /// on loopback --api-plain-http. A non-loopback bind (e.g.
+    /// "0.0.0.0:8443") also needs a token.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub api: Option<String>,
 
@@ -3601,6 +3695,37 @@ pub struct ListenerArgs {
     /// refused). Default: required with --api-tls-client-ca, else off.
     #[arg(help_heading = "Network listeners", long, value_name = "MODE")]
     pub api_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve the REST API over plain HTTP on a loopback address, without
+    /// --api-tls-cert. While sipnab is down, any local program can take the
+    /// port; sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "api-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "api"
+    )]
+    pub api_plain_http: Option<bool>,
+
+    /// Serve the REST API over plain HTTP on an address that is not
+    /// loopback, without --api-tls-cert: only for a TLS proxy in front, as in
+    /// a container. Tokens and call data then cross that network in clear
+    /// text, and sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "api-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "api"
+    )]
+    pub api_insecure_plain_http_on_network: Option<bool>,
 
     /// Maximum API requests handled at once; sipnab answers 503 to a request
     /// past it. `0` means no limit.
@@ -3720,10 +3845,10 @@ pub struct ListenerArgs {
     pub api_file_root: Option<String>,
 
     /// Accept the `Sipnab-Archive-Password` request header from a client that
-    /// is not on this host. Without `--api-tls-cert` sipnab serves plain HTTP,
-    /// so a password from a remote client crosses the network in the clear
-    /// unless a TLS proxy in front terminates the connection: that is your job
-    /// when you pass this. Without it, only a loopback client (a local tool,
+    /// is not on this host. With `--api-insecure-plain-http-on-network`, a
+    /// password from a remote client crosses the network in the clear unless
+    /// a TLS proxy in front terminates the connection: that is your job when
+    /// you pass both. Without this flag, only a loopback client (a local tool,
     /// or a proxy on this host) may send one, and a remote one is answered
     /// 403, also over HTTPS.
     #[arg(
@@ -3780,6 +3905,9 @@ pub struct McpArgs {
     pub mcp_transport: McpTransport,
 
     /// Bind address for the HTTP MCP transport (default 127.0.0.1:8731).
+    /// Needs --mcp-tls-cert and --mcp-tls-key (`sipnab cert create` makes
+    /// both), or on loopback --mcp-plain-http. A non-loopback bind also needs
+    /// a token.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-bind",
@@ -3848,6 +3976,35 @@ pub struct McpArgs {
         value_name = "MODE"
     )]
     pub mcp_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve MCP over plain HTTP on a loopback address, without
+    /// --mcp-tls-cert. While sipnab is down, any local program can take the
+    /// port; sipnab logs a warning at each start. Needs --mcp-transport http.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-plain-http",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool)
+    )]
+    pub mcp_plain_http: Option<bool>,
+
+    /// Serve MCP over plain HTTP on an address that is not loopback, without
+    /// --mcp-tls-cert: only for a TLS proxy in front, as in a container.
+    /// Tokens and call data then cross that network in clear text, and sipnab
+    /// logs a warning at each start. Needs --mcp-transport http.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool)
+    )]
+    pub mcp_insecure_plain_http_on_network: Option<bool>,
 
     /// HMAC signing key for HTTP MCP self-describing bearer tokens
     /// (repeatable). The FIRST key mints; ALL keys are accepted on verify,
@@ -4544,6 +4701,18 @@ pub struct McpArgs {
     #[arg(help_heading = "MCP (Model Context Protocol)", long = "retain-audio")]
     pub retain_audio: bool,
 
+    /// Allow the MCP tools `export_capture`, `export_audio`,
+    /// `build_evidence_package`, `generate_repro` and `shutdown_server` with
+    /// `save_to` to write files into `--mcp-file-root`.
+    ///
+    /// Off by default: the directory alone lets a client list and read its
+    /// files. A write takes a new name and never replaces a file.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-allow-export"
+    )]
+    pub mcp_allow_export: bool,
+
     /// Allow the `open_capture` MCP tool to load a different capture.
     ///
     /// Off by default, so a stock server holds the capture it was started on.
@@ -4999,6 +5168,20 @@ impl clap::ValueEnum for crate::config::CertBinding {
 ///
 /// [`TlsProfile::ALL`]: crate::config::TlsProfile::ALL
 impl clap::ValueEnum for crate::config::TlsProfile {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.name()))
+    }
+}
+
+/// `--signature-algorithms` takes the names in [`SignatureAlgorithm::ALL`],
+/// the names the `[signatures] algorithms` key takes.
+///
+/// [`SignatureAlgorithm::ALL`]: crate::config::SignatureAlgorithm::ALL
+impl clap::ValueEnum for crate::config::SignatureAlgorithm {
     fn value_variants<'a>() -> &'a [Self] {
         &Self::ALL
     }
@@ -5521,9 +5704,9 @@ pub struct VconForwardArgs {
     )]
     pub vcon_spool_status: Option<std::path::PathBuf>,
 
-    /// Where the forwarder POSTs each container, `http://` or `https://`,
+    /// Where the forwarder POSTs each container, `https://`,
     /// path and query included, for example
-    /// `http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab`.
+    /// `https://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab`.
     /// With a --vcon-forward-kind other than `generic`, a URL with no path is
     /// the store's base URL and the kind adds its ingest path. Overrides
     /// `[vcon_forward] url`.
@@ -5745,13 +5928,36 @@ pub struct VconForwardArgs {
     )]
     pub vcon_forward_extra_ca: Option<std::path::PathBuf>,
 
+    /// The client certificate (PEM chain, the forwarder's own first) to present to
+    /// an `https://` store that asks for one. Needs
+    /// --vcon-forward-client-key. Both files are read again when they
+    /// change, so a renewed certificate needs no restart. Overrides `[vcon_forward] client_cert`.
+    #[arg(
+        help_heading = "vCon forwarder",
+        long = "vcon-forward-client-cert",
+        value_name = "FILE",
+        requires = "vcon_forward"
+    )]
+    pub vcon_forward_client_cert: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --vcon-forward-client-cert: an ECDSA, Ed25519,
+    /// RSA or ML-DSA key. Refused when every user can read or write it.
+    /// Overrides `[vcon_forward] client_key`.
+    #[arg(
+        help_heading = "vCon forwarder",
+        long = "vcon-forward-client-key",
+        value_name = "FILE",
+        requires = "vcon_forward"
+    )]
+    pub vcon_forward_client_key: Option<std::path::PathBuf>,
+
     /// Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01)
     /// with the transparency service at this URL: `vcon_created` and
     /// `vcon_sent` for each container delivered, each a signed statement
     /// POSTed to `<URL>/entries` (draft-ietf-scitt-scrapi). A 202's
     /// `Location` is polled for the receipt within --vcon-forward-timeout,
-    /// only on this URL's scheme, host and port. Needs
-    /// --vcon-forward-scitt-sign-key, --vcon-forward-scitt-sign-cert and
+    /// only on this URL's scheme, host and port. A statement holds the hash of
+    /// what it says, not the text. Needs --vcon-forward-scitt-sign-key and
     /// --vcon-forward-scitt-issuer. Overrides `[vcon_forward] scitt_url`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5783,8 +5989,9 @@ pub struct VconForwardArgs {
     )]
     pub vcon_forward_scitt_ca: Option<std::path::PathBuf>,
 
-    /// The PEM private key the lifecycle statements are signed with: RSA
-    /// signs RS256, EC P-256 signs ES256. Refused when other users can read
+    /// The PEM private key the lifecycle statements are signed with: ML-DSA
+    /// (post-quantum, FIPS 204) signs ML-DSA-44, -65 or -87, RSA signs RS256,
+    /// EC P-256 signs ES256. Refused when other users can read
     /// it: chmod 600. Overrides `[vcon_forward] scitt_sign_key`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5796,6 +6003,8 @@ pub struct VconForwardArgs {
 
     /// The PEM certificate chain of the signing key, leaf first, carried in
     /// each statement's `x5chain`. Its first certificate must be the key's.
+    /// Without it each statement names the key by its thumbprint (`kid`,
+    /// RFC 9679), which the service has to know.
     /// Overrides `[vcon_forward] scitt_sign_cert`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5991,7 +6200,7 @@ pub struct VconFetchArgs {
     )]
     pub vcon_fetch: Vec<String>,
 
-    /// The store to read from, `http://` or `https://`. With a
+    /// The store to read from, `https://`. With a
     /// --vcon-fetch-kind other than `generic`, the store's base URL: the
     /// kind adds its read path after the URL's own path. A URL holding
     /// `{uuid}` is used as written, the uuid filled in, for any kind, and the
@@ -6116,6 +6325,28 @@ pub struct VconFetchArgs {
     )]
     pub vcon_fetch_extra_ca: Option<std::path::PathBuf>,
 
+    /// The client certificate (PEM chain, the fetcher's own first) to present to
+    /// an `https://` store that asks for one. Needs
+    /// --vcon-fetch-client-key. Overrides `[vcon_fetch] client_cert`.
+    #[arg(
+        help_heading = "vCon fetcher",
+        long = "vcon-fetch-client-cert",
+        value_name = "FILE",
+        requires = "vcon_fetch"
+    )]
+    pub vcon_fetch_client_cert: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --vcon-fetch-client-cert: an ECDSA, Ed25519,
+    /// RSA or ML-DSA key. Refused when every user can read or write it.
+    /// Overrides `[vcon_fetch] client_key`.
+    #[arg(
+        help_heading = "vCon fetcher",
+        long = "vcon-fetch-client-key",
+        value_name = "FILE",
+        requires = "vcon_fetch"
+    )]
+    pub vcon_fetch_client_key: Option<std::path::PathBuf>,
+
     /// Decrypt each encrypted container (draft-ietf-vcon-vcon-core-05 section
     /// 6.3) with the RSA private key in this PEM file, verify its signature,
     /// and write the unsigned vCon inside. The file must be readable by its
@@ -6181,6 +6412,14 @@ impl VconFetchArgs {
                 self.vcon_fetch_max_response_head.is_some(),
             ),
             ("--vcon-fetch-ca", self.vcon_fetch_ca.is_some()),
+            (
+                "--vcon-fetch-client-cert",
+                self.vcon_fetch_client_cert.is_some(),
+            ),
+            (
+                "--vcon-fetch-client-key",
+                self.vcon_fetch_client_key.is_some(),
+            ),
         ]
         .into_iter()
         .find_map(|(flag, given)| given.then_some(flag))
@@ -6239,6 +6478,14 @@ impl VconForwardArgs {
                 self.vcon_forward_content_type.is_some(),
             ),
             ("--vcon-forward-ca", self.vcon_forward_ca.is_some()),
+            (
+                "--vcon-forward-client-cert",
+                self.vcon_forward_client_cert.is_some(),
+            ),
+            (
+                "--vcon-forward-client-key",
+                self.vcon_forward_client_key.is_some(),
+            ),
             (
                 "--vcon-forward-scitt-url",
                 self.vcon_forward_scitt_url.is_some(),
@@ -7727,11 +7974,80 @@ impl Cli {
         )
     }
 
+    /// The plain HTTP each listener may serve: on loopback when its
+    /// `--*-plain-http` flag, else its `plain_http` key, says so; on any
+    /// address when its `--*-insecure-plain-http-on-network` flag, else its
+    /// `insecure_plain_http_on_network` key, does.
+    #[must_use]
+    pub fn plain_http(
+        &self,
+        config: &crate::config::Config,
+    ) -> crate::plain_http::PlainHttpListeners {
+        let allowed = |loopback: [Option<bool>; 2], network: [Option<bool>; 2]| {
+            let on = |[flag, key]: [Option<bool>; 2]| flag.or(key).unwrap_or(false);
+            crate::plain_http::PlainHttp {
+                on_loopback: on(loopback),
+                on_network: on(network),
+            }
+        };
+        let (l, m) = (&self.listener_args, &self.mcp_args);
+        crate::plain_http::PlainHttpListeners {
+            api: allowed(
+                [l.api_plain_http, config.api.plain_http],
+                [
+                    l.api_insecure_plain_http_on_network,
+                    config.api.insecure_plain_http_on_network,
+                ],
+            ),
+            mcp: allowed(
+                [m.mcp_plain_http, config.mcp.plain_http],
+                [
+                    m.mcp_insecure_plain_http_on_network,
+                    config.mcp.insecure_plain_http_on_network,
+                ],
+            ),
+            metrics: allowed(
+                [l.metrics_plain_http, config.metrics.plain_http],
+                [
+                    l.metrics_insecure_plain_http_on_network,
+                    config.metrics.insecure_plain_http_on_network,
+                ],
+            ),
+        }
+    }
+
     /// The TLS profile of this run: `--tls-profile`, else `[tls] profile`,
     /// else `hybrid`.
     #[must_use]
     pub const fn tls_profile(&self, config: &crate::config::Config) -> crate::config::TlsProfile {
         crate::config::TlsProfile::effective(self.listener_args.tls_profile, config.tls.profile)
+    }
+
+    /// Whether a TLS peer without a post-quantum key exchange will do:
+    /// `--allow-classical-tls` / `--no-classical-tls` (the last typed), else
+    /// `[tls] allow_classical_tls`, else yes.
+    #[must_use]
+    pub fn allow_classical_tls(&self, config: &crate::config::Config) -> bool {
+        switch(
+            self.listener_args.allow_classical_tls,
+            self.listener_args.no_classical_tls,
+            config.tls.allow_classical_tls,
+            true,
+        )
+    }
+
+    /// The signature algorithms that count in this run:
+    /// `--signature-algorithms`, else `[signatures] algorithms`; `None`
+    /// allows all.
+    #[must_use]
+    pub fn signature_algorithms(
+        &self,
+        config: &crate::config::Config,
+    ) -> Option<Vec<crate::config::SignatureAlgorithm>> {
+        self.capture_args
+            .signature_algorithms
+            .clone()
+            .or_else(|| config.signatures.algorithms.clone())
     }
 
     /// The REST API's client-certificate settings: each flag, else its
@@ -9798,6 +10114,16 @@ impl Cli {
                     .to_string(),
             ));
         }
+        if (self.mcp_args.mcp_plain_http == Some(true)
+            || self.mcp_args.mcp_insecure_plain_http_on_network == Some(true))
+            && !(self.mcp_args.mcp && self.mcp_args.mcp_transport == McpTransport::Http)
+        {
+            return Err(crate::Error::CliValidation(
+                "--mcp-plain-http/--mcp-insecure-plain-http-on-network allow MCP over plain \
+                 HTTP and do nothing without --mcp --mcp-transport http"
+                    .to_string(),
+            ));
+        }
         // A TLS flag on a plaintext side configures nothing, and the way it
         // fails matters: an operator who believes --hep-tls-ca encrypted the
         // feed gets a clean exit and packets in the clear. Refuse instead, and
@@ -10892,7 +11218,7 @@ mod tests {
                     "--vcon-forward",
                     "/srv/spool",
                     "--vcon-forward-url",
-                    "http://127.0.0.1:8000/x",
+                    "https://127.0.0.1:8000/x",
                 ],
                 ["--vcon-forward-auth-file", "[vcon_forward] auth_file"],
             ),
@@ -16459,6 +16785,33 @@ mod tests {
             assert!(read(&parse(&[]), &cfg), "{on}: the key decides");
         }
         Ok(())
+    }
+
+    /// A classical key exchange is allowed by default, unlike what the other
+    /// switches turn on. The key decides without a flag, and the last flag
+    /// typed over the key.
+    #[test]
+    fn classical_tls_is_on_unless_the_key_or_the_last_flag_says_no() {
+        const YES: &str = "--allow-classical-tls";
+        const NO: &str = "--no-classical-tls";
+        for (key, args, want) in [
+            (None, &[][..], true),
+            (Some(true), &[], true),
+            (Some(false), &[], false),
+            (None, &[NO], false),
+            (Some(true), &[NO], false),
+            (Some(false), &[YES], true),
+            (None, &[YES, NO], false),
+            (Some(false), &[NO, YES], true),
+        ] {
+            let mut cfg = crate::config::Config::default();
+            cfg.tls.allow_classical_tls = key;
+            assert_eq!(
+                parse(args).allow_classical_tls(&cfg),
+                want,
+                "key {key:?}, flags {args:?}"
+            );
+        }
     }
 
     /// `--no-resolve` wins over every other way names get turned on.

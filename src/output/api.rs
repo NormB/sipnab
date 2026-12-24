@@ -1317,6 +1317,10 @@ pub struct ApiServerConfig {
     /// `--api-console` / `[api] console`: serve the web console's static
     /// files under `/console/` on this listener. Off by default.
     pub console: bool,
+    /// Which listener this is, for the messages about plain HTTP.
+    pub listener: crate::plain_http::HttpListener,
+    /// The plain HTTP this listener may serve; by default none.
+    pub plain_http: crate::plain_http::PlainHttp,
 }
 
 /// How long a connecting client has to finish its TLS handshake. The same
@@ -1376,7 +1380,7 @@ impl ApiListener {
 /// # Side effects
 ///
 /// Binds a TCP listener and serves HTTP or HTTPS until shutdown; logs a
-/// warning if the bind address is non-loopback without TLS.
+/// warning when it serves plain HTTP.
 pub async fn run_server(
     bind_addr: SocketAddr,
     state: ApiState,
@@ -1409,13 +1413,14 @@ pub async fn run_server(
 /// `--api-tls-cert`/`--api-tls-key` is given, when either file cannot be
 /// read, holds no certificate or no private key, when the key is readable by
 /// any user, or when the key is not the certificate's. Also when the bind is
-/// non-loopback with no authentication configured, or when binding or
-/// configuring the listener fails.
+/// non-loopback with no authentication configured, or without a certificate
+/// and without `plain_http` allowing it ([`crate::plain_http`]), or when
+/// binding or configuring the listener fails.
 ///
 /// # Side effects
 ///
-/// Reads both TLS files, binds the OS socket, and logs a warning for a
-/// non-loopback bind without TLS.
+/// Reads both TLS files, binds the OS socket, and logs a warning when plain
+/// HTTP is allowed off loopback.
 pub fn prepare_listener(
     bind_addr: SocketAddr,
     verifier: &crate::auth::TokenVerifier,
@@ -1424,13 +1429,10 @@ pub fn prepare_listener(
     let tls = api_tls_config(server_config)?;
 
     enforce_bind_auth_policy(&bind_addr, verifier)?;
-    if tls.is_none() && !bind_addr.ip().is_loopback() {
-        tracing::warn!(
-            "API server binding to non-loopback address {} without TLS — \
-             consider using 127.0.0.1 or enabling TLS",
-            bind_addr
-        );
-    }
+    server_config
+        .plain_http
+        .check(server_config.listener, bind_addr, tls.is_some())
+        .map_err(crate::Error::Server)?;
 
     let listener = std::net::TcpListener::bind(bind_addr)
         .map_err(|e| crate::Error::Server(format!("failed to bind API to {bind_addr}: {e}")))?;
@@ -1739,7 +1741,7 @@ fn log_listening(listener: &tokio::net::TcpListener, serves_tls: bool) {
     if serves_tls {
         tracing::info!(
             "REST API serves HTTPS only ({}, ALPN http/1.1)",
-            crate::tls_files::served_versions(crate::tls_files::active_profile())
+            crate::tls_files::served_versions(crate::tls_files::active_rules())
         );
     }
     // Log the *actual* bound address: with port 0 the OS assigns an ephemeral
@@ -3202,13 +3204,12 @@ async fn get_captures_compare(
 /// fingerprint of its bearer token, or its address when it sent none. Never
 /// the token itself.
 fn archive_principal(headers: &HeaderMap, ip: IpAddr) -> String {
-    use sha2::Digest as _;
     match headers
         .get("authorization")
         .map(axum::http::HeaderValue::as_bytes)
     {
         Some(token) => {
-            let digest = sha2::Sha256::digest(token);
+            let digest = crate::crypto::sha256(token);
             let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
             format!("token:{hex}")
         }
@@ -4405,7 +4406,7 @@ async fn get_vcon_spool(
     ),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The container, `stored_form`, `decrypted`, `signature_verified`, `signer_sha256` and `schema_findings`.", body = crate::app::vcon_fetch::InlineVcon),
+        (status = 200, description = "The container, `stored_form`, `decrypted`, `signature_verified`, `signature_algorithm`, `signer_sha256` and `schema_findings`.", body = crate::app::vcon_fetch::InlineVcon),
         (status = 400, description = "The uuid is not one.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 404, description = "The store holds no vCon with this uuid.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -8842,7 +8843,7 @@ impl utoipa::Modify for SharedRefusals {
         license(name = "MIT OR Apache-2.0"),
         contact(name = "sipnab", url = "https://sipnab.com")
     ),
-    servers((url = "http://127.0.0.1:8080", description = "The default bind, which is loopback on purpose")),
+    servers((url = "https://127.0.0.1:8080", description = "The default bind, which is loopback on purpose")),
     modifiers(&BearerAuth, &SharedRefusals),
     paths(
         health_check,
@@ -12693,9 +12694,7 @@ mod tests {
             max_conn: 0,
             tls_cert: cert.map(|p| p.to_string_lossy().into_owned()),
             tls_key: key.map(|p| p.to_string_lossy().into_owned()),
-            client_auth: crate::config::ClientCertAuth::default(),
-            allowed_hosts: Vec::new(),
-            console: false,
+            ..ApiServerConfig::default()
         }
     }
 

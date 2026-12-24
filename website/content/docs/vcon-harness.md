@@ -123,12 +123,18 @@ rtpengine \
   --port-min=30000 --port-max=30050
 ```
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 OpenSIPS then points at `udp:127.0.0.1:22222`. One sipnab watches the interface both use:
 
 ```bash
 sipnab -N -d eth0 \
   --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
   --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
   --retain-audio \
   --portrange 5060-5061 \
   "udp and (portrange 5060-5061 or portrange 30000-30050)"
@@ -218,7 +224,9 @@ At the RELAY — media, plus the control plane that names it:
 ```bash
 sipnab -N -d eth0 \
   --api 127.0.0.1:8081 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
   --mcp --mcp-transport http --mcp-bind 127.0.0.1:8732 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
   --hep-parse \
   --retain-audio \
   --portrange 5060-5061 \
@@ -230,7 +238,9 @@ At the PROXY — signaling only:
 
 ```bash
 sipnab -N -d eth0 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
   --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
   --portrange 5060-5061
 ```
 
@@ -346,7 +356,7 @@ KEY=$(cat secrets/api.key) ENC=$(jq -rR @uri <<<'1-133@172.28.0.21')
 Ask the node that holds both the Call-ID and the audio for the container:
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8081/v1/dialogs/$ENC/vcon" > call.json
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" "https://127.0.0.1:8081/v1/dialogs/$ENC/vcon" > call.json
 ```
 
 Post it, naming the ingress list:
@@ -374,8 +384,8 @@ Day-to-day operation once the stack is up. Every task here reads and changes not
 The proxy node knows calls by Call-ID and knows nothing about their audio. Start there.
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" \
-  "http://127.0.0.1:8080/v1/dialogs?limit=50" | jq -r \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" \
+  "https://127.0.0.1:8080/v1/dialogs?limit=50" | jq -r \
   '.dialogs[] | [.call_id, .state, .final_status_code] | @tsv'
 ```
 
@@ -388,8 +398,8 @@ The relay node knows streams.
   - Usually the control plane, not the media, is what went missing.
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" \
-  "http://127.0.0.1:8081/v1/streams?limit=50" | jq -r \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" \
+  "https://127.0.0.1:8081/v1/streams?limit=50" | jq -r \
   '.streams[] | [.associated_dialog // "UNNAMED", .codec, .packets, .mos] | @tsv'
 ```
 
@@ -407,7 +417,7 @@ ENC=$(jq -rR @uri <<<'1-133@172.28.0.21')
 Build the container:
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" "http://127.0.0.1:8081/v1/dialogs/$ENC/vcon" > call.json
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" "https://127.0.0.1:8081/v1/dialogs/$ENC/vcon" > call.json
 ```
 
 Store it, naming the ingress list so it reaches the durable tables:
@@ -659,11 +669,11 @@ KEY=$(cat secrets/api.key)
 ```
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8080/v1/stats | jq .capture_identity
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/stats | jq .capture_identity
 ```
 
 ```bash
-curl -s -H "Authorization: Bearer $KEY" http://127.0.0.1:8081/v1/stats | jq .capture_identity
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $KEY" https://127.0.0.1:8081/v1/stats | jq .capture_identity
 ```
 
 ### Run the test

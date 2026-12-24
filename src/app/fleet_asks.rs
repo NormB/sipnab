@@ -241,12 +241,9 @@ impl Drop for HeldCheckIn<'_> {
 
 /// A fresh random id: 16 bytes in lowercase hex.
 fn new_id() -> Result<String, String> {
-    use aws_lc_rs::rand::SecureRandom as _;
     use std::fmt::Write as _;
-    let mut bytes = [0u8; 16];
-    aws_lc_rs::rand::SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "no random bytes for an ask id".to_string())?;
+    let bytes: [u8; 16] =
+        crate::crypto::random().map_err(|_| "no random bytes for an ask id".to_string())?;
     Ok(bytes.iter().fold(String::with_capacity(32), |mut s, b| {
         let _ = write!(s, "{b:02x}");
         s
@@ -517,7 +514,7 @@ pub struct Asker {
     /// The center.
     pub url: super::https_client::Endpoint,
     /// The TLS configuration for the center, when its URL is `https://`.
-    pub tls: Option<Arc<rustls::ClientConfig>>,
+    pub tls: Option<Arc<super::https_client::TlsClient>>,
     /// The member's `fleet-report` token, read again when its file changes.
     pub token: super::fleet_member::TokenCopy,
     /// The capture files a drill-down reads, with `[fleet] drill_history`.

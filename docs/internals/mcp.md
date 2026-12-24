@@ -844,9 +844,9 @@ the store and reports the population beside it.
   that never ran leave the same empty list. No MCP tool raises
   `OBS-5761-5.1.1-RTCP-MUX-UNANSWERED` because the stream store folds an RTCP report into
   the stream it describes and keeps no record of where it landed.
-- `.sipnablint` discovery stops at the project root, and a capture outside any
-  project adopts nothing from above, because inheriting a stranger's
-  suppression list would switch off rules nobody here turned off.
+- An MCP lint tool takes a `.sipnablint` from the capture's own directory only,
+  through no symbolic link, and answers with the number of its patterns. A
+  planted link could otherwise have the tool read out another file.
 - `suppressions` and `findings_withheld` appear on every call, zeros included,
   because a missing field and a zero must not be the same bytes. The response
   names the file because "4 findings suppressed" gives nothing to act on when

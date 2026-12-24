@@ -142,11 +142,10 @@ fn a_non_loopback_bind_without_auth_is_still_refused_headless() -> Result<(), Te
     let err = String::from_utf8_lossy(&out.stderr);
 
     // The EFFECT, and the reason this assertion is phrased as an absence: the
-    // obvious version — stderr mentions "metrics" and "auth" or "loopback" —
-    // passes against a build with the refusal deleted, because the very next
-    // branch warns "metrics server bound non-loopback (...) with Basic auth
-    // only". Two log lines, both matching, opposite meanings. Only "did the
-    // listener come up" tells them apart, so that is what is asserted.
+    // obvious version — stderr mentions "metrics" and "loopback" — also
+    // matches the refusal for a missing certificate, which is another rule.
+    // Only "did the listener come up" says whether the bind was refused, so
+    // that is what is asserted.
     assert!(
         !err.contains("listening on 0.0.0.0:19998"),
         "the metrics server BOUND a routable address with no credentials — the \

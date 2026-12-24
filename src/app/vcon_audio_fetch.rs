@@ -158,6 +158,7 @@ pub fn local_name(url: &str) -> Result<&str, String> {
     if safe {
         Ok(name)
     } else {
+        let url = super::run_provenance::redact_url_userinfo(url);
         Err(format!(
             "url {url:?} ends in no file name sipnab reads beside the container"
         ))
@@ -218,7 +219,7 @@ pub fn audio_of(
 /// Where each recording's bytes come from.
 enum Source {
     /// An `https://` GET with this client.
-    Https(Arc<rustls::ClientConfig>),
+    Https(Arc<super::https_client::TlsClient>),
     /// The file of the URL's name in this directory.
     Local(PathBuf),
 }
@@ -380,17 +381,19 @@ fn fetch_one(
             crate::app::vcon_resign::read_capped(&file, max_size as u64)?
         }
         Source::Https(tls) => {
-            let endpoint = crate::app::vcon_forward::Endpoint::parse(
+            let endpoint = match crate::app::vcon_forward::Endpoint::parse(
                 url,
                 crate::app::https_client::UrlUse::DOWNLOAD,
-            )
-            .map_err(|e| format!("url {e}"))?;
-            if !endpoint.tls {
-                return Err(format!(
-                    "url {url:?} is not https://, and draft-ietf-vcon-vcon-core-05 section \
-                     2.4.1 says \"HTTPS MUST be used for retrieval\"; nothing was fetched"
-                ));
-            }
+                false,
+            ) {
+                Ok(endpoint) => endpoint,
+                Err(e) => {
+                    return Err(format!(
+                        "url {e}. draft-ietf-vcon-vcon-core-05 section 2.4.1 says \"HTTPS MUST \
+                         be used for retrieval\"; nothing was fetched"
+                    ));
+                }
+            };
             crate::app::vcon_fetch::get_body(
                 &endpoint,
                 Duration::from_secs(crate::config::FETCH_TIMEOUT.default),
@@ -404,6 +407,7 @@ fn fetch_one(
             )?
         }
     };
+    let url = super::run_provenance::redact_url_userinfo(url);
     check_content_hash(&body, &recording.content_hash)
         .map_err(|e| format!("{url}: {e}; nothing was written"))?;
     let audio = audio_of(&body, mediatype, extension, opener)

@@ -38,6 +38,27 @@ for _p in $CONTROL_PORTS; do
 done
 BPF="$BPF)"
 
+# One certificate for every sipnab of the harness, made at the first start and
+# kept in the secrets directory, where the scripts on the host read ca.pem to
+# trust it. TLS_NAMES adds the names or addresses a laptop connects to, comma
+# separated. Two containers may start at once: `cert create` overwrites nothing,
+# so one of them makes the pair and the other waits for it. The certificate is
+# written last, so where it is, its key and ca.pem are.
+TLS_DIR="${TLS_DIR:-/run/secrets/tls}"
+if [ ! -s "$TLS_DIR/cert.pem" ]; then
+    set -- --name localhost --name 127.0.0.1 --name ::1
+    for _n in $(echo "${TLS_NAMES:-}" | tr ',' ' '); do
+        set -- "$@" --name "$_n"
+    done
+    sipnab cert create --dir "$TLS_DIR" --days 3650 "$@" || true
+fi
+i=0
+while [ ! -s "$TLS_DIR/cert.pem" ]; do
+    i=$((i + 1))
+    [ "$i" -gt 10 ] && { echo "FATAL: no certificate in $TLS_DIR" >&2; exit 1; }
+    sleep 1
+done
+
 # The harness authenticates with rotating, short-lived bearer tokens minted from
 # a long-lived HMAC signing key (never shared with clients). The static
 # --mcp-token-file path is gone; clients read the rotating $TOKEN_FILE instead.
@@ -99,7 +120,7 @@ if [ -n "$API_BIND" ]; then
     fi
     SIPNAB_API_KEY="$(cat "$API_KEY_FILE")"
     export SIPNAB_API_KEY
-    API_ARGS="--api $API_BIND"
+    API_ARGS="--api $API_BIND --api-tls-cert $TLS_DIR/cert.pem --api-tls-key $TLS_DIR/key.pem"
     echo "sipnab${NODE_NAME:+ [$NODE_NAME]}: REST API on $API_BIND (authenticated)"
 fi
 
@@ -132,6 +153,7 @@ exec sipnab \
     $HEP_ARGS \
     --mcp --mcp-transport http \
     --mcp-bind "$BIND" \
+    --mcp-tls-cert "$TLS_DIR/cert.pem" --mcp-tls-key "$TLS_DIR/key.pem" \
     --mcp-signing-key-file "$SIGNING_KEY_FILE" \
     --mcp-allowed-host "$ALLOWED_HOST" \
     --portrange "$PORTRANGE" \

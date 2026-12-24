@@ -1720,7 +1720,7 @@ fn the_sound_package_filter_names_each_sound_package_in_a_set() {
     let set =
         |names: &[&str]| -> BTreeSet<String> { names.iter().map(|s| s.to_string()).collect() };
     for (names, expected) in [
-        (&["p256", "alsa-sys"][..], &["alsa-sys"][..]),
+        (&["aws-lc-rs", "alsa-sys"][..], &["alsa-sys"][..]),
         (&["rodio", "cpal", "serde"][..], &["cpal", "rodio"][..]),
         (&["alsa"][..], &["alsa"][..]),
         (&["coreaudio-rs"][..], &["coreaudio-rs"][..]),
@@ -1729,7 +1729,7 @@ fn the_sound_package_filter_names_each_sound_package_in_a_set() {
             &["alsa", "alsa-sys", "cpal", "rodio", "coreaudio-rs"][..],
         ),
         (&[][..], &[][..]),
-        (&["p256", "serde", "tokio"][..], &[][..]),
+        (&["aws-lc-rs", "serde", "tokio"][..], &[][..]),
         (&["alsa-like", "salsa20", "rodio-extras"][..], &[][..]),
         (&["ALSA", "Rodio"][..], &[][..]),
     ] {
@@ -1758,8 +1758,8 @@ fn the_gnu_noaudio_feature_list_resolves_no_sound_package() -> Result<(), TestEr
         let features = &outputs["features"];
         let packages = resolved_packages(features)?;
         assert!(
-            packages.contains("p256"),
-            "`--features {features}` should resolve the vCon signer's p256; \
+            packages.contains("aws-lc-rs"),
+            "`--features {features}` should resolve the crypto library, aws-lc-rs; \
              the tree read was {} packages",
             packages.len()
         );

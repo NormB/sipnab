@@ -202,15 +202,26 @@ it in the environment. sipnab reads it there, and `ps` cannot see it there:
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
 ```
 
-Serve the REST API and Prometheus metrics on loopback. The process keeps
+sipnab serves HTTPS, on this machine too. Make a certificate for a first try,
+once:
+
+```bash
+sipnab cert create --dir tls
+```
+
+Serve the REST API, Prometheus metrics included, on loopback. The process keeps
 serving until you press `Ctrl-C`:
 
 ```bash
-sipnab -N -I sip-problem-call.pcap --api 127.0.0.1:8080 --metrics 127.0.0.1:9100
+sipnab -N -I sip-problem-call.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
+Ask it from a second terminal with the same key in the environment.
+`--cacert` makes `curl` trust the certificate:
+
 ```bash
-curl -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs
 ```
 
 MCP (Model Context Protocol) lets an AI agent, such as Claude Code, call
@@ -232,7 +243,7 @@ Every tool the server offers costs the agent context before it asks anything.
 - See [Choosing which tools load](docs/mcp-tools.md#choosing-which-tools-load).
 
 Add `--api-console` to the REST API command, and sipnab serves a read-only
-web console at `http://127.0.0.1:8080/console/`. Paste the API key into the
+web console at `https://127.0.0.1:8080/console/`. Paste the API key into the
 page to list the dialogs and open one. See
 [Web console](docs/rest-api.md#web-console).
 
@@ -251,21 +262,23 @@ Next:
     unprivileged user (`nobody`, or `--user`).
   - `--chroot` confines it further.
 - **Listeners bind to loopback by default.** On a routable address, these
-  refuse to start without an option:
+  refuse to start without a credential:
   - the REST API, without `--api-key` or `--api-signing-key`,
   - MCP over HTTP, without `--mcp-token` or `--mcp-signing-key`,
-  - the metrics endpoint, without `--metrics-auth`,
-  - a fleet center (`sipnab fleet serve`), without `--tls-cert` and
-    `--tls-key`.
+  - the metrics endpoint, without `--metrics-auth`.
   - [Set up authentication](docs/auth.md) covers signed tokens, rotation and
     revocation.
-- **TLS.** The REST API, MCP over HTTP and the metrics endpoint each serve
-  HTTPS themselves when given a certificate and key:
+- **HTTPS everywhere.** The REST API, MCP over HTTP, the metrics endpoint and
+  the fleet center do not start without a certificate, on loopback too:
+  - `sipnab cert create` makes one for a first try
+    ([Make a certificate](docs/auth.md#make-a-certificate)),
   - `--api-tls-cert` / `--api-tls-key` ([API TLS](docs/rest-api.md#api-tls)),
   - `--mcp-tls-cert` / `--mcp-tls-key` ([MCP TLS](docs/mcp-deploy.md#mcp-tls)),
   - `--metrics-tls-cert` / `--metrics-tls-key`
     ([Metrics TLS](docs/prometheus-metrics.md#metrics-tls)),
   - or the matching `tls_cert` / `tls_key` keys in `sipnab.toml`.
+  - Plain HTTP needs an option with a name that says so
+    ([Secure every listener](docs/auth.md#secure-every-listener)).
   - HEP can use TLS in both directions (`--hep-listen-transport tls`,
     `--hep-send-transport tls`). The sender does one of two things:
     - it trusts only a named CA (`--hep-tls-ca`),
@@ -275,9 +288,13 @@ Next:
   (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it
   with a client that lists it first. A peer that lacks it gets a classical
   group. The hybrid group protects a connection that agrees on it against
-  decryption later by a quantum computer, while certificates stay classical.
+  decryption later by a quantum computer. `--no-classical-tls` refuses a peer
+  without it. `sipnab cert create` makes a certificate with ML-DSA (FIPS 204)
+  beside a classical one, and a listener serves both.
   The opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, uses ML-KEM-1024 alone
-  for key exchange and refuses a peer without it.
+  for key exchange and refuses a peer without it. `--tls-profile approved`,
+  the default of a later release, leaves out X25519 alone and
+  ChaCha20-Poly1305.
   [Post-quantum TLS](docs/post-quantum-tls.md) lists each connection and how
   to check the agreed group.
   [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) turns that profile on.
@@ -412,9 +429,9 @@ Next:
   - It can confine itself with a Landlock sandbox (`--sandbox`) and a seccomp
     allowlist (`--seccomp`).
 - **MCP server.** 82 tools over stdio or HTTP.
-  - 69 only read.
-  - The 13 that write each say what they change.
-  - File writes stay inside `--mcp-file-root`.
+  - 68 only read.
+  - The 14 that write or act each say what they change.
+  - File writes need `--mcp-allow-export` and stay inside `--mcp-file-root`.
   - These stay off until you enable them:
     - swapping the capture (`--mcp-allow-open-capture`),
     - shutting the server down (`--mcp-allow-shutdown`),

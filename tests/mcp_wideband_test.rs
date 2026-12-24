@@ -117,7 +117,7 @@ fn rtp_stats_carries_the_wideband_score_of_an_amr_wb_stream() -> Result<(), Test
     let found = streams(&mut session)?;
     let stream = found
         .iter()
-        .find(|s| s["codec"].as_str() == Some("AMR-WB"))
+        .find(|s| s["codec"] == sipnab::mcp::shape::fence_field("AMR-WB"))
         .ok_or_else(|| format!("no AMR-WB stream in {found:?}"))?;
     let mos = stream["mos_wideband"]
         .as_f64()
@@ -138,7 +138,7 @@ fn rtp_stats_names_why_a_lossy_amr_wb_stream_has_no_wideband_score() -> Result<(
     let found = streams(&mut session)?;
     let stream = found
         .iter()
-        .find(|s| s["codec"].as_str() == Some("AMR-WB"))
+        .find(|s| s["codec"] == sipnab::mcp::shape::fence_field("AMR-WB"))
         .ok_or_else(|| format!("no AMR-WB stream in {found:?}"))?;
     assert!(stream.get("mos_wideband").is_none(), "{stream}");
     assert!(

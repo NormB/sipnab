@@ -20,7 +20,7 @@ use anyhow::{Context, Result};
 use std::path::Path;
 
 use super::tls::{KeyLogEntry, parse_keylog_file};
-use crate::crypto::{CryptoBackend, HashAlg};
+use crate::analysis_crypto::{CryptoBackend, HashAlg};
 use crate::rtp::srtp::{SrtpKeyMaterial, SrtpSuite};
 
 /// RFC 5705 exporter label for DTLS-SRTP ([RFC 5764 section 4.2](https://www.rfc-editor.org/rfc/rfc5764.html#section-4.2)).
@@ -367,7 +367,7 @@ impl DtlsSrtpExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::AwsLcCryptoBackend;
+    use crate::analysis_crypto::AwsLcCryptoBackend;
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;

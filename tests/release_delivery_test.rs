@@ -202,7 +202,7 @@ fn commits_since_newest_tag() -> Option<u32> {
 
 /// Paths whose change since a tag means users are missing something that
 /// matters, rather than a documentation tidy-up.
-const SHIPPABLE: &[&str] = &["src/", "Cargo.toml", "Cargo.lock"];
+const SHIPPABLE: &[&str] = &["src/", "crates/sipnab-common/", "Cargo.toml", "Cargo.lock"];
 
 /// The git arguments that list the files differing from a tag.
 ///

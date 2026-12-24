@@ -29,8 +29,12 @@ use sipnab::app::vcon_forward::{
 };
 use sipnab::app::vcon_scitt::{RECORD_SUFFIX, ScittSettings, ScittSigner};
 
+#[path = "../src/test_prereq.rs"]
+mod test_prereq;
 #[path = "support/tls_pki.rs"]
 mod tls_pki;
+
+include!("support/child_lifetime.rs");
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -284,12 +288,16 @@ impl Rig {
             url: Endpoint::parse(
                 &store.url("/v1/vcons"),
                 sipnab::app::https_client::UrlUse::FORWARDER,
+                true,
             )?,
+            allow_http: true,
             replace_url: None,
             auth: AuthHeader::read_file(&auth_file)?,
             timeout: Duration::from_secs(5),
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             kind: StoreKind::Generic,
             backoff: BackoffPolicy::default(),
             limits: ReadLimits::default(),
@@ -298,6 +306,7 @@ impl Rig {
                 url: Endpoint::parse(
                     &scrapi.url("/scitt"),
                     sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+                    true,
                 )?,
                 auth,
                 ca: None,
@@ -345,7 +354,8 @@ fn never() -> bool {
 /// payload, and the signature.
 struct Statement {
     protected: Vec<(Cbor, Cbor)>,
-    payload: serde_json::Value,
+    /// The payload: the hash of what the statement says.
+    digest: Vec<u8>,
 }
 
 impl Statement {
@@ -355,6 +365,29 @@ impl Statement {
             .iter()
             .find(|(k, _)| k.as_integer() == Some(label.into()))
             .map(|(_, v)| v)
+    }
+
+    /// What the statement says: the `content` of its entry in the record,
+    /// whose SHA-512 is the payload of the hash envelope (RFC 9995).
+    fn content(&self, recorded: &serde_json::Value) -> Result<serde_json::Value, TestError> {
+        let text = recorded["content"].as_str().ok_or("no content")?;
+        assert_eq!(
+            self.header(258),
+            Some(&Cbor::Integer((-44).into())),
+            "payload-hash-alg is SHA-512"
+        );
+        assert_eq!(
+            (self.header(3), self.header(259)),
+            (None, Some(&Cbor::Text("application/json".into()))),
+            "a hash envelope names the content type of what was hashed in 259 alone \
+             (RFC 9995 section 4)"
+        );
+        assert_eq!(
+            self.digest,
+            ring::digest::digest(&ring::digest::SHA512, text.as_bytes()).as_ref(),
+            "the payload is the hash of the recorded content"
+        );
+        Ok(serde_json::from_str(text)?)
     }
 }
 
@@ -426,7 +459,7 @@ fn open(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>, Statement), TestError> {
         signature.clone(),
         Statement {
             protected,
-            payload: serde_json::from_slice(payload)?,
+            digest: payload.clone(),
         },
     ))
 }
@@ -453,16 +486,16 @@ fn a_delivery_registers_created_and_sent() -> Result<(), TestError> {
     assert_eq!(posts.len(), 2);
     let chain = ders(&chain_pem()?)?;
     let mut events = Vec::new();
-    for post in &posts {
+    let record = rig.record("a.vcon.json")?;
+    for (post, recorded) in posts
+        .iter()
+        .zip(record["statements"].as_array().ok_or("statements")?)
+    {
         assert_eq!(post.target, "/scitt/entries");
         assert_eq!(post.header("content-type"), Some("application/cose"));
         let statement = decode(&post.body)?;
         // RS256, RFC 8812 section 2.
         assert_eq!(statement.header(1), Some(&Cbor::Integer((-257).into())));
-        assert_eq!(
-            statement.header(3),
-            Some(&Cbor::Text("application/json".into()))
-        );
         let Some(Cbor::Map(claims)) = statement.header(15) else {
             return Err("no CWT Claims".into());
         };
@@ -484,7 +517,7 @@ fn a_delivery_registers_created_and_sent() -> Result<(), TestError> {
             .collect();
         assert_eq!(carried, chain, "x5chain is the chain, leaf first");
 
-        let payload = &statement.payload;
+        let payload = &statement.content(recorded)?;
         assert_eq!(payload["vcon_uuid"], UUID);
         assert_eq!(
             payload["vcon_hash"],
@@ -501,11 +534,11 @@ fn a_delivery_registers_created_and_sent() -> Result<(), TestError> {
     assert_eq!(events, ["vcon_created", "vcon_sent"]);
 
     use base64::Engine as _;
-    let record = rig.record("a.vcon.json")?;
     let statements = record["statements"].as_array().ok_or("statements")?;
     assert_eq!(statements.len(), 2);
     for (s, event) in statements.iter().zip(["vcon_created", "vcon_sent"]) {
         assert_eq!(s["event"], event);
+        assert_eq!(s["algorithm"], "RS256", "the record names the algorithm");
         assert_eq!(s["status"], 201);
         assert_eq!(s["location"], "https://ts.example/entries/e-1");
         assert_eq!(
@@ -519,6 +552,63 @@ fn a_delivery_registers_created_and_sent() -> Result<(), TestError> {
         sipnab::app::vcon_forward::pending(&rig.settings.done_dir)?,
         ["a.vcon.json"]
     );
+    Ok(())
+}
+
+/// A signed container registers as an unsigned one does, with the date of the
+/// vCon in its payload, whatever signed it and gzip or not. An encrypted one
+/// registers `vcon_sent` alone: its date is inside the encryption. Both by the
+/// uuid of the header, and the hash is of the bytes the store has.
+#[test]
+fn a_signed_or_encrypted_container_is_registered() -> Result<(), TestError> {
+    use sipnab::output::vcon_jose::{Compression, Recipient, Signer, encrypt, sign_compressed};
+    let rsa = std::fs::read_to_string(Path::new(FIXTURES).join("fake_grp.key"))?;
+    let rs256 = Signer::from_pem(&rsa, &chain_pem()?)?;
+    let (key, _, cert) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_65)?;
+    let ml_dsa = Signer::from_pem(&key, &cert)?;
+    let recipient = Recipient::from_cert_pem(&chain_pem()?)?;
+    let once = container(UUID, "");
+    let later = container(UUID, r#","updated_at":"2026-10-08T12:00:00+00:00""#);
+    let signed = |vcon: &str, signer: &Signer, compression| {
+        sign_compressed(vcon.as_bytes(), UUID, signer, compression)
+    };
+    let both: &[&str] = &["vcon_created", "vcon_sent"];
+    let sent: &[&str] = &["vcon_sent"];
+    let plain = Compression::None;
+    for (what, bytes, want) in [
+        ("RS256", signed(&once, &rs256, plain)?, both),
+        ("ML-DSA-65", signed(&once, &ml_dsa, plain)?, both),
+        ("gzip", signed(&once, &ml_dsa, Compression::Gzip)?, both),
+        ("a later version", signed(&later, &rs256, plain)?, sent),
+        (
+            "encrypted",
+            encrypt(&signed(&once, &ml_dsa, plain)?, UUID, &recipient)?,
+            sent,
+        ),
+    ] {
+        let (store, scrapi) = (store()?, scrapi_201()?);
+        let rig = Rig::new(&store, &scrapi, None)?;
+        rig.drop_in("a.vcon.json", std::str::from_utf8(&bytes)?)?;
+        let report = Forwarder::new(rig.settings.clone())?.pass(Instant::now(), &never);
+        assert_eq!(report.delivered, ["a.vcon.json"], "{what}: {report:?}");
+        let record = rig.record("a.vcon.json")?;
+        let statements = record["statements"].as_array().ok_or("statements")?;
+        let posts = scrapi.requests();
+        assert_eq!(posts.len(), want.len(), "{what}: {record}");
+        for ((post, recorded), event) in posts.iter().zip(statements).zip(want) {
+            let says = decode(&post.body)?.content(recorded)?;
+            assert_eq!(says["event"], *event, "{what}");
+            assert_eq!(says["vcon_uuid"], UUID, "{what}");
+            assert_eq!(
+                says["vcon_hash"],
+                sipnab::app::vcon_hash::token(&bytes),
+                "{what}: the hash of what was delivered"
+            );
+            if *event == "vcon_created" {
+                assert_eq!(says["at"], "2026-10-07T12:00:00+00:00", "{what}");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -536,7 +626,9 @@ fn a_rewritten_container_registers_only_sent() -> Result<(), TestError> {
     Forwarder::new(rig.settings.clone())?.pass(Instant::now(), &never);
     let posts = scrapi.requests();
     assert_eq!(posts.len(), 1);
-    assert_eq!(decode(&posts[0].body)?.payload["event"], "vcon_sent");
+    decode(&posts[0].body)?;
+    let record = rig.record("a.vcon.json")?;
+    assert_eq!(record["statements"][0]["event"], "vcon_sent");
     Ok(())
 }
 
@@ -613,6 +705,7 @@ fn a_registration_that_does_not_complete_is_recorded_and_delivery_stands() -> Re
         scitt.url = Endpoint::parse(
             "http://127.0.0.1:9/scitt",
             sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
     }
     rig.drop_in("c.vcon.json", &container(UUID, ""))?;
@@ -651,6 +744,7 @@ fn an_https_service_is_trusted_by_its_own_ca() -> Result<(), TestError> {
         scitt.url = Endpoint::parse(
             &format!("https://{}/scitt", scrapi.addr),
             sipnab::app::https_client::UrlUse::FORWARDER_SCITT,
+            true,
         )?;
         scitt.ca = Some(PathBuf::from(&pki.ca_file));
     }
@@ -725,7 +819,7 @@ fn the_binary_registers_by_key_and_by_flag() -> Result<(), TestError> {
     std::fs::write(
         &config,
         format!(
-            "[vcon_forward]\nurl = \"{}\"\nauth_file = \"{}\"\nscitt_url = \"{}\"\n\
+            "[vcon_forward]\nallow_http = true\nurl = \"{}\"\nauth_file = \"{}\"\nscitt_url = \"{}\"\n\
              scitt_sign_key = \"{}\"\nscitt_sign_cert = \"{}\"\nscitt_issuer = \"{ISSUER}\"\n",
             store.url("/v1/vcons"),
             auth.display(),
@@ -808,6 +902,7 @@ fn the_binary_trusts_the_scitt_ca_and_sends_its_credential() -> Result<(), TestE
     let args = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         store.url("/v1/vcons"),
         "--vcon-forward-auth-file".into(),
@@ -844,8 +939,8 @@ fn the_binary_trusts_the_scitt_ca_and_sends_its_credential() -> Result<(), TestE
 }
 
 /// What the binary refuses before it sends anything, each naming the
-/// setting: a SCITT setting without the URL, the URL without a key, a
-/// certificate or an issuer, an issuer that is not a URI, and a key other
+/// setting: a SCITT setting without the URL, the URL without a key or an
+/// issuer, an issuer that is not a URI, and a key other
 /// users can read.
 #[test]
 fn the_binary_refuses_an_incomplete_scitt_setup() -> Result<(), TestError> {
@@ -863,6 +958,7 @@ fn the_binary_refuses_an_incomplete_scitt_setup() -> Result<(), TestError> {
     let base = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         "http://127.0.0.1:9/v1/vcons".into(),
         "--vcon-forward-auth-file".into(),
@@ -897,10 +993,6 @@ fn the_binary_refuses_an_incomplete_scitt_setup() -> Result<(), TestError> {
         (
             without("--vcon-forward-scitt-sign-key"),
             "--vcon-forward-scitt-sign-key",
-        ),
-        (
-            without("--vcon-forward-scitt-sign-cert"),
-            "--vcon-forward-scitt-sign-cert",
         ),
         (
             without("--vcon-forward-scitt-issuer"),
@@ -1376,6 +1468,7 @@ fn the_binary_refuses_a_key_its_certificate_does_not_match() -> Result<(), TestE
         vec![
             "--vcon-forward".to_owned(),
             s(&spool),
+            "--allow-http".into(),
             "--vcon-forward-url".into(),
             store.url("/v1/vcons"),
             "--vcon-forward-auth-file".into(),
@@ -1439,6 +1532,7 @@ fn a_refused_scitt_url_exits_by_where_it_came_from() -> Result<(), TestError> {
     let base = vec![
         "--vcon-forward".to_owned(),
         s(&spool),
+        "--allow-http".into(),
         "--vcon-forward-url".into(),
         "http://127.0.0.1:9/v1/vcons".into(),
         "--vcon-forward-auth-file".into(),
@@ -1474,4 +1568,266 @@ fn a_refused_scitt_url_exits_by_where_it_came_from() -> Result<(), TestError> {
         "the refusal must not quote the password: {err}"
     );
     Ok(())
+}
+
+// ---- ML-DSA, and a statement without a certificate ----
+
+/// A fresh ML-DSA key of `alg`: the private key (PKCS #8 PEM), the public key
+/// (PEM) and a self-signed certificate (PEM).
+fn ml_dsa_identity(
+    alg: &'static rcgen::SignatureAlgorithm,
+) -> Result<(String, String, String), TestError> {
+    let key = rcgen::KeyPair::generate_for(alg)?;
+    let mut params = rcgen::CertificateParams::default();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "scitt ml-dsa signer test");
+    let cert = params.self_signed(&key)?;
+    Ok((key.serialize_pem(), key.public_key_pem(), cert.pem()))
+}
+
+/// One delivery with statements signed by the key `key` alone, no
+/// certificate: the two statements as sent, and the record.
+fn deliver_signed_by(key: &str) -> Result<(Vec<Recorded>, serde_json::Value), TestError> {
+    let store = store()?;
+    let scrapi = scrapi_201()?;
+    let mut rig = Rig::new(&store, &scrapi, None)?;
+    if let Some(scitt) = &mut rig.settings.scitt {
+        scitt.signer = Arc::new(ScittSigner::from_key_pem(key)?);
+    }
+    rig.drop_in("a.vcon.json", &container(UUID, ""))?;
+    let report = Forwarder::new(rig.settings.clone())?.pass(Instant::now(), &never);
+    assert_eq!(report.delivered, ["a.vcon.json"]);
+    let record = rig.record("a.vcon.json")?;
+    Ok((scrapi.requests(), record))
+}
+
+/// The scitt library, which shares no code with sipnab, reads a statement
+/// signed with ML-DSA, finds its key by the thumbprint, verifies it, and
+/// finds nothing that the rules of a log for hashes alone refuse. So it does
+/// for the classical keys that a log can admit.
+#[test]
+fn a_statement_without_a_certificate_keeps_the_rules_of_a_hash_only_log() -> Result<(), TestError> {
+    use scitt::key::{Algorithm, PublicKey};
+    let ec = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let (key65, public65, _) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_65)?;
+    let (key87, public87, _) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_87)?;
+    for (key, public, algorithm, name) in [
+        (key65, public65, Algorithm::MlDsa65, "ML-DSA-65"),
+        (key87, public87, Algorithm::MlDsa87, "ML-DSA-87"),
+        (
+            ec.serialize_pem(),
+            ec.public_key_pem(),
+            Algorithm::Es256,
+            "ES256",
+        ),
+    ] {
+        let public = PublicKey::from_pem(&public)?;
+        let (posts, record) = deliver_signed_by(&key)?;
+        assert_eq!(posts.len(), 2, "{name}: created and sent");
+        for (post, recorded) in posts
+            .iter()
+            .zip(record["statements"].as_array().ok_or("statements")?)
+        {
+            let statement = scitt::statement::Statement::read(&post.body)?;
+            assert_eq!(
+                statement.key_id(),
+                Some(public.thumbprint().as_slice()),
+                "{name}: the kid is the thumbprint of RFC 9679"
+            );
+            let verified = statement.verify(&public)?;
+            assert_eq!(verified.algorithm(), algorithm, "{name}: the algorithm");
+            scitt::statement::HashOnlyProfile::default().check(&statement)?;
+            assert_eq!(statement.issuer(), ISSUER, "{name}: the issuer");
+            assert_eq!(recorded["algorithm"], name, "the record names it");
+            let (_, _, ours) = open(&post.body)?;
+            assert_eq!(
+                ours.content(recorded)?["vcon_uuid"],
+                UUID,
+                "{name}: the record says what was hashed"
+            );
+            use base64::Engine as _;
+            assert_eq!(
+                recorded["statement"],
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&post.body),
+                "{name}: the record keeps the statement the receipt is for"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// With a certificate, an ML-DSA statement carries it, and it verifies with
+/// the certificate's key.
+#[test]
+fn an_ml_dsa_statement_carries_its_certificate() -> Result<(), TestError> {
+    let (key, public, cert) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_65)?;
+    let store = store()?;
+    let scrapi = scrapi_201()?;
+    let rig = Rig::signed_by(&store, &scrapi, None, &key, &cert)?;
+    rig.drop_in("a.vcon.json", &container(UUID, ""))?;
+    Forwarder::new(rig.settings.clone())?.pass(Instant::now(), &never);
+    let posts = scrapi.requests();
+    assert_eq!(posts.len(), 2, "created and sent");
+    let statement = scitt::statement::Statement::read(&posts[0].body)?;
+    assert_eq!(statement.certificates(), ders(&cert)?, "x5chain");
+    let _verified = statement.verify(&scitt::key::PublicKey::from_pem(&public)?)?;
+    Ok(())
+}
+
+/// Names the scitt-server binary to test against.
+const SCITT_SERVER: &str = "SIPNAB_SCITT_SERVER";
+
+/// A real scitt-server with the policy it makes by default, which admits
+/// ML-DSA-65 and ML-DSA-87 alone, registers what the binary sends with an
+/// ML-DSA-65 key, and its receipt verifies with the log's key. With an EC
+/// key the same log refuses, and the record says why. Under
+/// `--signature-algorithms` without ES256, sipnab refuses that key itself.
+///
+/// Set `SIPNAB_SCITT_SERVER` to a scitt-server 0.2.0 binary to run it.
+#[test]
+fn a_real_log_with_its_default_policy_registers_ml_dsa() -> Result<(), TestError> {
+    use base64::Engine as _;
+    use std::io::BufRead as _;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+    let Some(bin) = test_prereq::check(
+        "scitt-server",
+        test_prereq::Need::Optional(
+            "a real scitt-server is opt-in: set SIPNAB_SCITT_SERVER=/path/to/scitt-server to run it.",
+        ),
+        std::env::var_os(SCITT_SERVER)
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("{SCITT_SERVER} is not set")),
+    )?
+    else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let at = |name: &str| dir.path().join(name).display().to_string();
+    let private = |name: &str, text: &str| -> Result<String, TestError> {
+        std::fs::write(at(name), text)?;
+        std::fs::set_permissions(at(name), std::fs::Permissions::from_mode(0o600))?;
+        Ok(at(name))
+    };
+    let (key, public, _) = ml_dsa_identity(&rcgen::PKCS_ML_DSA_65)?;
+    let (ec_key, _) = ec_identity()?;
+    std::fs::write(at("issuer.pub"), &public)?;
+    let public = scitt::key::PublicKey::from_pem(&public)?;
+    let run = |args: &[&str]| -> Result<(), TestError> {
+        let out = Command::new(&bin).args(args).output()?;
+        assert!(
+            out.status.success(),
+            "scitt-server {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(())
+    };
+    let (tls, log, issuer) = (at("tls"), at("log"), at("issuer.pub"));
+    run(&["cert", "create", "--name", "localhost", "--dir", &tls])?;
+    run(&[
+        "init",
+        "--data",
+        &log,
+        "--url",
+        "https://localhost:8443",
+        "--issuer",
+        ISSUER,
+        &issuer,
+    ])?;
+    let (cert, cert_key) = (at("tls/cert.pem"), at("tls/key.pem"));
+    let mut child = Command::new(&bin)
+        .args(["serve", "--data", &log, "--listen", "127.0.0.1:0"])
+        .args(["--tls-cert", &cert, "--tls-key", &cert_key])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .tied_to_test()
+        .spawn()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().ok_or("no stdout")?),
+        Box::new(child.stderr.take().ok_or("no stderr")?),
+    ];
+    for pipe in pipes {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                if let Some(rest) = line.strip_prefix("listening on ") {
+                    let _ = tx.send(rest.split(',').next().unwrap_or_default().to_owned());
+                }
+            }
+        });
+    }
+    let outcome = (|| -> Result<(), TestError> {
+        let addr = rx.recv_timeout(Duration::from_secs(30))?;
+        let store = store()?;
+        let auth = private("auth", "Authorization: Bearer store-token-value\n")?;
+        let forward = |name: &str, key: &str, more: &[&str]| {
+            let spool = at(&format!("spool-{name}"));
+            std::fs::create_dir(&spool)?;
+            std::fs::write(format!("{spool}/a.vcon.json"), container(UUID, ""))?;
+            let (store_url, url, ca) = (
+                store.url("/v1/vcons"),
+                format!("https://{addr}"),
+                at("tls/ca.pem"),
+            );
+            let mut args = vec![
+                "--vcon-forward",
+                &spool,
+                "--vcon-forward-once",
+                "--no-config",
+                "--vcon-forward-url",
+                &store_url,
+                "--vcon-forward-auth-file",
+                &auth,
+                "--vcon-forward-scitt-url",
+                &url,
+                "--vcon-forward-scitt-ca",
+                &ca,
+                "--vcon-forward-scitt-sign-key",
+                key,
+                "--vcon-forward-scitt-issuer",
+                ISSUER,
+            ];
+            args.extend_from_slice(more);
+            let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+            let (err, code) = sipnab(&args)?;
+            let record = std::fs::read(format!("{spool}/delivered/a.vcon.json.scitt"));
+            let record = record.map(|r| serde_json::from_slice::<serde_json::Value>(&r));
+            Ok::<_, TestError>((err, code, record))
+        };
+        let key = private("issuer.key", &key)?;
+        let (err, code, record) = forward("pq", &key, &["--signature-algorithms", "ML-DSA-65"])?;
+        assert_eq!(code, Some(0), "{err}");
+        let record = record??;
+        let log_key = std::fs::read_to_string(format!("{log}/receipt-public-key.pem"))?;
+        let trusted =
+            scitt::receipt::TrustedLog::with_key(scitt::key::PublicKey::from_pem(&log_key)?);
+        for s in record["statements"].as_array().ok_or("statements")? {
+            assert_eq!(s["status"], 201, "{s}");
+            let bytes = |name: &str| -> Result<Vec<u8>, TestError> {
+                Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(s[name].as_str().ok_or("not a string")?)?)
+            };
+            let (statement, receipt) = (bytes("statement")?, bytes("receipt")?);
+            let statement = scitt::statement::Statement::read(&statement)?;
+            let receipt = scitt::receipt::Receipt::read(&receipt)?;
+            let _registered = receipt.verify_statement(&statement.verify(&public)?, &trusted)?;
+        }
+
+        let ec_key = private("ec.key", &ec_key)?;
+        let (err, _, record) = forward("ec", &ec_key, &[])?;
+        let record = record??;
+        assert_eq!(record["statements"][0]["status"], 400, "{err}\n{record}");
+        let (err, code, _) = forward("refused", &ec_key, &["--signature-algorithms", "ML-DSA-65"])?;
+        assert_eq!(code, Some(2), "{err}");
+        assert!(
+            err.contains("signs ES256") && err.contains("--signature-algorithms"),
+            "{err}"
+        );
+        Ok(())
+    })();
+    let _ = child.kill();
+    let _ = child.wait();
+    outcome
 }

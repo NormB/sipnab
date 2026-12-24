@@ -65,12 +65,17 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "relay",
             "fleet",
             "tls",
+            "signatures",
         ]
         .as_slice(),
     );
+    // [signatures] says which signature algorithms count, for the vCons
+    // sipnab reads and signs and the statements it registers.
+    // docs/vcon.md, "Which signature algorithms count".
+    m.insert("signatures", ["algorithms"].as_slice());
     // [tls] chooses the TLS profile of every TLS client and listener.
     // docs/tls-cnsa2.md.
-    m.insert("tls", ["profile"].as_slice());
+    m.insert("tls", ["profile", "allow_classical_tls"].as_slice());
     // [fleet] makes this run a fleet member that reports its heartbeat to a
     // fleet center (`sipnab fleet serve`). docs/fleet.md.
     m.insert(
@@ -79,6 +84,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "report_url",
             "report_token_file",
             "report_ca_file",
+            "report_client_cert_file",
+            "report_client_key_file",
             "spool_dir",
             "heartbeat_secs",
             "spool_max_files",
@@ -93,6 +100,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "history_hours",
             "drill_max_mib",
             "answer_asks",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -331,6 +339,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "plain_http",
+            "insecure_plain_http_on_network",
         ]
         .as_slice(),
     );
@@ -343,6 +353,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "tls_key",
             "tls_client_ca",
             "tls_client_auth",
+            "plain_http",
+            "insecure_plain_http_on_network",
         ]
         .as_slice(),
     );
@@ -350,7 +362,14 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     // deployment fixes once rather than types on every run.
     m.insert(
         "metrics",
-        ["allowed_hosts", "tls_cert", "tls_key"].as_slice(),
+        [
+            "allowed_hosts",
+            "tls_cert",
+            "tls_key",
+            "plain_http",
+            "insecure_plain_http_on_network",
+        ]
+        .as_slice(),
     );
     m.insert(
         "hep",
@@ -378,6 +397,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "auth_file",
             "ca",
             "extra_ca",
+            "client_cert",
+            "client_key",
             "done",
             "failed",
             "interval",
@@ -393,6 +414,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "scitt_sign_cert",
             "scitt_issuer",
             "content_type",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -406,12 +428,15 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "auth_file",
             "ca",
             "extra_ca",
+            "client_cert",
+            "client_key",
             "decrypt_key",
             "signer_ca",
             "signer_sha256",
             "timeout",
             "max_response_head",
             "max_size",
+            "allow_http",
         ]
         .as_slice(),
     );
@@ -740,6 +765,9 @@ pub struct Config {
     /// [`TlsConfig`].
     #[serde(default)]
     pub tls: TlsConfig,
+    /// The signature algorithms that count -- see [`SignaturesConfig`].
+    #[serde(default)]
+    pub signatures: SignaturesConfig,
 }
 
 /// `[fleet]`: report this run's heartbeat to a fleet center
@@ -747,15 +775,25 @@ pub struct Config {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct FleetConfig {
-    /// The center's URL, `https://HOST:PORT`; `http://` only to loopback.
+    /// The center's URL, `https://HOST:PORT`.
     /// `--fleet-report-url` overrides it. Unset, the run reports nothing.
     pub report_url: Option<String>,
+    /// Take `http://` in `report_url` and `advertise_url`, to this machine
+    /// only (default: false). `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// A file holding this member's `fleet-report` token, readable by this
     /// user only. `--fleet-report-token-file` overrides it.
     pub report_token_file: Option<PathBuf>,
     /// A PEM CA file to trust for the center instead of the host's bundle.
     /// `--fleet-report-ca-file` overrides it.
     pub report_ca_file: Option<PathBuf>,
+    /// The PEM client certificate this member presents to a center that asks
+    /// for one; needs `report_client_key_file`.
+    /// `--fleet-report-client-cert-file` overrides it.
+    pub report_client_cert_file: Option<PathBuf>,
+    /// The PEM private key of `report_client_cert_file`.
+    /// `--fleet-report-client-key-file` overrides it.
+    pub report_client_key_file: Option<PathBuf>,
     /// The directory heartbeats wait in until the center takes them.
     /// `--fleet-spool-dir` overrides it.
     pub spool_dir: Option<PathBuf>,
@@ -788,7 +826,7 @@ pub struct FleetConfig {
     /// in the center file.
     pub mcp_tools: bool,
     /// The URL of this member's REST API the center pulls drill-downs from,
-    /// `https://HOST:PORT` (`http://` only to loopback), sent in each
+    /// `https://HOST:PORT`, sent in each
     /// heartbeat. Unset, the center cannot pull from this member.
     pub advertise_url: Option<String>,
     /// Answer drill-downs from the capture files this run writes with `-O`
@@ -871,6 +909,13 @@ pub struct ApiConfig {
     /// or `required`. Absent: `required` with `tls_client_ca`, else `off`.
     /// `--api-tls-client-auth` replaces it.
     pub tls_client_auth: Option<ClientAuthMode>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--api-insecure-plain-http-on-network` turns it on.
+    pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--api-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// When a listener that serves HTTPS asks the client for a certificate
@@ -984,6 +1029,14 @@ pub struct MetricsConfig {
     pub tls_cert: Option<String>,
     /// PEM private key for `tls_cert`. `--metrics-tls-key` replaces it.
     pub tls_key: Option<String>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--metrics-insecure-plain-http-on-network` turns it
+    /// on.
+    pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--metrics-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// `[tls]`: the TLS profile every TLS client and listener of this run uses.
@@ -991,19 +1044,130 @@ pub struct MetricsConfig {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct TlsConfig {
-    /// `hybrid` (the default) or `cnsa2`; see [`TlsProfile`].
+    /// `hybrid` (the default), `approved` or `cnsa2`; see [`TlsProfile`].
     pub profile: Option<TlsProfile>,
+    /// Whether a TLS peer without a post-quantum key exchange (ML-KEM, FIPS
+    /// 203) will do, and TLS 1.2; unset is true. False is TLS 1.3 alone, with
+    /// X25519MLKEM768 or SecP256r1MLKEM768.
+    /// `--allow-classical-tls` and `--no-classical-tls` replace it.
+    pub allow_classical_tls: Option<bool>,
+}
+
+impl TlsConfig {
+    /// Whether the file allows a classical key exchange, for a command
+    /// without the flags.
+    #[must_use]
+    pub fn allows_classical(&self) -> bool {
+        self.allow_classical_tls.unwrap_or(true)
+    }
+}
+
+/// `[signatures]`: the signature algorithms that count, for what sipnab
+/// verifies and for what it signs. `--signature-algorithms` replaces it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SignaturesConfig {
+    /// The algorithms allowed, by their JOSE names; unset allows every one of
+    /// [`SignatureAlgorithm::ALL`].
+    pub algorithms: Option<Vec<SignatureAlgorithm>>,
+}
+
+impl SignaturesConfig {
+    /// Refuse an empty list, which would refuse every signature.
+    ///
+    /// # Errors
+    /// `crate::Error::ConfigInvalid`, naming the key.
+    pub fn validate(&self) -> Result<(), crate::Error> {
+        if self.algorithms.as_ref().is_some_and(Vec::is_empty) {
+            return Err(crate::Error::ConfigInvalid(
+                "[signatures] algorithms is empty, which allows no signature: name at least \
+                 one algorithm, or leave the key out to allow all"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A signature algorithm sipnab signs and verifies with, by its JOSE name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum SignatureAlgorithm {
+    /// RSASSA-PKCS1-v1_5 with SHA-256
+    /// ([RFC 7518 section 3.3](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3)).
+    #[serde(rename = "RS256")]
+    Rs256,
+    /// ECDSA on P-256 with SHA-256
+    /// ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
+    #[serde(rename = "ES256")]
+    Es256,
+    /// ML-DSA-44 of FIPS 204, by the names of
+    /// [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html).
+    #[serde(rename = "ML-DSA-44")]
+    MlDsa44,
+    /// ML-DSA-65 of FIPS 204.
+    #[serde(rename = "ML-DSA-65")]
+    MlDsa65,
+    /// ML-DSA-87 of FIPS 204.
+    #[serde(rename = "ML-DSA-87")]
+    MlDsa87,
+}
+
+impl SignatureAlgorithm {
+    /// Every algorithm, in the order `--help` lists them.
+    pub const ALL: [Self; 5] = [
+        Self::Rs256,
+        Self::Es256,
+        Self::MlDsa44,
+        Self::MlDsa65,
+        Self::MlDsa87,
+    ];
+
+    /// Its JOSE `alg`, the name the flag and the config key take.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Rs256 => "RS256",
+            Self::Es256 => "ES256",
+            Self::MlDsa44 => "ML-DSA-44",
+            Self::MlDsa65 => "ML-DSA-65",
+            Self::MlDsa87 => "ML-DSA-87",
+        }
+    }
+
+    /// The algorithm whose JOSE `alg` is `name`, compared exactly.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
+
+    /// Whether it is post-quantum: ML-DSA of FIPS 204.
+    #[must_use]
+    pub const fn is_post_quantum(self) -> bool {
+        matches!(self, Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87)
+    }
+}
+
+impl std::fmt::Display for SignatureAlgorithm {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// Which algorithms sipnab's TLS endpoints offer and accept
-/// (`--tls-profile`, `[tls] profile`). docs/tls-cnsa2.md.
+/// (`--tls-profile`, `[tls] profile`). docs/post-quantum-tls.md and
+/// docs/tls-cnsa2.md.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsProfile {
-    /// TLS 1.3 and 1.2; key exchange X25519MLKEM768 first, then X25519,
-    /// secp256r1 and secp384r1; every certificate type rustls verifies.
+    /// TLS 1.3 and 1.2; key exchange X25519MLKEM768 first, then
+    /// SecP256r1MLKEM768, X25519, secp256r1 and secp384r1; every certificate
+    /// type rustls verifies.
     #[default]
     Hybrid,
+    /// `hybrid` without the two algorithms no NIST standard approves, plain
+    /// X25519 and ChaCha20-Poly1305: X25519MLKEM768, SecP256r1MLKEM768,
+    /// secp256r1 and secp384r1 with AES-GCM; TLS 1.3 and 1.2. The coming default.
+    Approved,
     /// The CNSA 2.0 profile (draft-becker-cnsa2-tls-profile-06): TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; any peer,
     /// certificate or key that does not meet it is refused.
@@ -1012,13 +1176,14 @@ pub enum TlsProfile {
 
 impl TlsProfile {
     /// Every profile, in the order `--help` lists them.
-    pub const ALL: [Self; 2] = [Self::Hybrid, Self::Cnsa2];
+    pub const ALL: [Self; 3] = [Self::Hybrid, Self::Approved, Self::Cnsa2];
 
     /// The name the flag and the config key take.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Hybrid => "hybrid",
+            Self::Approved => "approved",
             Self::Cnsa2 => "cnsa2",
         }
     }
@@ -1138,6 +1303,9 @@ pub struct VconForwardConfig {
     /// The URL template a `409` is PUT to, `{uuid}` filled in.
     /// `--vcon-forward-replace-url` overrides it.
     pub replace_url: Option<String>,
+    /// Take `http://` in `url`, `replace_url` and `scitt_url`, to this
+    /// machine only (default: false). `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// The file holding the one `Header-Name: value` line that authenticates
     /// the forwarder. `--vcon-forward-auth-file` overrides it;
     /// `--vcon-forward-auth` (or `SIPNAB_VCON_FORWARD_AUTH`) beside it is
@@ -1150,6 +1318,12 @@ pub struct VconForwardConfig {
     /// CA bundle; refused beside `ca`. `--vcon-forward-extra-ca` overrides
     /// it.
     pub extra_ca: Option<PathBuf>,
+    /// The PEM client certificate presented to an `https://` store that asks
+    /// for one; needs `client_key`. `--vcon-forward-client-cert` overrides it.
+    pub client_cert: Option<PathBuf>,
+    /// The PEM private key of `client_cert`. `--vcon-forward-client-key`
+    /// overrides it.
+    pub client_key: Option<PathBuf>,
     /// Where a delivered container goes. `--vcon-forward-done` overrides it.
     pub done: Option<PathBuf>,
     /// Where a refused container goes. `--vcon-forward-failed` overrides it.
@@ -1182,11 +1356,12 @@ pub struct VconForwardConfig {
     /// The only CA file trusted for an `https://` transparency service.
     /// `--vcon-forward-scitt-ca` overrides it.
     pub scitt_ca: Option<PathBuf>,
-    /// The PEM private key the statements are signed with, RSA (RS256) or
-    /// EC P-256 (ES256), readable by its owner only.
+    /// The PEM private key the statements are signed with: ML-DSA, RSA
+    /// (RS256) or EC P-256 (ES256), readable by its owner only.
     /// `--vcon-forward-scitt-sign-key` overrides it.
     pub scitt_sign_key: Option<PathBuf>,
-    /// The PEM certificate chain of `scitt_sign_key`, leaf first.
+    /// The PEM certificate chain of `scitt_sign_key`, leaf first; unset, a
+    /// statement names the key by its thumbprint.
     /// `--vcon-forward-scitt-sign-cert` overrides it.
     pub scitt_sign_cert: Option<PathBuf>,
     /// The statements' issuer (CWT claim `iss`), a URI.
@@ -1511,6 +1686,9 @@ pub struct VconFetchConfig {
     /// The store's base URL, or a URL template holding `{uuid}`.
     /// `--vcon-fetch-url` overrides it.
     pub url: Option<String>,
+    /// Take `http://` in `url`, to this machine only (default: false).
+    /// `--allow-http` turns it on.
+    pub allow_http: Option<bool>,
     /// The file holding the credential. `--vcon-fetch-auth-file` overrides
     /// it.
     pub auth_file: Option<PathBuf>,
@@ -1520,6 +1698,12 @@ pub struct VconFetchConfig {
     /// A CA file trusted for an `https://` store in addition to the host's
     /// CA bundle; refused beside `ca`. `--vcon-fetch-extra-ca` overrides it.
     pub extra_ca: Option<PathBuf>,
+    /// The PEM client certificate presented to an `https://` store that asks
+    /// for one; needs `client_key`. `--vcon-fetch-client-cert` overrides it.
+    pub client_cert: Option<PathBuf>,
+    /// The PEM private key of `client_cert`. `--vcon-fetch-client-key`
+    /// overrides it.
+    pub client_key: Option<PathBuf>,
     /// The RSA private key that decrypts an encrypted container; readable by
     /// its owner only. `--vcon-fetch-decrypt-key` overrides it.
     pub decrypt_key: Option<PathBuf>,
@@ -1721,6 +1905,13 @@ pub struct McpConfig {
     /// or `required`. Absent: `required` with `tls_client_ca`, else `off`.
     /// `--mcp-tls-client-auth` replaces it.
     pub tls_client_auth: Option<ClientAuthMode>,
+    /// Serve plain HTTP on an address that is not loopback, without a
+    /// certificate: only for a TLS proxy in front, as in a container
+    /// (default: false). `--mcp-insecure-plain-http-on-network` turns it on.
+    pub insecure_plain_http_on_network: Option<bool>,
+    /// Serve plain HTTP on a loopback address, without a certificate
+    /// (default: false). `--mcp-plain-http` turns it on.
+    pub plain_http: Option<bool>,
 }
 
 /// `[actions]`: what may change another system, per target, as a list of the
@@ -2437,9 +2628,17 @@ pub struct VconEnrichConfig {
     /// The `[[vcon.rule]]` names whose calls it enriches.
     #[serde(default)]
     pub rules: Vec<String>,
-    /// An `http://` (loopback only) or `https://` URL the request is POSTed to.
+    /// The `https://` URL the request is POSTed to.
     #[serde(default)]
     pub url: Option<String>,
+    /// Take `http://` in `url`, to this machine only. Default `false`.
+    /// `--allow-http` turns it on.
+    #[serde(default)]
+    pub allow_http: Option<bool>,
+    /// The only CA file (PEM) trusted for an `https://` service. Default: the
+    /// host's CA bundle.
+    #[serde(default)]
+    pub ca: Option<std::path::PathBuf>,
     /// A program run per call, reading the request on stdin and answering on
     /// stdout. Exactly one of `url` and `command`.
     #[serde(default)]
@@ -4510,6 +4709,17 @@ pub struct ConfigOrigin {
 }
 
 impl Config {
+    /// Turn on every `allow_http` key, as `--allow-http` does: plain HTTP to
+    /// this machine for each destination of the run.
+    pub fn allow_http_everywhere(&mut self) {
+        self.fleet.allow_http = Some(true);
+        self.vcon_forward.allow_http = Some(true);
+        self.vcon_fetch.allow_http = Some(true);
+        for service in &mut self.vcon.enrich {
+            service.allow_http = Some(true);
+        }
+    }
+
     /// Reject a path-valued key set to the empty string.
     ///
     /// Each flag paired with one of these keys refuses an empty path, and an
@@ -4519,7 +4729,7 @@ impl Config {
     /// # Errors
     /// `crate::Error::ConfigInvalid`, naming the first such key.
     pub fn validate_paths(&self) -> Result<(), crate::Error> {
-        let keys: [(&str, Option<&Path>); 37] = [
+        let keys: [(&str, Option<&Path>); 41] = [
             ("[hep] tls_ca", self.hep.tls_ca.as_deref()),
             ("[hep] tls_extra_ca", self.hep.tls_extra_ca.as_deref()),
             ("[hep] tls_cert", self.hep.tls_cert.as_deref()),
@@ -4565,6 +4775,14 @@ impl Config {
                 self.vcon_forward.extra_ca.as_deref(),
             ),
             (
+                "[vcon_forward] client_cert",
+                self.vcon_forward.client_cert.as_deref(),
+            ),
+            (
+                "[vcon_forward] client_key",
+                self.vcon_forward.client_key.as_deref(),
+            ),
+            (
                 "[vcon_forward] scitt_auth_file",
                 self.vcon_forward.scitt_auth_file.as_deref(),
             ),
@@ -4588,6 +4806,14 @@ impl Config {
             ),
             ("[vcon_fetch] ca", self.vcon_fetch.ca.as_deref()),
             ("[vcon_fetch] extra_ca", self.vcon_fetch.extra_ca.as_deref()),
+            (
+                "[vcon_fetch] client_cert",
+                self.vcon_fetch.client_cert.as_deref(),
+            ),
+            (
+                "[vcon_fetch] client_key",
+                self.vcon_fetch.client_key.as_deref(),
+            ),
             (
                 "[vcon_fetch] decrypt_key",
                 self.vcon_fetch.decrypt_key.as_deref(),
@@ -4767,7 +4993,7 @@ impl Config {
         let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: "<inline>".to_string(),
-                source: e,
+                source: toml_error(content, e),
             })?;
         // An old name of a renamed key is read, so it is not unknown.
         migrate_aliases(&mut value, KEY_ALIASES);
@@ -4899,7 +5125,7 @@ impl Config {
         let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: display.clone(),
-                source: e,
+                source: toml_error(content, e),
             })?;
 
         for warning in migrate_aliases(&mut value, aliases) {
@@ -4918,7 +5144,7 @@ impl Config {
         // rather than re-parsing the string a second time.
         value.try_into().map_err(|e| crate::Error::ConfigParse {
             path: display,
-            source: e,
+            source: toml_error(content, e),
         })
     }
 
@@ -4931,6 +5157,56 @@ impl Config {
     pub fn dump(&self) -> Result<String, crate::Error> {
         toml::to_string_pretty(self).map_err(|e| crate::Error::ConfigSerialize(e.to_string()))
     }
+}
+
+/// What is wrong with the TOML text `input`: the line and the column of
+/// `span`, and `message` with "a string" for each string it quotes.
+fn toml_problem(input: &str, span: Option<std::ops::Range<usize>>, message: &str) -> String {
+    let place = span
+        .and_then(|span| input.get(..span.start))
+        .map_or_else(String::new, |before| {
+            let line = before.matches('\n').count() + 1;
+            let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+            format!("line {line}, column {column}: ")
+        });
+    // serde quotes the value it found as `string "..."`, escaped.
+    let mut said = String::new();
+    let mut rest = message;
+    while let Some((before, quoted)) = rest.split_once("string \"") {
+        said.push_str(before);
+        said.push_str("a string");
+        let mut escaped = false;
+        let end = quoted.find(|c: char| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        });
+        rest = end.map_or("", |end| &quoted[end + 1..]);
+    }
+    format!("{place}{said}{rest}")
+}
+
+/// `e`, an error in the TOML text `input`, as an error that names the line,
+/// the column and the key ([`toml_problem`]): one form for every TOML file.
+pub(crate) fn toml_error(input: &str, mut e: toml::de::Error) -> toml::de::Error {
+    use serde::de::Error as _;
+    // Without its input the error adds the key instead of the line.
+    let span = e.span();
+    e.set_input(None);
+    let said = e.to_string().trim_end().replace('\n', " ");
+    toml::de::Error::custom(toml_problem(input, span, &said))
+}
+
+/// Read the text of a sipnabrc document that a save adds to.
+///
+/// # Errors
+///
+/// `crate::Error::ConfigInvalid` when it is not valid TOML.
+fn sipnabrc_document(existing: &str) -> Result<toml_edit::DocumentMut, crate::Error> {
+    existing.parse().map_err(|e: toml_edit::TomlError| {
+        let e = toml_problem(existing, e.span(), e.message());
+        crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}"))
+    })
 }
 
 /// Surgically update the `[names.manual]` table of a sipnabrc document.
@@ -4951,11 +5227,9 @@ pub fn upsert_manual_mappings(
     existing: &str,
     entries: &[(String, String)],
 ) -> Result<String, crate::Error> {
-    use toml_edit::{DocumentMut, Item, Table, value};
+    use toml_edit::{Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
 
     // Ensure [names] exists and is a table.
     if doc.get("names").is_none() {
@@ -4986,11 +5260,9 @@ pub fn upsert_manual_mappings(
 /// `crate::Error::ConfigInvalid` when `existing` is not valid TOML or
 /// `[display]` exists but is not a table. Pure — no filesystem access.
 pub fn upsert_display_columns(existing: &str, columns: &[String]) -> Result<String, crate::Error> {
-    use toml_edit::{Array, DocumentMut, Item, Table, value};
+    use toml_edit::{Array, Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
 
     if doc.get("display").is_none() {
         doc["display"] = Item::Table(Table::new());
@@ -5024,11 +5296,9 @@ pub fn upsert_named_filter(
     name: &str,
     definition: &str,
 ) -> Result<String, crate::Error> {
-    use toml_edit::{DocumentMut, Item, Table, value};
+    use toml_edit::{Item, Table, value};
 
-    let mut doc = existing
-        .parse::<DocumentMut>()
-        .map_err(|e| crate::Error::ConfigInvalid(format!("sipnabrc is not valid TOML: {e}")))?;
+    let mut doc = sipnabrc_document(existing)?;
     if doc.get("filters").is_none() {
         doc["filters"] = Item::Table(Table::new());
     }
@@ -5354,6 +5624,26 @@ pub fn default_user_config_path() -> Option<PathBuf> {
     )
 }
 
+/// The file the terminal UI saves into in a run started with `--config
+/// explicit` and, with `skip_default`, `--no-config`: [`save_target`] of the
+/// file [`Config::load`] reads for them. `None` when no file may be written.
+/// Reads the environment and looks for the files.
+pub fn tui_save_file(explicit: Option<&str>, skip_default: bool) -> Option<PathBuf> {
+    let loaded = if skip_default {
+        None
+    } else {
+        explicit
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("SIPNAB_CONFIG")
+                    .map(PathBuf::from)
+                    .filter(|p| p.exists())
+            })
+            .or_else(|| pick_config(&default_config_paths(), Path::exists).0)
+    };
+    save_target(loaded.as_deref(), default_user_config_path().as_deref()).ok()
+}
+
 /// Write the current manual name mappings into the `[names.manual]` table of the
 /// sipnabrc at `path`, preserving the rest of the file (see
 /// [`upsert_manual_mappings`]). Creates the file and parent directory if needed.
@@ -5502,6 +5792,34 @@ mod tests {
             ..VconConfig::default()
         };
         assert!(good.validate().is_ok());
+    }
+
+    /// An error in a file names the line, the column and what is wrong, and a
+    /// value of the wrong type is named by its key.
+    #[test]
+    fn a_toml_error_names_the_place_and_not_the_text() -> Result<(), TestError> {
+        for (text, says) in [
+            ("[capture]\nsnaplen = = 5\n", "line 2, column "),
+            ("[capture]\n\n  device = \"eth0\n", "column "),
+            (
+                "[capture]\nsnaplen = \"many \\\"x\\\" y\"\n",
+                "in `capture.snaplen`",
+            ),
+        ] {
+            let e = Config::parse_toml_with_env(text, None, &|_| None)
+                .err()
+                .ok_or("it parsed")?;
+            for said in [format!("{e}"), format!("{e:?}")] {
+                assert!(said.contains(says), "{says}: {said}");
+                for part in ["eth0", "many", "= 5"] {
+                    assert!(!said.contains(part), "{part}: {said}");
+                }
+            }
+        }
+        let e = upsert_display_columns("[display]\ncolor = \"auto\n", &[]);
+        let e = e.err().ok_or("it was read")?.to_string();
+        assert!(e.contains("column ") && !e.contains("auto"), "{e}");
+        Ok(())
     }
 
     // ── parse_portrange ────────────────────────────────────────────────

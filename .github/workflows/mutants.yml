@@ -18,7 +18,7 @@ name: Mutation testing
 #
 # Never per pull request: about 550 mutants, each a rebuild of the library's
 # test binary and a run of its unit tests. Weekly, by hand, and on a push to
-# main that changes this file or the scope, where it runs ONE shard to show
+# main that changes this file, the scope or the shared key-file reader, where it runs ONE shard to show
 # the workflow still works before a scheduled run depends on it.
 on:
   schedule:
@@ -36,6 +36,7 @@ on:
     paths:
       - '.github/workflows/mutants.yml'
       - '.cargo/mutants.toml'
+      - 'crates/sipnab-common/src/private_file.rs'
 
 permissions:
   contents: read
@@ -111,6 +112,26 @@ jobs:
             0|2|3) ;;
             *) echo "::error::cargo mutants could not measure shard $SHARD (exit status $rc)"; exit 1 ;;
           esac
+
+      # The rule for a file that holds a secret is in sipnab-common, which has
+      # none of the features .cargo/mutants.toml names. So it runs apart, with
+      # its own tests, once: beside the first shard, whose lists it joins.
+      - name: Test the mutants of sipnab-common's secret-file rule
+        if: matrix.shard == 0
+        run: |
+          set -uo pipefail
+          rc=0
+          cargo mutants --in-place --no-config --no-shuffle \
+            -p sipnab-common --features fleet \
+            -f crates/sipnab-common/src/private_file.rs --output common || rc=$?
+          echo "cargo mutants exit status: $rc"
+          case "$rc" in
+            0|2|3) ;;
+            *) echo "::error::cargo mutants could not measure sipnab-common (exit status $rc)"; exit 1 ;;
+          esac
+          for list in caught missed timeout unviable; do
+            cat "common/mutants.out/$list.txt" >> "mutants.out/$list.txt"
+          done
 
       # A shard with no outcome file measured nothing, whatever the exit
       # status said.

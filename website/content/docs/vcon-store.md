@@ -184,8 +184,8 @@ status and moves the file to `spool/delivered`. The log line has this form
 (here from the local stand-in on `127.0.0.1:18777`, not the hosted store):
 
 ```text
-INFO sipnab::app::vcon_forward: vCon forwarder watching 'spool', delivering to http://127.0.0.1:18777/v1/vcons
-INFO sipnab::app::vcon_forward: delivered 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 201; moved to 'spool/delivered'
+INFO sipnab::app::vcon_forward: vCon forwarder watching 'spool', delivering to https://127.0.0.1:18777/v1/vcons
+INFO sipnab::app::vcon_forward: delivered 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST https://127.0.0.1:18777/v1/vcons answered 201; moved to 'spool/delivered'
 ```
 
 With `--vcon-forward-once`, the exit status is:
@@ -248,7 +248,7 @@ After one delivery and one refusal, it reads:
         "method": "POST",
         "reason": null,
         "status": 409,
-        "url": "http://127.0.0.1:18777/v1/vcons"
+        "url": "https://127.0.0.1:18777/v1/vcons"
       }
     }
   ],
@@ -277,7 +277,7 @@ then reads the held copy and compares the two:
 The log line reads:
 
 ```text
-WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json. Why: the store holds an earlier version with less in it, and named no version to replace (no ETag), so it was not replaced
+WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST https://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json. Why: the store holds an earlier version with less in it, and named no version to replace (no ETag), so it was not replaced
 ```
 
 To replace the held copy instead, name the store's `PUT` endpoint with
@@ -381,7 +381,7 @@ More:
   - Fix the token and run it again. The log line reads:
 
     ```text
-    ERROR sipnab::app::vcon_forward: vCon forwarder stopped: POST http://127.0.0.1:18777/v1/vcons answered 401 for 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: "{"error":"unauthorized"}". A 401 refuses the credentials or the client for every container alike, so nothing more is sent and every container stays in the spool. Check the credential, and that nothing replaces the User-Agent: a Cloudflare front refuses some clients with a 403 whose body names error code 1010
+    ERROR sipnab::app::vcon_forward: vCon forwarder stopped: POST https://127.0.0.1:18777/v1/vcons answered 401 for 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: "{"error":"unauthorized"}". A 401 refuses the credentials or the client for every container alike, so nothing more is sent and every container stays in the spool. Check the credential, and that nothing replaces the User-Agent: a Cloudflare front refuses some clients with a 403 whose body names error code 1010
     ```
 
 - **The forwarder exits `3` and logs `403` with `error code: 1010`.**

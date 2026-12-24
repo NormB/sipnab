@@ -125,7 +125,9 @@ src/
 ├── config.rs             # sipnabrc parsing/merging (toml_edit for surgical writes)
 ├── pipeline.rs           # THE shared per-packet protocol router (all four paths)
 ├── parallel.rs           # --cores N: shard-by-host-pair offline reconstruction
-├── auth.rs / crypto.rs   # HMAC bearer tokens for api/mcp
+├── auth.rs               # HMAC bearer tokens for api/mcp
+├── crypto.rs / crypto/   # all cryptography that protects sipnab's own data, on one library (aws-lc-rs)
+├── analysis_crypto.rs / analysis_crypto/ # cryptography that only reads captured traffic (SRTP, TLS, DTLS, --tls-key); protects nothing
 ├── analysis.rs           # capture-level verdict behind --analyze / find_problems
 ├── expect.rs             # capture thresholds as a pass/fail gate (--expect, REST, MCP evaluate_expectations)
 ├── provenance.rs         # capture identity + store generation (frame pointers)
@@ -143,7 +145,7 @@ src/
 │   ├── parse.rs          # link/IP/transport decap → ParsedPacket
 │   ├── reassembly.rs     # IPv4/IPv6 fragments + TCP segments (RFC-annotated)
 │   ├── hep.rs            # HEP v1/v2/v3 in, v3 out (Homer)
-│   ├── tls.rs / decrypt.rs / dtls.rs / rsa_key.rs   # TLS record decryption (tls feature)
+│   ├── tls.rs / decrypt.rs / dtls.rs   # TLS record decryption (tls feature)
 │   ├── websocket.rs      # WS frame unwrap (SIP over WebSocket)
 │   ├── tunnel/           # MPLS/PPPoE/GTP-U/VXLAN/NSH decap → one offset each
 │   ├── uprobe/           # eBPF uprobe TLS plaintext source (bpf feature)
@@ -201,6 +203,7 @@ src/
 │   ├── save.rs / help.rs / theme.rs
 ├── wasm.rs               # wasm-bindgen browser surface (wasm feature)
 └── test_utils.rs         # shared SIP message builder for tests
+crates/sipnab-common/     # what more than one sipnab program uses, no capture code: the secret-file rule, sealed files, delivery positions
 crates/sipnab-audio/      # rodio/ALSA playback plugin, dlopen'd (no libasound NEEDED)
 fuzz/                     # cargo-fuzz targets (28), out-of-workspace; weekly run via .github/workflows/fuzz.yml
 tests/property_test.rs    # proptest properties (SIP/SDP round-trip, filter-DSL total-function)

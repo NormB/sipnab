@@ -15,6 +15,7 @@
 
 #![cfg(feature = "mcp")]
 
+use sipnab::mcp::shape::fence_field;
 use support::TestError;
 
 #[path = "support/mcp.rs"]
@@ -63,9 +64,14 @@ fn a_siprec_invite_yields_its_metadata_through_the_tool() -> Result<(), TestErro
         "a dialog whose INVITE carries rs-metadata is recorded: {v}"
     );
     let sr = &v["siprec"];
-    assert_eq!(sr["session_id"], "4f1c0a2e");
     assert_eq!(
-        sr["mode"], "complete",
+        sr["session_id"],
+        fence_field("4f1c0a2e"),
+        "the session's id: {sr}"
+    );
+    assert_eq!(
+        sr["mode"],
+        fence_field("complete"),
         "the mode comes from <datamode>, which is what an SRC writes: {sr}"
     );
     assert_eq!(
@@ -93,20 +99,24 @@ fn each_recorded_stream_names_the_party_that_sends_it() -> Result<(), TestError>
     let owner = |id: &str| -> Result<serde_json::Value, String> {
         Ok(streams
             .iter()
-            .find(|s| s["stream_id"] == id)
+            .find(|s| s["stream_id"] == fence_field(id))
             .ok_or_else(|| format!("stream {id} present"))?["participant_id"]
             .clone())
     };
-    assert_eq!(owner("1a2b3c4d")?, "9b2d1f00", "Alice's audio is Alice's");
+    assert_eq!(
+        owner("1a2b3c4d")?,
+        fence_field("9b2d1f00"),
+        "Alice's audio is Alice's"
+    );
     assert_eq!(
         owner("2b3c4d5e")?,
-        "9b2d1f00",
+        fence_field("9b2d1f00"),
         "and so is her video -- a second stream for one party is the audio and \
          video case, which is the reason labels matter"
     );
     assert_eq!(
         owner("3c4d5e6f")?,
-        "c7e40a13",
+        fence_field("c7e40a13"),
         "Bob's audio is Bob's, though Alice receives it: <recv> is not ownership"
     );
     Ok(())
@@ -124,7 +134,7 @@ fn each_recorded_stream_carries_its_m_line_label() -> Result<(), TestError> {
         .collect();
     assert_eq!(
         labels,
-        ["0", "1", "2"],
+        ["0", "1", "2"].map(fence_field),
         "the SDP label is the only route from a recorded stream to the media \
          description it was cut from"
     );
@@ -138,10 +148,15 @@ fn a_participants_identity_reaches_the_agent() -> Result<(), TestError> {
     let ps = v["siprec"]["participants"]
         .as_array()
         .ok_or("participants")?;
-    assert_eq!(ps[0]["aor"], "sip:alice@example.invalid");
-    assert_eq!(ps[0]["name"], "Alice");
     assert_eq!(
-        ps[1]["aor"], "sip:bob@example.invalid",
+        ps[0]["aor"],
+        fence_field("sip:alice@example.invalid"),
+        "the recorder wrote it"
+    );
+    assert_eq!(ps[0]["name"], fence_field("Alice"), "{}", ps[0]);
+    assert_eq!(
+        ps[1]["aor"],
+        fence_field("sip:bob@example.invalid"),
         "the second nameID is self-closing, which is what an SRC writes when \
          it has no display name: {ps:?}"
     );

@@ -263,12 +263,12 @@ fn read_bounded(src: &mut dyn Read, max: usize) -> io::Result<Zeroizing<Vec<u8>>
 /// # Errors
 ///
 /// When the file cannot be opened or read, fails
-/// [`crate::privilege::permission_refusal`], is
+/// [`sipnab_common::private_file::permission_refusal`], is
 /// larger than [`MAX_PASSWORD_FILE_BYTES`], holds a line that is too long, or
 /// holds no password at all. `what` names the source in every message.
 pub fn read_password_file(path: &Path, what: &str) -> Result<Vec<ArchivePassword>, String> {
     let shown = path.display();
-    let mut file = crate::privilege::open_private_file(path, what)?;
+    let mut file = sipnab_common::private_file::open_private_file(path, what)?;
     let buf = read_bounded(&mut file, MAX_PASSWORD_FILE_BYTES).map_err(|e| {
         format!("{what} '{shown}': {e}; a password file holds one password per line")
     })?;
@@ -1207,8 +1207,8 @@ pub fn run_candidates() -> (Vec<Candidate>, Option<Encoding>) {
 mod tests {
     use super::*;
     #[cfg(unix)]
-    use crate::privilege::current_uid;
-    use crate::privilege::permission_refusal;
+    use sipnab_common::private_file::current_uid;
+    use sipnab_common::private_file::permission_refusal;
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;

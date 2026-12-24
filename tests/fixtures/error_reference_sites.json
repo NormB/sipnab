@@ -188,7 +188,7 @@
       "call": "error!(\"{e:#}\")",
       "count": 1,
       "carries": [],
-      "why": "install_tls_profile in bootstrap.rs prints install_profile's only error, the ensure! literal \"the TLS profile is already {set}; it cannot change to {profile} in a run\" in tls_files.rs. It cannot print from the command line: each process installs its profile once, since sipnab g729 and sipnab fleet return at main's step 0b before run_config_steps installs one; src/tls_files/cnsa2_tests.rs checks the refusal itself."
+      "why": "install_tls_rules in bootstrap.rs prints install_rules's only error, the ensure! literal \"the TLS profile is already {set}; it cannot change to {profile} in a run\" in tls_files.rs. It cannot print from the command line: each process installs its profile once, since sipnab g729 and sipnab fleet return at main's step 0b before run_config_steps installs one; src/tls_files/cnsa2_tests.rs checks the refusal itself."
     },
     {
       "file": "src/app/bootstrap.rs",
@@ -213,7 +213,7 @@
         "{from}: {e}",
         "{from}: Unknown alert rule '{}': expected one of {} (reg-flood is accepted for reg_flood)"
       ],
-      "why": "check_alert_rule in bootstrap.rs (three format! literals), and MemberPlan::resolve in fleet_member.rs, whose format! literals are sites of that file (its other refusals are fixed strings, and a token file it cannot open is privilege::open_private_file's message)."
+      "why": "check_alert_rule in bootstrap.rs (three format! literals), and MemberPlan::resolve in fleet_member.rs, whose format! literals are sites of that file (its other refusals are fixed strings, and a token file it cannot open is private_file::open_private_file's message)."
     },
     {
       "file": "src/app/bootstrap.rs",
@@ -303,15 +303,6 @@
         "{uuid}: written to {}, but the schema refuses it ({} finding(s)): {}"
       ],
       "why": "describe() WARN arm in vcon_fetch.rs."
-    },
-    {
-      "file": "src/app/vcon_forward.rs",
-      "call": "warn!(\"{warning}\")",
-      "count": 1,
-      "carries": [
-        "{endpoint} is plain http to another machine: the auth header and every container cross the network unencrypted. Use https:// for anything but loopback"
-      ],
-      "why": "plaintext_warning in vcon_forward.rs."
     },
     {
       "file": "src/cli.rs",
@@ -559,9 +550,16 @@
     {
       "file": "src/app/bootstrap.rs",
       "call": "PlanError { exit_code: 1, message: e.to_string(), }",
-      "count": 13,
+      "count": 14,
       "carries": [],
-      "why": "All 13 occurrences in src/app/bootstrap.rs::load_config carry crate::Error from Config::load and the [section] validate() methods in src/config.rs; those build text as Error::ConfigInvalid(format!(..)) (not an extracted kind) and Config::load also carries io and toml library Display (ConfigRead/ConfigParse)."
+      "why": "All 14 occurrences in src/app/bootstrap.rs::load_config carry crate::Error from Config::load and the [section] validate() methods in src/config.rs; those build text as Error::ConfigInvalid(format!(..)) (not an extracted kind) and Config::load also carries io and toml library Display (ConfigRead/ConfigParse)."
+    },
+    {
+      "file": "src/app/bootstrap.rs",
+      "call": "error!(\"{e}\")",
+      "count": 1,
+      "carries": [],
+      "why": "install_signature_algorithms: src/output/vcon_jose.rs::install_allowed_algorithms (out of scope) refuses a second, different list. main calls it once, so no run prints it."
     },
     {
       "file": "src/app/bootstrap.rs",
@@ -747,10 +745,10 @@
     },
     {
       "file": "src/app/vcon_fetch.rs",
-      "call": "warn!(\"{warning}\")",
+      "call": "warn!(\"{url}: {why}\")",
       "count": 1,
       "carries": [],
-      "why": "src/app/vcon_forward.rs::plaintext_warning (different in-scope file, format! not a site); the same text is carried under the vcon_forward.rs site."
+      "why": "One entry of src/output/vcon_jose.rs::Unwrapped::not_verified (out of scope): which signature of a fetched container did not count, and why."
     },
     {
       "file": "src/app/vcon_forward.rs",

@@ -2,7 +2,8 @@
 
 Under the default TLS profile, `hybrid`, every TLS connection sipnab makes
 offers one hybrid key exchange first, X25519MLKEM768, and its listeners
-agree on it with a client that lists it first. A peer without it gets a
+agree on it with a client that lists it first. From 0.6.0 on, a second one,
+SecP256r1MLKEM768, follows it. A peer without either gets a
 classical group. This page says what that protects, which connections it
 covers, and how to check which group a connection agreed. It applies from
 release 0.5.283. Earlier releases built their TLS on rustls's ring
@@ -19,6 +20,9 @@ On this page:
 - [Certificates and compatible peers](#certificates-and-compatible-peers)
 - [CNSA 2.0](#cnsa-2-0)
 - [What each connection uses](#what-each-connection-uses)
+- [Refuse a classical key exchange](#refuse-a-classical-key-exchange)
+- [A post-quantum certificate](#a-post-quantum-certificate)
+- [The coming default](#the-coming-default)
 - [Before you start](#before-you-start)
 - [Check a listener](#check-a-listener)
 - [Check that a connection agreed on the hybrid group](#check-that-a-connection-agreed-on-the-hybrid-group)
@@ -42,7 +46,8 @@ On this page:
   messages over HEP, vCons on their way to a store, API and MCP answers,
   tokens.
 - **What stays classical.** Under `hybrid`, the certificates (RSA, ECDSA or
-  Ed25519) and their signatures. Certificates and signatures authenticate the
+  Ed25519) and their signatures, unless you use one with an ML-DSA key
+  ([A post-quantum certificate](#a-post-quantum-certificate)). Certificates and signatures authenticate the
   handshake as it happens. Breaking the signature algorithm later does not
   decrypt recorded traffic: every key exchange sipnab's TLS does is
   ephemeral, the hybrid or
@@ -56,9 +61,11 @@ On this page:
   client that authenticates with a certificate, in new connections.
   TLS 1.2 has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
-- **The fallback.** Under `hybrid`, a peer without the hybrid group, such as
+- **The fallback.** Under `hybrid`, a peer without a hybrid group, such as
   one built on OpenSSL before 3.5, agrees on a classical group (X25519,
-  secp256r1 or secp384r1), and the connection goes ahead.
+  secp256r1 or secp384r1), and the connection goes ahead. From 0.6.0 on,
+  `--no-classical-tls` refuses such a peer
+  ([Refuse a classical key exchange](#refuse-a-classical-key-exchange)).
 - **The implementation.** The ML-KEM and X25519 code is AWS-LC's, through
   rustls and its aws-lc-rs provider ([`src/tls_files.rs`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs), `provider`).
   sipnab does not build AWS-LC in its FIPS mode, and is not a FIPS 140-3
@@ -133,7 +140,7 @@ agrees on X25519MLKEM768 with an ECDSA certificate.
   TLS only. The uprobe
   capture reads plaintext inside a wolfSSL process on the same host, and
   does not link wolfSSL either.
-- **vcon-server.** Release 0.4.21 offers the same groups in the same order,
+- **vcon-server.** Release 0.4.21 offers X25519MLKEM768 first too,
   so `--vcon-forward` to it agrees on X25519MLKEM768.
 
 ## CNSA 2.0
@@ -196,12 +203,14 @@ The project records two more options and has built neither:
   ML-KEM-1024. rustls 0.23.48 does not have it; 0.23.49 does. sipnab stays
   on 0.23.48 for now, because a 0.23.49 server prefers secp384r1 to the
   client's order. When sipnab moves past 0.23.48, the project measures the
-  hybrid and then decides whether to offer it by default.
+  hybrid and then decides whether to offer it by default. Until then
+  `--no-classical-tls` has two groups and not this one.
 
 ## What each connection uses
 
 The table is for the default `hybrid` profile. Under `--tls-profile cnsa2`
-every row offers and accepts ML-KEM-1024 alone.
+every row offers and accepts ML-KEM-1024 alone. Under `--tls-profile
+approved` every row takes [that profile's algorithms](#the-coming-default).
 
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
@@ -219,6 +228,140 @@ first gets it, and one that ranks a classical group first gets that group.
 sipnab as a client sends its hybrid share and an X25519 share in the first
 ClientHello. A server without the hybrid group agrees on a classical
 group, with no extra round trip when that group is X25519.
+
+## Refuse a classical key exchange
+
+Under `hybrid` and `approved`, a peer without a post-quantum key exchange
+still connects, and whoever records that connection now can read it once a
+quantum computer breaks elliptic curves. From 0.6.0 on, one setting refuses
+such peers:
+
+```toml
+[tls]
+allow_classical_tls = false
+```
+
+`--no-classical-tls` does the same for one run. `--allow-classical-tls`
+overrides the file. The commands `sipnab fleet serve`, `inventory`, `members`
+and the other queries take `--no-classical-tls` too. scitt-server has the same
+word for it.
+
+- It holds for every listener and every connection sipnab makes.
+- sipnab then speaks TLS 1.3 alone, with X25519MLKEM768 or SecP256r1MLKEM768
+  ([RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html)). Both need
+  ML-KEM-768 of FIPS 203. There is no fallback: TLS 1.2 has no such group, so
+  it is off.
+- The cipher suites and certificates stay those of the profile. Under `cnsa2`
+  the setting changes nothing: that profile has no classical group.
+- The default is `true`: most clients and servers in use have no ML-KEM yet.
+  Before you set `false`, check each peer
+  ([Check that a connection agreed on the hybrid group](#check-that-a-connection-agreed-on-the-hybrid-group)).
+
+A refused connection ends in the handshake, before any data. A connection that
+sipnab makes fails with the reason in its error. A listener logs the reason at
+debug, since anyone who reaches it can fail a handshake: run it with
+`SIPNAB_LOG=debug` to see which clients it refuses:
+
+```text
+--no-classical-tls ([tls] allow_classical_tls = false) requires TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203): X25519MLKEM768 or SecP256r1MLKEM768
+```
+
+When the other end refuses, sipnab sees only its alert:
+
+```text
+the peer refused the handshake; --no-classical-tls ([tls] allow_classical_tls = false) offers only TLS 1.3 and a post-quantum key exchange with ML-KEM (FIPS 203), so the peer may have none
+```
+
+## A post-quantum certificate
+
+The certificate proves who the server is, and its signature is classical when
+its key is RSA, ECDSA or Ed25519. A key for ML-DSA
+([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) makes that signature
+post-quantum too. sipnab takes such a certificate from a peer, and presents
+one that you give it. No public certificate authority issues them yet, as far
+as we know, so this is for a private network.
+
+From 0.6.0 on, `sipnab cert create` makes two certificates
+([Make a certificate](auth.md#make-a-certificate)): one with ML-DSA-65 and one
+with ECDSA for clients that have no ML-DSA in TLS. One listener serves both:
+
+- `cert.pem` holds the two certificates and `key.pem` the two keys. Every
+  flag and config key that names a listener's certificate or key, such as
+  `--api-tls-cert` and `--api-tls-key`, takes such files. Put one pair after the other, each certificate before those
+  between it and its authority. The order of the pairs does not matter.
+- A client that says it checks ML-DSA gets that certificate. Every other
+  client gets the classical one, and so does one that offers cipher suites of
+  TLS 1.2 alone, which has none for ML-DSA.
+- So a client with ML-DSA has to trust the authority of that certificate.
+  `ca.pem` has both authorities. If yours are two, give the clients both
+  before you start the listener with two certificates.
+- Two keys of one kind, or a key without its certificate, stop sipnab at
+  startup.
+
+A client that trusts both authorities still trusts the classical one: whoever
+breaks ECDSA can pretend to be the server. To close that, make the ML-DSA
+certificate alone, `sipnab cert create --algorithm ml-dsa-65 --dir tls`, once
+every client can check it.
+
+## The coming default
+
+`hybrid` offers two algorithms that no NIST standard approves: X25519 on
+its own, and the cipher ChaCha20-Poly1305. X25519 inside X25519MLKEM768
+stays, since NIST approves that hybrid for its ML-KEM half. From 0.6.0 on, the
+profile `--tls-profile approved` (or `[tls] profile = "approved"`) leaves the
+two out, and it becomes the default in a release after 0.6.0. Until then
+nothing changes unless you set it.
+
+| What | `hybrid`, the default today | `approved`, the coming default |
+|---|---|---|
+| Key exchange | X25519MLKEM768, SecP256r1MLKEM768, X25519, secp256r1, secp384r1 | X25519MLKEM768, SecP256r1MLKEM768, secp256r1, secp384r1 |
+| Cipher suites | AES-GCM and ChaCha20-Poly1305 | AES-GCM |
+| Versions, certificates | TLS 1.3 and 1.2; any certificate sipnab took before | the same |
+
+**Who has to act.** A peer keeps its connection when it has secp256r1 or
+secp384r1 and AES-GCM as well. It then uses those. Every complete TLS 1.3
+implementation has both: AES-128-GCM and secp256r1 are the two it must have
+([RFC 9846, section 9.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-9.1)).
+A peer configured for X25519 alone or ChaCha20 alone, as some small devices
+are, gets no connection any more. A server with X25519 and secp256r1 and no
+hybrid group costs each new connection from sipnab one more round trip.
+
+**Which peers used one of the two.** From 0.6.0 on, sipnab logs one warning for
+each peer and algorithm, with the peer's address or name:
+
+```text
+WARN sipnab::tls_files::unapproved: a TLS connection used an algorithm that --tls-profile approved, the default of a coming release, does not offer: see https://sipnab.com/docs/post-quantum-tls/#the-coming-default peer=192.0.2.7 direction="inbound" algorithm="X25519"
+```
+
+`GET /metrics` says when each algorithm was last used, and names no peer: a
+token with the `metrics` scope must not read the addresses of your systems.
+
+```text
+sipnab_tls_unapproved_last_use_timestamp_seconds{direction="inbound",algorithm="X25519"} 1798012800
+```
+
+- `inbound` is a client of a listener. `outbound` is a server sipnab
+  connects to: a HEP collector, a vCon store, a fleet center.
+- The log names the first 100 pairs of peer and algorithm. One more line,
+  with `peer=other`, stands for the rest.
+- A named peer used one of the two. It may have others too, and then it
+  changes over by itself.
+- The vCon forwarder is a process of its own. What it used is in the log,
+  not in the scrape.
+
+**Try it.** Set `profile = "approved"` in `[tls]`, restart, and watch the log
+for a day with `SIPNAB_LOG=debug`. A handshake a listener refuses for it ends
+with one of these texts, and a client's error holds the same text:
+
+```text
+--tls-profile approved requires the key-exchange group X25519MLKEM768, SecP256r1MLKEM768, secp256r1 or secp384r1
+--tls-profile approved requires a cipher suite with AES-GCM
+--tls-profile approved requires AES-GCM and one of X25519MLKEM768, SecP256r1MLKEM768, secp256r1 and secp384r1, and the peer refused the handshake
+```
+
+To go back, set `profile = "hybrid"`. That value keeps its meaning after the
+default changes, so a run that needs the two algorithms can set it today and
+is not touched by the change.
 
 ## Before you start
 
@@ -339,8 +482,8 @@ sudo tshark -i any -f 'tcp port 9061' -a duration:60 \
   -T fields -e tls.handshake.extensions_key_share_group
 ```
 
-It prints `4588` for X25519MLKEM768, `29` for X25519 and `23` for
-secp256r1, one line for each TLS 1.3 connection captured in that time. A
+It prints `4588` for X25519MLKEM768, `4587` for SecP256r1MLKEM768, `29` for
+X25519 and `23` for secp256r1, one line for each TLS 1.3 connection captured in that time. A
 TLS 1.2 connection prints an empty line: TLS 1.2 has no key share. The
 filter leaves out a HelloRetryRequest, which names the group the server
 asks for, not the one agreed.

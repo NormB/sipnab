@@ -53,6 +53,9 @@ package. That section names the checks that cover it.
 
 The examples use `192.0.2.10` as the machine's address.
 
+Release 0.6.0 moved the REST API and metrics commands here to HTTPS. Those
+blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Install sipnab
 
 ```bash
@@ -415,16 +418,22 @@ one comes from the harness, where sipnab listens on `192.0.2.1:9617`:
 An empty `"Events": []` means the subscription failed: see
 [Troubleshooting](#6-troubleshooting).
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 **On sipnab**, run it as a server with the REST API, place a call, and ask:
 
 ```bash
-sudo sipnab -N -d any --hep-listen 127.0.0.1:9060 --hep-allow 127.0.0.1/32 --api 127.0.0.1:8080 'udp port 5060 or udp[8] & 0xc0 = 0x80'
+sudo sipnab -N -d any --hep-listen 127.0.0.1:9060 --hep-allow 127.0.0.1/32 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  'udp port 5060 or udp[8] & 0xc0 = 0x80'
 ```
 
 The counts under `th_mappings` rise by one per call:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/stats | jq -c .th_mappings
+curl --cacert tls/ca.pem -s https://127.0.0.1:8080/v1/stats | jq -c .th_mappings
 ```
 
 ```json
@@ -434,7 +443,7 @@ curl -s http://127.0.0.1:8080/v1/stats | jq -c .th_mappings
 The caller's leg names the callee's leg, joined by `mapping`:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/dialogs/1-th-docs@example.com/correlated | jq '[.legs[] | select(.method == "mapping") | {call_id, strategy, method, score}]'
+curl --cacert tls/ca.pem -s https://127.0.0.1:8080/v1/dialogs/1-th-docs@example.com/correlated | jq '[.legs[] | select(.method == "mapping") | {call_id, strategy, method, score}]'
 ```
 
 ```json
@@ -451,7 +460,7 @@ curl -s http://127.0.0.1:8080/v1/dialogs/1-th-docs@example.com/correlated | jq '
 The callee's leg reports `th_callid` `mapped`:
 
 ```bash
-curl -s 'http://127.0.0.1:8080/v1/dialogs/DLGCH_fl0RBn4tPzA8MAAWMiQgPypeBgE+/correlated' | jq '{th_callid, legs: [.legs[] | select(.method == "mapping") | {call_id, strategy, method, score}]}'
+curl --cacert tls/ca.pem -s 'https://127.0.0.1:8080/v1/dialogs/DLGCH_fl0RBn4tPzA8MAAWMiQgPypeBgE+/correlated' | jq '{th_callid, legs: [.legs[] | select(.method == "mapping") | {call_id, strategy, method, score}]}'
 ```
 
 ```json

@@ -406,7 +406,7 @@ wrapped:
 
 ```jsonc
 // find_in_captures { "filter": "call_id == 'busy-3a2b1c@192.0.2.30'" }
-{"job_id":"sweep-1","limits":{"deadline_ms":30000,"max_files":40},
+{"job_id":"sweep-5f2c9a41e07b3d68","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":false,"elapsed_ms":301,"files_examined":34,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"done",
  "sweep":{"complete":false,"files_examined":34,"files_total":36,
@@ -419,11 +419,11 @@ A search started without waiting, then stopped, wrapped the same way:
 
 ```jsonc
 // find_in_captures { "filter": "state == 'Failed'", "wait_seconds": 0 }
-{"job_id":"sweep-2","limits":{"deadline_ms":30000,"max_files":40},
+{"job_id":"sweep-b8d4067e12fa95c3","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":false,"elapsed_ms":1,"files_examined":0,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"running"}
-// cancel_find_in_captures { "job_id": "sweep-2" }
-{"job_id":"sweep-2","limits":{"deadline_ms":30000,"max_files":40},
+// cancel_find_in_captures { "job_id": "sweep-b8d4067e12fa95c3" }
+{"job_id":"sweep-b8d4067e12fa95c3","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":true,"elapsed_ms":4,"files_examined":0,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"canceled",
  "sweep":{"complete":false,"files_examined":0,"files_total":36,"matches":[],
@@ -462,15 +462,20 @@ server holds, and the terminal interface about the one it shows.
 The terminal-interface keys work from the call list. See
 [Keybindings](keybindings.md#call-list).
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 Over REST, the routes take the same names as query parameters. A server that
 holds the capture, and the question asked of it:
 
 ```bash
 # Run all of these, in order.
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
-sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 --no-cli-print --quiet &
+sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print --quiet &
 sleep 2
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/aggregate?by=response_code" | jq -c '.buckets'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/aggregate?by=response_code" | jq -c '.buckets'
 kill %1
 ```
 

@@ -15,11 +15,10 @@
 #[must_use]
 pub fn token(bytes: &[u8]) -> String {
     use base64::Engine as _;
-    use sha2::Digest as _;
     format!(
         "{}{}",
         crate::output::vcon::CONTENT_HASH_PREFIX,
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha512::digest(bytes))
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(crate::crypto::sha512(bytes))
     )
 }
 

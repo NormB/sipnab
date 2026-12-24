@@ -14,10 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::app::vcon_forward::{
-    AuthHeader, Endpoint, Envelope, MAX_AUTH_FILE, Members, StoreKind, client_config, exchange,
-    header_value, is_path_uuid, plaintext_warning, read_body_parts, read_head, read_quoted_body,
-    request_head, status_of,
+    AuthHeader, Endpoint, Envelope, MAX_AUTH_FILE, Members, StoreKind, TlsClient,
+    client_config_with_cert, exchange, header_value, is_path_uuid, read_body_parts, read_head,
+    read_quoted_body, request_head, status_of,
 };
+use crate::tls_files::identity::{CertFiles, CertNames};
 
 /// What one fetched container's file is named after its uuid.
 pub const OUT_SUFFIX: &str = ".vcon.json";
@@ -44,6 +45,11 @@ pub struct FetchSettings {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// The connect, read and write timeout.
     pub timeout: Duration,
     /// How much of an answer is read.
@@ -146,6 +152,11 @@ pub struct FetchPlan {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// The connect, read and write timeout.
     pub timeout: Duration,
     /// How much of an answer is read.
@@ -232,6 +243,12 @@ const FETCH_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::Tru
     ca: "--vcon-fetch-ca",
     extra: "--vcon-fetch-extra-ca",
     issuer: "the store's CA",
+};
+
+/// The settings of the client certificate the fetcher presents.
+const FETCH_CERT: CertNames = CertNames {
+    cert: "--vcon-fetch-client-cert",
+    key: "--vcon-fetch-client-key",
 };
 
 /// The value of `--vcon-fetch` that asks for the uuids on standard input.
@@ -329,9 +346,13 @@ impl FetchPlan {
             )
         })?;
         let url_origin = Origin::of(args.vcon_fetch_url.is_some());
-        let url = Endpoint::parse(url_text, crate::app::https_client::UrlUse::FETCHER)
-            .and_then(|url| read_url(&url, kind))
-            .map_err(|e| (url_origin, format!("{url_from} {e}")))?;
+        let url = Endpoint::parse(
+            url_text,
+            crate::app::https_client::UrlUse::FETCHER,
+            keys.allow_http.unwrap_or(false),
+        )
+        .and_then(|url| read_url(&url, kind))
+        .map_err(|e| (url_origin, format!("{url_from} {e}")))?;
         let auth = match (&args.vcon_fetch_auth_file, &keys.auth_file) {
             (Some(path), _) => AuthSource {
                 path: path.clone(),
@@ -381,6 +402,14 @@ impl FetchPlan {
             auth,
             ca,
             extra_ca,
+            client_cert: args
+                .vcon_fetch_client_cert
+                .clone()
+                .or_else(|| keys.client_cert.clone()),
+            client_key: args
+                .vcon_fetch_client_key
+                .clone()
+                .or_else(|| keys.client_key.clone()),
             timeout: Duration::from_secs(timeout),
             limits: FetchLimits {
                 response_head: usize::try_from(head).unwrap_or(usize::MAX),
@@ -460,6 +489,8 @@ impl FetchPlan {
             auth,
             ca: self.ca,
             extra_ca: self.extra_ca,
+            client_cert: self.client_cert,
+            client_key: self.client_key,
             timeout: self.timeout,
             limits: self.limits,
             out_dir: self.out_dir,
@@ -666,7 +697,7 @@ pub struct Fetcher {
     /// What it was started with.
     settings: FetchSettings,
     /// The TLS client configuration, when the URL is `https://`.
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<TlsClient>>,
 }
 
 impl Fetcher {
@@ -698,10 +729,15 @@ impl Fetcher {
             ));
         }
         let tls = if settings.url.tls {
-            Some(client_config(
+            Some(client_config_with_cert(
                 settings.ca.as_deref(),
                 settings.extra_ca.as_deref(),
                 &FETCH_TRUST,
+                CertFiles {
+                    cert: settings.client_cert.as_deref(),
+                    key: settings.client_key.as_deref(),
+                    names: FETCH_CERT,
+                },
             )?)
         } else {
             None
@@ -861,6 +897,7 @@ impl Fetcher {
                 bytes: container,
                 stored_form,
                 signer: None,
+                algorithm: None,
             });
         }
         let encrypted = stored_form == crate::output::vcon_jose::Form::Encrypted;
@@ -883,6 +920,7 @@ impl Fetcher {
                     bytes: container,
                     stored_form,
                     signer: None,
+                    algorithm: None,
                     findings: Vec::new(),
                 });
             }
@@ -909,10 +947,21 @@ impl Fetcher {
                 ));
             }
         };
+        for why in &unwrapped.not_verified {
+            tracing::warn!("{url}: {why}");
+        }
         let signer = unwrapped.layers.iter().find_map(|layer| match layer {
-            crate::output::vcon_jose::Layer::Signed(fingerprint) => Some(fingerprint.clone()),
+            crate::output::vcon_jose::Layer::Signed {
+                signer_sha256,
+                algorithm,
+            } => Some((signer_sha256.clone(), *algorithm)),
             _ => None,
         });
+        let (signer, algorithm) = signer.unzip();
+        let algorithm = algorithm.flatten();
+        if let Some(algorithm) = algorithm {
+            tracing::info!("{url}: the signature verified, {algorithm}");
+        }
         let inner: serde_json::Value = match serde_json::from_slice(&unwrapped.unsigned) {
             Ok(v) => v,
             Err(e) => {
@@ -941,6 +990,7 @@ impl Fetcher {
             },
             stored_form,
             signer,
+            algorithm,
         })
     }
 
@@ -968,6 +1018,8 @@ pub struct Held {
     /// verified against: present when a signed container verified, or an
     /// encrypted one was decrypted and its signature verified.
     pub signer: Option<String>,
+    /// The algorithm of that signature.
+    pub algorithm: Option<crate::config::SignatureAlgorithm>,
     /// What the rules of the version the vCon names found in it
     /// ([`crate::output::vcon_schema::validate`]), one line each: in
     /// [`Self::bytes`], or for a signed container in the vCon it signs.
@@ -1097,7 +1149,7 @@ fn form_name(form: crate::output::vcon_jose::Form) -> &'static str {
 ///
 /// The checks are [`Fetcher::retrieve`]'s, the fetcher's own. The answer
 /// carries `stored_form` (`unsigned`, `signed`, `encrypted`), `decrypted`,
-/// `signature_verified` and `signer_sha256`, which are set only when an
+/// `signature_verified`, `signature_algorithm` and `signer_sha256`, which are set only when an
 /// encrypted container was decrypted with `[vcon_fetch] decrypt_key` and its
 /// signature verified, the schema findings, and `container`. It carries no
 /// key and no credential.
@@ -1128,6 +1180,7 @@ pub fn fetch_inline(access: &Access, uuid: &str) -> Result<InlineVcon, InlineRef
         decrypted: verified && held.stored_form == crate::output::vcon_jose::Form::Encrypted,
         schema_findings: held.findings,
         schema_version: 1,
+        signature_algorithm: held.algorithm.map(|a| a.name().to_string()),
         signature_verified: verified,
         signer_sha256: held.signer,
         stored_form: form_name(held.stored_form).to_string(),
@@ -1158,6 +1211,9 @@ pub struct InlineVcon {
     pub schema_findings: Vec<String>,
     /// The version of this answer's shape.
     pub schema_version: u32,
+    /// The algorithm of the signature that verified, by its JOSE name, such
+    /// as `RS256` or `ML-DSA-65`; `null` when `signature_verified` is `false`.
+    pub signature_algorithm: Option<String>,
     /// Whether the container's signature verified and passed
     /// `[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets
     /// them: the signed form inside a decrypted container, or a signed
@@ -1309,7 +1365,7 @@ pub(crate) fn prepare_out_dir(dir: &Path, flag: &str) -> Result<(), String> {
 pub(crate) fn get_body(
     url: &Endpoint,
     timeout: Duration,
-    tls: &Arc<rustls::ClientConfig>,
+    tls: &Arc<TlsClient>,
     limits: FetchLimits,
     max_size_setting: &str,
 ) -> Result<Vec<u8>, String> {
@@ -1529,9 +1585,6 @@ pub fn run_confined(
     stop: &dyn Fn() -> bool,
     confine: &dyn Fn(&FetchSettings) -> Result<(), String>,
 ) -> i32 {
-    if let Some(warning) = plaintext_warning(&settings.url) {
-        tracing::warn!("{warning}");
-    }
     let fetcher = match Fetcher::reader(settings).and_then(|fetcher| {
         confine(&fetcher.settings)?;
         prepare_out_dir(&fetcher.settings.out_dir, "--vcon-fetch-out")?;
@@ -1734,7 +1787,7 @@ mod tests {
     fn without_a_flag_or_key_each_setting_has_its_default() -> TestResult {
         use crate::config::{FETCH_MAX_RESPONSE_HEAD, FETCH_MAX_SIZE, FETCH_TIMEOUT};
         let args = flags(&[
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/etc/a",
         ])?;
         let plan = FetchPlan::resolve(&args, &keys("")?)?;
@@ -1808,7 +1861,7 @@ mod tests {
             "{e}"
         );
         let no_auth = FetchPlan::resolve(
-            &flags(&["--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}"])?,
+            &flags(&["--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}"])?,
             &keys("")?,
         );
         let e = no_auth.err().ok_or("no credential was accepted")?;
@@ -1821,7 +1874,7 @@ mod tests {
             "sipnab",
             "--vcon-fetch",
             "../etc/passwd",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -1847,7 +1900,7 @@ mod tests {
             "-",
             "aaaa-1",
             "bbbb-2",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -1881,7 +1934,7 @@ mod tests {
     fn each_kind_supplies_its_read_path() -> TestResult {
         let at = |url: &str, kind: StoreKind| -> Result<String, String> {
             read_url(
-                &Endpoint::parse(url, crate::app::https_client::UrlUse::FETCHER)?,
+                &Endpoint::parse(url, crate::app::https_client::UrlUse::FETCHER, true)?,
                 kind,
             )
             .map(|e| e.to_string())
@@ -1982,7 +2035,7 @@ mod tests {
         // that standard input was not read on the way.
         let _ = prepare(
             &flags(&[
-                "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+                "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
                 "--vcon-fetch-auth-file=/nonexistent/auth",
             ])?,
             &keys("")?,
@@ -1998,7 +2051,7 @@ mod tests {
             "--vcon-fetch",
             "aaaa-1",
             "-",
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}",
             "--vcon-fetch-auth-file=/a",
         ])?
         .vcon_fetch_args;
@@ -2036,7 +2089,7 @@ mod tests {
             "--vcon-fetch".into(),
             "aaaa-1".into(),
             "-".into(),
-            "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}".into(),
+            "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}".into(),
             format!("--vcon-fetch-auth-file={}", auth.display()),
         ])?
         .vcon_fetch_args;
@@ -2069,7 +2122,7 @@ mod tests {
         }
         let missing = dir.path().join("missing.key");
         let auth_flag = format!("--vcon-fetch-auth-file={}", auth.display());
-        let url = "--vcon-fetch-url=http://127.0.0.1:9/v/{uuid}";
+        let url = "--vcon-fetch-url=https://127.0.0.1:9/v/{uuid}";
         let by_flag = FetchPlan::resolve(
             &flags(&[
                 url,
@@ -2159,7 +2212,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let auth = stub_store::private_file(dir.path(), "auth", &stub_store::secret())?;
         let store = keys(&format!(
-            "kind = \"conserver\"\nurl = \"http://127.0.0.1:9\"\nauth_file = {:?}",
+            "kind = \"conserver\"\nurl = \"https://127.0.0.1:9\"\nauth_file = {:?}",
             auth.display().to_string()
         ))?;
         let flag = "--mcp-allow-vcon-fetch";
@@ -2168,7 +2221,7 @@ mod tests {
             Access::resolve(flag, true, &keys("")?)?,
             Access::NotConfigured
         ));
-        let e = Access::resolve(flag, true, &keys("url = \"http://127.0.0.1:9/v/{uuid}\"")?)
+        let e = Access::resolve(flag, true, &keys("url = \"https://127.0.0.1:9/v/{uuid}\"")?)
             .err()
             .ok_or("a store with no credential was accepted")?;
         assert!(
@@ -2318,7 +2371,7 @@ mod tests {
         let pin = stub_store::fixture_fingerprint()?;
         for (pinned, verified) in [(pin.as_str(), true), (&"ab".repeat(32)[..], false)] {
             let store = keys(&format!(
-                "kind = \"conserver\"\nurl = \"{}\"\nauth_file = {:?}\nsigner_sha256 = \"{pinned}\"",
+                "kind = \"conserver\"\nallow_http = true\nurl = \"{}\"\nauth_file = {:?}\nsigner_sha256 = \"{pinned}\"",
                 stub.url,
                 auth.display().to_string()
             ))?;
@@ -2389,13 +2442,15 @@ pub(crate) mod stub_store {
         };
         let settings = super::FetchSettings {
             url: super::read_url(
-                &Endpoint::parse(&stub.url, crate::app::https_client::UrlUse::FETCHER)?,
+                &Endpoint::parse(&stub.url, crate::app::https_client::UrlUse::FETCHER, true)?,
                 StoreKind::Conserver,
             )?,
             kind: StoreKind::Conserver,
             auth: AuthHeader::read_file_for(&auth, super::AUTH_KEY, StoreKind::Conserver)?,
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             timeout: Duration::from_secs(5),
             limits: super::FetchLimits {
                 response_head: 64 * 1024,

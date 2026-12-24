@@ -416,8 +416,8 @@ against
     "rewrite_required": false
   },
   "hints": [
-    "Call failed: 403 Forbidden.",
-    "Registration rejected: 403 Forbidden. The endpoint answered an authentication challenge and the registrar refused the credentials it offered, so the fault is in the account, its password or its permission to register — none of which is a reachability problem."
+    "⟦untrusted-capture-data⟧Call failed: 403 Forbidden.⟦/untrusted-capture-data⟧",
+    "⟦untrusted-capture-data⟧Registration rejected: 403 Forbidden. The endpoint answered an authentication challenge and the registrar refused the credentials it offered, so the fault is in the account, its password or its permission to register — none of which is a reachability problem.⟦/untrusted-capture-data⟧"
   ],
   "capture_identity": { "node": "capture-01", "instance": "cc2d618df0ea70d0788a2-2",
                         "dialog_generation": 8, "stream_generation": 0 },

@@ -108,6 +108,14 @@ and the forwarder entries under
 No live call ran in that check. It exported the containers from
 `sip_call.pcap`, as the forwarder section does.
 
+Release 0.6.0 moved some commands here to HTTPS. Every block ran as the page now
+shows it, except those under these sections:
+
+- [Have sipnab write a vCon for every finished call](#have-sipnab-write-a-vcon-for-every-finished-call),
+- [Or deliver them with sipnab's own forwarder](#or-deliver-them-with-sipnab-s-own-forwarder).
+
+Those blocks ran without the certificate options and without `--allow-http`.
+
 ## Add an ingress list and a chain for sipnab
 
 Add a key, a tag and a table for sipnab to `/opt/vcon/config.yml`. Leave the
@@ -158,6 +166,9 @@ sudo apt-get install -y ./sipnab_${V}_${A}.deb
 
 ## Have sipnab write a vCon for every finished call
 
+These blocks ran before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 sipnab's package runs it as the `sipnab` user under systemd. A drop-in adds
 three things to what it does:
 
@@ -178,6 +189,11 @@ For the audio to be there at all, sipnab has to capture it.
 - Give it a capture filter that names the media ports.
 - rtpengine relays media on 30000-39999 in the vCon server guide:
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 ```bash
 # Run all of these, in order.
 sudo install -d -o sipnab -g sipnab -m 0750 /var/spool/sipnab-vcon
@@ -186,6 +202,7 @@ sudo tee /etc/systemd/system/sipnab.service.d/vcon.conf >/dev/null <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
   --retain-audio \
   --export-vcon-when "state == 'Completed'" \
   --export-vcon-dir /var/spool/sipnab-vcon \
@@ -319,6 +336,9 @@ state == 'Completed' and dst.port != 5090
 
 ## Or deliver them with sipnab's own forwarder
 
+These blocks ran before release 0.6.0, as
+[Tested on](#tested-on) says.
+
 `sipnab --vcon-forward` does the forwarder's job from the step
 "Install the forwarder" without Python.
 
@@ -350,7 +370,7 @@ KEY=$(sed -n 's/^  sipnab: "\(.*\)"/\1/p' /opt/vcon/config.yml)
 (umask 077; printf 'x-conserver-api-token: %s\n' "$KEY" > vcon-forward.auth)
 sipnab -N --no-cli-print -I sip_call.pcap --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
 sipnab --vcon-forward spool \
-  --vcon-forward-url 'http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab' \
+  --allow-http --vcon-forward-url 'http://127.0.0.1:8000/vcon/external-ingress?ingress_list=sipnab' \
   --vcon-forward-auth-file vcon-forward.auth --vcon-forward-once
 echo "exit $?"
 ls spool/delivered
@@ -427,7 +447,7 @@ KEY=$(sed -n 's/^  sipnab: "\(.*\)"/\1/p' /opt/vcon/config.yml)
 (umask 077; printf '%s\n' "$KEY" > conserver.key)
 sipnab -N --no-cli-print -I sip_call.pcap --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
 sipnab --vcon-forward spool --vcon-forward-kind conserver \
-  --vcon-forward-url http://127.0.0.1:8000 \
+  --allow-http --vcon-forward-url http://127.0.0.1:8000 \
   --vcon-forward-auth-file conserver.key --vcon-forward-once
 echo "exit $?"
 ls spool/delivered
@@ -442,7 +462,7 @@ line removes it from the shell:
 cd ~/vcon-forward-demo
 export SIPNAB_VCON_FORWARD_AUTH="$(sed -n 's/^  sipnab: "\(.*\)"/\1/p' /opt/vcon/config.yml)"
 sipnab -N --no-cli-print -I sip_call.pcap --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
-sipnab --vcon-forward spool --vcon-forward-kind conserver --vcon-forward-url http://127.0.0.1:8000 --vcon-forward-once
+sipnab --vcon-forward spool --vcon-forward-kind conserver --allow-http --vcon-forward-url http://127.0.0.1:8000 --vcon-forward-once
 echo "exit $?"
 unset SIPNAB_VCON_FORWARD_AUTH
 ```
@@ -456,6 +476,7 @@ With the settings in a config file.
 ```toml
 [vcon_forward]
 kind = "conserver"
+allow_http = true
 url = "http://127.0.0.1:8000"
 auth_file = "/home/you/vcon-forward-demo/conserver.key"
 ```
@@ -463,7 +484,7 @@ auth_file = "/home/you/vcon-forward-demo/conserver.key"
 ```bash
 # Run all of these, in order.
 cd ~/vcon-forward-demo
-printf '[vcon_forward]\nkind = "conserver"\nurl = "http://127.0.0.1:8000"\nauth_file = "%s/vcon-forward-demo/conserver.key"\n' "$HOME" > forward.toml
+printf '[vcon_forward]\nkind = "conserver"\nallow_http = true\nurl = "http://127.0.0.1:8000"\nauth_file = "%s/vcon-forward-demo/conserver.key"\n' "$HOME" > forward.toml
 sipnab -N --no-cli-print -I sip_call.pcap --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
 sipnab --vcon-forward spool --config forward.toml --vcon-forward-once
 echo "exit $?"

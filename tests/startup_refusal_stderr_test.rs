@@ -160,6 +160,7 @@ const CASES: &[Case] = &[
             "--no-cli-print",
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-tls-cert",
             "{tmp}/absent-cert.pem",
             "--api-tls-key",
@@ -178,6 +179,7 @@ const CASES: &[Case] = &[
             "--no-cli-print",
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-signing-key-file",
             "{tmp}/absent-signing-key",
         ],
@@ -533,7 +535,7 @@ fn findings(src: &str) -> Vec<Finding> {
 fn tracked_sources() -> Result<Vec<String>, TestError> {
     tracked::ls_files_from(
         git::isolated(env!("CARGO_MANIFEST_DIR")),
-        &["--", "src/*.rs"],
+        &["--", "src/*.rs", "crates/sipnab-common/src/*.rs"],
     )
 }
 

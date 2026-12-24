@@ -22,8 +22,9 @@
 //!
 //! # Two numbers, because they answer different questions
 //!
-//! The RAW total counts every `unsafe {` in `src/`, which is what
-//! `grep -rc 'unsafe {' src/` gives anyone who checks by hand — so the page
+//! The RAW total counts every `unsafe {` in `src/` and in the sources of
+//! `sipnab-common`, which every sipnab links, and that is what `grep -rc
+//! 'unsafe {'` over the two gives anyone who checks by hand — so the page
 //! that tells a reader to recount that way must quote what that command
 //! prints. The NON-TEST total excludes code compiled only under `cfg(test)`
 //! (the rule is in the support module's documentation), which is the
@@ -36,7 +37,7 @@ mod unsafe_census;
 
 use std::collections::BTreeMap;
 
-use unsafe_census::census;
+use unsafe_census::{census, shipped_census};
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -614,7 +615,13 @@ fn the_census_brace_walk_is_lexical_and_this_is_its_boundary() -> Result<(), Tes
 /// Both pages quote the census, and the census is what the tree holds.
 #[test]
 fn the_documented_unsafe_counts_match_the_tree() -> Result<(), TestError> {
-    let (raw, non_test, per_file) = census(&repo().join("src"))?;
+    let (raw, non_test, per_file) = shipped_census(repo())?;
+    assert!(
+        per_file
+            .keys()
+            .any(|f| f.starts_with("crates/sipnab-common/src/")),
+        "the census does not see the code in crates/sipnab-common"
+    );
     assert!(
         raw > 0 && non_test > 0,
         "the census found nothing, so this test is validating nothing"
@@ -639,7 +646,7 @@ fn the_documented_unsafe_counts_match_the_tree() -> Result<(), TestError> {
     assert!(
         ci.contains(&raw_claim),
         "docs/internals/build-ci-release.md tells the reader to recount with \
-         `grep -rc 'unsafe {{' src/`, so it must quote what that prints: \
+         `grep -rc 'unsafe {{' src/ crates/sipnab-common/src/`, so it must quote what that prints: \
          \"{raw_claim}\""
     );
 

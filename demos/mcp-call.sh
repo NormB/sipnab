@@ -28,10 +28,12 @@ ARGS="${2:-{\}}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOKEN_FILE="$ROOT/harness/secrets/mcp.token"
 PORT="${MCP_PORT:-8731}"
-URL="http://127.0.0.1:${PORT}/mcp"
+URL="https://127.0.0.1:${PORT}/mcp"
 
 [ -s "$TOKEN_FILE" ] || { echo "no token at $TOKEN_FILE -- is the harness up? (make -C harness up)" >&2; exit 1; }
 TOKEN="$(cat "$TOKEN_FILE")"
+# curl reads the certificate to trust from here: the harness's own.
+export CURL_CA_BUNDLE="$ROOT/harness/secrets/tls/ca.pem"
 
 HDRS=(-H "Authorization: Bearer ${TOKEN}"
       -H "Content-Type: application/json"

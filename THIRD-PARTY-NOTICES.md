@@ -60,7 +60,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 |---|---|---|---|---|
 | `src/tui/input_parse.rs` | crossterm's Unix input parser: `src/event/sys/unix/parse.rs` and the `Parser` of `src/event/source/unix/mio.rs`, changed where the file's documentation says. The TUI reads its terminal itself and parses the bytes with it. | 0.29.0, commit 36d95b26a26e64b0f8c12edfe11f410a6d56a812 | <https://github.com/crossterm-rs/crossterm> | MIT |
 
-## Rust crates (445)
+## Rust crates (451)
 
 | Crate | Version | License |
 |---|---|---|
@@ -78,6 +78,9 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | approx | 0.5.1 | Apache-2.0 |
 | arrayvec | 0.7.6 | MIT OR Apache-2.0 |
+| asn1-rs | 0.7.2 | MIT OR Apache-2.0 |
+| asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 |
+| asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 |
 | assert_matches | 1.5.0 | MIT/Apache-2.0 |
 | async-trait | 0.1.89 | MIT OR Apache-2.0 |
 | atomic | 0.6.1 | Apache-2.0/MIT |
@@ -95,6 +98,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | base64ct | 1.8.3 | Apache-2.0 OR MIT |
 | bit-set | 0.5.3 | MIT/Apache-2.0 |
 | bit-vec | 0.6.3 | MIT/Apache-2.0 |
+| bit-vec | 0.9.1 | Apache-2.0 OR MIT |
 | bitflags | 1.3.2 | MIT/Apache-2.0 |
 | bitflags | 2.13.0 | MIT OR Apache-2.0 |
 | block-buffer | 0.10.4 | MIT OR Apache-2.0 |
@@ -151,20 +155,21 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | darling_core | 0.24.0 | MIT |
 | darling_macro | 0.23.0 | MIT |
 | darling_macro | 0.24.0 | MIT |
+| data-encoding | 2.11.0 | MIT |
 | deltae | 0.3.2 | MIT |
 | der | 0.8.2 | Apache-2.0 OR MIT |
+| der-parser | 10.0.0 | MIT OR Apache-2.0 |
 | deranged | 0.5.8 | MIT OR Apache-2.0 |
 | derive-into-owned | 0.2.0 | MIT |
 | derive_more | 2.1.1 | MIT |
 | derive_more-impl | 2.1.1 | MIT |
 | digest | 0.10.7 | MIT OR Apache-2.0 |
 | digest | 0.11.3 | MIT OR Apache-2.0 |
+| displaydoc | 0.2.6 | MIT OR Apache-2.0 |
 | document-features | 0.2.12 | MIT OR Apache-2.0 |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 |
-| ecdsa | 0.17.1 | Apache-2.0 OR MIT |
 | either | 1.15.0 | MIT OR Apache-2.0 |
-| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT |
 | env_filter | 2.0.0 | MIT OR Apache-2.0 |
 | env_logger | 0.11.13 | MIT OR Apache-2.0 |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT |
@@ -176,7 +181,6 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | fancy-regex | 0.11.0 | MIT |
 | fast-srgb8 | 1.0.0 | MIT OR Apache-2.0 OR CC0-1.0 |
 | fastrand | 2.4.1 | Apache-2.0 OR MIT |
-| ff | 0.14.0 | MIT/Apache-2.0 |
 | filedescriptor | 0.8.3 | MIT |
 | find-msvc-tools | 0.1.9 | MIT OR Apache-2.0 |
 | finl_unicode | 1.4.0 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 |
@@ -200,7 +204,6 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
 | getrandom | 0.4.4 | MIT OR Apache-2.0 |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
-| group | 0.14.0 | MIT/Apache-2.0 |
 | h2 | 0.4.16 | MIT |
 | half | 2.7.1 | MIT OR Apache-2.0 |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 |
@@ -208,7 +211,6 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | hashbrown | 0.17.0 | MIT OR Apache-2.0 |
 | heck | 0.5.0 | MIT OR Apache-2.0 |
 | hex | 0.4.3 | MIT OR Apache-2.0 |
-| hkdf | 0.13.0 | MIT OR Apache-2.0 |
 | hmac | 0.13.0 | MIT OR Apache-2.0 |
 | http | 1.4.0 | MIT OR Apache-2.0 |
 | http-body | 1.1.0 | MIT |
@@ -262,12 +264,13 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | mime | 0.3.17 | MIT OR Apache-2.0 |
 | minimal-lexical | 0.2.1 | MIT/Apache-2.0 |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
-| mio | 1.2.0 | MIT |
+| mio | 1.2.6 | MIT |
 | nix | 0.29.0 | MIT |
 | nix | 0.31.3 | MIT |
 | nom | 7.1.3 | MIT |
 | nom | 8.0.0 | MIT |
 | nu-ansi-term | 0.50.3 | MIT |
+| num-bigint | 0.4.8 | MIT OR Apache-2.0 |
 | num-bigint | 0.5.1 | MIT OR Apache-2.0 |
 | num-conv | 0.2.1 | MIT OR Apache-2.0 |
 | num-derive | 0.4.2 | MIT OR Apache-2.0 |
@@ -275,13 +278,13 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | num-traits | 0.2.19 | MIT OR Apache-2.0 |
 | num_threads | 0.1.7 | MIT OR Apache-2.0 |
 | object | 0.40.0 | Apache-2.0 OR MIT |
+| oid-registry | 0.8.1 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 |
 | opus | 0.4.0 | MIT/Apache-2.0 |
 | opus-decoder | 0.1.1 | MIT OR Apache-2.0 |
 | opusic-sys | 0.7.5 | BSD-3-Clause |
 | ordered-float | 4.6.0 | MIT |
-| p256 | 0.14.0 | Apache-2.0 OR MIT |
 | palette | 0.7.6 | MIT OR Apache-2.0 |
 | palette_derive | 0.7.6 | MIT OR Apache-2.0 |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
@@ -293,6 +296,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | pbkdf2 | 0.13.0 | MIT OR Apache-2.0 |
 | pcap | 2.5.0 | MIT OR Apache-2.0 |
 | pcap-file | 3.0.0 | MIT |
+| pem | 4.0.0 | MIT |
 | pem-rfc7468 | 1.0.0 | Apache-2.0 OR MIT |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | pest | 2.8.6 | MIT OR Apache-2.0 |
@@ -311,8 +315,6 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | portable-atomic | 1.13.1 | Apache-2.0 OR MIT |
 | portable-atomic-util | 0.2.6 | Apache-2.0 OR MIT |
 | powerfmt | 0.2.0 | MIT OR Apache-2.0 |
-| primefield | 0.14.0 | Apache-2.0 OR MIT |
-| primeorder | 0.14.0 | Apache-2.0 OR MIT |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
@@ -328,6 +330,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | ratatui-termina | 0.1.0 | MIT |
 | ratatui-termwiz | 0.1.2 | MIT |
 | ratatui-widgets | 0.3.2 | MIT |
+| rcgen | 0.14.12 | MIT OR Apache-2.0 |
 | redox_syscall | 0.5.18 | MIT |
 | redox_syscall | 0.9.5 | MIT |
 | ref-cast | 1.0.25 | MIT OR Apache-2.0 |
@@ -340,17 +343,17 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | rmcp-macros | 3.16.0 | Apache-2.0 |
 | rsa | 0.10.0 | MIT OR Apache-2.0 |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
+| rusticata-macros | 4.1.0 | MIT/Apache-2.0 |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT |
-| rustls-pki-types | 1.14.0 | MIT OR Apache-2.0 |
-| rustls-webpki | 0.103.16 | ISC |
+| rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 |
+| rustls-webpki | 0.103.17 | ISC |
 | rustversion | 1.0.22 | MIT OR Apache-2.0 |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
 | schemars | 1.2.1 | MIT |
 | schemars_derive | 1.2.1 | MIT |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 |
-| sec1 | 0.8.1 | Apache-2.0 OR MIT |
 | semver | 1.0.28 | MIT OR Apache-2.0 |
 | seq-macro | 0.3.6 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
@@ -391,6 +394,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | syn | 2.0.117 | MIT OR Apache-2.0 |
 | syn | 3.0.10 | MIT OR Apache-2.0 |
 | sync_wrapper | 1.0.2 | Apache-2.0 |
+| synstructure | 0.13.2 | MIT |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 |
 | termina | 0.3.3 | MIT OR MPL-2.0 |
 | terminfo | 0.9.0 | WTFPL |
@@ -406,7 +410,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | time-macros | 0.2.27 | MIT OR Apache-2.0 |
 | tiny-keccak | 2.0.2 | CC0-1.0 |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT |
-| tokio | 1.54.2 | MIT |
+| tokio | 1.55.0 | MIT |
 | tokio-macros | 2.7.0 | MIT |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 |
 | tokio-stream | 0.1.18 | MIT |
@@ -461,6 +465,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | wasmparser | 0.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wast | 264.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wat | 1.264.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
+| web-time | 1.1.0 | MIT OR Apache-2.0 |
 | wezterm-bidi | 0.2.3 | MIT AND Unicode-DFS-2016 |
 | wezterm-blob-leases | 0.1.1 | MIT |
 | wezterm-color-types | 0.3.0 | MIT |
@@ -498,7 +503,8 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 |
 | winnow | 1.0.1 | MIT |
 | wit-bindgen | 0.51.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
-| wnaf | 0.14.1 | Apache-2.0 OR MIT |
+| x509-parser | 0.18.1 | MIT OR Apache-2.0 |
+| yasna | 0.6.0 | MIT OR Apache-2.0 |
 | zerocopy | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zerocopy-derive | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT |

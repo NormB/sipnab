@@ -83,6 +83,7 @@ fn center(dir: &Path, listen: &str) -> Result<Center, TestError> {
     Center::start(&[
         "--listen",
         listen,
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -118,7 +119,7 @@ fn member(
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\nspool_key_file = {:?}\n{calls}\n",
             tok.to_str().ok_or("utf-8")?,
             spool.to_str().ok_or("utf-8")?,
@@ -180,7 +181,7 @@ fn wait_until(
 /// are left out.
 fn intake(dir: &Path) -> Result<Vec<serde_json::Value>, TestError> {
     use sipnab::app::fleet_history::{History, Query};
-    use sipnab::app::fleet_seal::{Keys, Kind, MasterKey, open_log};
+    use sipnab_common::seal::{Keys, Kind, MasterKey, open_log};
     let keys = Keys::new(MasterKey::parse(STORE_KEY)?, Vec::new());
     let bytes = std::fs::read(dir.join("center.store.intake"))?;
     let log = open_log(&bytes, &keys, Kind::Intake).map_err(|e| e.to_string())?;

@@ -170,6 +170,7 @@ services:
       MCP_BIND: 0.0.0.0:8731
       API_BIND: 0.0.0.0:8080
       MCP_ALLOWED_HOST: ${SIPNAB_MCP_ALLOWED_HOST:-*}
+      TLS_NAMES: ${HARNESS_TLS_NAMES:-}
       CAPTURE_IFACE: eth0
       SIP_PORTRANGE: ${SIP_PORT:-5060}-5061
       # Its own token file: the rotator renames within /run/secrets, and two
@@ -200,6 +201,7 @@ services:
       MCP_BIND: 0.0.0.0:8732
       API_BIND: 0.0.0.0:8081
       MCP_ALLOWED_HOST: ${SIPNAB_MCP_ALLOWED_HOST:-*}
+      TLS_NAMES: ${HARNESS_TLS_NAMES:-}
       CAPTURE_IFACE: eth0
       SIP_PORTRANGE: ${SIP_PORT:-5060}-5061
       # The ng control socket and the HEP mirror of it. The relay sees no
@@ -284,6 +286,7 @@ services:
       MCP_BIND: 0.0.0.0:8732
       API_BIND: 0.0.0.0:8081
       MCP_ALLOWED_HOST: ${SIPNAB_MCP_ALLOWED_HOST:-*}
+      TLS_NAMES: ${HARNESS_TLS_NAMES:-}
       CAPTURE_IFACE: eth0
       SIP_PORTRANGE: ${SIP_PORT:-5060}-5061
       # rtpproxy's control socket. Widening the capture filter to it puts the

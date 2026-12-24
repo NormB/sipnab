@@ -24,6 +24,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 bytes = "1"
 serde_json = "1"
 zeroize = "1"
+sipnab-common = { path = "../crates/sipnab-common", features = ["fleet"] }
 g729 = { package = "sipnab-g729", path = "../crates/g729", features = ["std"] }
 
 [[bin]]

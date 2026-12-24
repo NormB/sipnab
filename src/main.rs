@@ -85,7 +85,8 @@ fn main() {
     }
 
     // 0b. The subcommands, `sipnab g729 install|status` (the G.729 codebook
-    //     tables) and `sipnab fleet ...` (many instances): commands of their
+    //     tables), `sipnab fleet ...` (many instances) and `sipnab cert
+    //     create` (a certificate for the HTTPS listeners): commands of their
     //     own, dispatched before the capture command line is parsed, because
     //     they share none of its flags and the trailing capture-filter
     //     positional would otherwise read their words as a filter. The word
@@ -102,6 +103,7 @@ fn main() {
                 let code = match which {
                     Subcommand::G729 => run_g729_command(args),
                     Subcommand::Fleet => run_fleet_command(args),
+                    Subcommand::Cert => run_cert_command(args),
                 };
                 std::process::exit(sipnab::output::stdout::exit_code(code));
             }
@@ -288,6 +290,28 @@ fn run_fleet_command(args: Vec<std::ffi::OsString>) -> i32 {
     }
 }
 
+/// Step 0b of [`main`]: `sipnab cert ...` with `args`, the words its own
+/// parser reads, and `sipnab cert` as the command's own name in its help
+/// and errors.
+fn run_cert_command(args: Vec<std::ffi::OsString>) -> i32 {
+    #[cfg(any(feature = "api", feature = "metrics"))]
+    {
+        let args = std::iter::once(std::ffi::OsString::from("sipnab cert")).chain(args);
+        sipnab::app::cert::main(args)
+    }
+    #[cfg(not(any(feature = "api", feature = "metrics")))]
+    {
+        use std::io::Write as _;
+        let _ = args;
+        // `writeln!`, not `eprintln!`: a closed stderr must not panic.
+        let _ = writeln!(
+            std::io::stderr(),
+            "sipnab cert needs a build with the api or the metrics feature"
+        );
+        1
+    }
+}
+
 /// Step 0b of [`main`]: `sipnab g729 ...` with `args`, the words its own
 /// parser reads, and `sipnab g729` as the command's own name in its help
 /// and errors.
@@ -375,14 +399,31 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
 
     // 3a'. The TLS profile of every TLS client and listener this run builds:
     //      --tls-profile, else [tls] profile of the file read in 3a, else
-    //      hybrid. Here, before step 4b: --vcon-forward, --vcon-fetch and
+    //      hybrid; and whether a classical key exchange will do. Here, before step 4b: --vcon-forward, --vcon-fetch and
     //      --vcon-audio-fetch build their HTTPS clients and exit before step
     //      5, and one built before the profile is installed would use
     //      hybrid under --tls-profile cnsa2. A file that could not be read
     //      gives no key; such a run stops at step 5 or in its own command.
-    bootstrap::install_tls_profile(read.as_ref().map_or_else(
-        |_| cli.tls_profile(&sipnab::config::Config::default()),
-        |loaded| cli.tls_profile(&loaded.config),
+    let (profile, allow_classical) = read.as_ref().map_or_else(
+        |_| {
+            let none = sipnab::config::Config::default();
+            (cli.tls_profile(&none), cli.allow_classical_tls(&none))
+        },
+        |loaded| {
+            (
+                cli.tls_profile(&loaded.config),
+                cli.allow_classical_tls(&loaded.config),
+            )
+        },
+    );
+    bootstrap::install_tls_rules(profile, allow_classical);
+
+    // 3a''. The signature algorithms that count, for the reason 3a' gives:
+    //       --vcon-forward, --vcon-fetch and --vcon-resign sign and verify
+    //       and exit before step 5.
+    bootstrap::install_signature_algorithms(read.as_ref().map_or_else(
+        |_| cli.signature_algorithms(&sipnab::config::Config::default()),
+        |loaded| cli.signature_algorithms(&loaded.config),
     ));
 
     // 3b. Record how this run was invoked, when --run-provenance-file named a

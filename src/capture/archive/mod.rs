@@ -1808,12 +1808,16 @@ impl ExtractDir {
         Ok(Self { _lock: lock, dir })
     }
 
-    /// [`Self::create_in`] the system temp directory.
+    /// [`Self::create_in`] the directory [`extract_inside_run_dir`] made,
+    /// else the system temp directory.
     ///
     /// # Errors
     ///
     /// As [`Self::create_in`].
     pub fn create() -> io::Result<Self> {
+        if let Some(root) = RUN_DIR.get() {
+            return Self::create_in(root);
+        }
         let dir = Self::create_in(&std::env::temp_dir())?;
         Ok(dir)
     }
@@ -2222,6 +2226,28 @@ static RUN: parking_lot::Mutex<Vec<KeptExtraction>> = parking_lot::Mutex::new(Ve
 /// with it, and the next extraction's sweep removes that.
 pub fn keep_for_run(kept: KeptExtraction) {
     RUN.lock().push(kept);
+}
+
+/// Where every later extraction of this run goes, once
+/// [`extract_inside_run_dir`] made it.
+static RUN_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Make one directory in the system temp directory now, and unpack every
+/// archive opened later in this run inside it.
+///
+/// For a run about to confine itself to the paths it can name: it cannot name
+/// a directory that is made later, and the whole of the temp directory is
+/// other programs' too. It is held as [`keep_for_run`] holds an extraction,
+/// so [`run_extraction_dirs`] lists it.
+///
+/// # Errors
+///
+/// The directory cannot be created.
+pub fn extract_inside_run_dir() -> io::Result<()> {
+    let dir = ExtractDir::create_in(&std::env::temp_dir())?;
+    let _ = RUN_DIR.set(dir.path().to_path_buf());
+    keep_for_run(KeptExtraction::new(dir, Vec::new()));
+    Ok(())
 }
 
 /// Delete everything [`keep_for_run`] held. Safe to call more than once.

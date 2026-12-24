@@ -367,17 +367,25 @@ pub fn redact_argv(argv: Vec<String>) -> Vec<String> {
 /// `@` is the userinfo. A `?` or `#` does not end it here, as it does in a
 /// valid URL, so a password typed with one of them unescaped is still
 /// replaced, at the cost of also replacing an `@` in a query that follows no
-/// path. Text whose authority holds no `@` is returned as given. Every
+/// path. A password with an unescaped `/` leaves an authority with no `@` and
+/// no port after its last `:`; everything up to the last `@` of `text` is then
+/// the userinfo. Any other text is returned as given. Every
 /// message or record that quotes a URL a person typed goes through this one
 /// function.
 #[must_use]
 pub fn redact_url_userinfo(text: &str) -> String {
     let start = text.find("://").map_or(0, |i| i + 3);
-    let authority = &text[start..];
-    let authority = authority
-        .find('/')
-        .map_or(authority, |end| &authority[..end]);
-    match authority.rfind('@') {
+    let rest = &text[start..];
+    let authority = rest.find('/').map_or(rest, |end| &rest[..end]);
+    let cut_short = || {
+        let (_, port) = authority.rsplit_once(':')?;
+        let is_port = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+        // `[::1]`: the last colon is one of the address.
+        (!is_port && !port.ends_with(']'))
+            .then(|| rest.rfind('@'))
+            .flatten()
+    };
+    match authority.rfind('@').or_else(cut_short) {
         Some(at) => format!("{}{REDACTED}{}", &text[..start], &text[start + at..]),
         None => text.to_string(),
     }
@@ -473,9 +481,18 @@ mod tests {
                 "--hep-send=tcp://[redacted]@collector.example.com:9060",
             ),
             (
+                "https://user:pw/x@store.example.com/v1",
+                "https://[redacted]@store.example.com/v1",
+            ),
+            (
                 "https://store.example.com/v1?mail=a@b",
                 "https://store.example.com/v1?mail=a@b",
             ),
+            (
+                "https://store.example.com:8443/u/a@b",
+                "https://store.example.com:8443/u/a@b",
+            ),
+            ("https://[::1]/u/a@b", "https://[::1]/u/a@b"),
             (
                 "https://store.example.com/v1",
                 "https://store.example.com/v1",

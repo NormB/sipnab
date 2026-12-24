@@ -384,7 +384,7 @@ and what they carry.
 | `live_rtp_allow_remote` | boolean | `false` | Let `live_rtp` name an address other than loopback. RTP has no encryption or authentication, so anyone on the path can hear the call |
 | `live` | boolean | `false` | On a live capture, write each matching call's container as the call starts and rewrite it in place, with `updated_at`, each time the call changes. No effect with `-I`. See [Follow a call while it is in progress](@/docs/vcon.md#follow-a-call-while-it-is-in-progress) |
 | `encrypt_to` | string or array | -- | A PEM certificate, or a list of them, whose RSA or EC P-256 keys the rule encrypts its containers to: one container with one recipient entry per certificate. An RSA key takes `RSA-OAEP`, the algorithm core-05 recommends; an EC P-256 key takes `ECDH-ES+A256KW` and logs a startup warning. Set, the rule writes only the encrypted form of draft-ietf-vcon-vcon-core-05 section 6.3. Needs `sign_key` and `sign_cert`. sipnab refuses an empty list. See [Encrypt what a rule writes](@/docs/vcon.md#encrypt-what-a-rule-writes) |
-| `sign_key` | string | -- | The PEM RSA or EC P-256 private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256` and logs a startup warning. See [Which key to choose](@/docs/vcon.md#which-key-to-choose) |
+| `sign_key` | string | -- | The PEM RSA, EC P-256 or ML-DSA private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256`, and an ML-DSA key (from 0.6.0 on) signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which are post-quantum; both log a startup warning. See [Which key to choose](@/docs/vcon.md#which-key-to-choose) |
 | `sign_cert` | string | -- | The PEM certificate chain of `sign_key`, leaf first, carried in each signature's `x5c` |
 | `sign_cert_url` | string | -- | An `https://` URL that serves the PEM chain of `sign_cert`. sipnab writes it as each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2), beside the `x5c`. Refused when it is not `https://`, and on a rule that does not sign. See [Name the chain by URL](@/docs/vcon.md#name-the-chain-by-url) |
 | `sign_only` | boolean | `false` | `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section 6.2 alone, signed with `sign_key` and `sign_cert`, with no encryption. The rule takes `sign_key`, `sign_cert` and `compress` from `[vcon]`, and not `[vcon] encrypt_to`. Refused beside the rule's own `encrypt_to`, and without a signing key. See [Sign without encrypting](@/docs/vcon.md#sign-without-encrypting) |
@@ -427,7 +427,9 @@ See [Enrich a call before it is written](@/docs/vcon.md#enrich-a-call-before-it-
 |-----|------|---------|-------------|
 | `name` | string | -- | The service's name, recorded in every container sipnab sent it. 1 to 64 ASCII letters, digits, `-` or `_`. Required and unique |
 | `rules` | array of strings | -- | The `[[vcon.rule]]` names whose calls go to this service. Required |
-| `url` | string | -- | Where sipnab POSTs the request: `https://`, or `http://` to a loopback address only. One of `url` and `command` |
+| `url` | string | -- | Where sipnab POSTs the request, `https://`. One of `url` and `command` |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
+| `ca` | string | -- | The only CA file (PEM) trusted for the service. Default: the host's CA bundle |
 | `command` | string | -- | A program run per call, reading the request on stdin and answering on stdout. One of `url` and `command` |
 | `auth_file` | string | -- | A file holding one `Header-Name: value` line sent with each request, such as `Authorization: Bearer <token>`. Never written to a container |
 | `timeout_secs` | integer | `120` | How long sipnab waits for the answer, in seconds, 1 to 3600. sipnab refuses any other value at startup, exit 1, naming the service |
@@ -1000,6 +1002,8 @@ schemas.
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--mcp-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: MCP over HTTP then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](@/docs/mtls.md). An empty string fails validation and names the key. `--mcp-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--mcp-tls-client-auth` overrides it |
+| `plain_http` | boolean | `false` | Serve MCP over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](@/docs/auth.md#secure-every-listener). `--mcp-plain-http` turns it on |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve MCP over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--mcp-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [mcp]
@@ -1027,6 +1031,8 @@ bind).
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--api-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: the REST API then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](@/docs/mtls.md). An empty string fails validation and names the key. `--api-tls-client-ca` overrides it |
 | `tls_client_auth` | string | `"required"` with `tls_client_ca`, else `"off"` | `"off"`, `"optional"` (verify a certificate when the client sends one) or `"required"` (refuse a handshake without one). `"optional"` or `"required"` without `tls_client_ca` stops sipnab at startup. `"off"` wins over `tls_client_ca`, and sipnab then logs at warn that it does not read the CA. `--api-tls-client-auth` overrides it |
+| `plain_http` | boolean | `false` | Serve the REST API over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](@/docs/auth.md#secure-every-listener). `--api-plain-http` turns it on |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve the REST API over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--api-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [api]
@@ -1044,11 +1050,27 @@ forwarder, `sipnab g729 install` and every other HTTPS client
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `profile` | string | `"hybrid"` | `"hybrid"`: TLS 1.3 and 1.2, X25519MLKEM768 first with classical groups after it. `"cnsa2"`: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; sipnab refuses a peer that does not agree them, and a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. Another value stops sipnab at startup with an error that names it. Flag: `--tls-profile` |
+| `profile` | string | `"hybrid"` | `"hybrid"`: TLS 1.3 and 1.2, X25519MLKEM768 first with classical groups after it. `"approved"`, from 0.6.0 on: the same without X25519 alone and ChaCha20-Poly1305; [a later release makes it the default](@/docs/post-quantum-tls.md#the-coming-default). `"cnsa2"`: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; sipnab refuses a peer that does not agree them, and a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. Another value stops sipnab at startup with an error that names it. Flag: `--tls-profile` |
+| `allow_classical_tls` | boolean | `true` | From 0.6.0 on. `false`: refuse every TLS peer, client or server, that has no post-quantum key exchange (ML-KEM, FIPS 203). TLS 1.3 alone, with X25519MLKEM768 or SecP256r1MLKEM768, under `hybrid` and `approved`; `cnsa2` has no classical group whatever this says. See [Refuse a classical key exchange](@/docs/post-quantum-tls.md#refuse-a-classical-key-exchange). Flags: `--no-classical-tls`, `--allow-classical-tls` |
 
 ```toml
 [tls]
 profile = "cnsa2"
+```
+
+### [signatures]
+
+From 0.6.0 on: the signature algorithms that count, for the vCons sipnab reads
+and signs and the SCITT statements it signs
+([Which signature algorithms count](@/docs/vcon.md#which-signature-algorithms-count)).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `algorithms` | array | every one | Any of `"RS256"`, `"ES256"`, `"ML-DSA-44"`, `"ML-DSA-65"` and `"ML-DSA-87"`. The ML-DSA ones are post-quantum (FIPS 204). sipnab refuses a signed vCon whose signature uses another one, and a signing key of another one. An empty list, or another name, stops sipnab at startup. Flag: `--signature-algorithms` |
+
+```toml
+[signatures]
+algorithms = ["ML-DSA-65", "ML-DSA-87"]
 ```
 
 ### TLS files in the config file
@@ -1086,6 +1108,8 @@ How the metrics endpoint serves when `--metrics` starts it.
 | `allowed_hosts` | list of strings | `[]` | Extra `Host` values the metrics endpoint serves, such as the name Prometheus scrapes. `"*"` turns the check off. See [Which `Host` names the metrics server answers](@/docs/metrics.md#which-host-names-the-metrics-server-answers). `--metrics-allowed-host` replaces the list |
 | `tls_cert` | string | -- | PEM certificate chain the metrics endpoint serves HTTPS with, the server's certificate first. Needs `tls_key`. See [Metrics TLS](@/docs/metrics.md#metrics-tls). An empty string fails validation and names the key. `--metrics-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--metrics-tls-key` overrides it |
+| `plain_http` | boolean | `false` | Serve the metrics endpoint over plain HTTP on a loopback address, without `tls_cert`, as for a TLS proxy on this machine. sipnab logs a warning at each start. See [Secure every listener](@/docs/auth.md#secure-every-listener). `--metrics-plain-http` turns it on |
+| `insecure_plain_http_on_network` | boolean | `false` | Serve the metrics endpoint over plain HTTP on an address that is not loopback, without `tls_cert`: only for a TLS proxy in front, as in a container. Without it sipnab does not start there. sipnab logs a warning at each start. `--metrics-insecure-plain-http-on-network` turns it on |
 
 ```toml
 [metrics]
@@ -1157,11 +1181,14 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `kind` | string | `"generic"` | The kind of store: `generic`, `vcon-store` or `conserver`. A kind supplies the ingest path when `url` names no path and the header when the credential is a bare key; no kind changes the container sent. `generic` supplies nothing. `--vcon-forward-kind` overrides it |
-| `url` | string | -- | Where the forwarder POSTs each container, `http://` or `https://`. With a `kind` other than `generic` and no path, the store's base URL. Checked when the forwarder starts, by the rule `--vcon-forward-url` follows: sipnab refuses a URL with a user name or password in it, and the message shows that part as `[redacted]`. A URL refused from this key exits `1`, as every refused config value does; the same URL from `--vcon-forward-url` exits `2`. `--vcon-forward-url` overrides it |
+| `url` | string | -- | Where the forwarder POSTs each container, `https://`. With a `kind` other than `generic` and no path, the store's base URL. Checked when the forwarder starts, by the rule `--vcon-forward-url` follows: sipnab refuses a URL with a user name or password in it, and the message shows that part as `[redacted]`. A URL refused from this key exits `1`, as every refused config value does; the same URL from `--vcon-forward-url` exits `2`. `--vcon-forward-url` overrides it |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, `replace_url` and `scitt_url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `replace_url` | string | -- | URL template the forwarder PUTs a container to when the POST answers `409`, with `{uuid}` replaced by the container's `uuid`. Checked when the forwarder starts. A template refused from this key exits `1`; from `--vcon-forward-replace-url`, `2`. `--vcon-forward-replace-url` overrides it |
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it, and beside `--vcon-forward-auth` or `SIPNAB_VCON_FORWARD_AUTH`. A file sipnab cannot read, or one that holds no credential, stops the forwarder with exit 1, as any refused key does. `--vcon-forward-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-forward-ca` overrides it |
 | `extra_ca` | path | -- | A CA (PEM) trusted for an `https://` store in addition to the host's CA bundle. Refused beside `ca`. `--vcon-forward-ca` and `--vcon-forward-extra-ca` each replace both keys |
+| `client_cert` | path | -- | The client certificate (PEM chain) presented to an `https://` store that asks for one. Needs `client_key`. `--vcon-forward-client-cert` overrides it |
+| `client_key` | path | -- | The PEM private key of `client_cert`, refused when every user can read or write it. `--vcon-forward-client-key` overrides it |
 | `done` | path | `<SPOOL_DIR>/delivered` | Where a delivered container goes. Must be on the spool's file system. `--vcon-forward-done` overrides it |
 | `failed` | path | `<SPOOL_DIR>/failed` | Where a refused container goes, beside `<name>.error.json`. Must be on the spool's file system. `--vcon-forward-failed` overrides it |
 | `interval` | integer | `5` | Seconds between passes over the spool, 1 to 3600. `--vcon-forward-interval` overrides it |
@@ -1170,11 +1197,11 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | `backoff_cap` | integer | `300` | The longest wait between tries, in seconds, 1 to 4294967295. `--vcon-forward-backoff-cap` overrides it |
 | `max_response_head` | integer | `65536` | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer and retries the container. `--vcon-forward-max-response-head` overrides it |
 | `max_error_body` | integer | `8192` | The most bytes of a refusal's body a `<name>.error.json` record keeps, 1 to 4294967295. `--vcon-forward-max-error-body` overrides it |
-| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key`, `scitt_sign_cert` and `scitt_issuer`. `--vcon-forward-scitt-url` overrides it |
+| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key` and `scitt_issuer`, and before 0.6.0 `scitt_sign_cert`. `--vcon-forward-scitt-url` overrides it |
 | `scitt_auth_file` | path | -- | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it. `--vcon-forward-scitt-auth-file` overrides it |
 | `scitt_ca` | path | host bundle | The only CA (PEM) trusted for an `https://` transparency service. `--vcon-forward-scitt-ca` overrides it |
-| `scitt_sign_key` | path | -- | The PEM private key that signs the statements: RSA signs RS256, EC P-256 signs ES256. Refused when other users can read it: a refusal from this key exits `1`, from the flag `2`. `--vcon-forward-scitt-sign-key` overrides it |
-| `scitt_sign_cert` | path | -- | The PEM certificate chain of `scitt_sign_key`, leaf first, carried in each statement's `x5chain`. sipnab refuses a first certificate that is not the key's. `--vcon-forward-scitt-sign-cert` overrides it |
+| `scitt_sign_key` | path | -- | The PEM private key that signs the statements: ML-DSA, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87, RSA signs RS256, EC P-256 signs ES256. Refused when other users can read it: a refusal from this key exits `1`, from the flag `2`. `--vcon-forward-scitt-sign-key` overrides it |
+| `scitt_sign_cert` | path | -- | The PEM certificate chain of `scitt_sign_key`, leaf first, carried in each statement's `x5chain`. Unset, from 0.6.0 on, each statement names the key by its [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html) thumbprint in `kid`. sipnab refuses a first certificate that is not the key's. `--vcon-forward-scitt-sign-cert` overrides it |
 | `scitt_issuer` | string | -- | The issuer each statement names (`iss`): a URI of 1 to 8192 characters. `--vcon-forward-scitt-issuer` overrides it |
 | `content_type` | string | `"application/json"` | The `Content-Type` of a JSON container: `application/json`, `application/vcon+json` or `application/vcon`. A gzip format container always goes as `application/vcon+gzip`. `--vcon-forward-content-type` overrides it |
 
@@ -1209,9 +1236,12 @@ more uuids, see
 |-----|------|---------|-------------|
 | `kind` | string | `"generic"` | The kind of store: `generic`, `vcon-store`, `conserver` or `vcon-mcp`. A kind supplies the read path after the path the URL names, the header when the credential is a bare key, and the removal of what the store wraps around the container. `generic` supplies nothing. `--vcon-fetch-kind` overrides it |
 | `url` | string | -- | The store's base URL, or, for the `generic` kind, a URL template holding `{uuid}`. Checked when the fetcher starts, by the rule `--vcon-fetch-url` follows. A URL refused from this key exits `1`; the same URL from `--vcon-fetch-url` exits `2`. `--vcon-fetch-url` overrides it |
+| `allow_http` | boolean | `false` | Take `http://` in `url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it. A file sipnab cannot read, or one that holds no credential, stops the fetcher with exit 1, as any refused key does. `--vcon-fetch-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-fetch-ca` overrides it |
 | `extra_ca` | path | -- | A CA (PEM) trusted for an `https://` store in addition to the host's CA bundle. Refused beside `ca`. `--vcon-fetch-ca` and `--vcon-fetch-extra-ca` each replace both keys |
+| `client_cert` | path | -- | The client certificate (PEM chain) presented to an `https://` store that asks for one. Needs `client_key`. `--vcon-fetch-client-cert` overrides it |
+| `client_key` | path | -- | The PEM private key of `client_cert`, refused when every user can read or write it. `--vcon-fetch-client-key` overrides it |
 | `decrypt_key` | path | -- | The RSA private key (PEM, readable by its owner only) that decrypts an encrypted container. `--vcon-fetch-decrypt-key` overrides it |
 | `signer_ca` | path | -- | The CA (PEM) a signed or decrypted container's signing certificate must chain to, through the intermediates in its `x5c`, every certificate within its validity period; `system` for the host's CA bundle. Needs no key for a signed container; an encrypted one needs `decrypt_key`. `--vcon-fetch-signer-ca` overrides it |
 | `signer_sha256` | string | -- | The SHA-256 fingerprint the signing certificate of a signed or decrypted container must have: 64 hex digits, plain or colon-separated, either case. Needs no key for a signed container; an encrypted one needs `decrypt_key`. `--vcon-fetch-signer-sha256` overrides it |
@@ -1355,9 +1385,12 @@ is the how-to. Unset `report_url`, the run reports nothing.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `report_url` | string | -- | The center, `https://HOST:PORT`; `http://` only to loopback. Flag: `--fleet-report-url` |
+| `report_url` | string | -- | The center, `https://HOST:PORT`. Flag: `--fleet-report-url` |
+| `allow_http` | boolean | `false` | Take `http://` in `report_url` and `advertise_url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `report_token_file` | string | -- | The member's `fleet-report` token, readable by this user only. Flag: `--fleet-report-token-file` |
 | `report_ca_file` | string | -- | A PEM CA file to trust for the center. Flag: `--fleet-report-ca-file` |
+| `report_client_cert_file` | string | -- | The client certificate (PEM chain) this member presents to a center that asks for one. Needs `report_client_key_file`. sipnab reads both files again when they change. See [Give sipnab's own clients a certificate](@/docs/mtls.md#give-sipnab-s-own-clients-a-certificate). Flag: `--fleet-report-client-cert-file` |
+| `report_client_key_file` | string | -- | The PEM private key of `report_client_cert_file`, refused when every user can read or write it. Flag: `--fleet-report-client-key-file` |
 | `spool_dir` | string | -- | Where heartbeats wait until the center takes them. Flag: `--fleet-spool-dir` |
 | `heartbeat_secs` | integer | `30` (`DEFAULT_HEARTBEAT_SECS`) | Seconds between heartbeats, 1 to 3600. The center reports the member silent after `--silent-after-missed` of these |
 | `spool_max_files` | integer | `2880` | The most files, heartbeats and deliveries of call records, the spool keeps while the center is away, at least 1; the oldest go first |
@@ -1367,7 +1400,7 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) |
 | `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
 | `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
-| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT` (`http://` only to loopback), sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](@/docs/fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT`, sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](@/docs/fleet.md#drill-into-a-call-the-center-does-not-hold) |
 | `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
 | `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
 | `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |
@@ -1378,6 +1411,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 report_url = "https://center.example.net:8444"
 report_token_file = "/etc/sipnab/fleet/edge-a.report.token"
 report_ca_file = "/etc/sipnab/fleet/internal-ca.pem"
+report_client_cert_file = "/etc/sipnab/fleet/edge-a.pem"
+report_client_key_file = "/etc/sipnab/fleet/edge-a.key"
 spool_dir = "/var/lib/sipnab/fleet-spool"
 heartbeat_secs = 30
 spool_key_file = "/etc/sipnab/fleet/spool.key"

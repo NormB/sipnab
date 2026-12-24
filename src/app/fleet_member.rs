@@ -28,12 +28,14 @@
 //! keeps both in two dot-files beside them, so a restarted member continues
 //! its stream. A heartbeat the center took but whose answer was lost is sent
 //! again, and the center counts it once
-//! ([`super::fleet_positions::Positions::holds`]).
+//! ([`sipnab_common::positions::Positions::holds`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+
+use crate::secret_files::FileStamp;
 
 /// The default seconds between heartbeats.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
@@ -69,6 +71,9 @@ pub struct MemberPlan {
     pub token_file: PathBuf,
     /// The CA to trust for the center, if not the host's bundle.
     pub ca_file: Option<PathBuf>,
+    /// The client certificate this member presents to the center, and its
+    /// key.
+    pub client_cert: (Option<PathBuf>, Option<PathBuf>),
     /// Where heartbeats wait.
     pub spool: PathBuf,
     /// Seconds between heartbeats.
@@ -96,30 +101,34 @@ const PRUNE_EVERY: Duration = Duration::from_secs(60);
 /// The longest `[fleet] advertise_url`, in bytes.
 pub const MAX_ADVERTISE_URL_BYTES: usize = 2048;
 
-/// `[fleet] advertise_url`, checked: an `http://` or `https://` URL of at
-/// most [`MAX_ADVERTISE_URL_BYTES`], plain HTTP to loopback only.
+/// `[fleet] advertise_url`, checked: an `https://` URL of at most
+/// [`MAX_ADVERTISE_URL_BYTES`], or with `allow_http` an `http://` URL to this
+/// machine.
 ///
 /// # Errors
 ///
-/// The URL is too long, does not parse, or is plain HTTP to another
-/// machine. The message names the key.
-pub fn advertise_url(url: &str) -> Result<String, String> {
+/// The URL is too long, does not parse, or is plain HTTP without
+/// `allow_http` or to another machine. The message names the key.
+pub fn advertise_url(url: &str, allow_http: bool) -> Result<String, String> {
     use super::https_client::{Endpoint, UrlUse};
+    advertise_url_length(url)?;
+    Endpoint::parse(url, UrlUse::FLEET_REPORT, allow_http)
+        .map_err(|e| format!("[fleet] advertise_url {e}"))?;
+    Ok(url.to_string())
+}
+
+/// Refuse a `[fleet] advertise_url` over [`MAX_ADVERTISE_URL_BYTES`].
+///
+/// # Errors
+///
+/// The URL is too long.
+pub fn advertise_url_length(url: &str) -> Result<(), String> {
     if url.len() > MAX_ADVERTISE_URL_BYTES {
         return Err(format!(
             "[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes"
         ));
     }
-    let endpoint =
-        Endpoint::parse(url, UrlUse::FLEET).map_err(|e| format!("[fleet] advertise_url {e}"))?;
-    if !endpoint.tls && !endpoint.is_loopback() {
-        return Err(format!(
-            "[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the \
-             center's drill token and the calls it asks for would cross the network \
-             unencrypted; use https://"
-        ));
-    }
-    Ok(url.to_string())
+    Ok(())
 }
 
 /// How a member pushes its ended calls.
@@ -181,11 +190,11 @@ impl MemberPlan {
     /// # Errors
     ///
     /// A URL that does not parse or is plain HTTP to another machine, no
-    /// token file or spool directory named, a CA file that does not load, or
-    /// an interval or cap out of range. The message names the setting. The
-    /// token file itself is read and checked where the member starts
-    /// (`prepare`), through `secret_files`, which read it before the
-    /// privilege drop.
+    /// token file or spool directory named, a CA file or client certificate
+    /// that does not load, or an interval or cap out of range. The message
+    /// names the setting. The token file itself is read and checked where the
+    /// member starts (`prepare`), through `secret_files`, which read it before
+    /// the privilege drop.
     pub fn resolve(
         cli: &crate::cli::Cli,
         config: &crate::config::Config,
@@ -199,6 +208,8 @@ impl MemberPlan {
         let written = [
             ("report_token_file", &keys.report_token_file),
             ("report_ca_file", &keys.report_ca_file),
+            ("report_client_cert_file", &keys.report_client_cert_file),
+            ("report_client_key_file", &keys.report_client_key_file),
             ("spool_dir", &keys.spool_dir),
             ("spool_key_file", &keys.spool_key_file),
             ("center_file", &keys.center_file),
@@ -224,10 +235,11 @@ impl MemberPlan {
         }
         let rollup_secs = rollup_secs(keys)?;
         let calls = call_plan(keys)?;
+        let allow_http = keys.allow_http.unwrap_or(false);
         let advertise = keys
             .advertise_url
             .as_deref()
-            .map(advertise_url)
+            .map(|url| advertise_url(url, allow_http))
             .transpose()?;
         let history = super::fleet_drill::HistoryPlan::resolve(
             keys,
@@ -261,15 +273,8 @@ impl MemberPlan {
             }
             (None, None) => return Ok(None),
         };
-        let endpoint =
-            Endpoint::parse(&url, UrlUse::FLEET_REPORT).map_err(|e| format!("{url_from} {e}"))?;
-        if !endpoint.tls && !endpoint.is_loopback() {
-            return Err(format!(
-                "{url_from} {url}: plain HTTP is refused except to loopback, because the \
-                 member's token and inventory would cross the network unencrypted; use \
-                 https://"
-            ));
-        }
+        let endpoint = Endpoint::parse(&url, UrlUse::FLEET_REPORT, allow_http)
+            .map_err(|e| format!("{url_from} {e}"))?;
         let token_file = args
             .fleet_report_token_file
             .clone()
@@ -292,13 +297,22 @@ impl MemberPlan {
             .fleet_report_ca_file
             .clone()
             .or(keys.report_ca_file.clone());
+        let client_cert = (
+            args.fleet_report_client_cert_file
+                .clone()
+                .or(keys.report_client_cert_file.clone()),
+            args.fleet_report_client_key_file
+                .clone()
+                .or(keys.report_client_key_file.clone()),
+        );
         if endpoint.tls {
-            trust(ca_file.as_deref())?;
+            tls_client(ca_file.as_deref(), &client_cert)?;
         }
         Ok(Some(Self {
             url: endpoint,
             token_file,
             ca_file,
+            client_cert,
             spool,
             heartbeat_secs,
             spool_max_files,
@@ -328,15 +342,27 @@ pub fn rollup_secs(keys: &crate::config::FleetConfig) -> Result<u64, String> {
     Ok(secs)
 }
 
-/// The TLS client configuration for the center.
-fn trust(ca_file: Option<&Path>) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
-    super::https_client::client_config(
+/// The TLS client for the center: it trusts `ca_file`, else the host's CA
+/// bundle, and presents `client_cert`, a certificate and its key.
+fn tls_client(
+    ca_file: Option<&Path>,
+    client_cert: &(Option<PathBuf>, Option<PathBuf>),
+) -> Result<std::sync::Arc<super::https_client::TlsClient>, String> {
+    super::https_client::client_config_with_cert(
         ca_file,
         None,
         &crate::tls_files::TrustNames {
             ca: "--fleet-report-ca-file",
             extra: "--fleet-report-ca-file",
             issuer: "the fleet center's issuer",
+        },
+        crate::tls_files::identity::CertFiles {
+            cert: client_cert.0.as_deref(),
+            key: client_cert.1.as_deref(),
+            names: crate::tls_files::identity::CertNames {
+                cert: "--fleet-report-client-cert-file",
+                key: "--fleet-report-client-key-file",
+            },
         },
     )
 }
@@ -427,10 +453,7 @@ impl SpoolStream {
 
 /// A new stream id: 32 random hex digits.
 fn new_stream_id() -> std::io::Result<String> {
-    use aws_lc_rs::rand::SecureRandom as _;
-    let mut bytes = [0u8; 16];
-    aws_lc_rs::rand::SystemRandom::new()
-        .fill(&mut bytes)
+    let bytes: [u8; 16] = crate::crypto::random()
         .map_err(|_| std::io::Error::other("no random bytes for a stream id"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -594,8 +617,8 @@ pub fn spool_calls(
     stream: &mut SpoolStream,
     selected: &[super::fleet_calls::Selected],
     now: DateTime<Utc>,
-    key: &super::fleet_seal::MasterKey,
-    source: super::fleet_seal::Draw<'_>,
+    key: &sipnab_common::seal::MasterKey,
+    source: sipnab_common::seal::Draw<'_>,
 ) -> Result<(u64, u64), String> {
     use super::fleet_calls::{MAX_DELIVERY_BYTES, MAX_DELIVERY_RECORDS};
     if selected.is_empty() {
@@ -813,7 +836,7 @@ struct CallState {
     pusher: super::fleet_calls::CallPusher,
     /// The spool key, which seals the deliveries here and opens them on the
     /// delivery thread.
-    keys: std::sync::Arc<super::fleet_seal::Keys>,
+    keys: std::sync::Arc<sipnab_common::seal::Keys>,
     /// When the member next looks at its dialogs.
     next_look: Instant,
 }
@@ -835,7 +858,7 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
         spool_key,
     } = ready;
     let keys =
-        spool_key.map(|key| std::sync::Arc::new(super::fleet_seal::Keys::new(key, Vec::new())));
+        spool_key.map(|key| std::sync::Arc::new(sipnab_common::seal::Keys::new(key, Vec::new())));
     if plan.answer_asks {
         let asks = super::fleet_asks::Asker {
             url: plan.url.clone(),
@@ -1017,7 +1040,7 @@ fn push_calls(
         &selected,
         Utc::now(),
         state.keys.current(),
-        &super::fleet_seal::system_draw,
+        &sipnab_common::seal::system_draw,
     )?;
     state.pusher.spooled(spooled, left_out);
     let dropped = enforce_cap(&plan.spool, plan.spool_max_files).map_err(|e| e.to_string())?;
@@ -1053,11 +1076,11 @@ struct Ready {
     /// The spool's stream.
     stream: SpoolStream,
     /// The TLS configuration for the center, when its URL is `https://`.
-    tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
     /// The member's token, and its file.
     token: MemberToken,
     /// The spool key, when the member pushes call records.
-    spool_key: Option<super::fleet_seal::MasterKey>,
+    spool_key: Option<sipnab_common::seal::MasterKey>,
 }
 
 /// [`prepare`], logging where the member reports, or why it does not.
@@ -1115,9 +1138,9 @@ impl Courier {
     /// The thread cannot be started.
     fn spawn(
         plan: MemberPlan,
-        tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+        tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
         token: MemberToken,
-        keys: Option<std::sync::Arc<super::fleet_seal::Keys>>,
+        keys: Option<std::sync::Arc<sipnab_common::seal::Keys>>,
     ) -> std::io::Result<Self> {
         let (wake, woken) = std::sync::mpsc::channel();
         let delivery = Delivery::new(plan.heartbeat_secs, system_draw);
@@ -1178,9 +1201,9 @@ struct Seen {
 /// being waited for. Returns after the pass that follows [`Wake::Stop`].
 fn deliver_loop(
     plan: &MemberPlan,
-    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
     mut token: MemberToken,
-    keys: Option<&super::fleet_seal::Keys>,
+    keys: Option<&sipnab_common::seal::Keys>,
     mut delivery: Delivery,
     woken: &std::sync::mpsc::Receiver<Wake>,
 ) {
@@ -1244,13 +1267,8 @@ fn deliver_loop(
 
 /// A uniformly random number for the retry spacing's spread.
 fn system_draw() -> u32 {
-    use aws_lc_rs::rand::SecureRandom as _;
-    let mut bytes = [0u8; 4];
     // No randomness leaves the spacing as it is: the middle of the spread.
-    match aws_lc_rs::rand::SystemRandom::new().fill(&mut bytes) {
-        Ok(()) => u32::from_le_bytes(bytes),
-        Err(_) => super::spool::JITTER_MIDDLE,
-    }
+    crate::crypto::random().map_or(super::spool::JITTER_MIDDLE, u32::from_le_bytes)
 }
 
 /// Publish the member's delivery state for the inventory, the heartbeat and
@@ -1411,7 +1429,7 @@ fn prepare(plan: &MemberPlan) -> Result<Ready, String> {
     super::spool::create_private_dir(&plan.spool.join(FAILED_DIR))
         .map_err(|e| format!("--fleet-spool-dir '{}': {e}", plan.spool.display()))?;
     let tls = if plan.url.tls {
-        Some(trust(plan.ca_file.as_deref())?)
+        Some(tls_client(plan.ca_file.as_deref(), &plan.client_cert)?)
     } else {
         None
     };
@@ -1433,7 +1451,7 @@ fn prepare(plan: &MemberPlan) -> Result<Ready, String> {
 ///
 /// Through `secret_files`, as the token is: a run that drops privileges
 /// read the file before the drop.
-fn read_spool_key(path: &Path) -> Result<super::fleet_seal::MasterKey, String> {
+fn read_spool_key(path: &Path) -> Result<sipnab_common::seal::MasterKey, String> {
     let shown = path.display();
     let label = "[fleet] spool_key_file";
     let hint = "create a key with `sipnab fleet keygen --out FILE`";
@@ -1453,7 +1471,7 @@ fn read_spool_key(path: &Path) -> Result<super::fleet_seal::MasterKey, String> {
         crate::secret_files::read_to_string(path)
             .map_err(|e| format!("{label} '{shown}': {e}; {hint}"))?,
     );
-    super::fleet_seal::MasterKey::parse(&text)
+    sipnab_common::seal::MasterKey::parse(&text)
         .map_err(|why| format!("{label} '{shown}' {why}; {hint}"))
 }
 
@@ -1520,34 +1538,6 @@ fn checked_token(
         ));
     }
     Ok(token)
-}
-
-/// What a token file looked like when it was read: a write in place or a
-/// rename over it changes one of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    /// The modification time.
-    modified: Option<std::time::SystemTime>,
-    /// The length.
-    len: u64,
-    /// The inode, where there is one.
-    inode: u64,
-}
-
-impl FileStamp {
-    /// The stamp of `path` now; `None` when it cannot be read.
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
-        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-        #[cfg(not(unix))]
-        let inode = 0;
-        Some(Self {
-            modified: meta.modified().ok(),
-            len: meta.len(),
-            inode,
-        })
-    }
 }
 
 /// The member's token, and the file it is read from again when the file
@@ -1897,7 +1887,7 @@ fn records_in(body: &[u8]) -> usize {
 /// center; `refused` says why the center refused the member's token.
 fn deliver_spool(
     spool: &Path,
-    keys: Option<&super::fleet_seal::Keys>,
+    keys: Option<&sipnab_common::seal::Keys>,
     mut send: impl FnMut(&[u8]) -> Result<Reply, String>,
     refused: &dyn Fn(u16, &str) -> String,
 ) -> Pass {
@@ -1920,7 +1910,7 @@ fn deliver_spool(
                         "fleet member: sealed layer: {name}: {why}; it is moved to {FAILED_DIR}/ \
                          and not sent"
                     );
-                    let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(&name));
+                    set_aside(spool, &name);
                     cap_failed(spool);
                     continue;
                 }
@@ -1980,13 +1970,12 @@ fn send_batch(
         }
         Step::Refused => {
             for (name, body) in &batch.files {
-                let path = spool.join(name);
                 tracing::warn!(
                     "fleet member: the center refused the {} {name} for good (HTTP \
                      {status}): {text}; it is moved to {FAILED_DIR}/",
                     kind_of(name, body)
                 );
-                let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(name));
+                set_aside(spool, name);
             }
             cap_failed(spool);
             None
@@ -2055,6 +2044,15 @@ fn warn_duplicates(text: &str, records: usize) {
     }
 }
 
+/// Move the spool file `name`, which is not sent again, to `failed/`.
+fn set_aside(spool: &Path, name: &str) {
+    if let Err(e) =
+        super::spool::move_private(&spool.join(name), &spool.join(FAILED_DIR).join(name))
+    {
+        tracing::warn!("fleet member: {name} was not moved to {FAILED_DIR}/: {e}");
+    }
+}
+
 /// The most files `failed/` keeps: past it the oldest go, logged.
 pub const MAX_FAILED_FILES: usize = 1000;
 
@@ -2098,7 +2096,7 @@ fn detail(text: &str) -> String {
 
 /// The body a sealed delivery holds, opened under `keys`, or why it does
 /// not open.
-fn opened(sealed: &[u8], keys: Option<&super::fleet_seal::Keys>) -> Result<Vec<u8>, String> {
+fn opened(sealed: &[u8], keys: Option<&sipnab_common::seal::Keys>) -> Result<Vec<u8>, String> {
     let keys = keys.ok_or("no [fleet] spool_key_file is loaded")?;
     super::fleet_calls::open_batch(sealed, keys).map_err(|e| format!("the file {e}"))
 }
@@ -2112,7 +2110,7 @@ fn ingest_path(target: &str) -> String {
 #[cfg(test)]
 fn post(
     url: &super::https_client::Endpoint,
-    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
     token: &str,
     body: &[u8],
 ) -> Result<Reply, String> {
@@ -2126,6 +2124,8 @@ fn post(
 struct Link {
     /// The open connection, when there is one.
     open: Option<std::io::BufReader<Box<dyn super::https_client::Duplex>>>,
+    /// The client certificate renewals taken into use when it was opened.
+    renewals: u64,
 }
 
 /// Why an exchange got no answer, and whether it was the time running out.
@@ -2140,16 +2140,19 @@ impl Link {
     /// `POST /v1/fleet/ingest` with `body`: the status, the start of the
     /// answer's body and the wait its `Retry-After` asks for. A connection
     /// kept from an earlier delivery that the center has closed since is
-    /// replaced by a new one, once.
+    /// replaced by a new one, once; so is one opened with a client
+    /// certificate that was renewed since.
     fn post(
         &mut self,
         url: &super::https_client::Endpoint,
-        tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+        tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
         token: &str,
         body: &[u8],
     ) -> Result<Reply, String> {
         let request = request(url, token, body);
-        if let Some(mut conn) = self.open.take() {
+        let renewals = tls.map_or(0, |client| client.renewals());
+        let kept = self.open.take().filter(|_| self.renewals == renewals);
+        if let Some(mut conn) = kept {
             match exchange_on(&mut conn, &request) {
                 Ok((reply, keep)) => {
                     if keep {
@@ -2167,6 +2170,7 @@ impl Link {
         let (reply, keep) = exchange_on(&mut conn, &request).map_err(|no| no.why)?;
         if keep {
             self.open = Some(conn);
+            self.renewals = renewals;
         }
         Ok(reply)
     }
@@ -2421,6 +2425,7 @@ mod tests {
         // The keys alone plan the same, and a flag overrides its key.
         let mut keyed = crate::config::Config::default();
         keyed.fleet.report_url = Some("http://127.0.0.1:8444".into());
+        keyed.fleet.allow_http = Some(true);
         keyed.fleet.report_token_file = Some(token.clone());
         keyed.fleet.spool_dir = Some(spool.clone());
         keyed.fleet.heartbeat_secs = Some(5);
@@ -2451,6 +2456,8 @@ mod tests {
             };
         // Every flag overrides its key.
         keyed.fleet.report_ca_file = Some(dir.path().join("key-ca.pem"));
+        keyed.fleet.report_client_cert_file = Some("key-client.pem".into());
+        keyed.fleet.report_client_key_file = Some("key-client.key".into());
         let flag_token = dir.path().join("flag.token");
         let flag_spool = dir.path().join("flag.spool");
         let flag_ca = dir.path().join("flag-ca.pem");
@@ -2462,6 +2469,10 @@ mod tests {
                 flag_spool.to_str().ok_or("utf-8")?,
                 "--fleet-report-ca-file",
                 flag_ca.to_str().ok_or("utf-8")?,
+                "--fleet-report-client-cert-file",
+                "flag-client.pem",
+                "--fleet-report-client-key-file",
+                "flag-client.key",
             ])?,
             &keyed,
         )?
@@ -2469,11 +2480,24 @@ mod tests {
         assert_eq!(plan.token_file, flag_token, "{plan:?}");
         assert_eq!(plan.spool, flag_spool, "{plan:?}");
         assert_eq!(plan.ca_file, Some(flag_ca), "{plan:?}");
+        assert_eq!(
+            plan.client_cert,
+            (
+                Some("flag-client.pem".into()),
+                Some("flag-client.key".into())
+            ),
+            "{plan:?}"
+        );
         let plan = MemberPlan::resolve(&cli(&[])?, &keyed)?.ok_or("a plan")?;
         assert_eq!(plan.token_file, token, "the keys alone: {plan:?}");
         assert_eq!(
             plan.ca_file,
             Some(dir.path().join("key-ca.pem")),
+            "the keys alone: {plan:?}"
+        );
+        assert_eq!(
+            plan.client_cert,
+            (Some("key-client.pem".into()), Some("key-client.key".into())),
             "the keys alone: {plan:?}"
         );
 
@@ -2556,7 +2580,7 @@ mod behavior_tests {
     /// [`deliver_spool`] with a token that does not say when it expires.
     fn deliver(
         spool: &Path,
-        keys: Option<&super::super::fleet_seal::Keys>,
+        keys: Option<&sipnab_common::seal::Keys>,
         send: impl FnMut(&[u8]) -> Answer,
     ) -> Pass {
         deliver_spool(spool, keys, send, &|status, text| {
@@ -2649,6 +2673,7 @@ mod behavior_tests {
     fn fleet_config(url: &str) -> crate::config::Config {
         let mut c = crate::config::Config::default();
         c.fleet.report_url = Some(url.to_string());
+        c.fleet.allow_http = Some(true);
         c.fleet.report_token_file = Some(PathBuf::from("/run/example/member.token"));
         c.fleet.spool_dir = Some(PathBuf::from("/run/example/spool"));
         c
@@ -2692,6 +2717,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         Ok((url, handle))
     }
@@ -3090,10 +3116,12 @@ mod behavior_tests {
         Ok(())
     }
 
-    /// Plain HTTP to a host name that is not this machine is refused.
+    /// Plain HTTP is refused without `allow_http`.
     #[test]
     fn failure_plain_http_to_a_host_name_is_refused() -> Result<(), TestError> {
-        let got = MemberPlan::resolve(&cli(&[])?, &fleet_config("http://center.example.net:8444"));
+        let mut c = fleet_config("http://center.example.net:8444");
+        c.fleet.allow_http = None;
+        let got = MemberPlan::resolve(&cli(&[])?, &c);
         assert!(
             got.is_err_and(|e| e.contains("plain HTTP")),
             "failure plain http to a host name is refused"
@@ -3330,6 +3358,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         assert!(
             post(&url, None, "s2.x.y", b"hb\n").is_err(),
@@ -3761,6 +3790,7 @@ mod behavior_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         let dir = spool_with(2)?;
         let pass = deliver(dir.path(), None, |body| post(&url, None, "s2.x.y", body));
@@ -3793,7 +3823,7 @@ mod behavior_tests {
     // ── CALL RECORDS ────────────────────────────────────────────────────
 
     use crate::app::fleet_calls::{CallCounts, CallPush, Selected};
-    use crate::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
 
     /// `[fleet]` with `set` applied.
     fn fleet_keys(set: impl Fn(&mut crate::config::FleetConfig)) -> crate::config::FleetConfig {
@@ -4027,7 +4057,7 @@ mod behavior_tests {
             &selected(n),
             now,
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?)
     }
 
@@ -4122,7 +4152,7 @@ mod behavior_tests {
             &calls,
             Utc::now(),
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         assert_eq!(
             got,
@@ -4153,7 +4183,7 @@ mod behavior_tests {
             &calls,
             Utc::now(),
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         assert_eq!(got, (1, 1), "one call written and one left out");
         Ok(())
@@ -4860,6 +4890,7 @@ mod operation_tests {
         let url = super::super::https_client::Endpoint::parse(
             &format!("http://127.0.0.1:{port}"),
             super::super::https_client::UrlUse::FLEET_REPORT,
+            true,
         )?;
         let mut link = Link::default();
         for n in 0..3 {

@@ -1126,7 +1126,7 @@ fn every_capability_row_links_to_a_page_that_exists() -> Result<(), TestError> {
 
 // ── G. The safety claim ──────────────────────────────────────────────
 
-/// `unsafe {` blocks in `src/` outside test-only code.
+/// `unsafe {` blocks in `src/` and `sipnab-common` outside test-only code.
 ///
 /// The number `tests/unsafe_census_test.rs` checks the fault model against,
 /// from the same function (`tests/support/unsafe_census.rs`). Two walks of one
@@ -1134,7 +1134,7 @@ fn every_capability_row_links_to_a_page_that_exists() -> Result<(), TestError> {
 /// came to publish 16 and 49 for the same tree, and how this walk and the
 /// census came to disagree about what a `#[cfg(test)]` line means.
 fn non_test_unsafe_blocks() -> Result<usize, TestError> {
-    let (_, non_test, per_file) = unsafe_census::census(&repo().join("src"))?;
+    let (_, non_test, per_file) = unsafe_census::shipped_census(repo())?;
     assert!(
         per_file.len() >= 20,
         "only {} file(s) under src/ hold shipped `unsafe`",

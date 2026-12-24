@@ -2136,7 +2136,15 @@ fn closing_the_persistence_gate_stops_the_pcap_output() -> Result<(), TestError>
     let dir = tempfile::tempdir()?;
     let pcap = dir.path().join("out.pcap");
     let pcap_arg = pcap.to_string_lossy().into_owned();
-    let srv = HepListener::spawn(&["-O", &pcap_arg, "--api", "127.0.0.1:0", "--api-key", "k"])?;
+    let srv = HepListener::spawn(&[
+        "-O",
+        &pcap_arg,
+        "--api",
+        "127.0.0.1:0",
+        "--api-plain-http",
+        "--api-key",
+        "k",
+    ])?;
     let api = srv
         .stderr_after("REST API listening on ", test_timeout(30))
         .ok_or("the REST API never reported its address")?;

@@ -8,6 +8,8 @@
 
 pub mod batch;
 pub mod bootstrap;
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub mod cert;
 #[cfg(feature = "api")]
 pub mod fleet;
 #[cfg(feature = "api")]
@@ -33,13 +35,9 @@ pub mod fleet_log;
 #[cfg(feature = "api")]
 pub mod fleet_member;
 #[cfg(feature = "api")]
-pub mod fleet_positions;
-#[cfg(feature = "api")]
 pub mod fleet_query;
 #[cfg(feature = "api")]
 pub mod fleet_rollups;
-#[cfg(feature = "api")]
-pub mod fleet_seal;
 #[cfg(feature = "fleet-store")]
 pub mod fleet_verify;
 #[cfg(feature = "api")]
@@ -55,6 +53,7 @@ pub mod recording_law;
 pub mod relay_engines;
 pub mod relay_poller;
 pub mod relay_reconciler;
+pub mod run_paths;
 pub mod run_provenance;
 pub mod servers;
 #[cfg(any(feature = "vcon", feature = "api"))]

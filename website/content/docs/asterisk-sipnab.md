@@ -70,6 +70,9 @@ Every block on this page ran as written, in order, on 2026-10-12.
 The examples use `192.0.2.10` as the machine's address. Replace it with yours
 everywhere it appears.
 
+Release 0.6.0 moved the REST API and metrics commands here to HTTPS. Those
+blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Install sipnab
 
 ```bash
@@ -300,6 +303,11 @@ interface without the terminal interface. Turn on its REST API.
 - Keep the key in a file only root can read. That keeps it out of the command
   line, where every user on the machine could read it:
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 ```bash
 # Run all of these, in order.
 sudo sh -c 'umask 077; printf "SIPNAB_API_KEY=%s\n" "$(openssl rand -hex 32)" > /etc/sipnab/api.env'
@@ -308,7 +316,9 @@ sudo tee /etc/systemd/system/sipnab.service.d/api.conf >/dev/null <<'EOF'
 [Service]
 EnvironmentFile=/etc/sipnab/api.env
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 --api 127.0.0.1:8080
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem --api 127.0.0.1:8080 \
+  --api-tls-cert /etc/sipnab/tls/cert.pem --api-tls-key /etc/sipnab/tls/key.pem
 EOF
 sudo systemctl daemon-reload
 sudo systemctl enable --now sipnab
@@ -329,11 +339,11 @@ sipnab for:
 ```bash
 # Run all of these, in order.
 KEY=$(sudo sed -n 's/^SIPNAB_API_KEY=//p' /etc/sipnab/api.env)
-curl -s -H "Authorization: Bearer $KEY" 127.0.0.1:8080/v1/dialogs \
+curl --cacert /etc/sipnab/tls/ca.pem -s -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/dialogs \
   | jq -r '.dialogs[] | [.call_id, .to_user // "-", .state, .msg_count] | @tsv'
-CALL=$(curl -s -H "Authorization: Bearer $KEY" 127.0.0.1:8080/v1/dialogs | jq -r '.dialogs[] | select(.to_user == "100") | .call_id')
-curl -s -H "Authorization: Bearer $KEY" "127.0.0.1:8080/v1/dialogs/$CALL/correlated" | jq -c '.legs[]'
-curl -s -H "Authorization: Bearer $KEY" 127.0.0.1:8080/v1/streams \
+CALL=$(curl --cacert /etc/sipnab/tls/ca.pem -s -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/dialogs | jq -r '.dialogs[] | select(.to_user == "100") | .call_id')
+curl --cacert /etc/sipnab/tls/ca.pem -s -H "Authorization: Bearer $KEY" "https://127.0.0.1:8080/v1/dialogs/$CALL/correlated" | jq -c '.legs[]'
+curl --cacert /etc/sipnab/tls/ca.pem -s -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/streams \
   | jq -r '.streams[] | [.associated_dialog, .codec, .packets, .loss_pct] | @tsv'
 ```
 

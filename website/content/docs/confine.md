@@ -54,25 +54,55 @@ or later.
 
 | Control | Blocks after startup | Does not block |
 |---|---|---|
-| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its `-I` inputs and the directory it unpacked their archives into, the directory of `-O`, `--mcp-file-root`, `--keylog`, `--tls-key`, the allowlist, the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
+| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its inputs, the directory of every output its flags and config keys name, the directories of the files it reads again on renewal, and the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
 | `--seccomp enforce` | Every system call not in the list: the kernel kills the process with `SIGSYS` | Anything a listed call can do |
 
-Features that open files the sandbox does not name fail under it. Measured
-on Linux 6.8 with Landlock ABI 4:
+The run may write into these directories, and into no other:
 
-- `--export-vcon-dir` and `[[vcon.rule]]` directories: `Could not create the
-  vCon directory 'spool': Permission denied (os error 13). Nothing was
-  exported.`
-- `--evidence-out`: `--evidence-out out/ev: Permission denied (os error 13)`.
-- `--alert-exec` commands cannot start, because the ruleset a run installs
-  grants no file the right to run. This one comes from reading the code:
-  nobody ran it.
+| Setting | Directory |
+|---|---|
+| `-O`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
+| `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
+| `--fleet-spool-dir`, for a fleet member | The one named |
+| `--journal-dir`, with an action enabled | The one named |
+| `[crash] report_dir` | The one named, when it exists at the start |
+| `--notes` and the config file, in the terminal UI | The one the file is in |
+| Archives opened from the terminal UI, or through a server's file tools | One directory made for the run in the temporary directory |
+
+sipnab creates the vCon, spool and journal directories before the sandbox
+installs, since it can grant only a directory that exists.
+
+In 0.5.303 and earlier the sandbox left out all of these but `-O`,
+`--mcp-file-root` and the crash reports. The first two results come from
+0.5.302 on Linux 6.12 with Landlock ABI 5, on 2026-12-23:
+
+- A fleet member wrote no heartbeat under it, and said so once: `fleet member: not
+  reporting: --fleet-spool-dir '<dir>': Permission denied (os error 13)`.
+- A run with `--allow-action` did not start, because it could not open its
+  journal.
+- sipnab could not create an `-O` file named without a directory.
+
+What still fails under the sandbox:
+
+- **Any program sipnab starts**: `--alert-exec`, `--on-dialog-exec`,
+  `--on-quality-exec`, a `[[vcon.enrich]]` `command`, and `tfps_ctl` for
+  `--allow-action`. The program would inherit the sandbox and reach neither its
+  libraries nor its own files. sipnab names the settings at its start: `the path sandbox lets
+  this run start no other program, so these cannot run:`. The actions journal
+  still records what a caller asked for.
+- **Saving from the terminal UI** into a directory not in the table.
+- **`sipnab g729 install` from the terminal UI.** Install the tables first.
 
 Leave `--sandbox` off on a run that needs one of them.
 
 ## Turn them on in the packaged systemd unit
 
 ### The file sandbox
+
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
 
 Add a drop-in that repeats the packaged command with `--sandbox required`:
 
@@ -82,7 +112,8 @@ sudo mkdir -p /etc/systemd/system/sipnab.service.d
 sudo tee /etc/systemd/system/sipnab.service.d/confine.conf <<'EOF'
 [Service]
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 --sandbox required
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem --sandbox required
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab
@@ -122,7 +153,9 @@ sudo tee /etc/systemd/system/sipnab.service.d/confine.conf <<'EOF'
 [Service]
 Environment=SIPNAB_SECCOMP_ALLOWLIST=/etc/sipnab/seccomp.allow
 ExecStart=
-ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 --sandbox required --seccomp enforce
+ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
+  --sandbox required --seccomp enforce
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab
@@ -222,9 +255,9 @@ variable. Neither control leaves anything behind.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `--sandbox required` refuses: `no readable path to grant` | The run names no file, as a live capture without `-O` | Add `-O` into a writable directory, or use `best-effort` |
+| `--sandbox required` refuses: `no readable path to grant` | The run names no file, as a live capture without an output | Add `-O` into a writable directory, or use `best-effort` |
 | `--sandbox required` refuses: `has no Landlock` | The kernel lacks it or leaves it out of `lsm=` | `best-effort`, or a kernel with `landlock` in `/sys/kernel/security/lsm` |
 | `--seccomp enforce` refuses: `does not record the features` | The list has no `# sipnab-features:` line | Derive again with `SIPNAB_DERIVE_OUT` |
 | `--seccomp enforce` refuses: `also carries <feature>` | The binary has a feature the list was not derived with, as after an upgrade | Derive again against this binary |
 | The unit dies with `status=31/SYS` | The list lacks a call this run makes | Read the `syscall=` number from the kernel log, derive again exercising that feature |
-| A vCon export or `--evidence-out` fails with `Permission denied` | The sandbox does not name that directory | Leave `--sandbox` off for that run |
+| A vCon export, `--evidence-out` or a fleet member fails with `Permission denied` | 0.5.303 or earlier, whose sandbox does not name that directory | Update sipnab, or leave `--sandbox` off for that run |

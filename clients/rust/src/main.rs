@@ -4,13 +4,13 @@
 // snippet:start sipnab-client
 // Cargo.toml [dependencies]:
 //   anyhow = "1"
-//   reqwest = { version = "0.13", default-features = false, features = ["blocking", "json"] }
+//   reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 //   serde = { version = "1", features = ["derive"] }
 
 //! Lists every failed dialog, a page at a time, and prints the post-dial
 //! delay and NAT diagnosis of the first five.
 //!
-//! SIPNAB_URL sets the API base URL (default http://localhost:8080) and
+//! SIPNAB_URL sets the API base URL (default https://localhost:8080) and
 //! SIPNAB_API_KEY the bearer token, which is required.
 
 // No abort on a production path; tests are exempt through clippy.toml.
@@ -69,7 +69,7 @@ struct Sipnab {
 
 impl Sipnab {
     fn new() -> Result<Self> {
-        let base = env::var("SIPNAB_URL").unwrap_or_else(|_| "http://localhost:8080".into());
+        let base = env::var("SIPNAB_URL").unwrap_or_else(|_| "https://localhost:8080".into());
         let key = env::var("SIPNAB_API_KEY").map_err(|_| anyhow!("SIPNAB_API_KEY not set"))?;
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(

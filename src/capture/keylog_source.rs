@@ -769,7 +769,7 @@ mod tests {
             (fds[0], fds[1])
         };
 
-        let mut decryptor = TlsDecryptor::new(None, crate::crypto::default_backend())
+        let mut decryptor = TlsDecryptor::new(None, crate::analysis_crypto::default_backend())
             .map_err(|e| format!("decryptor: {e:?}"))?;
         decryptor.set_keylog_source(
             KeylogSource::from_fd(read_fd).map_err(|e| format!("adopt the read end: {e:?}"))?,

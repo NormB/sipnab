@@ -1213,6 +1213,7 @@ fn start_tui_servers(
             api_allowed_hosts: cli.api_allowed_hosts(config),
             metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
             api_console: cli.api_console(config),
+            plain_http: cli.plain_http(config),
             hep_listening: cli.hep_listen(config).is_some(),
             live_source: crate::app::servers::live_source_name(cli, config),
             api_tls: cli.api_tls_files(config),
@@ -1957,7 +1958,7 @@ impl TuiMedia {
         #[cfg(feature = "tls")]
         {
             let srtp = {
-                let backend = crate::crypto::default_backend();
+                let backend = crate::analysis_crypto::default_backend();
                 match cli.tls_args.srtp_keys.as_deref() {
                     Some(keyfile) => crate::rtp::srtp::SrtpContext::from_key_file(
                         std::path::Path::new(keyfile),
@@ -1972,7 +1973,7 @@ impl TuiMedia {
             let dtls = cli.tls_args.dtls_keylog.as_deref().and_then(|keylog| {
                 crate::capture::dtls::DtlsSrtpExtractor::from_keylog_file(
                     std::path::Path::new(keylog),
-                    crate::crypto::default_backend(),
+                    crate::analysis_crypto::default_backend(),
                 )
                 .map_err(|e| tracing::error!("Failed to load --dtls-keylog {keylog}: {e:#}"))
                 .ok()

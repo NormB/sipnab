@@ -450,8 +450,8 @@ pub fn reset_read_report() {
 #[cfg(feature = "vcon")]
 pub use reader::{
     ContainerError, Opened, ReaderKeys, Rebuilt, RebuiltMessage, Refused, form_of_bytes,
-    into_stores, open_bytes, open_bytes_reporting, opener, packets, read_file, read_file_reporting,
-    read_file_reporting_no_links, read_opened, rebuild, set_reader_keys,
+    into_stores, offline, open_bytes, open_bytes_reporting, opener, packets, read_file,
+    read_file_reporting, read_file_reporting_no_links, read_opened, rebuild, set_reader_keys,
 };
 
 #[cfg(all(feature = "native", not(feature = "vcon")))]
@@ -871,6 +871,30 @@ mod reader {
         }
     }
 
+    thread_local! {
+        /// Whether a reader on this thread may not fetch an `x5u` chain.
+        static OFFLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Until this is dropped, a reader on this thread fetches no `x5u` chain:
+    /// a signature that names its chain only by URL is refused. Not `Send`, so
+    /// it cannot outlive the thread it was made for in an `async` function.
+    #[must_use = "the fetch is allowed again when this is dropped"]
+    pub struct Offline(bool, std::marker::PhantomData<*const ()>);
+
+    /// No `x5u` fetch on this thread, for a container a program chose rather
+    /// than the operator: its URL would have sipnab connect where the
+    /// container's author says.
+    pub fn offline() -> Offline {
+        Offline(OFFLINE.replace(true), std::marker::PhantomData)
+    }
+
+    impl Drop for Offline {
+        fn drop(&mut self) {
+            OFFLINE.set(self.0);
+        }
+    }
+
     /// The opener the keys make, read on first use and kept: what every
     /// reader, and `--vcon-resign`, checks a signer with.
     ///
@@ -938,6 +962,13 @@ mod reader {
         let fetched: parking_lot::Mutex<std::collections::HashMap<String, Vec<u8>>> =
             parking_lot::Mutex::default();
         Ok(std::sync::Arc::new(move |url: &str| {
+            if OFFLINE.get() {
+                return Err(
+                    "the signature names its certificate by `x5u` (a URL), and an MCP \
+                     tool fetches none: load the container with -I and --vcon-x5u-ca"
+                        .to_string(),
+                );
+            }
             if let Some(chain) = fetched.lock().get(url) {
                 return Ok(chain.clone());
             }
@@ -946,7 +977,7 @@ mod reader {
             // precisely so that it never reaches the log.
             let shown = crate::app::run_provenance::redact_url_userinfo(url);
             // The https rule is vcon_jose's, checked before any fetch.
-            let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD)
+            let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD, false)
                 .map_err(|e| format!("x5u {shown:?}: {e}"))?;
             let request = format!(
                 "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: sipnab/{}\r\nAccept: application/pem-certificate-chain\r\nConnection: close\r\n\r\n",

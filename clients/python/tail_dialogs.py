@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-API = os.environ.get("SIPNAB_URL", "http://localhost:8080")
+API = os.environ.get("SIPNAB_URL", "https://localhost:8080")
 KEY = os.environ["SIPNAB_API_KEY"]
 
 

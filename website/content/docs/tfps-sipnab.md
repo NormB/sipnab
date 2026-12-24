@@ -70,6 +70,9 @@ is the blocks in
   [When something does not work](#when-something-does-not-work) produced what
   it describes.
 
+Release 0.6.0 moved the REST API and metrics commands here to HTTPS. Those
+blocks ran over plain HTTP, without the certificate options and `https://`.
+
 ## Check that TFPS answers in JSON
 
 sipnab reads `tfps_ctl`'s answers as JSON. It asks with `--json`.
@@ -139,6 +142,11 @@ changes nothing.
 - Put them in a file only root can read. systemd reads it before it starts
   sipnab:
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 ```bash
 # Run all of these, in order.
 sudo sh -c 'umask 077; { printf "SIPNAB_API_KEY=%s\n" "$(openssl rand -hex 32)"; printf "SIPNAB_API_SIGNING_KEY=%s\n" "$(openssl rand -hex 32)"; } > /etc/sipnab/api.env'
@@ -148,7 +156,10 @@ sudo tee /etc/systemd/system/sipnab.service.d/tfps.conf >/dev/null <<'EOF'
 EnvironmentFile=/etc/sipnab/api.env
 ExecStart=
 ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
-  --api 127.0.0.1:8080 --tfps-ctl /usr/local/bin/tfps_ctl --allow-action tfps:rest
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
+  --api 127.0.0.1:8080 \
+  --api-tls-cert /etc/sipnab/tls/cert.pem --api-tls-key /etc/sipnab/tls/key.pem \
+  --tfps-ctl /usr/local/bin/tfps_ctl --allow-action tfps:rest
 EOF
 ```
 
@@ -226,14 +237,14 @@ signed with the key sipnab now holds. Then read, ban, look, and unban:
 # Run all of these, in order.
 KEY=$(sudo sed -n 's/^SIPNAB_API_KEY=//p' /etc/sipnab/api.env)
 ACT=$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token --token-scope actions --token-id ops-console')
-curl -s -w '\n' -H "Authorization: Bearer $KEY" 127.0.0.1:8080/v1/tfps/status
-curl -s -w '\n' -X POST -H "Authorization: Bearer $ACT" -H 'Content-Type: application/json' \
-  -d '{"ip":"198.51.100.20","ttl_secs":600}' 127.0.0.1:8080/v1/tfps/ban
-curl -s -w '\n' -H "Authorization: Bearer $KEY" 127.0.0.1:8080/v1/tfps/banned
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/tfps/status
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -X POST -H "Authorization: Bearer $ACT" -H 'Content-Type: application/json' \
+  -d '{"ip":"198.51.100.20","ttl_secs":600}' https://127.0.0.1:8080/v1/tfps/ban
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -H "Authorization: Bearer $KEY" https://127.0.0.1:8080/v1/tfps/banned
 sudo sipnab --journal-show
 sleep 60
-curl -s -w '\n' -X POST -H "Authorization: Bearer $ACT" -H 'Content-Type: application/json' \
-  -d '{"ip":"198.51.100.20"}' 127.0.0.1:8080/v1/tfps/unban
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -X POST -H "Authorization: Bearer $ACT" -H 'Content-Type: application/json' \
+  -d '{"ip":"198.51.100.20"}' https://127.0.0.1:8080/v1/tfps/unban
 ```
 
 What you see:
@@ -261,10 +272,10 @@ OPS=$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token --token-sco
 NIGHT=$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token --token-scope actions --token-id night-shift')
 LEAD=$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token --token-scope admin --token-id ops-lead')
 sleep 60
-curl -s -w '\n' -X POST -H "Authorization: Bearer $OPS" -H 'Content-Type: application/json' \
-  -d '{"ip":"198.51.100.20","ttl_secs":600}' 127.0.0.1:8080/v1/tfps/ban
-curl -s -w '\n' -X POST -H "Authorization: Bearer $NIGHT" -H 'Content-Type: application/json' \
-  -d '{"ip":"198.51.100.20"}' 127.0.0.1:8080/v1/tfps/unban
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -X POST -H "Authorization: Bearer $OPS" -H 'Content-Type: application/json' \
+  -d '{"ip":"198.51.100.20","ttl_secs":600}' https://127.0.0.1:8080/v1/tfps/ban
+curl --cacert /etc/sipnab/tls/ca.pem -s -w '\n' -X POST -H "Authorization: Bearer $NIGHT" -H 'Content-Type: application/json' \
+  -d '{"ip":"198.51.100.20"}' https://127.0.0.1:8080/v1/tfps/unban
 ```
 
 The second token's unban answers `403`:
@@ -434,7 +445,10 @@ EnvironmentFile=/etc/sipnab/api.env
 ReadWritePaths=/etc/sipnab/tfps
 ExecStart=
 ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
-  --api 127.0.0.1:8080 --tfps-ctl /etc/sipnab/tfps/tfps_ctl
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
+  --api 127.0.0.1:8080 \
+  --api-tls-cert /etc/sipnab/tls/cert.pem --api-tls-key /etc/sipnab/tls/key.pem \
+  --tfps-ctl /etc/sipnab/tfps/tfps_ctl
 EOF
 sudo systemctl daemon-reload
 sudo systemctl restart sipnab

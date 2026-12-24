@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.5.304" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.0" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -95,6 +95,10 @@ Read a signed or encrypted vCon container only when its signing certificate chai
 .TP
 \fB\-\-vcon\-signer\-sha256\fR \fIHEX\fR
 Read a signed or encrypted vCon container only when its signing certificate has this SHA\-256 fingerprint: 64 hex digits, plain or colon\-separated, either case. An unsigned container is refused. Overrides \fB[vcon_input] signer_sha256\fR.
+.TP
+\fB\-\-signature\-algorithms\fR \fIALGS\fR
+The signature algorithms that count, comma\-separated: RS256, ES256, ML\-DSA\-44, ML\-DSA\-65, ML\-DSA\-87 (default: all). ML\-DSA is post\-quantum (FIPS 204). A signed vCon whose signature uses another one is refused, and so is a signing key of another one. Overrides \fB[signatures] algorithms\fR.
+Values: \fBRS256\fR, \fBES256\fR, \fBML\-DSA\-44\fR, \fBML\-DSA\-65\fR, \fBML\-DSA\-87\fR.
 .TP
 \fB\-\-vcon\-x5u\-ca\fR \fIFILE|system\fR
 Fetch the certificate chain of a signed vCon container that names it only by an \fBx5u\fR URL (draft\-ietf\-vcon\-vcon\-core\-05 section 6.2.2), over https, trusting the server only when it chains to a CA in this PEM file; \fBsystem\fR uses the host's CA bundle. Without it such a container is refused and nothing is fetched. Overrides \fB[vcon_input] x5u_ca\fR.
@@ -701,11 +705,20 @@ Pass this variable of sipnab's environment to the hook commands (repeatable, or 
 .SS Network listeners
 .TP
 \fB\-\-tls\-profile\fR \fIPROFILE\fR
-TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, X25519MLKEM768 first with classical fallback) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML\-KEM\-1024 and ML\-DSA\-87 only; anything else is refused). Overrides \fB[tls] profile\fR.
-Values: \fBhybrid\fR, \fBcnsa2\fR.
+TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, X25519MLKEM768 first with classical fallback), approved (the same without X25519 alone and ChaCha20\-Poly1305; the coming default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML\-KEM\-1024 and ML\-DSA\-87 only; anything else is refused). Overrides \fB[tls] profile\fR.
+Values: \fBhybrid\fR, \fBapproved\fR, \fBcnsa2\fR.
+.TP
+\fB\-\-allow\-classical\-tls\fR
+Let TLS peers in that have no post\-quantum key exchange (ML\-KEM, FIPS 203), and TLS 1.2, even when \fB[tls] allow_classical_tls = false\fR says not to. This is the default. Whoever records such a connection now can read it once a quantum computer can break elliptic curves. The last of \fB\-\-allow\-classical\-tls\fR / \fB\-\-no\-classical\-tls\fR typed wins.
+.TP
+\fB\-\-no\-classical\-tls\fR
+Refuse every TLS peer, client or server, that has no post\-quantum key exchange: only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. Sets \fB[tls] allow_classical_tls\fR to false.
+.TP
+\fB\-\-allow\-http\fR
+Take \fBhttp://\fR in the URLs this run sends to, to this machine only: every address the URL's host resolves to must be loopback. For \-\-vcon\-forward\-url, \-\-vcon\-fetch\-url, \-\-fleet\-report\-url and the \fB[[vcon.enrich]]\fR services. Each has its own \fBallow_http\fR key.
 .TP
 \fB\-\-metrics\fR \fIADDR\fR
-Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A non\-loopback bind (e.g. "0.0.0.0:9090") is refused unless \-\-metrics\-auth / \-\-metrics\-auth\-file is also set.
+Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). Needs \-\-metrics\-tls\-cert and \-\-metrics\-tls\-key (\fBsipnab cert create\fR makes both), or on loopback \-\-metrics\-plain\-http. A non\-loopback bind (e.g. "0.0.0.0:9090") also needs \-\-metrics\-auth\-file or \-\-metrics\-auth.
 .TP
 \fB\-\-metrics\-auth\fR \fIUSER:PASS\fR
 HTTP Basic auth credentials (\fBuser:pass\fR) required by the metrics endpoint. When set, requests must send \fBAuthorization: Basic <base64>\fR. Prefer \-\-metrics\-auth\-file so the secret is not visible in the process list. Basic credentials are base64\-encoded, not encrypted: serve the endpoint over HTTPS (\-\-metrics\-tls\-cert) for non\-loopback exposure.
@@ -722,8 +735,16 @@ Serve the metrics endpoint over HTTPS with this certificate chain (PEM, leaf fir
 \fB\-\-metrics\-tls\-key\fR \fIFILE\fR
 Private key (PEM) for \-\-metrics\-tls\-cert. sipnab refuses a key that every user on the host can read (\fBchmod 600\fR it, or \fB640\fR with the service account's group).
 .TP
+\fB\-\-metrics\-plain\-http\fR [\fIBOOL\fR]
+Serve the metrics endpoint over plain HTTP on a loopback address, without \-\-metrics\-tls\-cert. While sipnab is down, any local program can take the port; sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
+\fB\-\-metrics\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve the metrics endpoint over plain HTTP on an address that is not loopback, without \-\-metrics\-tls\-cert: only for a TLS proxy in front, as in a container. The credential and the metrics then cross that network in clear text, and sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
 \fB\-\-api\fR \fIADDR\fR
-Enable REST API endpoint (e.g., "0.0.0.0:8080").
+Enable REST API endpoint (e.g., "127.0.0.1:8080"). Needs \-\-api\-tls\-cert and \-\-api\-tls\-key (\fBsipnab cert create\fR makes both), or on loopback \-\-api\-plain\-http. A non\-loopback bind (e.g. "0.0.0.0:8443") also needs a token.
 .TP
 \fB\-\-api\-key\fR \fIKEY\fR
 API key for REST API authentication (static shared secret, no expiry).
@@ -755,6 +776,14 @@ Ask REST API clients for a certificate issued by this CA (PEM). Needs \-\-api\-t
 When the REST API asks for a client certificate: off, optional (verified when sent) or required (a handshake without one is refused). Default: required with \-\-api\-tls\-client\-ca, else off.
 Values: \fBoff\fR, \fBoptional\fR, \fBrequired\fR.
 .TP
+\fB\-\-api\-plain\-http\fR [\fIBOOL\fR]
+Serve the REST API over plain HTTP on a loopback address, without \-\-api\-tls\-cert. While sipnab is down, any local program can take the port; sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
+\fB\-\-api\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve the REST API over plain HTTP on an address that is not loopback, without \-\-api\-tls\-cert: only for a TLS proxy in front, as in a container. Tokens and call data then cross that network in clear text, and sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
 \fB\-\-api\-max\-conn\fR \fIN\fR
 Maximum API requests handled at once; sipnab answers 503 to a request past it. \fB0\fR means no limit.
 Default: \fB100\fR.
@@ -782,20 +811,26 @@ Let REST clients read a vCon from the operator's \fB[vcon_fetch]\fR store by uui
 Directory of capture files \fBGET /v1/captures/compare\fR may diff.
 .TP
 \fB\-\-api\-accept\-archive\-passwords\fR
-Accept the \fBSipnab\-Archive\-Password\fR request header from a client that is not on this host. Without \fB\-\-api\-tls\-cert\fR sipnab serves plain HTTP, so a password from a remote client crosses the network in the clear unless a TLS proxy in front terminates the connection: that is your job when you pass this. Without it, only a loopback client (a local tool, or a proxy on this host) may send one, and a remote one is answered 403, also over HTTPS.
+Accept the \fBSipnab\-Archive\-Password\fR request header from a client that is not on this host. With \fB\-\-api\-insecure\-plain\-http\-on\-network\fR, a password from a remote client crosses the network in the clear unless a TLS proxy in front terminates the connection: that is your job when you pass both. Without this flag, only a loopback client (a local tool, or a proxy on this host) may send one, and a remote one is answered 403, also over HTTPS.
 .TP
 \fB\-\-api\-rate\-limit\-per\-peer\fR \fIN\fR
 REST requests one client IP may make per second (\fB0\fR = unlimited, default 100). Config: \fB[limits] api_rate_limit_per_peer\fR.
 .SS Fleet
 .TP
 \fB\-\-fleet\-report\-url\fR \fIURL\fR
-Report this run's heartbeat to a fleet center (\fBsipnab fleet serve\fR) at this URL: \fBhttps://HOST:PORT\fR, or \fBhttp://\fR to loopback only. Each heartbeat carries this run's inventory (\fBGET /v1/inventory\fR) and waits in \-\-fleet\-spool\-dir until the center takes it. Overrides \fB[fleet] report_url\fR. See docs/fleet.md.
+Report this run's heartbeat to a fleet center (\fBsipnab fleet serve\fR) at this URL: \fBhttps://HOST:PORT\fR. Each heartbeat carries this run's inventory (\fBGET /v1/inventory\fR) and waits in \-\-fleet\-spool\-dir until the center takes it. Overrides \fB[fleet] report_url\fR. See docs/fleet.md.
 .TP
 \fB\-\-fleet\-report\-token\-file\fR \fIFILE\fR
 The file holding this member's \fBfleet\-report\fR token, minted with the center's key and the member's name as \-\-token\-id. Readable by this user only; read again when it changes, so a new token needs no restart. Overrides \fB[fleet] report_token_file\fR.
 .TP
 \fB\-\-fleet\-report\-ca\-file\fR \fIFILE\fR
 A PEM CA file to trust for the center instead of the host's CA bundle. Overrides \fB[fleet] report_ca_file\fR.
+.TP
+\fB\-\-fleet\-report\-client\-cert\-file\fR \fIFILE\fR
+The client certificate (PEM chain, this member's own first) this member presents to a center that asks for one (\fBsipnab fleet serve \-\-tls\-client\-auth\fR). Needs \-\-fleet\-report\-client\-key\-file. Both files are read again when they change, so a renewed certificate needs no restart. Overrides \fB[fleet] report_client_cert_file\fR.
+.TP
+\fB\-\-fleet\-report\-client\-key\-file\fR \fIFILE\fR
+The private key (PEM) of \-\-fleet\-report\-client\-cert\-file: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[fleet] report_client_key_file\fR.
 .TP
 \fB\-\-fleet\-spool\-dir\fR \fIDIR\fR
 The directory heartbeats wait in until the center takes them, created when absent. It keeps at most \fB[fleet] spool_max_files\fR of them (default 2880), the oldest going first. Overrides \fB[fleet] spool_dir\fR.
@@ -810,7 +845,7 @@ Values: \fBstdio\fR, \fBhttp\fR.
 Default: \fBstdio\fR.
 .TP
 \fB\-\-mcp\-bind\fR \fIADDR\fR
-Bind address for the HTTP MCP transport (default 127.0.0.1:8731).
+Bind address for the HTTP MCP transport (default 127.0.0.1:8731). Needs \-\-mcp\-tls\-cert and \-\-mcp\-tls\-key (\fBsipnab cert create\fR makes both), or on loopback \-\-mcp\-plain\-http. A non\-loopback bind also needs a token.
 .TP
 \fB\-\-mcp\-token\fR \fITOKEN\fR
 Bearer token for HTTP MCP transport. Reads from env SIPNAB_MCP_TOKEN when not given via the flag. A non\-loopback bind needs this or a signing key (\-\-mcp\-signing\-key).
@@ -830,6 +865,14 @@ Ask MCP over HTTP clients for a certificate issued by this CA (PEM). Needs \-\-m
 \fB\-\-mcp\-tls\-client\-auth\fR \fIMODE\fR
 When MCP over HTTP asks for a client certificate: off, optional (verified when sent) or required (a handshake without one is refused). Default: required with \-\-mcp\-tls\-client\-ca, else off.
 Values: \fBoff\fR, \fBoptional\fR, \fBrequired\fR.
+.TP
+\fB\-\-mcp\-plain\-http\fR [\fIBOOL\fR]
+Serve MCP over plain HTTP on a loopback address, without \-\-mcp\-tls\-cert. While sipnab is down, any local program can take the port; sipnab logs a warning at each start. Needs \-\-mcp\-transport http.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
+\fB\-\-mcp\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve MCP over plain HTTP on an address that is not loopback, without \-\-mcp\-tls\-cert: only for a TLS proxy in front, as in a container. Tokens and call data then cross that network in clear text, and sipnab logs a warning at each start. Needs \-\-mcp\-transport http.
+Values: \fBtrue\fR, \fBfalse\fR.
 .TP
 \fB\-\-mcp\-signing\-key\fR \fIKEY\fR
 HMAC signing key for HTTP MCP self\-describing bearer tokens (repeatable). The FIRST key mints; ALL keys are accepted on verify, enabling signing\-key rotation with overlap. Also read from SIPNAB_MCP_SIGNING_KEY.
@@ -912,6 +955,9 @@ Allow the \fBshutdown_server\fR MCP tool to stop this process.
 .TP
 \fB\-\-retain\-audio\fR
 Retain RTP audio payload in memory, so the audio itself can be looked at.
+.TP
+\fB\-\-mcp\-allow\-export\fR
+Allow the MCP tools \fBexport_capture\fR, \fBexport_audio\fR, \fBbuild_evidence_package\fR, \fBgenerate_repro\fR and \fBshutdown_server\fR with \fBsave_to\fR to write files into \fB\-\-mcp\-file\-root\fR.
 .TP
 \fB\-\-mcp\-allow\-open\-capture\fR
 Allow the \fBopen_capture\fR MCP tool to load a different capture.
@@ -1167,7 +1213,7 @@ Run as the vCon forwarder: deliver each container in this \fB\-\-export\-vcon\-d
 Print the state of this \fB\-\-export\-vcon\-dir\fR spool as JSON and exit 0: containers pending, delivered and failed, and the record the forwarder wrote beside each failed container. A snapshot of the files, read from the forwarder's default \fBdelivered/\fR and \fBfailed/\fR directories; it sends, moves and deletes nothing. The same answer the MCP tool \fBvcon_spool_status\fR and \fBGET /v1/vcon/spool\fR give. Exits 1 when a directory exists and cannot be read. Needs the \fBvcon\fR feature.
 .TP
 \fB\-\-vcon\-forward\-url\fR \fIURL\fR
-Where the forwarder POSTs each container, \fBhttp://\fR or \fBhttps://\fR, path and query included, for example \fBhttp://127.0.0.1:8000/vcon/external\-ingress?ingress_list=sipnab\fR. With a \-\-vcon\-forward\-kind other than \fBgeneric\fR, a URL with no path is the store's base URL and the kind adds its ingest path. Overrides \fB[vcon_forward] url\fR.
+Where the forwarder POSTs each container, \fBhttps://\fR, path and query included, for example \fBhttps://127.0.0.1:8000/vcon/external\-ingress?ingress_list=sipnab\fR. With a \-\-vcon\-forward\-kind other than \fBgeneric\fR, a URL with no path is the store's base URL and the kind adds its ingest path. Overrides \fB[vcon_forward] url\fR.
 .TP
 \fB\-\-vcon\-forward\-auth\-file\fR \fIFILE\fR
 File holding the one header that authenticates the forwarder, as \fBHeader\-Name: value\fR on one line, for example \fBAuthorization: Bearer <token>\fR or \fBx\-conserver\-api\-token: <key>\fR. With a \-\-vcon\-forward\-kind other than \fBgeneric\fR it may hold the bare key, and the kind supplies the header. Refused when other users can read it: chmod 600. The value never appears in a log line, an error or a failure record. Overrides \fB[vcon_forward] auth_file\fR.
@@ -1219,8 +1265,14 @@ Trust only the CA certificates in this PEM file for an \fBhttps://\fR store. Wit
 \fB\-\-vcon\-forward\-extra\-ca\fR \fIFILE\fR
 Trust the CA certificates in this PEM file for an \fBhttps://\fR store in addition to the host's CA bundle: the store's certificate is accepted when the host's bundle or this file issued it. Use \-\-vcon\-forward\-ca instead to trust only the named file. Either flag replaces both \fB[vcon_forward] ca\fR and \fB[vcon_forward] extra_ca\fR.
 .TP
+\fB\-\-vcon\-forward\-client\-cert\fR \fIFILE\fR
+The client certificate (PEM chain, the forwarder's own first) to present to an \fBhttps://\fR store that asks for one. Needs \-\-vcon\-forward\-client\-key. Both files are read again when they change, so a renewed certificate needs no restart. Overrides \fB[vcon_forward] client_cert\fR.
+.TP
+\fB\-\-vcon\-forward\-client\-key\fR \fIFILE\fR
+The private key (PEM) of \-\-vcon\-forward\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_forward] client_key\fR.
+.TP
 \fB\-\-vcon\-forward\-scitt\-url\fR \fIURL\fR
-Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. Needs \-\-vcon\-forward\-scitt\-sign\-key, \-\-vcon\-forward\-scitt\-sign\-cert and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
+Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. A statement holds the hash of what it says, not the text. Needs \-\-vcon\-forward\-scitt\-sign\-key and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-auth\-file\fR \fIFILE\fR
 File holding the one header that authenticates to the transparency service, as \fBHeader\-Name: value\fR on one line. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_auth_file\fR.
@@ -1229,10 +1281,10 @@ File holding the one header that authenticates to the transparency service, as \
 Trust only the CA certificates in this PEM file for an \fBhttps://\fR transparency service. Without it the host's CA bundle. Overrides \fB[vcon_forward] scitt_ca\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-sign\-key\fR \fIFILE\fR
-The PEM private key the lifecycle statements are signed with: RSA signs RS256, EC P\-256 signs ES256. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_sign_key\fR.
+The PEM private key the lifecycle statements are signed with: ML\-DSA (post\-quantum, FIPS 204) signs ML\-DSA\-44, \-65 or \-87, RSA signs RS256, EC P\-256 signs ES256. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_sign_key\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-sign\-cert\fR \fIFILE\fR
-The PEM certificate chain of the signing key, leaf first, carried in each statement's \fBx5chain\fR. Its first certificate must be the key's. Overrides \fB[vcon_forward] scitt_sign_cert\fR.
+The PEM certificate chain of the signing key, leaf first, carried in each statement's \fBx5chain\fR. Its first certificate must be the key's. Without it each statement names the key by its thumbprint (\fBkid\fR, RFC 9679), which the service has to know. Overrides \fB[vcon_forward] scitt_sign_cert\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-issuer\fR \fIURI\fR
 The issuer each lifecycle statement names (CWT claim \fBiss\fR), a URI such as \fBhttps://pbx.example.com/sipnab\fR. Overrides \fB[vcon_forward] scitt_issuer\fR.
@@ -1242,7 +1294,7 @@ The issuer each lifecycle statement names (CWT claim \fBiss\fR), a URI such as \
 Run as the vCon fetcher: read the container with each of these uuids from the store at \-\-vcon\-fetch\-url and write it to \fB<uuid>.vcon.json\fR in \-\-vcon\-fetch\-out. \fB\-\fR reads the uuids from standard input, one per line. Captures nothing. Needs a URL and a credential, from a flag or from \fB[vcon_fetch]\fR in the config file. Needs the \fBvcon\fR feature.
 .TP
 \fB\-\-vcon\-fetch\-url\fR \fIURL\fR
-The store to read from, \fBhttp://\fR or \fBhttps://\fR. With a \-\-vcon\-fetch\-kind other than \fBgeneric\fR, the store's base URL: the kind adds its read path after the URL's own path. A URL holding \fB{uuid}\fR is used as written, the uuid filled in, for any kind, and the \fBgeneric\fR kind needs one. Overrides \fB[vcon_fetch] url\fR.
+The store to read from, \fBhttps://\fR. With a \-\-vcon\-fetch\-kind other than \fBgeneric\fR, the store's base URL: the kind adds its read path after the URL's own path. A URL holding \fB{uuid}\fR is used as written, the uuid filled in, for any kind, and the \fBgeneric\fR kind needs one. Overrides \fB[vcon_fetch] url\fR.
 .TP
 \fB\-\-vcon\-fetch\-auth\-file\fR \fIFILE\fR
 File holding the credential, as the forwarder's auth file does: one \fBHeader\-Name: value\fR line, or, with a \-\-vcon\-fetch\-kind other than \fBgeneric\fR, the bare key, which the kind sends in its header. Refused when other users can read it: chmod 600. The value never appears in a log line or an error. Overrides \fB[vcon_fetch] auth_file\fR.
@@ -1271,6 +1323,12 @@ Trust only the CA certificates in this PEM file for an \fBhttps://\fR store. Wit
 .TP
 \fB\-\-vcon\-fetch\-extra\-ca\fR \fIFILE\fR
 Trust the CA certificates in this PEM file for an \fBhttps://\fR store in addition to the host's CA bundle: the store's certificate is accepted when the host's bundle or this file issued it. Use \-\-vcon\-fetch\-ca instead to trust only the named file. Either flag replaces both \fB[vcon_fetch] ca\fR and \fB[vcon_fetch] extra_ca\fR.
+.TP
+\fB\-\-vcon\-fetch\-client\-cert\fR \fIFILE\fR
+The client certificate (PEM chain, the fetcher's own first) to present to an \fBhttps://\fR store that asks for one. Needs \-\-vcon\-fetch\-client\-key. Overrides \fB[vcon_fetch] client_cert\fR.
+.TP
+\fB\-\-vcon\-fetch\-client\-key\fR \fIFILE\fR
+The private key (PEM) of \-\-vcon\-fetch\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_fetch] client_key\fR.
 .TP
 \fB\-\-vcon\-fetch\-decrypt\-key\fR \fIFILE\fR
 Decrypt each encrypted container (draft\-ietf\-vcon\-vcon\-core\-05 section 6.3) with the RSA private key in this PEM file, verify its signature, and write the unsigned vCon inside. The file must be readable by its owner only. Without it the fetcher writes an encrypted container as the store holds it. Overrides \fB[vcon_fetch] decrypt_key\fR.
@@ -1430,7 +1488,7 @@ Print whether the table file holds the tables, the path it read and the hash of 
 For both commands, \fB\-\-g729\-tables\fR names the table file, as for a capture run; without it, \fB[g729] tables\fR, else \fBg729\-tables.bin\fR in the directory of the user config file. \fB\-f\fR and \fB\-\-no\-config\fR choose the config file as for a run. See docs/g729.md.
 .TP
 \fBsipnab fleet inventory\fR \fB\-\-hosts\fR \fIFILE\fR [\fB\-\-json\fR] [\fB\-\-timeout\fR \fISECS\fR] [\fB\-\-tls\-profile\fR \fIPROFILE\fR] [\fB\-\-user\fR \fIUSER\fR] [\fB\-\-no\-priv\-drop\fR]
-Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. \fB\-\-tls\-profile\fR is \fBhybrid\fR (the default) or \fBcnsa2\fR, for the connections to the instances. Started as root, it reads the hosts file and the token files as root and asks the instances as \fB\-\-user\fR, else nobody; \fB\-\-no\-priv\-drop\fR keeps root. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
+Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. \fB\-\-tls\-profile\fR is \fBhybrid\fR (the default), \fBapproved\fR or \fBcnsa2\fR, for the connections to the instances. Started as root, it reads the hosts file and the token files as root and asks the instances as \fB\-\-user\fR, else nobody; \fB\-\-no\-priv\-drop\fR keeps root. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
 .TP
 \fBsipnab fleet keygen\fR \fB\-\-out\fR \fIFILE\fR
 Create the key a fleet center encrypts its store under, in a new file that this user alone can read, and print the key's id. Exit 2 when the file exists or cannot be written.

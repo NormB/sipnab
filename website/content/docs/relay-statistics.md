@@ -405,12 +405,18 @@ many Call-IDs as it asked for, and the relay may then hold more.
 
 ### Ask over REST and MCP
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Start a server with both opt-ins:
 
 ```bash
 sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 \
-  --api 127.0.0.1:18731 --api-allow-relay-query \
-  --mcp --mcp-transport http --mcp-bind 127.0.0.1:18732 --mcp-allow-relay-query
+  --api 127.0.0.1:18731 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query \
+  --mcp --mcp-transport http --mcp-bind 127.0.0.1:18732 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem --mcp-allow-relay-query
 ```
 
 `GET /v1/relay/sessions` takes `call_id` (one call to query), `scan=true`
@@ -419,7 +425,7 @@ sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 \
 `call_id`:
 
 ```bash
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?call_id=sg2-nomedia-1-104@192.0.2.21" | jq '.calls[0].directions'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?call_id=sg2-nomedia-1-104@192.0.2.21" | jq '.calls[0].directions'
 ```
 
 ```json
@@ -470,13 +476,14 @@ A run that sees the SIP marks such a call. Start the server capturing the
 bridge the SIP crosses:
 
 ```bash
-sudo sipnab -N -d br-0b7ba286bc5b --rtpengine-control 192.0.2.11:22222 --api 127.0.0.1:18741 --api-allow-relay-query
+sudo sipnab -N -d br-0b7ba286bc5b --rtpengine-control 192.0.2.11:22222 --api 127.0.0.1:18741 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 Then a 5 s call, asked about after its BYE, reads:
 
 ```bash
-curl -s "http://127.0.0.1:18741/v1/relay/sessions?call_id=sg2-short-1-114@192.0.2.21" | jq '.calls[0] | {call_id, sip_dialog, directions}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18741/v1/relay/sessions?call_id=sg2-short-1-114@192.0.2.21" | jq '.calls[0] | {call_id, sip_dialog, directions}'
 ```
 
 ```json
@@ -524,7 +531,7 @@ direction, and learn which party is silent.
   filtered scan sends the same `list` and `query` requests.
 
 ```bash
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true&problems_only=true" \
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true&problems_only=true" \
   | jq '{filter, calls: [.calls[] | {call_id, sip_state, directions}]}'
 ```
 
@@ -609,9 +616,9 @@ whole answer again.
 
 ```bash
 # Run all of these, in order.
-id=$(curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -r .snapshot_id)
+id=$(curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -r .snapshot_id)
 sleep 60
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true&changed_since=$id" | jq .changes
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true&changed_since=$id" | jq .changes
 ```
 
 The answer below comes from sipnab's own test
@@ -672,9 +679,9 @@ Check it by asking three times at once with 32 calls held:
 
 ```bash
 # Run all of these, in order.
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, detail}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, detail}'
 ```
 
 The first two answer `"outcome": "ok"` with 32 calls each. The third
@@ -853,7 +860,9 @@ To raise the TUI's and the servers' default to 200:
 
 ```bash
 sudo sipnab -d eth0 --rtpengine-control 192.0.2.11:22222 \
-  --api 127.0.0.1:18731 --api-allow-relay-query --relay-holdings-max 200
+  --api 127.0.0.1:18731 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  --api-allow-relay-query --relay-holdings-max 200
 ```
 
 A REST or MCP scan also stops where the engine's ask budget does: 65
@@ -863,7 +872,7 @@ queries after its `list` from a full budget. See
 To ask for more than that in one REST request:
 
 ```bash
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true&max_calls=500" | jq '{cap, cap_clamped}'
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?scan=true&max_calls=500" | jq '{cap, cap_clamped}'
 ```
 
 Check that it worked: the answer's `cap` is the number you gave, and its
@@ -929,13 +938,13 @@ Over REST and MCP, sipnab keeps the previous answer about each socket, and
 each ask reports the rate since the previous ask by any caller. Ask once:
 
 ```bash
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?call_id=a@example.invalid"
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?call_id=a@example.invalid"
 ```
 
 Then, a few seconds later, ask again and read the rates:
 
 ```bash
-curl -s "http://127.0.0.1:18731/v1/relay/sessions?call_id=a@example.invalid" \
+curl --cacert tls/ca.pem -s "https://127.0.0.1:18731/v1/relay/sessions?call_id=a@example.invalid" \
   | jq '.calls[].tags[].sockets[] | {local_port, ingress_rate, captured_rate}'
 ```
 
@@ -1032,7 +1041,8 @@ they are off unless you add `--api-allow-relay-query`:
 
 ```bash
 sudo env SIPNAB_API_KEY="$SIPNAB_API_KEY" sipnab -N -d eth0 --rtpengine-control 127.0.0.1:22222 \
-  --api 127.0.0.1:8080 --api-allow-relay-query
+  --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-allow-relay-query
 ```
 
 ```bash
@@ -1040,7 +1050,7 @@ AUTH="Authorization: Bearer $SIPNAB_API_KEY"
 ```
 
 ```bash
-curl -s -H "$AUTH" http://127.0.0.1:8080/v1/relay/holdings
+curl --cacert tls/ca.pem -s -H "$AUTH" https://127.0.0.1:8080/v1/relay/holdings
 ```
 
 ```json
@@ -1126,10 +1136,12 @@ for HEP on `127.0.0.1:9061` as its live source:
 
 ```bash
 # Run all of these, in order.
-sipnab -N -L 127.0.0.1:9061 --rtpengine-control 127.0.0.1:22222 --relay-stats-interval 5 --api 127.0.0.1:8091 --api-key s3cret > /dev/null 2>&1 &
+sipnab -N -L 127.0.0.1:9061 --rtpengine-control 127.0.0.1:22222 --relay-stats-interval 5 --api 127.0.0.1:8091 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  --api-key s3cret > /dev/null 2>&1 &
 sleep 8
-curl -s -H "Authorization: Bearer s3cret" http://127.0.0.1:8091/v1/relay/stats/polled | jq '{outcome, relay, origin, interval_secs, age_secs}'
-curl -s -H "Authorization: Bearer s3cret" http://127.0.0.1:8091/v1/relay/stats/polled | jq '.statistics[] | select(.name | endswith("sessionsown"))'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer s3cret" https://127.0.0.1:8091/v1/relay/stats/polled | jq '{outcome, relay, origin, interval_secs, age_secs}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer s3cret" https://127.0.0.1:8091/v1/relay/stats/polled | jq '.statistics[] | select(.name | endswith("sessionsown"))'
 kill $!
 ```
 

@@ -182,7 +182,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.5.304 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.0 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -316,7 +316,7 @@ State is per-session.
   - use [the token service](#keep-a-capture-running-between-agent-sessions)
     bound to `127.0.0.1` (loopback needs no token),
   - add it with
-    `claude mcp add --transport http sipnab http://127.0.0.1:8731/mcp`.
+    `claude mcp add --transport http sipnab https://127.0.0.1:8731/mcp`.
 
 ---
 
@@ -524,6 +524,11 @@ whenever they ask.
 
 - **[server]** Install the systemd unit as
    `/etc/systemd/system/sipnab-mcp.service`.
+   - `--mcp-tls-cert` and `--mcp-tls-key` serve HTTPS. sipnab does not start
+     on a network address without them. [Make a
+     certificate](@/docs/auth.md#make-a-certificate) makes both, for the name
+     `prod01.example.net`, and the CA file `ca.pem`. Make the key readable
+     by the service: `root:sipnab`, mode `640`.
    - `--mcp-allowed-host` must name whatever the laptop puts in the URL.
    - Without it, DNS-rebind protection answers
      `403 Forbidden: Host header is not allowed`:
@@ -539,6 +544,7 @@ whenever they ask.
    ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host prod01.example.net \
        -d eth0
    User=sipnab
@@ -577,9 +583,9 @@ whenever they ask.
       systemctl status sipnab-mcp --no-pager
       ```
 
-   It may exit immediately with a token error. Then you bound non-loopback
-   without a readable token file. That refusal is deliberate (fail
-   closed).
+   It may exit immediately with a token or a certificate error. Then you
+   bound non-loopback without a readable token file, or without a readable
+   certificate and key. That refusal is deliberate (fail closed).
 
 - **[server]** Verify locally before involving the laptop.
    The `curl` reads `$TOKEN` out of the shell the first line sets. So the two
@@ -588,7 +594,8 @@ whenever they ask.
    ```bash
    # Run all of these, in order.
    TOKEN=$(sudo cat /etc/sipnab/mcp.token)
-   curl -sS http://127.0.0.1:8731/mcp \
+   curl -sS --cacert /etc/sipnab/ca.pem \
+     --resolve prod01.example.net:8731:127.0.0.1 https://prod01.example.net:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -628,6 +635,16 @@ whenever they ask.
    chmod 600 ~/.config/sipnab/prod01.token
    ```
 
+   Copy the CA file too, so that the client trusts the server's certificate.
+   Claude Code reads it from `NODE_EXTRA_CA_CERTS`, so set that variable in
+   the shell profile that starts it:
+
+   ```bash
+   # Run all of these, in order.
+   scp prod01.example.net:/etc/sipnab/ca.pem ~/.config/sipnab/prod01-ca.pem
+   export NODE_EXTRA_CA_CERTS=~/.config/sipnab/prod01-ca.pem
+   ```
+
    Finally register the server.
    - The `$(cat ~/.config/sipnab/prod01.token)` resolves when you run this.
    - So an empty token file here registers an empty bearer, and every later
@@ -636,7 +653,7 @@ whenever they ask.
    ```bash
    claude mcp add --transport http \
      --header "Authorization: Bearer $(cat ~/.config/sipnab/prod01.token)" \
-     sipnab-prod http://prod01.example.net:8731/mcp
+     sipnab-prod https://prod01.example.net:8731/mcp
    ```
 
 - **[laptop]** Verify the client connected. The entry should read
@@ -671,9 +688,15 @@ no-open-port property of SSH stdio.
    - bind loopback,
    - drop the token/allowed-host flags (loopback binds require neither):
 
+   The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+   starts. Without that unit, make it once with
+   `sudo sipnab cert create --dir /etc/sipnab/tls`:
+   [Make a certificate](@/docs/auth.md#make-a-certificate).
+
    ```ini
    ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
        --mcp-bind 127.0.0.1:8731 \
+       --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        -d eth0
    ```
 
@@ -693,11 +716,21 @@ no-open-port property of SSH stdio.
    ssh -f -N -L 8731:127.0.0.1:8731 prod01.example.net
    ```
 
+- **[laptop]** Copy the server's `ca.pem`, so that Claude Code trusts its
+   certificate. The certificate's names are the loopback ones, which is what the laptop asks for through
+   the tunnel. Set the variable in the shell profile that starts the agent:
+
+   ```bash
+   # Run all of these, in order.
+   scp prod01.example.net:/etc/sipnab/tls/ca.pem ~/.config/sipnab/prod01.pem
+   export NODE_EXTRA_CA_CERTS=~/.config/sipnab/prod01.pem
+   ```
+
 - **[laptop]** Register against localhost. The default host allowlist
    already accepts `127.0.0.1`:
 
    ```bash
-   claude mcp add --transport http sipnab-prod http://127.0.0.1:8731/mcp
+   claude mcp add --transport http sipnab-prod https://127.0.0.1:8731/mcp
    ```
 
    Then confirm the client reaches the server through the tunnel:
@@ -719,7 +752,7 @@ no-open-port property of SSH stdio.
 | Open port | none | 8731 | none |
 | Live state persists between sessions | no | yes | yes |
 | Several people/agents at once | one server each | yes | yes (each tunnels) |
-| Crosses untrusted networks safely | yes (SSH) | no — use the nginx TLS endpoint | yes (SSH) |
+| Crosses untrusted networks safely | yes (SSH) | yes (HTTPS) | yes (SSH) |
 
 ---
 
@@ -754,8 +787,13 @@ Start the three in this order. Each command backgrounds itself with `&`:
 
 - Start the SBC node on port 8811:
 
+   The server here presents the certificate that `sipnab cert create --dir tls`
+   makes, and its clients trust `tls/ca.pem`. Make it once:
+   [Make a certificate](@/docs/auth.md#make-a-certificate).
+
    ```bash
    ./target/debug/sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8811 \
+     --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --node-name sbc-edge-1 -I tests/pcap-samples/b2bua-asterisk.pcapng &
    ```
 
@@ -763,6 +801,7 @@ Start the three in this order. Each command backgrounds itself with `&`:
 
    ```bash
    ./target/debug/sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8822 \
+     --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --node-name proxy-1 -I tests/pcap-samples/sip-proxy.pcap &
    ```
 
@@ -770,6 +809,7 @@ Start the three in this order. Each command backgrounds itself with `&`:
 
    ```bash
    ./target/debug/sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8823 \
+     --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --node-name pbx-1 -I tests/pcap-samples/sip-rtp-g711.pcap &
    ```
 
@@ -785,7 +825,7 @@ Confirm they are serving before involving the client.
 - So a non-200 is a wiring problem and nothing else:
 
 ```bash
-curl -sS -w '\n%{http_code}\n' http://127.0.0.1:8811/health
+curl --cacert tls/ca.pem -sS -w '\n%{http_code}\n' https://127.0.0.1:8811/health
 ```
 
 ```text
@@ -797,7 +837,8 @@ ok
 
 - A request to `127.0.0.1` that succeeds without a token is working as
   intended.
-- A non-loopback bind *refuses to start* without a token or signing key.
+- A non-loopback bind *refuses to start* without a token or signing key, and
+  without a certificate.
 - So a sipnab that authenticates nobody is reachable only from the box it
   runs on.
 - Try a non-loopback bind with no credential. sipnab names the refusal and
@@ -819,10 +860,10 @@ Now run the script.
   [Ask the SBC first](@/docs/mcp-estate.md#ask-the-sbc-first) gives:
 
 ```bash
-python3 contrib/mcp/trace-call.py \
-    --node sbc=http://127.0.0.1:8811 \
-    --node proxy=http://127.0.0.1:8822 \
-    --node pbx=http://127.0.0.1:8823
+SSL_CERT_FILE=tls/ca.pem python3 contrib/mcp/trace-call.py \
+    --node sbc=https://127.0.0.1:8811 \
+    --node proxy=https://127.0.0.1:8822 \
+    --node pbx=https://127.0.0.1:8823
 ```
 
 ```text
@@ -888,13 +929,13 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.304"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.0"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8811/mcp \
+curl --cacert tls/ca.pem -sS -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8811/mcp \
   -H 'Content-Type: application/json' -H 'Accept: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
 ```
@@ -1265,12 +1306,12 @@ You have a Call-ID from a complaint or a billing record. Start with the split:
     "nat_mismatch": false,
     "no_media": false,
     "stream_count": 1,
-    "hints": ["RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."]
+    "hints": ["⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"]
   },
   "termination": {
     "protocol": "Q.850",
     "cause_code": 16,
-    "cause_text": "NORMAL_CLEARING",
+    "cause_text": "⟦untrusted-capture-data⟧NORMAL_CLEARING⟦/untrusted-capture-data⟧",
     "source_header": "Reason",
     "frame_ref": 4
   },
@@ -1484,7 +1525,7 @@ When `triage_call` returns `verdict: media`, go to the streams:
   "call_id": "1-1966@10.0.2.20",
   "streams": [{
     "ssrc": "0x343da99b",
-    "codec": "PCMU",
+    "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
     "payload_type": 0,
     "src": "10.0.2.15:27942",
     "dst": "10.0.2.20:6000",
@@ -1502,7 +1543,7 @@ When `triage_call` returns `verdict: media`, go to the streams:
     "private_media_address": false,
     "sdp_media": "10.0.2.20",
     "actual_media": null,
-    "hints": ["RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."]
+    "hints": ["⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"]
   },
   "dialog_seen": true,
   "source_exhausted": true,
@@ -1584,7 +1625,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.304",
+  "version": "0.6.0",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -1596,6 +1637,7 @@ Then confirm the build can do what you are about to ask of it:
     "mcp_allow_actions": [],
     "mcp_file_root": null,
     "mcp_allow_shutdown": false,
+    "mcp_allow_export": false,
     "mcp_allow_open_capture": false,
     "mcp_allow_tls_capture": false,
     "mcp_allow_save_findings": false,
@@ -1642,7 +1684,8 @@ wrote to disk survives. Write it out first:
 {"name": "export_capture", "arguments": {"filename": "incident-4471.pcap"}}
 ```
 
-The argument is `filename`.
+The server needs `--mcp-allow-export` and `--mcp-file-root`. The argument is
+`filename`.
 
 - It is a **bare name** inside `--mcp-file-root`, never a path.
 - Sending `path` instead fails the call outright with a missing-field error.
@@ -1736,8 +1779,9 @@ What the design already gives you (details in
       `[fleet] center_file` names.
   - The tools that reach past the query surface stay off until you enable
     them, each behind its own flag.
-    - `export_capture` and `export_audio` write files, and only under the
-      directory `--mcp-file-root` names. Name no root and they refuse.
+    - `export_capture`, `export_audio`, `build_evidence_package` and
+      `generate_repro` write files only under `--mcp-allow-export`, and only
+      in the directory `--mcp-file-root` names.
     - `shutdown_server` ends the run only under `--mcp-allow-shutdown`.
     - `open_capture` replaces the loaded capture only under
       `--mcp-allow-open-capture`.
@@ -1953,6 +1997,7 @@ This listens:
 ```bash
 sudo sipnab --mcp -N --mcp-transport http --user sipnab \
        --mcp-bind 127.0.0.1:8731 \
+       --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        --mcp-token-file /etc/sipnab/mcp.token \
        -I capture.pcap
 ```
@@ -2018,7 +2063,7 @@ Give the client the token:
 sudo cat /etc/sipnab/mcp.token
 ```
 
-and configure it as a bearer token for `http://capture01.example.net:8731`.
+and configure it as a bearer token for `https://capture01.example.net:8731`.
 
 ### MCP TLS
 
@@ -2102,9 +2147,20 @@ Handshake limits:
 - So a client that connects and sends nothing does not hold up anyone else.
 - The REST API's TLS listener has the same limits.
 
-A non-loopback bind still needs a token or signing key, with or without TLS.
-Without TLS, sipnab also warns that the bind is plain HTTP. With TLS it does
-not.
+Every bind needs a certificate, and a non-loopback bind also a token or a
+signing key. Without a certificate sipnab does not start, and the message
+holds the commands that start it:
+
+```text
+MCP HTTP refuses to start: --mcp-bind 0.0.0.0:8731 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, make a certificate once with: sipnab cert create --dir tls --name NAME (the host name or address that clients use); then use: --mcp-bind 0.0.0.0:8731 --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --mcp-bind 0.0.0.0:8731 --mcp-insecure-plain-http-on-network
+```
+
+For a TLS proxy on the same host that cannot connect over HTTPS,
+`--mcp-plain-http` (or `[mcp] plain_http = true`) serves plain HTTP on a
+loopback address. With `--mcp-insecure-plain-http-on-network` (or `[mcp]
+insecure_plain_http_on_network = true`) sipnab serves plain HTTP and logs a
+warning at each start. Anyone on that network can read the tokens and the
+call data, so let only the TLS proxy reach the port.
 
 sipnab reads the certificate once, at startup. To pick up a renewed
 certificate, restart sipnab.
@@ -2128,6 +2184,7 @@ allowlist.
 sipnab --mcp -N --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        -I capture.pcap
 ```
@@ -2169,6 +2226,7 @@ Name the public URL, and sipnab also:
 ```bash
 sipnab --mcp -N --mcp-transport http \
        --mcp-bind 127.0.0.1:8731 \
+       --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        --mcp-token-file /etc/sipnab/mcp.token \
        --mcp-resource-url https://capture.example.com/mcp \
        -I capture.pcap
@@ -2238,6 +2296,7 @@ publish a resource identifier it had to guess:
 ```bash
 sipnab --mcp -N --mcp-transport http --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        --mcp-resource-url https://capture.example.com/mcp -d eth0
 ```
@@ -2251,6 +2310,7 @@ bundles, or single tools, to load:
 
 ```bash
 sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        --mcp-token-file /etc/sipnab/mcp.token --mcp-tools core,vcon \
        -I capture.pcap
 ```
@@ -2304,6 +2364,7 @@ audit line. This run set a limit of 2 calls a second and made four
 
 ```bash
 sipnab --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
        --mcp-token-file /etc/sipnab/mcp.token \
        --mcp-audit-file /var/log/sipnab/mcp-audit.jsonl \
        --mcp-rate-limit-per-peer 2 -I capture.pcap
@@ -2348,6 +2409,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
     --mcp-bind 127.0.0.1:8731 \
+    --mcp-tls-cert /etc/sipnab/tls/cert.pem --mcp-tls-key /etc/sipnab/tls/key.pem \
     --mcp-token-file /etc/sipnab/mcp.token \
     -L 0.0.0.0:9060 --hep-allow 192.0.2.0/24
 User=sipnab
@@ -2520,7 +2582,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.304"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.0"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -2537,7 +2599,7 @@ Set the token and endpoint once. Every request below expands `$TOKEN` and
 - Set the endpoint in `$URL`:
 
    ```bash
-   URL="http://capture.example.com:8731/mcp"
+   URL="https://capture.example.com:8731/mcp"
    ```
 
 Initialize the session. Keep the session id the server hands back.
@@ -2548,7 +2610,7 @@ Initialize the session. Keep the session id the server hands back.
 - It does this because it has no session to attach the call to:
 
 ```bash
-SID=$(curl -sS -D - -o /dev/null "$URL" \
+SID=$(curl -sS --cacert ca.pem -D - -o /dev/null "$URL" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer $TOKEN" \
@@ -2560,7 +2622,7 @@ Then send the `initialized` notification. The protocol requires it before any
 tool call. It answers `202 Accepted` with no body:
 
 ```bash
-curl -sS "$URL" \
+curl -sS --cacert ca.pem "$URL" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer $TOKEN" \
@@ -2571,7 +2633,7 @@ curl -sS "$URL" \
 Call `find_problems` with several diagnostic aliases at once:
 
 ```bash
-curl -sS "$URL" \
+curl -sS --cacert ca.pem "$URL" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer $TOKEN" \
@@ -2705,7 +2767,7 @@ drawing, or `get_capture_report` asked for `markdown`.
 Fetch one dialog a page at a time, starting at the first message:
 
 ```bash
-curl -sS "$URL" \
+curl -sS --cacert ca.pem "$URL" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer $TOKEN" \
@@ -2718,7 +2780,7 @@ curl -sS "$URL" \
 Pull recent security findings, narrowed to two rule names:
 
 ```bash
-curl -sS "$URL" \
+curl -sS --cacert ca.pem "$URL" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -H "Authorization: Bearer $TOKEN" \

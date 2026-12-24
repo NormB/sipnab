@@ -1535,6 +1535,7 @@ fn metrics_on_the_parallel_reader_is_reported_as_not_served() -> Result<(), Test
         "--no-cli-print",
         "--metrics",
         "127.0.0.1:0",
+        "--metrics-plain-http",
     ])?;
     assert_eq!(run.code, Some(0), "{}", run.dump());
     assert!(

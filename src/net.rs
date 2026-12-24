@@ -260,6 +260,17 @@ pub fn is_unroutable_publicly(ip: IpAddr) -> bool {
     is_private_address(ip) || ip.is_loopback()
 }
 
+/// Whether an address is this machine's loopback: `127.0.0.0/8`, `::1`, or an
+/// IPv4 loopback address written as IPv6 (`::ffff:127.0.0.0/104`).
+///
+/// The one rule for where plain HTTP may go, for the listeners
+/// (`crate::plain_http`) and for what sipnab sends
+/// (`crate::app::https_client`).
+#[must_use]
+pub const fn is_loopback(ip: IpAddr) -> bool {
+    ip.to_canonical().is_loopback()
+}
+
 /// Format an endpoint so it can be read back as an address.
 ///
 /// `{ip}:{port}` is ambiguous for IPv6: an endpoint renders as

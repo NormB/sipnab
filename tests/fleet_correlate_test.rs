@@ -82,6 +82,7 @@ fn center(dir: &Path) -> Result<Center, TestError> {
     Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -105,7 +106,7 @@ fn member(dir: &Path, name: &str, center: &str, pcap: &str) -> Result<ApiServer,
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\nspool_key_file = {:?}\n\
              call_push = \"exceptions\"\n",
             tok.to_str().ok_or("utf-8")?,
@@ -270,7 +271,7 @@ fn an_exception_on_the_sbc_is_followed_to_the_pbx_leg_and_not_to_the_decoy() -> 
     std::fs::write(
         &center_file,
         format!(
-            "[[host]]\nname = \"center\"\nurl = \"http://{addr}\"\ntoken_file = {:?}\n",
+            "[[host]]\nname = \"center\"\nallow_http = true\nurl = \"http://{addr}\"\ntoken_file = {:?}\n",
             token_file.to_str().ok_or("utf-8")?
         ),
     )?;

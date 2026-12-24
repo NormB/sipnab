@@ -5045,7 +5045,7 @@ fn contrib_example_vcon_forward_block_uncommented_is_a_real_config() -> Result<(
     let v = loaded.config.vcon_forward;
     v.validate()?;
     assert_eq!(v.kind.as_deref(), Some("conserver"), "{uncommented}");
-    assert_eq!(v.url.as_deref(), Some("http://127.0.0.1:8000"));
+    assert_eq!(v.url.as_deref(), Some("https://vcon.example.net:8443"));
     assert_eq!(
         v.auth_file.as_deref(),
         Some(std::path::Path::new("/etc/sipnab/conserver.key"))

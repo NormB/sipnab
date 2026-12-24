@@ -6,7 +6,7 @@
 // docs/rest-api.md shows the body of run, between the snippet markers; this
 // file adds where the inputs come from and what a failure prints.
 //
-// SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080) and
+// SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080) and
 // SIPNAB_API_KEY the bearer token (default my-secret-token).
 // The first argument is the SSRC (default 0x1a2b3c4d).
 package main
@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	baseURL := getenv("SIPNAB_URL", "http://127.0.0.1:8080")
+	baseURL := getenv("SIPNAB_URL", "https://127.0.0.1:8080")
 	token := getenv("SIPNAB_API_KEY", "my-secret-token")
 	ssrc := "0x1a2b3c4d"
 	if len(os.Args) > 1 {

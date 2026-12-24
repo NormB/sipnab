@@ -24,7 +24,7 @@
 //! ```toml
 //! [dependencies]
 //! # Replace N with the patch number of the release you tested.
-//! sipnab = { version = "=0.5.N", default-features = false, features = ["native"] }
+//! sipnab = { version = "=0.6.N", default-features = false, features = ["native"] }
 //! ```
 //!
 //! Modules marked `#[doc(hidden)]` (`cli`, `early_exit`, `input_wait`,
@@ -336,6 +336,7 @@ macro_rules! stderr_line {
 }
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod analysis;
+pub mod analysis_crypto;
 // Operator notes: written into pcapng packet comments, never read back.
 // Native because it writes through the pcapng writer and follows frame
 // pointers, both of which are libpcap-side.
@@ -401,6 +402,8 @@ pub mod mermaid;
 pub mod output;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod parallel;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod plain_http;
 #[doc(hidden)]
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod privilege;

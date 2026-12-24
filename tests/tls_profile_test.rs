@@ -4,14 +4,15 @@
 #![cfg(unix)]
 //! `--tls-profile` and `[tls] profile` through the real binary.
 //!
-//! `src/tls_files/cnsa2_tests.rs` tests the profile's algorithms in memory.
+//! `src/tls_files/cnsa2_tests.rs` and `src/tls_files/approved_tests.rs` test
+//! the profiles' algorithms in memory.
 //! This file tests the wiring the unit tests cannot see: that `main`, `sipnab
 //! fleet serve` and the HEP sender install the profile before they build an
 //! endpoint, that the flag and the configuration key reach it, that the flag
 //! overrides the key, and that a refusal reaches the operator with the
 //! requirement named.
 //!
-//! Counts: success 5, failure 16, edge 3.
+//! Counts: success 6, failure 18, edge 3.
 
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 #[path = "support/tls_pki.rs"]
@@ -301,6 +302,91 @@ mod hep_listener {
         Ok(())
     }
 
+    /// S6. The default listener serves a client with X25519 alone and names
+    /// it in the log, because the coming default will refuse it.
+    #[test]
+    fn s_the_default_listener_names_a_client_with_x25519_alone() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-x25519")?;
+        let (mut run, addr) = listener(&pki, &[])?;
+        let agreed =
+            tls_pki::handshake_only(&addr, tls_pki::x25519_provider(), &pki.ca, test_timeout(10))?;
+        assert_eq!(agreed.group, Some(rustls::NamedGroup::X25519), "{agreed:?}");
+        let line = run.line_with("--tls-profile approved", test_timeout(10))?;
+        assert!(
+            line.contains("WARN")
+                && line.contains("127.0.0.1")
+                && line.contains("inbound")
+                && line.contains("X25519"),
+            "{line}"
+        );
+        Ok(())
+    }
+
+    /// F18. With `[tls] allow_classical_tls = false` or `--no-classical-tls` a
+    /// listener refuses a client with classical groups alone, its log says
+    /// what it requires, and it serves a client with X25519MLKEM768.
+    /// `--allow-classical-tls` overrides the key.
+    #[test]
+    fn f_a_listener_without_classical_tls_refuses_and_says_why() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-no-classical")?;
+        let cfg = config_file(pki.dir.path(), "[tls]\nallow_classical_tls = false\n")?;
+        let connect = |addr: &str, provider| {
+            tls_pki::handshake_only(addr, provider, &pki.ca, test_timeout(10))
+        };
+        for extra in [&["--config", cfg.as_str()][..], &["--no-classical-tls"]] {
+            let (mut run, addr) = listener(&pki, extra)?;
+            let refused = connect(&addr, tls_pki::classical_provider());
+            assert!(refused.is_err(), "{extra:?}: classical: {refused:?}");
+            run.line_with(
+                "--no-classical-tls ([tls] allow_classical_tls = false) requires TLS 1.3",
+                test_timeout(10),
+            )?;
+            let agreed = connect(&addr, tls_pki::provider())?;
+            assert_eq!(
+                agreed.group,
+                Some(rustls::NamedGroup::X25519MLKEM768),
+                "{extra:?}: {agreed:?}"
+            );
+        }
+        let (_run, addr) = listener(&pki, &["--config", &cfg, "--allow-classical-tls"])?;
+        let agreed = connect(&addr, tls_pki::classical_provider())?;
+        assert!(
+            agreed
+                .group
+                .is_some_and(|g| g != rustls::NamedGroup::X25519MLKEM768),
+            "the flag overrides the key: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// F17. An approved listener refuses that client, its log says what it
+    /// needs, and it serves a client that has secp256r1 as well.
+    #[test]
+    fn f_an_approved_listener_refuses_x25519_alone_and_says_why() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-approved")?;
+        let cfg = config_file(pki.dir.path(), "[tls]\nprofile = \"approved\"\n")?;
+        let (mut run, addr) = listener(&pki, &["--config", &cfg])?;
+        let refused =
+            tls_pki::handshake_only(&addr, tls_pki::x25519_provider(), &pki.ca, test_timeout(10));
+        assert!(refused.is_err(), "X25519 alone is refused: {refused:?}");
+        run.line_with(
+            "--tls-profile approved requires the key-exchange group",
+            test_timeout(10),
+        )?;
+        let agreed = tls_pki::handshake_only(
+            &addr,
+            tls_pki::classical_provider(),
+            &pki.ca,
+            test_timeout(10),
+        )?;
+        assert_eq!(
+            agreed.group,
+            Some(rustls::NamedGroup::secp256r1),
+            "{agreed:?}"
+        );
+        Ok(())
+    }
+
     /// F1. A cnsa2 listener refuses a client offering X25519MLKEM768 and
     /// the classical groups (a default rustls client), and its log names
     /// the ML-KEM-1024 requirement.
@@ -547,6 +633,7 @@ mod http_listeners {
             "tests/fixtures/sip_call.pcap",
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-tls-cert",
             &pki.cert,
             "--api-tls-key",
@@ -588,6 +675,7 @@ mod http_listeners {
                 "tests/fixtures/sip_call.pcap",
                 "--api",
                 "127.0.0.1:0",
+                "--api-plain-http",
                 "--api-tls-cert",
                 &pki.cert,
                 "--api-tls-key",
@@ -616,6 +704,7 @@ mod http_listeners {
             "127.0.0.1:0",
             "--metrics",
             "127.0.0.1:0",
+            "--metrics-plain-http",
             "--metrics-tls-cert",
             &pki.cert,
             "--metrics-tls-key",
@@ -659,6 +748,7 @@ mod http_listeners {
                 "127.0.0.1:0",
                 "--metrics",
                 "127.0.0.1:0",
+                "--metrics-plain-http",
                 "--metrics-tls-cert",
                 &pki.cert,
                 "--metrics-tls-key",
@@ -699,6 +789,7 @@ mod fleet_serve {
             "serve",
             "--listen",
             "127.0.0.1:0",
+            "--plain-http",
             "--store",
             &dir.join("center.store").to_string_lossy(),
             "--store-key-file",
@@ -913,6 +1004,7 @@ mod vcon_clients {
             &[
                 "--vcon-fetch",
                 UUID,
+                "--allow-http",
                 "--vcon-fetch-url",
                 &url,
                 "--vcon-fetch-ca",
@@ -952,6 +1044,7 @@ mod vcon_clients {
             &[
                 "--vcon-forward",
                 &spool.to_string_lossy(),
+                "--allow-http",
                 "--vcon-forward-url",
                 &url,
                 "--vcon-forward-ca",

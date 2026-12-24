@@ -1310,7 +1310,7 @@ A name in the `[names.manual]` table is not usable. So sipnab skips the entry.
 
 The config file at `{path}` is not valid TOML. Or a value has the wrong type for its key, for example text where the key needs a number.
 
-- `{source}` is the TOML parser's description of the problem.
+- `{source}` is the line and the column, then the TOML parser's description of the problem.
 - `<inline>` appears instead of a path when the text did not come from a file.
 
 **What to do:** Correct the TOML syntax or the value type that `{source}` describes, or start with `-F`/`--no-config` to skip the file.
@@ -2060,6 +2060,14 @@ A whole-number `[vcon_fetch]` key is out of range. `{}` is the key (`timeout`, `
 - The printed line starts with `invalid config value: `.
 
 **What to do:** Set `signer_sha256` to the signing certificate's fingerprint, for example the output of `openssl x509 -noout -fingerprint -sha256 -in signing.crt`, or remove the key.
+
+**Exit code:** 1.
+
+### `[signatures] algorithms is empty, which allows no signature: name at least one algorithm, or leave the key out to allow all`
+
+From 0.6.0 on: the config file has `algorithms = []` in `[signatures]`. With an empty list, sipnab could neither read a signed vCon nor sign one. The printed line starts with `invalid config value: `.
+
+**What to do:** Name the algorithms you allow, such as `algorithms = ["ML-DSA-65", "ML-DSA-87"]`, or remove the key. See [Which signature algorithms count](@/docs/vcon.md#which-signature-algorithms-count).
 
 **Exit code:** 1.
 
@@ -3230,6 +3238,14 @@ sipnab could not open the file named by `--mcp-audit-file` for appending.
 - But the run does not serve MCP over HTTP. Either `--mcp` is absent, or `--mcp-transport` is not `http` (the default is `stdio`).
 
 **What to do:** Add `--mcp --mcp-transport http`, or remove `--mcp-tls-cert` and `--mcp-tls-key`.
+
+**Exit code:** 2.
+
+### `--mcp-plain-http/--mcp-insecure-plain-http-on-network allow MCP over plain HTTP and do nothing without --mcp --mcp-transport http`
+
+`--mcp-plain-http` lets the MCP server serve plain HTTP on a loopback address, and `--mcp-insecure-plain-http-on-network` on any address. The run does not serve MCP over HTTP. Either `--mcp` is absent, or `--mcp-transport` is not `http` (the default is `stdio`).
+
+**What to do:** Remove the option, or add `--mcp --mcp-transport http`.
 
 **Exit code:** 2.
 
@@ -4729,14 +4745,6 @@ A whole-number setting of the vCon forwarder or fetcher is outside its range.
 
 **Exit code:** 2 for a flag, and 1 for a `[vcon_forward]` or `[vcon_fetch]` key.
 
-### `{endpoint} is plain http to another machine: the auth header and every container cross the network unencrypted. Use https:// for anything but loopback`
-
-The store URL `{endpoint}` uses plain `http` to a host that is not this machine. So the auth header and every container cross the network unencrypted.
-
-**What to do:** Use an `https://` URL for anything but loopback.
-
-**Exit code:** None. This is a warning, and the run continues.
-
 ### `{flag} '{}' is the spool itself`
 
 The delivered or failed directory is the spool directory itself. `{flag}` is `--vcon-forward-done ([vcon_forward] done)` or `--vcon-forward-failed ([vcon_forward] failed)`, and `{}` is the directory.
@@ -4835,7 +4843,7 @@ The POST of container `{name}` to the store failed before the forwarder could re
 **What to do:**
 
 - Check that the store's host and port are reachable from this machine.
-- Check that the scheme (`http://` or `https://`) matches the store.
+- Check that the store serves HTTPS.
 - If `{e}` names the header limit, raise `--vcon-forward-max-response-head`.
 
 **Exit code:** None. This is a warning. The container stays in the spool, and the forwarder retries it with a delay that doubles each time. With `--vcon-forward-once`, the run exits 1.
@@ -5104,11 +5112,43 @@ sipnab built the vCon for the named Call-ID but could not turn it into JSON. `{w
 
 **Exit code:** 1.
 
-### `'{shown}': {client} speaks http:// and https:// only`
+### `'{shown}' is plain HTTP: use https://, or allow plain HTTP to this machine with {setting}`
 
-The URL does not start with `http://` or `https://`, the only two schemes sipnab can send to. The line starts with the setting the URL came from, for example `--vcon-forward-url` or `[vcon_fetch] url`. `{shown}` is the URL as written, with any `user:password@` part replaced by `[redacted]`. `{client}` names the part of sipnab that reads the URL: `the forwarder`, `the fetcher`, `the enricher`, or `sipnab` for a URL named inside a vCon.
+The URL starts with `http://`. sipnab sends over HTTPS. The line starts with the setting the URL came from, for example `--vcon-forward-url`, `--fleet-report-url` or `[vcon_fetch] url`. `{setting}` is the option that allows `http://` for this destination.
 
-**What to do:** Write the URL with `http://` or `https://` in front, for example `https://store.example.com/v1/vcons`.
+**What to do:** Write the URL with `https://`, and give the CA file when the server's certificate is from your own CA. For a server on this machine that has no HTTPS, add `--allow-http`, or `allow_http = true` beside the URL in the config file.
+
+**Exit code:** 2 when the URL came from a flag, 1 when it came from the config file.
+
+### `'{shown}' is plain HTTP: use https://`
+
+The URL starts with `http://`, and no option allows that here: the URL of the certificate chain of a signed vCon (`x5u`), or of a recording a vCon names.
+
+**What to do:** Read the file from a copy, as `--vcon-audio-fetch-local` does for a recording, or have the server publish an `https://` URL.
+
+**Exit code:** 1.
+
+### `'{}' has the address {}, which is not loopback; sipnab sends plain HTTP to this machine only. Use https://`
+
+`--allow-http` (or `allow_http = true`) allows `http://` to this machine only. The first `{}` is the host of the URL, and the second an address it has. sipnab refuses the host unless every address it has is loopback: `127.0.0.0/8`, `::1` or `::ffff:127.0.0.0/104`. It checks at the start, and again each time it connects, so the log of a running forwarder can hold this line too.
+
+**What to do:** Use `https://`. For a server on this machine, write `127.0.0.1` in the URL, or correct the name's entry in `/etc/hosts`.
+
+**Exit code:** 2 when the URL came from a flag, 1 when it came from the config file.
+
+### `--name '{name}' is not a host name or an IP address: give what stands between https:// and the port, such as capture.example.net or 192.0.2.10`
+
+`sipnab cert create` takes in `--name` what a client puts in a URL between `https://` and the port. `{name}` is something else, such as a whole URL or a name with its port. The command writes no file.
+
+**What to do:** Give the host name or the address alone, for example `--name capture.example.net`.
+
+**Exit code:** 2.
+
+### `'{shown}': {client} speaks https:// only`
+
+The URL does not start with `https://`. The line starts with the setting the URL came from, for example `--vcon-forward-url` or `[vcon_fetch] url`. `{shown}` is the URL as written, with any `user:password@` part replaced by `[redacted]`. `{client}` names the part of sipnab that reads the URL: `the forwarder`, `the fetcher`, `the enricher`, or `sipnab` for a URL named inside a vCon.
+
+**What to do:** Write the URL with `https://` in front, for example `https://store.example.com/v1/vcons`.
 
 **Exit code:**
 
@@ -5248,7 +5288,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 `--vcon-resign` wrote nothing. `{message}` is the reason. It is one of these:
 
-- `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA or EC P-256, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
+- `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA, EC P-256 or ML-DSA, `[signatures] algorithms` leaves its algorithm out, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
 - a `[vcon_input]` or `--vcon-signer-ca` CA file that does not read. Exit code 2.
 - `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-05 section 6.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
 - `cannot read '{file}': {e}`, or the input is over the 64 MiB limit for one container. An input that does not exist reads `--vcon-resign: cannot read 'in.json': No such file or directory (os error 2)`. Exit code 1.
@@ -5258,11 +5298,11 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 **Exit code:** 1 or 2, as listed.
 
-### `--vcon-resign-key is an EC P-256 key, which signs ES256, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
+### `--vcon-resign-key signs {}, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
 
-`--vcon-resign` signs with an EC P-256 key. The new signature is `ES256`, which sipnab and vcon-server verify, but a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](@/docs/vcon.md#which-key-to-choose).
+`--vcon-resign` signs with an EC P-256 or ML-DSA key. The new signature is `ES256`, which sipnab and vcon-server verify, or, from 0.6.0 on, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which is post-quantum (FIPS 204). But a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](@/docs/vcon.md#which-key-to-choose).
 
-**What to do:** Nothing, if every reader of the archive verifies `ES256`. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
+**What to do:** Nothing, if every reader of the archive verifies the algorithm. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -5340,9 +5380,9 @@ With `--vcon-audio-fetch-local`, sipnab reads the file named by the last segment
 
 **Exit code:** 1.
 
-### `url {url:?} is not https://, and draft-ietf-vcon-vcon-core-05 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
+### `url {e}. draft-ietf-vcon-vcon-core-05 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
 
-The recording's `url` is not an `https://` URL. sipnab does not connect. A `[[vcon.rule]]` with `audio = "url"` refuses an `audio_url_base` that is not `https://`, so sipnab writes no such URL itself.
+The recording's `url` is not an `https://` URL, or sipnab cannot read it. `{e}` says which. sipnab does not connect. A `[[vcon.rule]]` with `audio = "url"` refuses an `audio_url_base` that is not `https://`, so sipnab writes no such URL itself.
 
 **What to do:** If the file is beside the container, read it with `--vcon-audio-fetch-local`. Otherwise fetch it from the URL some other way, and check its SHA-512 against the `content_hash`.
 
@@ -5868,17 +5908,6 @@ describes it. A setting the run cannot use stops it before any capture, with
 exit code 2 for a flag and 1 for a config key. A problem after the start only
 stops the reporting: the capture goes on.
 
-### `{url_from} {url}: plain HTTP is refused except to loopback, because the member's token and inventory would cross the network unencrypted; use https://`
-
-The center's URL is `http://` to another machine. The message starts with the
-setting that named it, `--fleet-report-url` or `[fleet] report_url`.
-
-**What to do:** Serve the center over HTTPS (`sipnab fleet serve --tls-cert
---tls-key`) and give an `https://` URL, with `report_ca_file` when the
-center's certificate is from your own CA.
-
-**Exit code:** 2 for the flag, 1 for the key.
-
 ### `[fleet] heartbeat_secs {heartbeat_secs} is outside {} to {}`
 
 `[fleet] heartbeat_secs` is under 1 or over 3600.
@@ -5904,6 +5933,15 @@ refuses it with or without `report_url`.
 **What to do:** Give the path, or remove the key.
 
 **Exit code:** 1.
+
+### `fleet member: {name} was not moved to {FAILED_DIR}/: {e}`
+
+In a release newer than 0.5.303. A warning. The center refused the spool file `{name}` for
+good, and the member could not move it to `failed/` in its spool. The file
+stays, and the member sends it again with the next delivery.
+
+**What to do:** Read `{e}`. Give the user the run runs as write access to the spool
+directory and to `failed/` in it, or free disk space.
 
 ### `--fleet-report-token-file '{shown}' can be read or written by other users (mode {:04o}); chmod 600 it`
 
@@ -6159,16 +6197,6 @@ From 0.5.303 on. `[fleet] advertise_url` holds more than 2048 bytes.
 
 **What to do:** Give the URL of the member's REST API alone, with no path or
 query.
-
-**Exit code:** 1.
-
-### `[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the center's drill token and the calls it asks for would cross the network unencrypted; use https://`
-
-From 0.5.303 on. `[fleet] advertise_url` is `http://` to another machine. A center refuses a
-heartbeat that advertises such a URL for the same reason.
-
-**What to do:** Serve the member's REST API over TLS (`--api-tls-cert`,
-`--api-tls-key`) and give an `https://` URL.
 
 **Exit code:** 1.
 
@@ -7552,14 +7580,6 @@ longer than 31 days, so a stolen center would reach the member for longer.
 **What to do:** Mint a token with the `--api-token-ttl` the message names or
 less, and replace the file before it expires.
 
-### `its URL {url} is plain HTTP off loopback; the center sends no token there`
-
-From 0.5.303 on. A member's reason for `unreachable` in a drill-down: `<member>.url` is
-`http://` to another machine.
-
-**What to do:** Serve the member's REST API over TLS and write its
-`https://` URL in `<member>.url`.
-
 ### `its answer is larger than the {} bytes a drill answer may be; it was refused`
 
 From 0.5.303 on. A member's reason for `unreachable` in a drill-down: its answer was larger
@@ -7958,6 +7978,33 @@ The terminal UI returned an error. Setting up the terminal (raw mode, the altern
 **What to do:** Run sipnab in an interactive terminal, or add `-N` for a run without the TUI.
 
 **Exit code:** 1.
+
+### `the path sandbox lets this run start no other program, so these cannot run: {}`
+
+In a release newer than 0.5.303. A warning, with `--sandbox` in force. The settings in `{}`
+start a program: a command for an alert or a call, a `[[vcon.enrich]]`
+`command`, or `tfps_ctl` for an action. The kernel denies each start. The run
+goes on, and the actions journal still records what a caller asked for.
+
+**What to do:** Run without `--sandbox` when you need these programs, or
+remove the settings. See [What each control blocks](@/docs/confine.md#what-each-control-blocks).
+
+### `--sandbox: the directory of {}, '{}', could not be created: {e}`
+
+In a release newer than 0.5.303. A warning. The path sandbox can grant only a directory that
+exists, so sipnab creates the ones the run writes into before it confines
+itself. It could not create this one for the setting it names. The writer that
+needs it reports its own error later.
+
+**What to do:** Create the directory, writable by the user the run runs as.
+
+### `archives opened later in this run cannot be unpacked: {e}`
+
+In a release newer than 0.5.303. A warning, with `--sandbox` in force. sipnab makes one
+directory in the temporary directory for the archives a user or a caller opens
+during the run, and could not. Archives named with `-I` are not affected.
+
+**What to do:** Set `TMPDIR` to a directory the run's user can write.
 
 ## Analysis warnings
 

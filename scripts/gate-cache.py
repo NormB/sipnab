@@ -133,7 +133,7 @@ STEPS: dict[str, dict[str, tuple[str, str]]] = {
         "hook": (ALL, 'echo -e "${GREEN}All pre-commit checks passed.${NC}"'),
         "clippy": (BUILD, "cargo clippy --workspace --all-features --all-targets --color never -- -D warnings"),
         "source-gates": (ALL, "python3 scripts/pin-gates.py --source-gates --allow-untracked"),
-        "bpf-types": (BUILD, "cargo test -p sipnab-bpf-types --no-fail-fast --color never"),
+        "bpf-types": (BUILD, "cargo test -p sipnab-bpf-types -p sipnab-common --features sipnab-common/fleet --no-fail-fast --color never"),
         # ALL: the tests run scripts/check-message-identity.sh and read
         # scripts/check-dco.py, neither a build input.
         "message-check": (ALL, "cargo test -p sipnab-message-check --no-fail-fast --color never"),

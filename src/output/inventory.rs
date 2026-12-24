@@ -34,8 +34,8 @@
 use std::sync::OnceLock;
 
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
+use crate::crypto::Sha256;
 use crate::text::hex;
 
 /// Wire-format version of [`Inventory`].
@@ -55,7 +55,7 @@ pub const MAX_HEP_PEERS: usize = 256;
 /// The lowercase hexadecimal SHA-256 digest of `bytes`.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
+    hex(&crate::crypto::sha256(bytes))
 }
 
 /// The digest of a parsed configuration.
@@ -114,7 +114,7 @@ pub fn argv_digest(argv: &[std::ffi::OsString]) -> String {
         hasher.update((bytes.len() as u64).to_be_bytes());
         hasher.update(bytes);
     }
-    hex(&hasher.finalize())
+    hex(&hasher.finish())
 }
 
 /// The digest of everything that decides this run's effective
@@ -133,7 +133,7 @@ pub fn effective_digest(parsed_sha256: Option<&str>, argv_sha256: &str) -> Optio
         hasher.update((part.len() as u64).to_be_bytes());
         hasher.update(part.as_bytes());
     }
-    Some(hex(&hasher.finalize()))
+    Some(hex(&hasher.finish()))
 }
 
 /// What this run recorded about its configuration when it started.
@@ -303,7 +303,7 @@ pub fn file_sha256(path: &std::path::Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(hex(&hasher.finalize()))
+    Ok(hex(&hasher.finish()))
 }
 
 /// The file this process is running from.
@@ -323,6 +323,12 @@ fn running_image() -> Result<std::path::PathBuf, String> {
 fn binary_digest() -> &'static Result<String, String> {
     static DIGEST: OnceLock<Result<String, String>> = OnceLock::new();
     DIGEST.get_or_init(|| running_image().and_then(|p| file_sha256(&p)))
+}
+
+/// Hash the running binary now, for a run whose path sandbox will not let it
+/// open the file later. A failure is kept, and reported by each inventory.
+pub fn digest_running_image() {
+    let _ = binary_digest();
 }
 
 /// One inventory record.
@@ -745,7 +751,7 @@ pub fn current(
         },
     };
     #[cfg(unix)]
-    let uid = Some(crate::privilege::current_uid());
+    let uid = Some(sipnab_common::private_file::current_uid());
     #[cfg(not(unix))]
     let uid = None;
     Inventory {
@@ -793,7 +799,7 @@ mod tests {
     /// An independent SHA-256, so a test never checks the module's digest
     /// against the module's own digest.
     fn reference_hex(bytes: &[u8]) -> String {
-        Sha256::digest(bytes)
+        <sha2::Sha256 as sha2::Digest>::digest(bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect()

@@ -361,7 +361,10 @@ impl SipnabMcp {
         // Resolved before the store lock for the same reason the suppression
         // file is: it touches the filesystem.
         let out_path = match params.filename.as_deref() {
-            Some(name) => Some(self.resolve_in_root_for_write(name)?),
+            Some(name) => {
+                self.require_export("generate_repro with filename")?;
+                Some(self.resolve_in_root_for_write(name)?)
+            }
             None => None,
         };
 
@@ -2421,7 +2424,9 @@ mod tests {
     async fn a_named_scenario_is_written_once_and_never_over_an_existing_file()
     -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
-        let server = server_with_call("file@x", 488, &[])?.with_file_root(dir.path());
+        let server = server_with_call("file@x", 488, &[])?
+            .with_file_root(dir.path())
+            .with_export();
         let params = GenerateReproParams {
             call_id: "file@x".to_string(),
             filename: Some("repro.xml".to_string()),

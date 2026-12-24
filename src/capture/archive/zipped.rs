@@ -358,16 +358,15 @@ fn entry_infos(
     Ok(out)
 }
 
-/// Whether the ZIP at `path` holds an encrypted member, judged from its
+/// Whether the ZIP in `file` holds an encrypted member, judged from its
 /// central directory alone: no password is tried, so a listing that asks this
 /// can never become a guessing loop.
 ///
 /// # Errors
 ///
-/// When the file cannot be opened or is not a readable ZIP.
-pub fn has_encrypted_members(path: &std::path::Path) -> io::Result<bool> {
-    let file = std::fs::File::open(path)?;
-    let mut archive = zip::ZipArchive::new(&file).map_err(|e| io::Error::other(e.to_string()))?;
+/// When the file is not a readable ZIP.
+pub fn has_encrypted_members(file: &std::fs::File) -> io::Result<bool> {
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| io::Error::other(e.to_string()))?;
     for index in 0..archive.len() {
         let raw = archive
             .by_index_raw(index)
@@ -1158,8 +1157,14 @@ mod tests {
             "o.zip",
             &build(&[("a.pcap", b"x")], Lock::None)?,
         )?;
-        assert!(super::has_encrypted_members(&locked).map_err(|e| format!("read: {e:?}"))?);
-        assert!(!super::has_encrypted_members(&open).map_err(|e| format!("read: {e:?}"))?);
+        assert!(
+            super::has_encrypted_members(&std::fs::File::open(&locked)?)
+                .map_err(|e| format!("read: {e:?}"))?
+        );
+        assert!(
+            !super::has_encrypted_members(&std::fs::File::open(&open)?)
+                .map_err(|e| format!("read: {e:?}"))?
+        );
         Ok(())
     }
 }

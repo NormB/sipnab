@@ -106,7 +106,15 @@ fn the_file_is_the_mcp_file_and_the_answer_describes_it() -> Result<(), TestErro
 
     let root = tempfile::tempdir()?;
     let root_str = root.path().to_str().ok_or("a UTF-8 temp path")?;
-    let mut mcp = McpSession::start(PCAP, &["--retain-audio", "--mcp-file-root", root_str])?;
+    let mut mcp = McpSession::start(
+        PCAP,
+        &[
+            "--retain-audio",
+            "--mcp-file-root",
+            root_str,
+            "--mcp-allow-export",
+        ],
+    )?;
     let msg = mcp.call(
         "export_audio",
         serde_json::json!({"call_id": CALL, "filename": "mcp.wav"}),
@@ -260,7 +268,15 @@ fn one_stream_is_the_mcp_file() -> Result<(), TestError> {
 
     let root = tempfile::tempdir()?;
     let root_str = root.path().to_str().ok_or("a UTF-8 temp path")?;
-    let mut mcp = McpSession::start(PCAP, &["--retain-audio", "--mcp-file-root", root_str])?;
+    let mut mcp = McpSession::start(
+        PCAP,
+        &[
+            "--retain-audio",
+            "--mcp-file-root",
+            root_str,
+            "--mcp-allow-export",
+        ],
+    )?;
     let msg = mcp.call(
         "export_audio",
         serde_json::json!({"call_id": CALL, "filename": "mcp.wav", "ssrc": SSRC}),

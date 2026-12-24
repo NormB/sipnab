@@ -100,8 +100,20 @@ clip() {
 free_port() {
 	"$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
 }
+# The certificate every sipnab here serves and every client trusts, made by the
+# command the docs give for a first try. Each runtime reads its own variable:
+# Python's ssl, Go and Rust SSL_CERT_FILE, requests REQUESTS_CA_BUNDLE, Node
+# NODE_EXTRA_CA_CERTS, curl CURL_CA_BUNDLE. So a client that did not check the
+# certificate, or a certificate one of them refuses, fails here.
+"$BIN" cert create --dir "$WORK/tls" >"$WORK/cert.log" 2>&1 || {
+	cat "$WORK/cert.log" >&2
+	exit 1
+}
+TLS_CERT="$WORK/tls/cert.pem"
+TLS_CA="$WORK/tls/ca.pem"
+TLS_KEY="$WORK/tls/key.pem"
 PORT="$(free_port)"
-export SIPNAB_URL="http://127.0.0.1:$PORT"
+export SIPNAB_URL="https://127.0.0.1:$PORT"
 export SIPNAB_API_KEY="smoke-$$-token"
 
 # serve NAME PORT ARG... : start a sipnab with ARGs serving REST on PORT. Its
@@ -111,7 +123,7 @@ serve() {
 	shift 2
 	: >"$WORK/$name.log"
 	"$BIN" -N --quiet --no-cli-print "$@" \
-		--api "127.0.0.1:$port" >/dev/null 2>"$WORK/$name.log" &
+		--api "127.0.0.1:$port" --api-tls-cert "$TLS_CERT" --api-tls-key "$TLS_KEY" >/dev/null 2>"$WORK/$name.log" &
 	SERVED_PID=$!
 	PIDS+=("$SERVED_PID")
 }
@@ -127,7 +139,7 @@ wait_for() {
 			cat "$WORK/$name.log" >&2
 			exit 1
 		fi
-		if body=$(curl -sf -H "Authorization: Bearer $SIPNAB_API_KEY" "$url" 2>/dev/null) &&
+		if body=$(curl -sf --cacert "$TLS_CA" -H "Authorization: Bearer $SIPNAB_API_KEY" "$url" 2>/dev/null) &&
 			grep -qE -- "$pattern" <<<"$body"; then
 			return 0
 		fi
@@ -149,6 +161,11 @@ wait_for sipnab "$SERVED_PID" "$SIPNAB_URL/v1/stats" '"source_exhausted":true'
 
 # Build the Go programs once, into the scratch directory.
 (cd clients/go && go build -o "$WORK/go/" ./...)
+cargo build --quiet --locked --package sipnab-client
+
+# From here on only the certificate made above is trusted. Set after the
+# builds, which may download from hosts with public certificates.
+export SSL_CERT_FILE="$TLS_CA" REQUESTS_CA_BUNDLE="$TLS_CA" NODE_EXTRA_CA_CERTS="$TLS_CA" CURL_CA_BUNDLE="$TLS_CA"
 
 
 # refuse LABEL -- COMMAND...
@@ -209,7 +226,6 @@ SITE_CLIENT_LINES=(
 	"  busy-3a2b1c@192.0.2.30  state=Failed  pdd=—  nat_mismatch=false"
 	"  unavail-4e5f60@192.0.2.50  state=Failed  pdd=—  nat_mismatch=false"
 )
-cargo build --quiet --locked --package sipnab-client
 expect "go sipnab-client" "${SITE_CLIENT_LINES[@]}" -- "$WORK/go/sipnab-client"
 expect "typescript sipnab-client" "${SITE_CLIENT_LINES[@]}" -- node clients/typescript/sipnab-client.ts
 expect "rust sipnab-client" "${SITE_CLIENT_LINES[@]}" -- cargo run --quiet --locked --package sipnab-client
@@ -245,7 +261,7 @@ DEAD_PORT="$("$PYTHON" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.
 unreachable() {
 	local label="$1"
 	shift
-	if SIPNAB_URL="http://127.0.0.1:$DEAD_PORT" "$@" >"$WORK/out" 2>"$WORK/err"; then
+	if SIPNAB_URL="https://127.0.0.1:$DEAD_PORT" "$@" >"$WORK/out" 2>"$WORK/err"; then
 		fail "$label exited 0 with nothing listening"
 	elif [ ! -s "$WORK/err" ]; then
 		fail "$label failed silently with nothing listening"
@@ -285,17 +301,17 @@ serve proxy "$PROXY_PORT" --node-name proxy -I tests/fixtures/opensips-proxy-sig
 PROXY_PID="$SERVED_PID"
 RELAY_PORT="$(free_port)"
 serve relay "$RELAY_PORT" --node-name relay -I tests/fixtures/rtpengine-opensips-ng.pcap
-wait_for proxy "$PROXY_PID" "http://127.0.0.1:$PROXY_PORT/v1/stats" '"source_exhausted":true'
-wait_for relay "$SERVED_PID" "http://127.0.0.1:$RELAY_PORT/v1/stats" '"source_exhausted":true'
+wait_for proxy "$PROXY_PID" "https://127.0.0.1:$PROXY_PORT/v1/stats" '"source_exhausted":true'
+wait_for relay "$SERVED_PID" "https://127.0.0.1:$RELAY_PORT/v1/stats" '"source_exhausted":true'
 printf '%s\n' "$SIPNAB_API_KEY" >"$WORK/api.key"
 expect "python leg_correlate (proxy + relay)" \
 	"1-4062@198.51.100.21     Completed   200   2     40      G722,PCMU  4.22  yes" \
 	"  1 call(s) correlated across both nodes" \
 	-- "$PYTHON" clients/python/leg_correlate.py --key-file "$WORK/api.key" \
-	--proxy "http://127.0.0.1:$PROXY_PORT" --relay "http://127.0.0.1:$RELAY_PORT"
+	--proxy "https://127.0.0.1:$PROXY_PORT" --relay "https://127.0.0.1:$RELAY_PORT"
 # Both URLs at one sipnab is one witness, not two, and must be refused.
 if "$PYTHON" clients/python/leg_correlate.py --key-file "$WORK/api.key" \
-	--proxy "http://127.0.0.1:$PROXY_PORT" --relay "http://127.0.0.1:$PROXY_PORT" \
+	--proxy "https://127.0.0.1:$PROXY_PORT" --relay "https://127.0.0.1:$PROXY_PORT" \
 	>"$WORK/out" 2>"$WORK/err"; then
 	fail "leg_correlate.py correlated one sipnab with itself"
 elif ! grep -q "same capture instance" "$WORK/err"; then
@@ -343,7 +359,7 @@ expect_exit "python vcon_validate (created_at not a date-time)" 1 \
 # admitted and every dialog built: it drops unprocessed input when it stops.
 HEP_PORT="$("$PYTHON" -c 'import socket; s = socket.socket(type=socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 COLLECTOR_PORT="$(free_port)"
-COLLECTOR="http://127.0.0.1:$COLLECTOR_PORT"
+COLLECTOR="https://127.0.0.1:$COLLECTOR_PORT"
 serve collector "$COLLECTOR_PORT" --node-name collector --hep-listen "127.0.0.1:$HEP_PORT"
 COLLECTOR_PID="$SERVED_PID"
 wait_for collector "$COLLECTOR_PID" "$COLLECTOR/v1/hep/senders" '"listening":true'
@@ -431,7 +447,7 @@ grep -q "does not exist" "$WORK/err" || fail "triage.py did not pass on why sipn
 # may act is minted: the API key reads and cannot ban.
 export FAKE_TFPS_STATE="$WORK/tfps-block-list.json"
 OPS_PORT="$(free_port)"
-OPS="http://127.0.0.1:$OPS_PORT"
+OPS="https://127.0.0.1:$OPS_PORT"
 OPS_SIGNING_KEY="smoke-$$-signing"
 OPS_ACTION_TOKEN="$("$BIN" --mint-token --token-scope actions --token-id smoke-ops \
 	--api-signing-key "$OPS_SIGNING_KEY")"
@@ -623,6 +639,7 @@ chmod 600 "$MCP_KEY"
 # Created here first, it exists from the first read.
 : >"$WORK/mcp-http.log"
 NO_COLOR=1 "$BIN" --mcp -N --mcp-transport http --mcp-bind 127.0.0.1:0 --mcp-tools core \
+	--mcp-tls-cert "$TLS_CERT" --mcp-tls-key "$TLS_KEY" \
 	--mcp-signing-key-file "$MCP_KEY" --node-name agent-box \
 	-I tests/pcap-samples/sip-problem-call.pcap >/dev/null 2>"$WORK/mcp-http.log" &
 MCP_PID=$!
@@ -630,7 +647,7 @@ PIDS+=("$MCP_PID")
 MCP_URL=""
 for _ in $(seq 600); do
 	kill -0 "$MCP_PID" 2>/dev/null || { cat "$WORK/mcp-http.log" >&2; echo "smoke-clients: the HTTP MCP sipnab exited" >&2; exit 1; }
-	MCP_URL="$(sed -n 's/.*MCP HTTP server listening on \(127\.0\.0\.1:[0-9]*\).*/http:\/\/\1/p' "$WORK/mcp-http.log")"
+	MCP_URL="$(sed -n 's/.*MCP HTTP server listening on \(127\.0\.0\.1:[0-9]*\).*/https:\/\/\1/p' "$WORK/mcp-http.log")"
 	[ -z "$MCP_URL" ] || break
 	sleep 0.1
 done

@@ -244,7 +244,11 @@ impl Listener {
 
     fn launch(api: bool, extra: &[&str], lag: std::time::Duration) -> Result<Self, TestError> {
         use std::io::BufRead;
-        let api_args: &[&str] = if api { &["--api", "127.0.0.1:0"] } else { &[] };
+        let api_args: &[&str] = if api {
+            &["--api", "127.0.0.1:0", "--api-plain-http"]
+        } else {
+            &[]
+        };
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args(["-N", "--hep-listen", "127.0.0.1:0"])

@@ -148,7 +148,9 @@ fn config(dir: &Path, enrich: &str) -> String {
 
 /// One `[[vcon.enrich]]` for the rule, sending to `url`.
 fn service(name: &str, url: &str, extra: &str) -> String {
-    format!("[[vcon.enrich]]\nname = \"{name}\"\nrules = [\"calls\"]\nurl = \"{url}\"\n{extra}\n")
+    format!(
+        "[[vcon.enrich]]\nname = \"{name}\"\nrules = [\"calls\"]\nallow_http = true\nurl = \"{url}\"\n{extra}\n"
+    )
 }
 
 /// Run sipnab over the call with `config`.

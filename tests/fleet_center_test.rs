@@ -251,6 +251,7 @@ fn center(dir: &std::path::Path, extra: &[&str]) -> Result<Center, TestError> {
     let mut args = vec![
         "--listen".to_string(),
         "127.0.0.1:0".to_string(),
+        "--plain-http".to_string(),
         "--store".to_string(),
         store.to_string_lossy().into_owned(),
         "--store-key-file".to_string(),
@@ -650,6 +651,7 @@ fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
     let (code, log) = refused(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -664,6 +666,7 @@ fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         fresh.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -699,16 +702,19 @@ fn plain_http_is_refused_off_loopback_and_https_serves() -> Result<(), TestError
         key.to_str().ok_or("utf-8")?,
     ])?;
     assert_eq!(code, 2, "{log}");
-    assert!(
-        log.contains("plain HTTP is refused except on loopback"),
-        "{log}"
-    );
+    for command in [
+        "--listen 0.0.0.0:0 --tls-cert tls/cert.pem --tls-key tls/key.pem",
+        "--listen 0.0.0.0:0 --insecure-plain-http-on-network",
+    ] {
+        assert!(log.contains(command), "missing {command:?}: {log}");
+    }
     assert!(!store.exists(), "refused before the store was created");
 
     let pki = tls_pki::test_pki("fleet-center")?;
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -763,6 +769,7 @@ fn a_client_ca_makes_the_center_require_a_member_certificate() -> Result<(), Tes
     let base = [
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store_arg,
         "--store-key-file",
@@ -855,6 +862,7 @@ fn an_optional_center_serves_no_certificate_but_refuses_a_bad_one() -> Result<()
     let c = Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -959,6 +967,7 @@ fn serve_args(
     let mut args = vec![
         "--listen".to_string(),
         "127.0.0.1:0".to_string(),
+        "--plain-http".to_string(),
         "--store".to_string(),
         store.to_string_lossy().into_owned(),
         "--signing-key-file".to_string(),
@@ -1580,7 +1589,7 @@ fn failure_an_intake_with_its_last_call_record_removed_refuses_the_start() -> Re
 /// A store whose two record counts were changed refuses the start.
 #[test]
 fn failure_a_store_with_damaged_counts_refuses_the_start() -> Result<(), TestError> {
-    use sipnab::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+    use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
     let dir = tempfile::tempdir()?;
     let (store, key, _) = stored(dir.path(), &["edge-a", "edge-b"])?;
     let mut bytes = std::fs::read(&store)?;
@@ -1603,7 +1612,7 @@ fn success_a_killed_center_leaves_a_format_2_store_that_restarts_whole() -> Resu
     let dir = tempfile::tempdir()?;
     let (store, key, _) = stored(dir.path(), &["edge-a", "edge-b", "edge-c"])?;
     let bytes = std::fs::read(&store)?;
-    assert_eq!(bytes[4], sipnab::app::fleet_seal::FORMAT, "the format byte");
+    assert_eq!(bytes[4], sipnab_common::seal::FORMAT, "the format byte");
     assert_eq!(bytes[4], 2, "the format with record counts");
     let c = serve(dir.path(), &store, &key, &[])?;
     assert_eq!(
@@ -1683,7 +1692,7 @@ fn edge_a_store_with_an_unfinished_append_starts_with_the_acknowledged_members()
 /// its count leaves it: the next start keeps the appended heartbeat.
 #[test]
 fn edge_a_store_whose_last_count_was_not_written_starts_whole() -> Result<(), TestError> {
-    use sipnab::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+    use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
     let dir = tempfile::tempdir()?;
     let store = dir.path().join("center.store");
     let key = store_key_file(dir.path())?;

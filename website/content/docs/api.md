@@ -81,12 +81,28 @@ export SIPNAB_API_KEY="$(openssl rand -hex 32)"
 > the environment rather than on the command line. That keeps it out of `ps` output.
 > This is why the commands below never pass `--api-key`.
 
+### Make a certificate
+
+sipnab serves the API over HTTPS. Make a certificate for a first try, once:
+
+```bash
+sipnab cert create --dir tls
+```
+
+The clients on this page trust `tls/ca.pem`. [Make a
+certificate](@/docs/auth.md#make-a-certificate) covers other names, other clients and
+your own CA.
+
+Plain HTTP is off by default, on this machine too: while the server is down,
+any local program can take its port and answer in its place. A container
+network or an SSH tunnel can also make another machine look like this one.
+
 ### Start sipnab with the API
 
 To analyze a pcap file, run it in the same shell. Then it inherits the variable:
 
 ```bash
-sipnab -N -I capture.pcap --api 127.0.0.1:8080
+sipnab -N -I capture.pcap --api 127.0.0.1:8080 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 For live capture under `sudo`, pass the variable through.
@@ -95,7 +111,8 @@ For live capture under `sudo`, pass the variable through.
 - Without the key, an API on a loopback address accepts every request unauthenticated.
 
 ```bash
-sudo --preserve-env=SIPNAB_API_KEY sipnab -N -d eth0 --api 127.0.0.1:8080
+sudo --preserve-env=SIPNAB_API_KEY sipnab -N -d eth0 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 The process stays alive serving the API until you press Ctrl-C.
@@ -103,7 +120,7 @@ The process stays alive serving the API until you press Ctrl-C.
 ### Query the API
 
 ```bash
-curl -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs
 ```
 
 ### Check that it answers
@@ -112,8 +129,8 @@ curl -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs
 
 ```bash
 # Run all of these, in order.
-curl -s http://127.0.0.1:8080/health; echo
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs | jq -c '{total, first: .dialogs[0].call_id}'
+curl --cacert tls/ca.pem -s https://127.0.0.1:8080/health; echo
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs | jq -c '{total, first: .dialogs[0].call_id}'
 ```
 
 Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), the two calls print:
@@ -132,6 +149,7 @@ ok
 | `403` with `Forbidden: Host header is not allowed: <name>. If clients reach this server by that name, start sipnab with --api-allowed-host <name>.` | The client reaches the server by a name sipnab was not given. Add `--api-allowed-host <name>` ([Which `Host` names the API answers](#which-host-names-the-api-answers)). |
 | sipnab prints `server error: failed to bind API to 127.0.0.1:8080: Address already in use (os error 98)` and exits `2` | Another program holds the port. Choose another port for `--api`. |
 | sipnab prints `server error: REST API refuses to start: --api 0.0.0.0:8080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied. Bind 127.0.0.1, or configure authentication.` and exits `2` | A routable bind needs a credential. Set `SIPNAB_API_KEY`, or a signing key ([Set up authentication](@/docs/auth.md)). |
+| sipnab prints `server error: REST API refuses to start: --api 127.0.0.1:8080 has no certificate` and exits `2` | The API serves HTTPS. Make a certificate ([Make a certificate](#make-a-certificate)) and add `--api-tls-cert` and `--api-tls-key` ([API TLS](#api-tls)). |
 | `503` | Over the per-address rate or the in-flight cap, whatever the credential ([Bind address & connection limits](#bind-address-connection-limits)). |
 
 > **More client code and integrations:**
@@ -149,7 +167,7 @@ header. sipnab takes nothing else:
 - not HTTP Basic. Basic applies only to the standalone metrics server, below.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
 ```
 
 There are **two kinds of credential**, and the server accepts either.
@@ -179,7 +197,7 @@ unauthenticated:
 - Start the API in the same shell:
 
    ```bash
-   sipnab --api 127.0.0.1:8080
+   sipnab --api 127.0.0.1:8080 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
    ```
 
 | Setting | Purpose |
@@ -296,7 +314,7 @@ Against a server holding the same signing key, that token gets `200` on
 `/metrics` and `401` on every `/v1/` route:
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
 ```
 
 ```json
@@ -335,7 +353,8 @@ sipnab --mint-token --api-signing-key "$KEY" --api-token-ttl 86400 --token-id ci
 **Serve with that key, and honor a denylist:**
 
 ```bash
-sipnab --api 127.0.0.1:8080 --api-signing-key "$KEY" \
+sipnab --api 127.0.0.1:8080 \
+  --api-tls-cert /etc/sipnab/tls/cert.pem --api-tls-key /etc/sipnab/tls/key.pem --api-signing-key "$KEY" \
   --api-revoked-file /etc/sipnab/revoked.txt
 ```
 
@@ -425,7 +444,9 @@ Behind a reverse proxy, add the public name clients use. Skip this if the proxy
 rewrites `Host` to `127.0.0.1`:
 
 ```bash
-sipnab -N -d eth0 --api 127.0.0.1:8080 --api-key "secret" --api-allowed-host sipnab.example.com
+sipnab -N -d eth0 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  --api-key "secret" --api-allowed-host sipnab.example.com
 ```
 
 `--api-allowed-host '*'` turns the check off. Do that only when something in
@@ -441,7 +462,8 @@ The two metrics endpoints take different credentials:
 | The **standalone** metrics server (`--metrics <ADDR>`) | HTTP Basic, via `--metrics-auth <user:pass>` or `--metrics-auth-file <FILE>`. |
 
 The standalone server applies the same fail-closed rule. A non-loopback bind
-with no `--metrics-auth` / `--metrics-auth-file` refuses to start.
+with no `--metrics-auth` / `--metrics-auth-file`, or with no certificate,
+refuses to start.
 
 ## API TLS
 
@@ -517,12 +539,13 @@ affect anyone else:
 `--api-max-conn` applies over
 HTTPS as it does over plain HTTP.
 
-A non-loopback `--api` bind still needs `--api-key` or `--api-signing-key`,
-with or without TLS.
+A non-loopback `--api` bind also needs `--api-key` or `--api-signing-key`.
+Without a certificate sipnab does not start on any address, and the message
+holds the commands that start it:
 
-- Without TLS, sipnab also logs a warning that the bind
-  is non-loopback and plain HTTP.
-- With TLS it does not.
+```text
+REST API refuses to start: --api 127.0.0.1:8080 has no certificate, and plain HTTP is off by default, on this machine too: while sipnab is down, any local program can take the port and answer in its place. To serve HTTPS, make a certificate once with: sipnab cert create --dir tls; then use: --api 127.0.0.1:8080 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem. To serve plain HTTP on this machine, use: --api 127.0.0.1:8080 --api-plain-http
+```
 
 sipnab reads the certificate once, at startup. To pick up a renewed
 certificate, restart sipnab.
@@ -534,18 +557,32 @@ This remains a good choice when the proxy already manages certificates for the
 host, for example with automatic renewal:
 
 ```bash
-sipnab -d eth0 --api 127.0.0.1:8080 --api-key "secret"
-# then proxy https://host/ -> http://127.0.0.1:8080 in your reverse proxy
+sipnab -d eth0 --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-key "secret"
+# then proxy https://host/ -> https://127.0.0.1:8080 in your reverse proxy,
+# and have the proxy trust tls/ca.pem
 ```
+
+A proxy on the same host that cannot connect over HTTPS needs
+`--api-plain-http` (or `[api] plain_http = true`) in place of the certificate.
+It counts on a loopback address only, and sipnab logs a warning at each start.
+
+When the proxy runs in another container or on another host, sipnab has to
+listen on an address that is not loopback. Give sipnab a certificate and let
+the proxy connect over HTTPS. If the proxy cannot do that, add
+`--api-insecure-plain-http-on-network` (or `[api]
+insecure_plain_http_on_network = true`): sipnab then serves plain HTTP and
+logs a warning at each start. Anyone on that network can read the tokens and
+the call data, so let only the proxy reach the port.
 
 ## Bind address & connection limits
 
-The base URL is whatever you pass to `--api` (e.g., `http://127.0.0.1:8080`).
+The base URL is whatever you pass to `--api` (e.g., `https://127.0.0.1:8080`).
 
 - All network listeners bind to loopback by default.
-- Bind a routable address (e.g. `0.0.0.0:8080`) only with a token, and with TLS. Use either:
-  - [`--api-tls-cert`/`--api-tls-key`](#api-tls), or
-  - a reverse proxy.
+- Every address needs a certificate:
+  [`--api-tls-cert`/`--api-tls-key`](#api-tls). A routable address (e.g.
+  `0.0.0.0:8443`) also needs a token. sipnab does not start without them.
 - Data endpoints use a `/v1/` prefix. Utility endpoints (`/health`, `/metrics`) have none.
 
 `--api-max-conn` (default `100`) caps the API requests handled at once. A
@@ -626,9 +663,9 @@ Before you start: sipnab with `--api` and `--api-key`, as in
 
    ```sh
    head -c 102400 /dev/zero | tr '\0' 'a' |
-     curl -sv -X POST -H 'Content-Type: application/json' \
-       --data-binary @- http://127.0.0.1:8080/v1/persistence \
-       --next -s http://127.0.0.1:8080/health
+     curl --cacert tls/ca.pem -sv -X POST -H 'Content-Type: application/json' \
+       --data-binary @- https://127.0.0.1:8080/v1/persistence \
+       --next --cacert tls/ca.pem -s https://127.0.0.1:8080/health
    ```
 
 2. Read the first answer's headers in curl's output.
@@ -709,7 +746,7 @@ On the sipnab host:
 On other systems:
 
 - **A browser that reaches the API address.** On the sipnab host itself, use
-  `http://127.0.0.1:8080/console/`. From another machine, forward the port
+  `https://127.0.0.1:8080/console/`. From another machine, forward the port
   with `ssh -L 8080:127.0.0.1:8080 <host>` and use the same URL, or serve the
   API over HTTPS ([API TLS](#api-tls)).
 - **HTTPS for any address that is not loopback.** The page sends the token on
@@ -736,10 +773,11 @@ On other systems:
 2. Start the API with the console on:
 
    ```bash
-   sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 --api-console
+   sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 \
+     --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-console
    ```
 
-3. Open `http://127.0.0.1:8080/console/` in a browser.
+3. Open `https://127.0.0.1:8080/console/` in a browser.
 4. Print the key with `echo "$SIPNAB_API_KEY"`, paste it into **API token**,
    and select **Connect**.
 5. The header shows the uptime, the dialogs and RTP streams held, and the
@@ -794,7 +832,7 @@ sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --config sipnab.toml
 
 That run prints the capture's messages and serves nothing. Add
 `--api 127.0.0.1:8080` to the same command, and the console is at
-`http://127.0.0.1:8080/console/`.
+`https://127.0.0.1:8080/console/`.
 
 A build without the `api` feature refuses `--api-console` as it refuses
 `--api`, and ignores `[api] console` as it ignores the other `[api]` keys.
@@ -814,9 +852,9 @@ The page and its files need no token. Every route with data does:
 
 ```bash
 # Run all of these, in order.
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/console/
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/v1/dialogs/tail
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/tail
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8080/console/
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8080/v1/dialogs/tail
+curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/tail
 ```
 
 ```text
@@ -875,7 +913,7 @@ Without `--api-console` the first line is `404`.
 
 ## Endpoint reference
 
-The base URL is whatever you pass to `--api` (e.g., `http://127.0.0.1:8080`). Data endpoints use a `/v1/` prefix. Utility endpoints (`/health`, `/metrics`) have no prefix.
+The base URL is whatever you pass to `--api` (e.g., `https://127.0.0.1:8080`). Data endpoints use a `/v1/` prefix. Utility endpoints (`/health`, `/metrics`) have no prefix.
 
 Each Python, Go and JavaScript example below is the core of a complete program in
 [`clients/python/`](https://github.com/NormB/sipnab/blob/main/clients/python), [`clients/go/`](https://github.com/NormB/sipnab/blob/main/clients/go) or
@@ -883,7 +921,7 @@ Each Python, Go and JavaScript example below is the core of a complete program i
 
 - The full programs add the imports and the error reporting.
 - They read the base URL (`BASE`, `baseURL`,
-  `base`) from `SIPNAB_URL`, default `http://127.0.0.1:8080`.
+  `base`) from `SIPNAB_URL`, default `https://127.0.0.1:8080`.
 - They read the token
   (`TOKEN`, `token`) from `SIPNAB_API_KEY`, default `my-secret-token`.
 - The Call-ID
@@ -897,7 +935,7 @@ Health check endpoint. Returns `"ok"` with no authentication required.
 **curl:**
 
 ```bash
-curl http://127.0.0.1:8080/health
+curl --cacert tls/ca.pem https://127.0.0.1:8080/health
 ```
 
 **Python:**
@@ -961,8 +999,8 @@ counts the dialogs that pass all of them, before `offset` and `limit` page them.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs?state=Failed&limit=10" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs?state=Failed&limit=10" | jq .
 ```
 
 **Filter aliases:** `filter` accepts the named aliases that `--filter` and the
@@ -977,12 +1015,12 @@ MCP `filter` argument accept.
   to `filter` on `/v1/aggregate`, `/v1/dialogs/rates` and `/v1/talkers`.
 
 Take [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), served with
-`sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080`.
+`sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --api 127.0.0.1:8080 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem`.
 Against it, the alias selects the four failed calls out of five dialogs:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs?filter=problems" |
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs?filter=problems" |
   jq '{total, dialogs: [.dialogs[] | {call_id, state, final_status_code}]}'
 ```
 
@@ -1034,16 +1072,16 @@ Count the INVITE dialogs. `-G` with `--data-urlencode` encodes the expression
 into the query string:
 
 ```bash
-curl -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs" \
+curl --cacert tls/ca.pem -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs" \
   --data-urlencode "filter=method == 'INVITE'" | jq '.total'
 ```
 
 List when each dialog in one ten-second window opened:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs?after=2016-05-18T18:23:10Z&before=2016-05-18T18:23:20Z" \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs?after=2016-05-18T18:23:10Z&before=2016-05-18T18:23:20Z" \
   | jq '[.dialogs[].created_at]'
 ```
 
@@ -1258,8 +1296,8 @@ When a later call uses a Call-ID again, its `call_id` is `<Call-ID>;call=2`, and
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs/12013223@203.0.113.195" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs/12013223@203.0.113.195" | jq .
 ```
 
 **Python:**
@@ -1577,8 +1615,8 @@ object. It holds `cause_code`, `cause_text`, `protocol`, `source_header` and
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs/12013223@203.0.113.195/report" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs/12013223@203.0.113.195/report" | jq .
 ```
 
 **Python:**
@@ -1703,7 +1741,7 @@ that matched it. With this, a program can stitch a carrier call back together.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/correlated | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/correlated | jq .
 ```
 
 **Response:**
@@ -1782,7 +1820,7 @@ identifier match to the end.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/tree | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/tree | jq .
 ```
 
 **Response:**
@@ -1841,7 +1879,7 @@ basis and the RFC section it reads from. These are the same checks the CLI `--li
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/lint | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/a1b2c3%40example.com/lint | jq .
 ```
 
 **Response:**
@@ -1904,8 +1942,8 @@ This route exists only in a build that carries the `vcon` feature.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/dialogs/test-call-1%40192.0.2.1/vcon" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/dialogs/test-call-1%40192.0.2.1/vcon" | jq .
 ```
 
 Percent-encode the `@`. A raw `@` in the path works in most clients, and the
@@ -2021,7 +2059,7 @@ line up as they spoke.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio -o call.wav
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio -o call.wav
 ```
 
 **One stream of the call:** add `?ssrc=` to get that RTP stream alone, in
@@ -2031,7 +2069,7 @@ When more than one stream of the call has the SSRC, narrow it with `src`
 (the stream's `session` field).
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" 'http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio?ssrc=0x1A2B3C4D&src=203.0.113.9:40000' -o stream.wav
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" 'https://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio?ssrc=0x1A2B3C4D&src=203.0.113.9:40000' -o stream.wav
 ```
 
 - No stream of the call matches: `404`, and the body lists the call's streams.
@@ -2107,7 +2145,7 @@ See
 [Hear a call while it is in progress](@/docs/vcon.md#hear-a-call-while-it-is-in-progress).
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/calls/live
+curl --cacert tls/ca.pem -s https://127.0.0.1:8080/v1/calls/live
 ```
 
 **Response:**
@@ -2139,7 +2177,7 @@ Each event's data is the call as `GET /v1/calls/live` gives it. A transcriber
 watches this and opens each call's audio socket, without polling.
 
 ```bash
-curl -s -N http://127.0.0.1:8080/v1/calls/live/events
+curl --cacert tls/ca.pem -s -N https://127.0.0.1:8080/v1/calls/live/events
 ```
 
 ```text
@@ -2189,9 +2227,9 @@ A Call-ID no
 The handshake, with `curl`:
 
 ```bash
-curl -s -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" \
+curl --cacert tls/ca.pem -s -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" \
   -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
-  "http://127.0.0.1:8080/v1/calls/1-4412@192.0.2.10/audio" --output - | head -4
+  "https://127.0.0.1:8080/v1/calls/1-4412@192.0.2.10/audio" --output - | head -4
 ```
 
 ```text
@@ -2208,8 +2246,8 @@ sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 Report whether this capture is still writing call content to disk.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/persistence | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/persistence | jq .
 ```
 
 ```json
@@ -2263,10 +2301,10 @@ walks through it on a live run, and says what happens to the calls that end
 while writing is off.
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"enabled":false}' \
-  http://127.0.0.1:8080/v1/persistence | jq .
+  https://127.0.0.1:8080/v1/persistence | jq .
 ```
 
 ```json
@@ -2355,8 +2393,8 @@ sipnab looks for it only when one of these routes runs.
 It probes nothing at startup. A machine without TFPS logs nothing.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/tfps/status | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/tfps/status | jq .
 ```
 
 On a machine without TFPS, every `/v1/tfps/` route answers `200` with the same
@@ -2426,8 +2464,8 @@ JSON mode, `detail` also says where `--json` is.
 List every source TFPS holds condemned right now.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/tfps/banned | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/tfps/banned | jq .
 ```
 
 ```json
@@ -2478,8 +2516,8 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 Read what each blocked source kept sending after TFPS blocked it.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/tfps/dropped | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/tfps/dropped | jq .
 ```
 
 ```json
@@ -2531,8 +2569,8 @@ Read the TFPS verdict log: one row per decision it reached about a source.
 | `limit` | Rows TFPS returns, newest first, passed through as `--limit N` when a page holds them. `0` or absent is one page of `--api-max-rows`, which also bounds a larger `limit`. |
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/tfps/labels?limit=250" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/tfps/labels?limit=250" | jq .
 ```
 
 ```json
@@ -2608,10 +2646,10 @@ The rules and limits:
   address a minute (`429` with `Retry-After`).
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"ip":"198.51.100.20","ttl_secs":3600}' \
-  http://127.0.0.1:8080/v1/tfps/ban | jq .
+  https://127.0.0.1:8080/v1/tfps/ban | jq .
 ```
 
 ```json
@@ -2700,10 +2738,10 @@ or one it asked for and holds in doubt.
   So an unban straight after the ban answers `429` with `Retry-After`.
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"ip":"198.51.100.20"}' \
-  http://127.0.0.1:8080/v1/tfps/unban | jq .
+  https://127.0.0.1:8080/v1/tfps/unban | jq .
 ```
 
 ```json
@@ -2741,10 +2779,10 @@ Without scope `admin`, a token backs out only the bans it placed: `all`
 covers those, and another token's `id` answers `403` naming the owner.
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_ACTIONS_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{"all":true}' \
-  http://127.0.0.1:8080/v1/actions/revert | jq .
+  https://127.0.0.1:8080/v1/actions/revert | jq .
 ```
 
 ```json
@@ -2800,16 +2838,16 @@ List all tracked RTP streams with quality metrics.
 **curl** — every tracked stream:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/streams | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/streams | jq .
 ```
 
 Or narrow it to the streams that are actually degraded. Ask for those
 whose estimated MOS is below a threshold:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/streams?mos_below=3.0" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/streams?mos_below=3.0" | jq .
 ```
 
 **Python:**
@@ -3077,8 +3115,8 @@ Get a single RTP stream by SSRC hex string (e.g., `0x1a2b3c4d` or `1a2b3c4d`).
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/streams/0x1a2b3c4d | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/streams/0x1a2b3c4d | jq .
 ```
 
 **Python:**
@@ -3163,8 +3201,8 @@ capture.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/report | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/report | jq .
 ```
 
 **Read `complete` before the findings.** It is `false` when the capture:
@@ -3201,8 +3239,8 @@ media type [RFC 8040](https://www.rfc-editor.org/rfc/rfc8040.html) registers for
 module `sipnab --print-yang-module` prints:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  'http://127.0.0.1:8080/v1/report?format=yang-json' > analysis.json
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  'https://127.0.0.1:8080/v1/report?format=yang-json' > analysis.json
 ```
 
 ```bash
@@ -3230,7 +3268,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 65 Prometheus metrics. The listener that serves them is off
+sipnab exports 67 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -3241,7 +3279,7 @@ by default.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/runtime | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/runtime | jq .
 ```
 
 **Response:**
@@ -3374,8 +3412,8 @@ messages/second, of which 190 are OPTIONS". Add `?sample_seconds=N` to read the
 counters twice across an `N`-second window:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/runtime?sample_seconds=5" | jq .rates
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/runtime?sample_seconds=5" | jq .rates
 ```
 
 ```json
@@ -3424,7 +3462,7 @@ Sender addresses describe your estate, so a `metrics` token gets `401`.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/hep/senders | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/hep/senders | jq .
 ```
 
 **Response:**
@@ -3545,7 +3583,7 @@ It exists only in a build with the `hep` feature, where the events can arrive.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/th-mappings?call_id=DLGCH_fl0RBn4kMSMPFR0PPjk8NmETCgM-" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/th-mappings?call_id=DLGCH_fl0RBn4kMSMPFR0PPjk8NmETCgM-" | jq .
 ```
 
 **Response:**
@@ -3638,12 +3676,12 @@ either of its Call-IDs:
 
 ```bash
 # Run all of these, in order.
-curl -s -H "Authorization: Bearer s3cret" http://127.0.0.1:8092/v1/stats | jq '{th_mappings, th_callid}'
-curl -s -H "Authorization: Bearer s3cret" "http://127.0.0.1:8092/v1/th-mappings?call_id=DLGCH_fl0RBn4kMSMPFR0PPjk8NmETCgM-" | jq '.mappings'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer s3cret" https://127.0.0.1:8092/v1/stats | jq '{th_mappings, th_callid}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer s3cret" "https://127.0.0.1:8092/v1/th-mappings?call_id=DLGCH_fl0RBn4kMSMPFR0PPjk8NmETCgM-" | jq '.mappings'
 ```
 
 This example's listener ran
-`sipnab -N -L 127.0.0.1:9063 --hep-allow 127.0.0.1/32 --api 127.0.0.1:8092 --api-key s3cret`.
+`sipnab -N -L 127.0.0.1:9063 --hep-allow 127.0.0.1/32 --api 127.0.0.1:8092 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --api-key s3cret`.
 It received the three calls of the OpenSIPS 4.0.2 capture in
 [`tests/fixtures/th-mapping/opensips-4.0-events.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/th-mapping/opensips-4.0-events.pcap), SIP over HEP and one
 event each.
@@ -3740,7 +3778,7 @@ as a dead end.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/capabilities | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/capabilities | jq .
 ```
 
 **Response:**
@@ -3827,7 +3865,7 @@ inventory`](@/docs/fleet.md) reads it from every instance in a hosts file.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_INVENTORY_TOKEN" http://127.0.0.1:8080/v1/inventory | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_INVENTORY_TOKEN" https://127.0.0.1:8080/v1/inventory | jq .
 ```
 
 **Response** (from a run on 2026-11-07 of a development build, with the config path replaced by `/etc/sipnab/sipnab.toml`):
@@ -3965,8 +4003,8 @@ and no other scope reaches it. An instance that checks no credentials answers
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_DRILL_TOKEN" \
-  "http://127.0.0.1:8080/v1/fleet/drill?call_id=1-1966%4010.0.2.20&from=2016-11-26T14:52:00Z&to=2016-11-26T15:00:00Z" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_DRILL_TOKEN" \
+  "https://127.0.0.1:8080/v1/fleet/drill?call_id=1-1966%4010.0.2.20&from=2016-11-26T14:52:00Z&to=2016-11-26T15:00:00Z" | jq .
 ```
 
 **Response** (from a run on 2026-12-23 of a development build that read
@@ -4015,8 +4053,8 @@ Aggregate statistics across all dialogs and streams, including PDD percentiles.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/stats | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/stats | jq .
 ```
 
 **Python:**
@@ -4333,7 +4371,7 @@ To check a server, read the four keys from `/v1/stats`. This server replays
 that excludes the capture's SIP port:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/stats \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/stats \
   | jq '{dialogs: .dialogs.total, unanalysed_sip_messages, unanalysed_busiest_ports}'
 ```
 
@@ -4497,7 +4535,7 @@ answered over the store rather than the model.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/aggregate?by=response_code" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/aggregate?by=response_code" | jq .
 ```
 
 **Response:**
@@ -4560,7 +4598,7 @@ dashboard polls.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/timeline?bucket_seconds=300" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/timeline?bucket_seconds=300" | jq .
 ```
 
 **Response:**
@@ -4609,7 +4647,7 @@ comparison the MCP `compare_dialogs` tool answers.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/compare?a=call-a@example.com&b=call-b@example.com" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/compare?a=call-a@example.com&b=call-b@example.com" | jq .
 ```
 
 **Response:**
@@ -4678,7 +4716,7 @@ The dialogs that changed since your last poll. This is cursor-based change track
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/tail" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/tail" | jq .
 ```
 
 **Response:**
@@ -4753,7 +4791,7 @@ the MCP `group_dialogs` tool computes.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/rates?by=next_hop&metrics=asr,ner,acd" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/rates?by=next_hop&metrics=asr,ner,acd" | jq .
 ```
 
 **Response:**
@@ -4830,7 +4868,7 @@ dialed number's leading digits).
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/talkers?by=ip&limit=10" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/talkers?by=ip&limit=10" | jq .
 ```
 
 **Response:**
@@ -4892,7 +4930,7 @@ returns the same answer.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/filters | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/filters | jq .
 ```
 
 **Response:**
@@ -4942,7 +4980,7 @@ columns are not columns of the text you sent. The MCP tool
 **curl:**
 
 ```bash
-curl -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/filters/validate \
+curl --cacert tls/ca.pem -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/filters/validate \
   --data-urlencode "expr=state == Failed AND response_code = 486" | jq .
 ```
 
@@ -4985,15 +5023,17 @@ lab-failed = "@lab-net AND state == 'Failed'"
    [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
 
    ```bash
-   sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --config sipnab.toml --api 127.0.0.1:8080 --api-key "$SIPNAB_API_KEY" --no-cli-print --quiet
+   sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --config sipnab.toml --api 127.0.0.1:8080 \
+     --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+     --api-key "$SIPNAB_API_KEY" --no-cli-print --quiet
    ```
 
 2. In a second shell, list the names, then select dialogs by one of them:
 
    ```bash
    # Run all of these, in order.
-   curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/filters | jq -c '[.filters[].name]'
-   curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs?named=lab-failed" | jq -c '{total, ids: [.dialogs[].call_id]}'
+   curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/filters | jq -c '[.filters[].name]'
+   curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs?named=lab-failed" | jq -c '{total, ids: [.dialogs[].call_id]}'
    ```
 
 **Verify.** The list names both entries, and `named=lab-failed` selects the
@@ -5041,8 +5081,8 @@ its spaces, quotes and `=` signs:
 
 ```bash
 # Run all of these, in order.
-curl -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/filters/validate --data-urlencode "expr=@lab-failed AND response_code == 486" | jq -c '{valid, position}'
-curl -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/filters/validate --data-urlencode "expr=state == Failed AND response_code = 486" | jq -c '{valid, position}'
+curl --cacert tls/ca.pem -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/filters/validate --data-urlencode "expr=@lab-failed AND response_code == 486" | jq -c '{valid, position}'
+curl --cacert tls/ca.pem -s -G -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/filters/validate --data-urlencode "expr=state == Failed AND response_code = 486" | jq -c '{valid, position}'
 ```
 
 **Verify.** The first expression compiles. The second stops at column 34,
@@ -5098,7 +5138,7 @@ user part. One never implies the other.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/endpoints?ip=203.0.113.9&limit=10" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/endpoints?ip=203.0.113.9&limit=10" | jq .
 ```
 
 **Response:**
@@ -5204,7 +5244,7 @@ What sipnab's own armed detectors recorded, newest first. The detectors are
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/security/findings?kinds=scanner,fraud&limit=100" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/security/findings?kinds=scanner,fraud&limit=100" | jq .
 ```
 
 **Response:**
@@ -5360,13 +5400,13 @@ The rules for the header:
 `curl -H @-` reads the header from stdin.
 
 ```bash
-printf 'Sipnab-Archive-Password: %s\n' "$(pass show pcaps/lab)" | curl -s -H @- -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/captures/compare?a=evidence.zip&b=today.pcap" | jq .
+printf 'Sipnab-Archive-Password: %s\n' "$(pass show pcaps/lab)" | curl --cacert tls/ca.pem -s -H @- -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/captures/compare?a=evidence.zip&b=today.pcap" | jq .
 ```
 
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/captures/compare?a=yesterday.pcap&b=today.pcap&dimensions=response_code" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/captures/compare?a=yesterday.pcap&b=today.pcap&dimensions=response_code" | jq .
 ```
 
 **Response:**
@@ -5437,8 +5477,8 @@ Check a vCon container by the rules of the version its `vcon` member names.
 **curl:**
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
-  --data-binary @container.json http://127.0.0.1:8080/v1/vcon/validate | jq .
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
+  --data-binary @container.json https://127.0.0.1:8080/v1/vcon/validate | jq .
 ```
 
 **Response:**
@@ -5537,8 +5577,8 @@ format container first, and one that does not open answers
 `verdict: unreadable` with the reason. A gzip format container:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/vcon+gzip" \
-  --data-binary @call.vcon.json.gz 'http://127.0.0.1:8080/v1/vcon/analyze' | jq -c '{verdict, call_id: .dialogs[0].call_id}'
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/vcon+gzip" \
+  --data-binary @call.vcon.json.gz 'https://127.0.0.1:8080/v1/vcon/analyze' | jq -c '{verdict, call_id: .dialogs[0].call_id}'
 ```
 
 ```json
@@ -5556,8 +5596,8 @@ capture's absolute path among other inputs, so a container exported from
 another checkout carries another one:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
-  --data-binary @call.vcon.json "http://127.0.0.1:8080/v1/vcon/analyze?limit=10" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
+  --data-binary @call.vcon.json "https://127.0.0.1:8080/v1/vcon/analyze?limit=10" \
   | jq '{verdict, uuid, messages_rebuilt, total_dialogs, truncated, schema_findings, not_recomputed, first_finding: .analysis.findings[0].kind, ladder: [.dialogs[0].ladder[].label]}'
 ```
 
@@ -5605,8 +5645,8 @@ with `extensions` as an object, still gets an analysis. The section
 writes `store-shape.vcon.json`:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
-  --data-binary @store-shape.vcon.json "http://127.0.0.1:8080/v1/vcon/analyze" \
+curl --cacert tls/ca.pem -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
+  --data-binary @store-shape.vcon.json "https://127.0.0.1:8080/v1/vcon/analyze" \
   | jq '{verdict, total_dialogs, schema_findings}'
 ```
 
@@ -5690,8 +5730,8 @@ spool per rule.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/vcon/spool?limit=50" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/vcon/spool?limit=50" | jq .
 ```
 
 **Response**, from a run started with `--export-vcon-dir vcons` over a spool
@@ -5757,7 +5797,7 @@ answer. sipnab writes no file.
 
 | Status | When |
 |---|---|
-| `200` | The container, with `stored_form`, `decrypted`, `signature_verified`, `signer_sha256` and `schema_findings` |
+| `200` | The container, with `stored_form`, `decrypted`, `signature_verified`, `signature_algorithm` (from 0.6.0 on), `signer_sha256` and `schema_findings` |
 | `400` | The uuid is not 1 to 64 characters, each a letter, a digit or `-`. sipnab sends nothing |
 | `404` | The store answered `404` |
 | `502` | Anything else the fetcher refuses: another status, a timeout, an answer over `[vcon_fetch] max_size`, another uuid inside, a key that does not decrypt, a signer that fails a check. `detail` says which, with the credential removed |
@@ -5766,8 +5806,8 @@ answer. sipnab writes no file.
 **curl:**
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:18080/v1/vcon/fetch/0158a120-0392-8751-9a04-9decf1485b22 \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:18080/v1/vcon/fetch/0158a120-0392-8751-9a04-9decf1485b22 \
   | jq -c 'del(.container)'
 ```
 
@@ -5775,7 +5815,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 `[vcon_fetch]` conserver store holding that container, `container` left out:
 
 ```json
-{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
+{"decrypted":false,"schema_findings":[],"schema_version":1,"signature_algorithm":null,"signature_verified":false,"signer_sha256":null,"stored_form":"unsigned","uuid":"0158a120-0392-8751-9a04-9decf1485b22"}
 ```
 
 Without the flag:
@@ -5811,8 +5851,8 @@ A refusal is 200, not a 4xx. The route exists. The relay is what did not
 answer.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/relay/stats | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/relay/stats | jq .
 ```
 
 ### GET /v1/relay/stats/polled
@@ -5840,8 +5880,8 @@ sees `age_secs` grow while `last_poll` is present is reading a poll that has
 stopped getting answers.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/relay/stats/polled | jq '{outcome, age_secs, interval_secs}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/relay/stats/polled | jq '{outcome, age_secs, interval_secs}'
 ```
 
 The MCP tool `relay_stats_polled` returns the same fields and values. [Read the newest poll without asking again](@/docs/relay-statistics.md#read-the-newest-poll-without-asking-again)
@@ -5860,8 +5900,8 @@ Which statistics the relay knows.
   same live-source gate as `/v1/relay/stats`.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  http://127.0.0.1:8080/v1/relay/stats/names | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  https://127.0.0.1:8080/v1/relay/stats/names | jq .
 ```
 
 ### GET /v1/relay/stats/call/:call_id
@@ -5873,8 +5913,8 @@ The relay's own counters for one call, by Call-ID, tiered `relay_reported`.
   `outcome: refused` with the relay's reason. It does not render it as counters.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/relay/stats/call/1-7@203.0.113.9" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/relay/stats/call/1-7@203.0.113.9" | jq .
 ```
 
 ### GET /v1/relay/compare/:call_id
@@ -5898,8 +5938,8 @@ interval is not offered over REST at all.
 - That belongs to the operator who owns the host, i.e. the CLI.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/relay/compare/1-7@203.0.113.9" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/relay/compare/1-7@203.0.113.9" | jq .
 ```
 
 ---
@@ -5928,7 +5968,7 @@ carries `cap_clamped` with the number asked for and the ceiling.
 `max_calls=0` is a 400 problem and sends nothing.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/relay/holdings?max_calls=500" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/relay/holdings?max_calls=500" | jq .
 ```
 
 The body carries `outcome: ok` with `call_ids` and `truncated`, or one of the
@@ -5950,8 +5990,8 @@ list route. It TRANSMITS one control request. It is the same per-call view the
 MCP `query_relay` tool returns.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/relay/holdings/1-7@203.0.113.9" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/relay/holdings/1-7@203.0.113.9" | jq .
 ```
 
 The `call_ids`, tags and ports are the relay's own words. They come back raw, the
@@ -6010,8 +6050,8 @@ It is the same snapshot `--relay-sessions --json` prints and the MCP
 `query_relay` tool returns with `sessions: true`.
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
-  "http://127.0.0.1:8080/v1/relay/sessions?scan=true" | jq .
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
+  "https://127.0.0.1:8080/v1/relay/sessions?scan=true" | jq .
 ```
 
 The body carries `outcome: ok` with the snapshot, or one of the five
@@ -6053,10 +6093,16 @@ Every recipe reads the server address from `$API` and the key from `$KEY`.
 Set both in the shell you run the recipes in. Without `$KEY`, every recipe
 except the health check returns `401`.
 
+- Have `curl` trust the server's certificate:
+
+   ```bash
+   export CURL_CA_BUNDLE=tls/ca.pem
+   ```
+
 - Set the API address:
 
    ```bash
-   API="http://127.0.0.1:8080"
+   API="https://127.0.0.1:8080"
    ```
 
 - Set your key:

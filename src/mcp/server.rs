@@ -194,6 +194,10 @@ pub struct SipnabMcp {
     /// is written, rather than at once. Set by the stdio transport; `None`
     /// stops at once. See [`super::stop`].
     stop_after_reply: Option<super::stop::StopAfterReply>,
+    /// Whether `export_capture`, `export_audio`, `build_evidence_package`,
+    /// `generate_repro` and `shutdown_server`'s `save_to` may write a file
+    /// into the root.
+    allow_export: bool,
     /// Whether `open_capture` may replace the loaded capture.
     allow_open_capture: bool,
     /// The run's pipeline options, which every capture file this server reads
@@ -438,6 +442,7 @@ impl SipnabMcp {
             protected_inputs: Default::default(),
             allow_shutdown: false,
             stop_after_reply: None,
+            allow_export: false,
             allow_open_capture: false,
             pipeline_options: crate::pipeline::PipelineOptions::default(),
             #[cfg(feature = "archive")]
@@ -547,7 +552,7 @@ impl SipnabMcp {
     }
 
     /// The registered tools that change a system outside sipnab (see
-    /// [`is_action_tool`]), sorted by name. The handshake names these.
+    /// [`is_action_tool`]), sorted by name.
     fn action_tool_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
             .tool_router
@@ -558,6 +563,54 @@ impl SipnabMcp {
             .collect();
         names.sort();
         names
+    }
+
+    /// The handshake's sentence about actions: that this server changes no
+    /// external system, or what the operator enabled that does.
+    ///
+    /// The TLS capture tools attach probes to programs on this host and have
+    /// a flag of their own. Every other action tool acts on TFPS, the one
+    /// action target, so a new one is named here without an edit.
+    fn actions_sentence(&self) -> String {
+        use crate::security::actions::ActionSurface;
+        const PROBES: [&str; 2] = ["start_tls_capture", "stop_tls_capture"];
+        let (probes, tools): (Vec<String>, Vec<String>) = self
+            .action_tool_names()
+            .into_iter()
+            .partition(|name| PROBES.contains(&name.as_str()));
+        let tools = tools.join(", ");
+        let probing = self.allow_tls_capture && probes.iter().any(|name| name == PROBES[0]);
+        let (intro, other) = if probing {
+            (
+                " start_tls_capture attaches kernel probes to programs on this \
+                 host (--mcp-allow-tls-capture). Over HTTP it and \
+                 stop_tls_capture need an \"actions\"-scope token.",
+                "other",
+            )
+        } else {
+            ("", "external")
+        };
+        let targets = self.actions.policy().targets_on(ActionSurface::Mcp);
+        if tools.is_empty() {
+            return format!(
+                "{intro} This server changes no {other} system: no tool that would \
+                 is loaded."
+            );
+        }
+        if targets.is_empty() {
+            return format!(
+                "{intro} This server changes no {other} system: the tools that would \
+                 ({tools}) refuse unless the operator enables them with \
+                 --allow-action."
+            );
+        }
+        let targets: Vec<String> = targets.iter().map(|t| format!("{t}:mcp")).collect();
+        format!(
+            "{intro} The operator enabled actions that change another system from MCP \
+             (--allow-action {}): {tools}. Over HTTP they also need an \"actions\"-scope \
+             token.",
+            targets.join(" ")
+        )
     }
 
     /// The built-in bundles every one of whose carried tools is loaded.
@@ -1091,6 +1144,41 @@ impl SipnabMcp {
         self
     }
 
+    /// Permit the export tools to write into the file root
+    /// (`--mcp-allow-export`).
+    pub fn with_export(mut self) -> Self {
+        self.allow_export = true;
+        self
+    }
+
+    /// Diagnosis sentences, each fenced and cut to the body cap: one may quote
+    /// a `Reason` header or a reason phrase the peer wrote.
+    fn fenced_hints(&self, hints: &[String]) -> Vec<String> {
+        hints
+            .iter()
+            .map(|h| super::shape::fence(&super::shape::truncate_string(h, self.body_cap)))
+            .collect()
+    }
+
+    /// Refuse an export tool unless `--mcp-allow-export` was given.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_params` naming the flag: `--mcp-file-root` when there is no
+    /// root, else `--mcp-allow-export`.
+    pub(crate) fn require_export(&self, tool: &str) -> Result<(), rmcp::ErrorData> {
+        if self.file_root.is_none() {
+            return Err(file_tools_disabled());
+        }
+        if self.allow_export {
+            return Ok(());
+        }
+        Err(errors::refuse(
+            Reason::NotEnabled,
+            format!("{tool} writes a file: start sipnab with --mcp-allow-export to allow it"),
+        ))
+    }
+
     /// Permit `open_capture` to replace the capture this server holds.
     pub fn with_open_capture(mut self) -> Self {
         self.allow_open_capture = true;
@@ -1531,6 +1619,129 @@ fn bare_name_refusal(
 }
 
 impl SipnabMcp {
+    /// Leave the audit line and record of one request, and count it.
+    ///
+    /// # Errors
+    ///
+    /// The record could not be written: the caller is told the request is
+    /// unrecorded.
+    fn audit_request(
+        &self,
+        tool: &str,
+        request_id: &rmcp::model::RequestId,
+        caller: &str,
+        args: &str,
+        started: std::time::Instant,
+        (outcome, error): (&str, &str),
+    ) -> Result<(), rmcp::ErrorData> {
+        // One emitter for every outcome. Three copies of this format string
+        // used to be two refusals and a tail that could drift apart field by
+        // field, and an audit trail whose lines do not share a shape is one
+        // nobody can grep.
+        let elapsed = started.elapsed();
+        let elapsed_ms = elapsed.as_millis() as u64;
+        tracing::info!(
+            target: "mcp_audit",
+            "tool={tool} id={request_id} caller=\"{caller}\" outcome={outcome} \
+             elapsed_ms={elapsed_ms} args={args}{error}"
+        );
+        // Counted HERE rather than beside each return, so the scrape and
+        // the audit trail are the same observation seen twice: a refusal
+        // that skipped the counter would leave a metric no operator could
+        // reconcile against the log.
+        super::metrics::record_tool_call(tool, outcome, elapsed);
+
+        // The durable half. The tracing line above is a console view an
+        // operator's `SIPNAB_LOG` and `--quiet` decide the fate of; this
+        // is the record somebody produces later, and it is written
+        // unconditionally or the call fails.
+        let Some(sink) = self.audit_sink.as_ref() else {
+            return Ok(());
+        };
+        // The console line spells the error as a leading " error=…" so it
+        // can be concatenated; the record wants the message alone.
+        let reason = error.strip_prefix(" error=").unwrap_or(error);
+        let record = super::audit::AuditRecord {
+            tool,
+            request_id: &request_id.to_string(),
+            caller,
+            outcome,
+            elapsed_ms,
+            args,
+            error: reason,
+        };
+        match sink.append(&record) {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                // Loud, and then fatal to this call. An audit sink that
+                // failed quietly would leave the run answering questions
+                // it has no record of having answered, which is the exact
+                // state `--mcp-audit-file` was passed to prevent. The
+                // side effects of a call that already ran are not undone
+                // -- an export is still on disk -- but the caller is told
+                // the call is unrecorded rather than being handed a
+                // result that never happened as far as the file knows.
+                tracing::error!(
+                    target: "mcp_audit",
+                    "audit sink {} failed: {e}; refusing tool={tool} to avoid \
+                     answering a call this run cannot account for",
+                    sink.path().display()
+                );
+                Err(rmcp::ErrorData::internal_error(
+                    format!(
+                        "the tool call could not be written to the audit log \
+                         ({e}); sipnab refuses a call it cannot record"
+                    ),
+                    None,
+                ))
+            }
+        }
+    }
+
+    /// Run a request that is not a tool call, a resource read or a
+    /// completion, under the call limits and with the audit line of one.
+    ///
+    /// # Errors
+    ///
+    /// The refusal of a limit, what `answer` returned, or an audit record
+    /// that could not be written.
+    fn limited_request<T>(
+        &self,
+        method: &str,
+        subject: &str,
+        context: &rmcp::service::RequestContext<rmcp::RoleServer>,
+        answer: impl FnOnce() -> Result<T, rmcp::ErrorData>,
+    ) -> Result<T, rmcp::ErrorData> {
+        let started = std::time::Instant::now();
+        let caller = caller_of(&context.extensions);
+        let args = audit_args(Some(&rmcp::model::JsonObject::from_iter([(
+            "subject".to_string(),
+            serde_json::Value::from(subject),
+        )])));
+        let audit = |outcome: &str, error: &str| {
+            let outcome = (outcome, error);
+            self.audit_request(method, &context.id, &caller, &args, started, outcome)
+        };
+        let peer = peer_key_of(&context.extensions);
+        if let Some(refusal) = rate_limit_refusal(&self.rate_limiter, peer, started) {
+            audit("refused", " error=rate limited")?;
+            return Err(refusal);
+        }
+        let _permit = match acquire_call_permit(&self.call_limiter) {
+            Ok(permit) => permit,
+            Err(refusal) => {
+                audit("refused", " error=at capacity")?;
+                return Err(refusal);
+            }
+        };
+        let answered = answer();
+        match &answered {
+            Ok(_) => audit("ok", "")?,
+            Err(e) => audit("refused", &format!(" error={}", e.message))?,
+        }
+        answered
+    }
+
     /// The suppression list governing a lint run, explicit or discovered.
     ///
     /// An explicit filename wins outright and never falls back to discovery:
@@ -1538,10 +1749,9 @@ impl SipnabMcp {
     /// pointed at one and got a full-catalog run would read the result as
     /// "my suppressions matched nothing".
     ///
-    /// Discovery starts at the directory holding the capture, and only a file
-    /// replay has one — a live interface is not a path. See
-    /// [`SuppressionFile::discover`](crate::sip::lint::SuppressionFile::discover)
-    /// for why the walk stops at a project root.
+    /// Discovery looks in the directory holding the capture, and only a file
+    /// replay has one: a live interface is not a path. It does not climb to a
+    /// project root as `--lint` does, and follows no symbolic link.
     pub(crate) fn resolve_suppressions(
         &self,
         explicit: Option<&String>,
@@ -1577,20 +1787,62 @@ impl SipnabMcp {
         let Some(dir) = capture_dir else {
             return Ok(None);
         };
-        let Some(found) = crate::sip::lint::SuppressionFile::discover(&dir) else {
+        // The capture's own directory and no other, and through no link: an
+        // answer to a model never holds text from a file outside it.
+        let Ok(dir) = dir.canonicalize() else {
             return Ok(None);
+        };
+        let found = dir.join(crate::sip::lint::SUPPRESSION_FILENAME);
+        let file = match crate::no_links::open(&found, crate::no_links::Access::Read) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(unread_suppressions(&found, &e)),
         };
         // A discovered file that cannot be read is reported rather than
         // silently ignored: it is on disk and the operator believes it applies.
-        crate::sip::lint::SuppressionFile::load(&found)
+        crate::sip::lint::SuppressionFile::read_from(&found, file)
             .map(Some)
-            .map_err(|e| {
-                rmcp::ErrorData::internal_error(
-                    format!("cannot read discovered {}: {e}", found.display()),
-                    None,
-                )
-            })
+            .map_err(|e| unread_suppressions(&found, &e))
     }
+}
+
+/// The refusal for a discovered `.sipnablint` that cannot be read.
+fn unread_suppressions(found: &std::path::Path, e: &std::io::Error) -> rmcp::ErrorData {
+    rmcp::ErrorData::internal_error(
+        format!("cannot read discovered {}: {e}", found.display()),
+        None,
+    )
+}
+
+/// A call's SIPREC metadata with every text its sender wrote fenced, the
+/// identifiers too: equal ones stay equal, so a stream still names its
+/// participant.
+fn fenced_siprec(mut md: crate::sip::siprec::SirecMetadata) -> crate::sip::siprec::SirecMetadata {
+    let mark = |fields: &mut [&mut Option<String>]| {
+        for text in fields.iter_mut().filter_map(|f| f.as_mut()) {
+            *text = super::shape::fence_field(text);
+        }
+    };
+    mark(&mut [&mut md.session_id, &mut md.mode]);
+    for p in &mut md.participants {
+        mark(&mut [&mut p.participant_id, &mut p.aor, &mut p.name]);
+    }
+    for s in &mut md.streams {
+        mark(&mut [&mut s.stream_id, &mut s.label, &mut s.participant_id]);
+    }
+    md
+}
+
+/// Why a call ended, with the text the peer wrote fenced.
+fn fenced_termination(
+    mut t: crate::sip::termination::Termination,
+) -> crate::sip::termination::Termination {
+    use super::shape::{fence_field, sanitize_field};
+    t.cause_text = t.cause_text.as_deref().map(fence_field);
+    t.protocol = t.protocol.as_deref().map(fence_field);
+    // One of the headers sipnab looks for.
+    t.source_header = sanitize_field(&t.source_header);
+    t
 }
 
 /// The suppression half of a lint response, always emitted.
@@ -1598,15 +1850,16 @@ impl SipnabMcp {
 /// Present even when nothing was suppressed and no file was found. A response
 /// carrying no field and a response carrying zero must not be the same bytes:
 /// the first says nothing about whether findings were hidden, the second says
-/// none were. The file is named because "3 findings suppressed" is
-/// unactionable when discovery walked up several directories to find it.
+/// none were. The file is named, so "3 findings suppressed" can be acted on.
+/// Its patterns are counted and not quoted: a file that is not a suppression
+/// list would otherwise be read out word by word.
 fn suppression_json(
     file: Option<&crate::sip::lint::SuppressionFile>,
     withheld: crate::sip::lint::WithheldCounts,
 ) -> serde_json::Value {
     serde_json::json!({
         "file": file.map(|f| f.path().display().to_string()),
-        "patterns": file.map(|f| f.patterns().to_vec()).unwrap_or_default(),
+        "pattern_count": file.map_or(0, |f| f.patterns().len()),
         "findings_suppressed": withheld.suppressed,
     })
 }
@@ -3263,6 +3516,10 @@ pub struct RuntimeFlags {
     /// Whether `shutdown_server` may stop this process
     /// (`--mcp-allow-shutdown`).
     pub mcp_allow_shutdown: bool,
+    /// Whether `export_capture`, `export_audio`, `build_evidence_package`,
+    /// `generate_repro` and `shutdown_server`'s `save_to` may write a file
+    /// (`--mcp-allow-export`).
+    pub mcp_allow_export: bool,
     /// Whether `open_capture` may replace the loaded capture
     /// (`--mcp-allow-open-capture`).
     pub mcp_allow_open_capture: bool,
@@ -4202,6 +4459,10 @@ fn stream_json(
     // a measurement to something that will then reason about it is how a
     // confident wrong answer reaches an operator.
     if let Some(obj) = v.as_object_mut() {
+        // An `a=rtpmap` name is the sender's text.
+        if let Some(serde_json::Value::String(codec)) = obj.get_mut("codec") {
+            *codec = super::shape::fence_field(codec);
+        }
         // `mos`, `r_factor`, the grounding fields and, for AMR-WB, the
         // wideband score come from the stream object itself
         // (`output::json::build_stream_json`, through `StreamSummary`), the
@@ -4668,7 +4929,8 @@ impl SipnabMcp {
 
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_file() {
+            // The entry itself, so a link is not listed by where it leads.
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
                 continue;
             }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -4998,7 +5260,7 @@ impl SipnabMcp {
                 };
                 entries
                     .flatten()
-                    .filter(|e| e.path().is_file())
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                     .filter_map(|e| e.file_name().to_str().map(str::to_string))
                     .collect()
             }
@@ -6373,6 +6635,7 @@ impl SipnabMcp {
                 &dialog_streams,
                 &AsymmetryThresholds::default(),
             );
+            diag.hints = self.fenced_hints(&diag.hints);
             let diag_json = serde_json::to_value(&diag).unwrap_or(serde_json::Value::Null);
             let absence = dialog
                 .is_none()
@@ -6387,7 +6650,10 @@ impl SipnabMcp {
             super::tools::relay::mark_dialog_seen(&mut payload, absence);
             payload
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// Recording metadata for one call, when it carried SIPREC.
@@ -6456,12 +6722,15 @@ impl SipnabMcp {
                     "schema_version": 1,
                     "call_id": call_id,
                     "recorded": true,
-                    "siprec": md,
+                    "siprec": fenced_siprec(md),
                     "capture_identity": capture_identity,
                 }),
             }
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// Returns the media facts sipnab computes and `rtp_stats` does not carry:
@@ -6549,7 +6818,7 @@ impl SipnabMcp {
                             "ssrc": format!("0x{:08x}", s.key.ssrc),
                             "src": s.key.src.to_string(),
                             "dst": s.key.dst.to_string(),
-                            "codec": s.codec.clone(),
+                            "codec": s.codec.as_deref().map(super::shape::fence_field),
                             "packets": s.packet_count,
                             "qos": qos_json(s),
                             "jitter": jitter_json(s, &ss),
@@ -6579,7 +6848,10 @@ impl SipnabMcp {
                 payload
             }
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// Substring-search SIP messages across all dialogs (case-insensitive
@@ -7143,6 +7415,7 @@ impl SipnabMcp {
             runtime: RuntimeFlags {
                 mcp_file_root: self.file_root.as_ref().map(|d| d.display().to_string()),
                 mcp_allow_shutdown: self.allow_shutdown,
+                mcp_allow_export: self.allow_export,
                 mcp_allow_open_capture: self.allow_open_capture,
                 mcp_allow_tls_capture: self.allow_tls_capture,
                 mcp_allow_save_findings: self.allow_save_findings,
@@ -7265,7 +7538,7 @@ impl SipnabMcp {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     pub async fn start_tls_capture(
@@ -7365,7 +7638,7 @@ impl SipnabMcp {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = false
+            open_world_hint = true
         )
     )]
     pub async fn stop_tls_capture(&self) -> Result<CallToolResult, rmcp::ErrorData> {
@@ -7529,7 +7802,7 @@ impl SipnabMcp {
                     "final_status_code": s.final_status_code,
                     "msg_count": s.msg_count,
                     "methods": s.methods,
-                    "hints": s.hints,
+                    "hints": self.fenced_hints(&s.hints),
                 })
             };
             serde_json::json!({
@@ -7540,7 +7813,10 @@ impl SipnabMcp {
                 "capture_identity": state.identity.etag(ds.generation(), ss.generation()),
             })
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// SDP offer/answer timeline for one dialog.
@@ -7834,7 +8110,8 @@ impl SipnabMcp {
             // AS4 fixed for keepalives. It also never moves the verdict:
             // `verdict` answers "which half of the stack", and knowing WHY a
             // call ended does not make its ending a fault.
-            let termination = crate::sip::termination::detect_termination(&dialog.messages);
+            let termination = crate::sip::termination::detect_termination(&dialog.messages)
+                .map(fenced_termination);
 
             TriageResponse {
                 schema_version: 1,
@@ -7844,7 +8121,7 @@ impl SipnabMcp {
                 final_status_code: dialog.final_status_code(),
                 signaling: TriageSignaling {
                     problem: sig_bad,
-                    hints: sig.hints,
+                    hints: self.fenced_hints(&sig.hints),
                 },
                 media: TriageMedia {
                     problem: media_bad,
@@ -7852,7 +8129,7 @@ impl SipnabMcp {
                     nat_mismatch: media.nat_mismatch,
                     no_media: media.no_media,
                     stream_count: streams.len(),
-                    hints: media.hints,
+                    hints: self.fenced_hints(&media.hints),
                 },
                 termination,
                 capture_identity: state.identity.etag(ds.generation(), ss.generation()),
@@ -7862,7 +8139,10 @@ impl SipnabMcp {
         // order the `json!` map this replaced wrote them in.
         let payload = serde_json::to_value(&payload)
             .map_err(|e| rmcp::ErrorData::internal_error(e.to_string(), None))?;
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// Codec negotiation for one call — what was offered against what was answered.
@@ -8047,11 +8327,14 @@ impl SipnabMcp {
                 "auth_loop": diag.auth_loop,
                 "final_status_code": dialog.final_status_code(),
                 "contact_rewrite": contact_rewrite,
-                "hints": diag.hints,
+                "hints": self.fenced_hints(&diag.hints),
                 "capture_identity": state.identity.etag(ds.generation(), ss.generation()),
             })
         };
-        Ok(CallToolResult::success(vec![ContentBlock::json(payload)?]))
+        Ok(CallToolResult::success(vec![
+            ContentBlock::json(payload)?,
+            ContentBlock::text(super::shape::untrusted_note()),
+        ]))
     }
 
     /// Conformance findings for one call, media included.
@@ -8633,7 +8916,8 @@ impl SipnabMcp {
         // offered here too. Regular files only: a directory would tempt a
         // caller into a path, and a symbolic link would be opened wherever it
         // points, outside the root included.
-        let listed = crate::capture::archive::listed_files(root).map_err(|e| {
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let listed = crate::capture::archive::listed_files(&canonical_root).map_err(|e| {
             rmcp::ErrorData::internal_error(format!("cannot read {}: {e}", root.display()), None)
         })?;
         let total = listed.len();
@@ -8651,9 +8935,18 @@ impl SipnabMcp {
         };
         let truncated = rest.len() > limit;
         rest.truncate(limit);
+        // A container's first message is read, and its URL is not fetched.
+        #[cfg(feature = "vcon")]
+        let _offline = crate::capture::vcon_input::offline();
         for &(name, path, kind) in &rest {
-            let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-            // First packet time, which costs one open and one record read. It
+            // Opened once, through no link, and read through that descriptor:
+            // a link put at the name after the listing is not followed.
+            let opened = crate::no_links::open(path, crate::no_links::Access::Read).ok();
+            let size = opened
+                .as_ref()
+                .and_then(|file| file.metadata().ok())
+                .map_or(0, |m| m.len());
+            // First packet time, which costs one record read. It
             // is what lets an agent narrow forty rotated files to the two that
             // could hold the call it is asking about, instead of calling
             // `open_capture` on each in turn -- a tool documented as
@@ -8662,19 +8955,21 @@ impl SipnabMcp {
             // Deliberately NOT dialog_count or a last-packet time: both need
             // the whole file parsed or seeked, and a listing that costs a full
             // read of every capture in the root is a listing nobody runs.
-            let first_packet = crate::capture::input_set::first_packet_time(path)
-                .ok()
-                .flatten()
+            let first_packet = opened
+                .as_ref()
+                .and_then(|file| {
+                    crate::capture::input_set::first_packet_time_opened(path, file)
+                        .ok()
+                        .flatten()
+                })
                 .and_then(|secs| chrono::DateTime::from_timestamp(secs as i64, 0))
                 .map(|dt| dt.to_rfc3339());
             // From the ZIP's central directory alone: no password is tried,
             // so a listing can never become a guessing loop.
             #[cfg(feature = "archive")]
-            let encrypted = matches!(
-                crate::capture::archive::container_format(path),
-                Ok(Some(crate::capture::archive::Format::Zip))
-            ) && crate::capture::archive::zipped::has_encrypted_members(path)
-                .unwrap_or(false);
+            let encrypted = opened.as_ref().is_some_and(|file| {
+                crate::capture::archive::zipped::has_encrypted_members(file).unwrap_or(false)
+            });
             #[cfg(not(feature = "archive"))]
             let encrypted = false;
             files.push(serde_json::json!({
@@ -8845,10 +9140,13 @@ impl SipnabMcp {
                        and the partial result, whose complete is false.",
         input_schema = schema_for_input::<CancelFindInCapturesParams>(),
         output_schema = schema_for_output::<crate::mcp::sweep::FindInCapturesResponse>(),
-        // Read-only: it stops a read this tool family started, and changes no
-        // capture, store, file or other system. Starting the sweep is
-        // read-only for the same reason.
-        annotations(read_only_hint = true, idempotent_hint = true, open_world_hint = false)
+        // Not read-only: it ends a job, which another client may have started.
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     pub async fn cancel_find_in_captures(
         &self,
@@ -8863,8 +9161,8 @@ impl SipnabMcp {
     /// Write the retained packets to a capture file.
     #[tool(
         name = "export_capture",
-        description = "Writes the SIP signaling sipnab is holding to a pcap file \
-                       in the configured file root and returns the path. The \
+        description = "Writes the SIP signaling sipnab holds to a pcap file \
+                       in the file root and returns the path. The \
                        file is NOT a copy of the capture: sipnab keeps parsed \
                        messages rather than the original frames, so each message \
                        is written as a re-synthesized Ethernet/IP/UDP frame with \
@@ -8885,6 +9183,7 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<ExportCaptureParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        self.require_export("export_capture")?;
         // WRITES a pcap: the overwrite guard belongs here.
         let path = self.resolve_in_root_for_write(&params.filename)?;
         let messages: Vec<crate::sip::SipMessage> = {
@@ -8945,6 +9244,7 @@ impl SipnabMcp {
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         use crate::output::query::audio::Refusal;
         use crate::rtp::stream_select::{SelectError, StreamSelector};
+        self.require_export("export_audio")?;
         // The one parse every surface makes of the four parts; none given is
         // the whole call.
         let selector = StreamSelector::from_parts(
@@ -9052,7 +9352,7 @@ impl SipnabMcp {
         annotations(
             read_only_hint = false,
             destructive_hint = true,
-            idempotent_hint = true,
+            idempotent_hint = false,
             open_world_hint = false
         )
     )]
@@ -9503,7 +9803,10 @@ impl SipnabMcp {
         // that its filename is unusable from the report rather than from the
         // call that was meant to stop the process.
         let save_path = match &params.save_to {
-            Some(name) => Some(self.resolve_in_root_for_write(name)?),
+            Some(name) => {
+                self.require_export("shutdown_server with save_to")?;
+                Some(self.resolve_in_root_for_write(name)?)
+            }
             None => None,
         };
         let saved_to = save_path.as_ref().map(|p| p.display().to_string());
@@ -9638,7 +9941,7 @@ impl SipnabMcp {
     ///
     /// # Why this is a tool rather than a metrics scrape
     ///
-    /// sipnab exports 65 Prometheus metrics and the listener that serves them
+    /// sipnab exports 67 Prometheus metrics and the listener that serves them
     /// is off by default, so on most deployments those numbers exist in-process
     /// and nothing can read them. An agent asked "is this server healthy"
     /// cannot enable a listener to find out.
@@ -10537,13 +10840,13 @@ impl ServerHandler for SipnabMcp {
     async fn complete(
         &self,
         request: rmcp::model::CompleteRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CompleteResult, rmcp::ErrorData> {
-        let completion = self.completion_for(
-            &request.r#ref,
-            &request.argument.name,
-            &request.argument.value,
-        );
+        let argument = &request.argument;
+        let completion =
+            self.limited_request("completion/complete", &argument.name, &context, || {
+                Ok(self.completion_for(&request.r#ref, &argument.name, &argument.value))
+            })?;
         let total = u32::try_from(completion.total).ok();
         let info = rmcp::model::CompletionInfo::with_pagination(
             completion.values,
@@ -10653,11 +10956,22 @@ impl ServerHandler for SipnabMcp {
     async fn read_resource(
         &self,
         request: rmcp::model::ReadResourceRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
         // `ReadResourceResponse` is the SDK's request/response envelope; the
         // result converts into it.
-        Ok(rmcp::model::ReadResourceResult::new(self.resource_read(&request.uri)?).into())
+        let contents = self.limited_request("resources/read", &request.uri, &context, || {
+            self.resource_read(&request.uri).map_err(|mut e| {
+                errors::add_search_extent(
+                    &mut e,
+                    self.dialog_store.read().len(),
+                    self.source_is_exhausted(),
+                    super::completeness::source_stopped_early(),
+                );
+                e
+            })
+        })?;
+        Ok(rmcp::model::ReadResourceResult::new(contents).into())
     }
 
     /// Dispatch a tool call through the generated router, leaving an audit
@@ -10674,14 +10988,10 @@ impl ServerHandler for SipnabMcp {
     /// gates in the docs and cannot gate here -- a number that has to be
     /// maintained by hand, in a comment, is a number that goes stale.
     ///
-    /// Resources are NOT tool calls and do not pass through here: `read_resource`
-    /// and `list_resources` reach the store without the audit line, the scope
-    /// check, the rate limit or the concurrency permit. That is defensible --
-    /// a resource is read-only by protocol construction -- but it is a real
-    /// gap in the record, and it is written down rather than left to be
-    /// discovered. Before this method existed there was no such point,
-    /// which is why tool calls went unaudited (and why per-tool authorization
-    /// had nowhere to live — this is also that future check's home).
+    /// A resource read and a completion are not tool calls and do not pass
+    /// through here. They take the same rate limit, concurrency permit and
+    /// audit line in `limited_request`. Neither needs a scope: both
+    /// only read.
     ///
     /// One line per call, emitted AFTER dispatch so it can carry the outcome:
     /// who (transport identity), what (tool + bounded arguments), the JSON-RPC
@@ -10706,69 +11016,15 @@ impl ServerHandler for SipnabMcp {
         let args = audit_args(request.arguments.as_ref());
         let started = std::time::Instant::now();
 
-        // One emitter for every outcome. Three copies of this format string
-        // used to be two refusals and a tail that could drift apart field by
-        // field, and an audit trail whose lines do not share a shape is one
-        // nobody can grep.
-        let audit = |outcome: &str, error: &str| -> Result<(), rmcp::ErrorData> {
-            let elapsed = started.elapsed();
-            let elapsed_ms = elapsed.as_millis() as u64;
-            tracing::info!(
-                target: "mcp_audit",
-                "tool={tool} id={request_id} caller=\"{caller}\" outcome={outcome} \
-                 elapsed_ms={elapsed_ms} args={args}{error}"
-            );
-            // Counted HERE rather than beside each return, so the scrape and
-            // the audit trail are the same observation seen twice: a refusal
-            // that skipped the counter would leave a metric no operator could
-            // reconcile against the log.
-            super::metrics::record_tool_call(&tool, outcome, elapsed);
-
-            // The durable half. The tracing line above is a console view an
-            // operator's `SIPNAB_LOG` and `--quiet` decide the fate of; this
-            // is the record somebody produces later, and it is written
-            // unconditionally or the call fails.
-            let Some(sink) = self.audit_sink.as_ref() else {
-                return Ok(());
-            };
-            // The console line spells the error as a leading " error=…" so it
-            // can be concatenated; the record wants the message alone.
-            let reason = error.strip_prefix(" error=").unwrap_or(error);
-            let record = super::audit::AuditRecord {
-                tool: &tool,
-                request_id: &request_id.to_string(),
-                caller: &caller,
-                outcome,
-                elapsed_ms,
-                args: &args,
-                error: reason,
-            };
-            match sink.append(&record) {
-                Ok(_) => Ok(()),
-                Err(e) => {
-                    // Loud, and then fatal to this call. An audit sink that
-                    // failed quietly would leave the run answering questions
-                    // it has no record of having answered, which is the exact
-                    // state `--mcp-audit-file` was passed to prevent. The
-                    // side effects of a call that already ran are not undone
-                    // -- an export is still on disk -- but the caller is told
-                    // the call is unrecorded rather than being handed a
-                    // result that never happened as far as the file knows.
-                    tracing::error!(
-                        target: "mcp_audit",
-                        "audit sink {} failed: {e}; refusing tool={tool} to avoid \
-                         answering a call this run cannot account for",
-                        sink.path().display()
-                    );
-                    Err(rmcp::ErrorData::internal_error(
-                        format!(
-                            "the tool call could not be written to the audit log \
-                             ({e}); sipnab refuses a call it cannot record"
-                        ),
-                        None,
-                    ))
-                }
-            }
+        let audit = |outcome: &str, error: &str| {
+            self.audit_request(
+                &tool,
+                &request_id,
+                &caller,
+                &args,
+                started,
+                (outcome, error),
+            )
         };
 
         // Arrival rate first, ahead of the concurrency permit: a peer past its
@@ -10870,6 +11126,25 @@ impl ServerHandler for SipnabMcp {
             );
         }
 
+        if let Ok(rmcp::model::CallToolResponse::Complete(complete)) = &mut result {
+            if matches!(
+                &*tool,
+                "list_dialogs" | "search_messages" | "find_problems" | "search_by_time"
+            ) {
+                super::completeness::stamp_examined(complete, self.dialog_store.read().len());
+            }
+            if let Some(size) = super::budget::over_ceiling(&tool, complete, self.response_cap) {
+                result = Err(errors::refuse(
+                    Reason::LimitExceeded,
+                    format!(
+                        "the answer of {tool} is {size} bytes, over --mcp-max-response-bytes \
+                         ({}). Ask for less: one call, fewer rows or a narrower filter",
+                        self.response_cap
+                    ),
+                ));
+            }
+        }
+
         // PB1, applied to every tool at once. See `super::structured`: the
         // payload every tool already returns as JSON text is republished as
         // `structuredContent`, so no client has to parse a string out of a
@@ -10894,6 +11169,18 @@ impl ServerHandler for SipnabMcp {
         // `super::errors`), with their messages unchanged.
         let result =
             result.map_err(|e| errors::describe_sdk_refusal(e, || self.registered_tool_names()));
+
+        // "Not found" says how far the search went, so a call that has not
+        // loaded yet is not read as a call that is not there.
+        let result = result.map_err(|mut e| {
+            errors::add_search_extent(
+                &mut e,
+                self.dialog_store.read().len(),
+                exhausted_before && self.source_is_exhausted(),
+                super::completeness::source_stopped_early(),
+            );
+            e
+        });
 
         let outcome = match &result {
             Ok(rmcp::model::CallToolResponse::Complete(r)) if r.is_error == Some(true) => {
@@ -10971,7 +11258,7 @@ impl ServerHandler for SipnabMcp {
              exports write only under the configured file root, and stopping \
              the server requires an explicit server-side opt-in."
                 .to_string()
-                + &actions_sentence(self.actions.policy(), &self.action_tool_names())
+                + &self.actions_sentence()
                 + &tools_sentence(&self.tool_selection),
         );
         info
@@ -10996,44 +11283,6 @@ fn tools_sentence(selection: &super::profile::ToolSelection) -> String {
         " Tools loaded: {asked}. Other bundles, which the operator can add with \
          --mcp-tools or [mcp] tools: {}.",
         others.join(", ")
-    )
-}
-
-/// The handshake's sentence about actions: that this server changes no
-/// external system, or which actions the operator enabled for MCP.
-///
-/// `action_tools` is every action tool this client was given (see
-/// [`is_action_tool`]), so a new action tool is named here without an edit.
-/// TFPS is the only action target, and every action tool acts on it.
-fn actions_sentence(
-    policy: &crate::security::actions::ActionPolicy,
-    action_tools: &[String],
-) -> String {
-    use crate::security::actions::ActionSurface;
-    let targets = policy.targets_on(ActionSurface::Mcp);
-    let tools = action_tools.join(", ");
-    if action_tools.is_empty() {
-        return " This server changes no external system: no tool that would \
-                is loaded."
-            .to_string();
-    }
-    if targets.is_empty() {
-        return format!(
-            " This server changes no external system: the tools that would \
-             ({tools}) refuse unless the operator enables them with \
-             --allow-action."
-        );
-    }
-    format!(
-        " The operator enabled actions that change another system from MCP \
-         (--allow-action {}): {}. Over HTTP they also need an \"actions\"-scope \
-         token.",
-        targets
-            .iter()
-            .map(|t| format!("{t}:mcp"))
-            .collect::<Vec<_>>()
-            .join(" "),
-        tools
     )
 }
 
@@ -13905,6 +14154,14 @@ mod tests {
             rest_only.contains("changes no external system"),
             "enabled for REST only, MCP still acts on nothing: {rest_only}"
         );
+        assert!(!default.contains("start_tls_capture"), "{default}");
+        let probing = text(empty_server().with_tls_capture());
+        assert!(
+            probing.contains("start_tls_capture attaches kernel probes")
+                && probing.contains("--mcp-allow-tls-capture")
+                && !probing.contains("no external system"),
+            "a server that may attach probes says so: {probing}"
+        );
         Ok(())
     }
 
@@ -13928,7 +14185,12 @@ mod tests {
         let enabled_policy =
             crate::security::actions::ActionPolicy::from_settings(&["tfps:mcp".to_string()], &[])
                 .map_err(|e| format!("valid: {e:?}"))?;
-        for srv in [empty_server(), empty_server().with_actions(enabled_policy)] {
+        for srv in [
+            empty_server().with_tls_capture(),
+            empty_server()
+                .with_tls_capture()
+                .with_actions(enabled_policy),
+        ] {
             let text = srv.get_info().instructions.unwrap_or_default();
             for name in &action_tools {
                 assert!(text.contains(name.as_str()), "{name} is not named: {text}");
@@ -16812,8 +17074,16 @@ mod tests {
             .map_err(|e| format!("succeeds: {e:?}"))?;
         let v: serde_json::Value = serde_json::from_str(&text_of(&r)?)?;
         assert_eq!(v["termination"]["cause_code"], 38);
-        assert_eq!(v["termination"]["cause_text"], "Network out of order");
-        assert_eq!(v["termination"]["protocol"], "Q.850");
+        assert_eq!(
+            v["termination"]["cause_text"],
+            crate::mcp::shape::fence_field("Network out of order"),
+            "the peer wrote it"
+        );
+        assert_eq!(
+            v["termination"]["protocol"],
+            crate::mcp::shape::fence_field("Q.850"),
+            "the peer wrote it"
+        );
         assert_eq!(v["termination"]["source_header"], "Reason");
         assert_eq!(
             v["verdict"], "none",
@@ -18408,7 +18678,7 @@ mod tests {
             "the field must exist even with no .sipnablint in play: {v}"
         );
         assert_eq!(v["suppressions"]["file"], serde_json::Value::Null);
-        assert_eq!(v["suppressions"]["patterns"], serde_json::json!([]));
+        assert_eq!(v["suppressions"]["pattern_count"], 0, "{v}");
         assert_eq!(v["suppressions"]["findings_suppressed"], 0);
         assert_eq!(
             v["findings_withheld"],
@@ -18477,10 +18747,97 @@ mod tests {
             "the response must name the file that did it: {after}"
         );
         assert_eq!(
-            after["suppressions"]["patterns"],
-            serde_json::json!(["SIP-3261-8.1.1.6-MAX-FORWARDS-MISSING"])
+            after["suppressions"]["pattern_count"], 1,
+            "counted, not quoted: {after}"
         );
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    /// The file beside the capture applies. One above it does not, and one
+    /// that is a link is refused and its words are not told.
+    #[tokio::test]
+    async fn a_discovered_suppression_file_is_beside_the_capture_and_no_link()
+    -> Result<(), TestError> {
+        let root = tempfile::tempdir()?;
+        let captures = root.path().join("captures");
+        std::fs::create_dir_all(&captures)?;
+        std::fs::create_dir(root.path().join(".git"))?;
+        std::fs::write(root.path().join(".sipnablint"), "OBS-*\n")?;
+        let server = server_with_dialog("supp-3@example.com")?;
+        server.capture.write().context = Some(CaptureContext {
+            name: captures.join("a.pcap").display().to_string(),
+            live: false,
+            started: std::time::Instant::now(),
+            writing_to: None,
+        });
+        assert!(
+            server
+                .resolve_suppressions(None)
+                .map_err(|e| format!("{e:?}"))?
+                .is_none(),
+            "a file above the capture was taken"
+        );
+        let secret = root.path().join("secret");
+        std::fs::write(&secret, "a-word-of-another-file\n")?;
+        let beside = captures.join(".sipnablint");
+        std::os::unix::fs::symlink(&secret, &beside)?;
+        let refused = server
+            .resolve_suppressions(None)
+            .err()
+            .ok_or("a link was read")?;
+        assert!(!refused.message.contains("a-word"), "{refused:?}");
+        std::fs::remove_file(&beside)?;
+        std::fs::write(&beside, "OBS-*\n")?;
+        let found = server
+            .resolve_suppressions(None)
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(
+            found.map(|f| f.patterns().len()),
+            Some(1),
+            "the file beside it"
+        );
+        Ok(())
+    }
+
+    /// The directory alone lets a client read; a write needs its own option.
+    #[tokio::test]
+    async fn an_export_needs_its_own_opt_in() -> Result<(), TestError> {
+        let root = tempfile::tempdir()?;
+        let server = server_with_dialog("export-1@example.com")?.with_file_root(root.path());
+        let ask = || {
+            Parameters(ExportCaptureParams {
+                filename: "out.pcap".to_string(),
+            })
+        };
+        let refused = server.export_capture(ask()).await.err().ok_or("it wrote")?;
+        assert!(
+            refused.message.contains("--mcp-allow-export"),
+            "{refused:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(root.path())?.count(),
+            0,
+            "a file was written"
+        );
+        let stop = server
+            .clone()
+            .with_shutdown()
+            .shutdown_server(
+                Parameters(ShutdownParams {
+                    dry_run: None,
+                    save_to: Some("out.pcap".to_string()),
+                    discard_unsaved: None,
+                }),
+                Extension(crate::mcp::elicit::Confirm::unavailable()),
+                rmcp::handler::server::common::RequestId(rmcp::model::NumberOrString::Number(1)),
+            )
+            .await
+            .err()
+            .ok_or("save_to was accepted")?;
+        assert!(stop.message.contains("--mcp-allow-export"), "{stop:?}");
+        let done = server.with_export().export_capture(ask()).await;
+        assert!(done.is_ok(), "{done:?}");
         Ok(())
     }
 
@@ -19383,9 +19740,10 @@ mod tests {
         /// deliberately, so an agent recovering from a disconnect can ask
         /// without risking a failure it must then explain.
         const WRITES: &[(&str, bool, bool)] = &[
+            ("cancel_find_in_captures", false, true),
             ("export_audio", false, true),
             ("export_capture", false, true),
-            ("open_capture", true, true),
+            ("open_capture", true, false),
             ("save_findings", false, false),
             ("shutdown_server", true, true),
             ("start_tls_capture", false, false),
@@ -19506,7 +19864,13 @@ mod tests {
         refused.sort();
         assert_eq!(
             refused,
-            ["actions_revert", "tfps_ban", "tfps_unban"],
+            [
+                "actions_revert",
+                "start_tls_capture",
+                "stop_tls_capture",
+                "tfps_ban",
+                "tfps_unban"
+            ],
             "the action tools are exactly the open-world, non-read-only ones"
         );
         Ok(())
@@ -19586,6 +19950,7 @@ mod tests {
             vec![
                 "actions_revert",
                 "build_evidence_package",
+                "cancel_find_in_captures",
                 "compare_captures",
                 "export_audio",
                 "export_capture",
@@ -19612,7 +19977,15 @@ mod tests {
         let router = empty_server().tool_router; // the router dispatch uses
         for tool in router.list_all() {
             let name = tool.name.to_string();
-            if ["actions_revert", "tfps_ban", "tfps_unban"].contains(&name.as_str()) {
+            if [
+                "actions_revert",
+                "start_tls_capture",
+                "stop_tls_capture",
+                "tfps_ban",
+                "tfps_unban",
+            ]
+            .contains(&name.as_str())
+            {
                 continue;
             }
             assert!(
@@ -21597,17 +21970,26 @@ mod in_process_handler_tests {
         assert_eq!(v["schema_version"], 1);
         assert!(v["capture_identity"].is_object(), "{v}");
         let md = &v["siprec"];
-        assert_eq!(md["session_id"], "sess-1");
-        assert_eq!(md["mode"], "complete");
-        assert_eq!(md["participants"][0]["aor"], "sip:alice@example.invalid");
-        assert_eq!(md["participants"][0]["name"], "Alice");
+        let fenced = crate::mcp::shape::fence_field;
+        assert_eq!(md["session_id"], fenced("sess-1"), "{v}");
+        assert_eq!(md["mode"], fenced("complete"), "{v}");
+        assert_eq!(
+            md["participants"][0]["aor"],
+            fenced("sip:alice@example.invalid"),
+            "the recorder's client wrote it"
+        );
+        assert_eq!(md["participants"][0]["name"], fenced("Alice"), "{v}");
         let streams = md["streams"].as_array().cloned().unwrap_or_default();
         let bob = streams
             .iter()
-            .find(|s| s["stream_id"] == "s-bob")
+            .find(|s| s["stream_id"] == fenced("s-bob"))
             .ok_or_else(|| format!("no s-bob stream: {v}"))?;
-        assert_eq!(bob["label"], "1");
-        assert_eq!(bob["participant_id"], "p-bob", "the sender owns the stream");
+        assert_eq!(bob["label"], fenced("1"), "{v}");
+        assert_eq!(
+            bob["participant_id"],
+            fenced("p-bob"),
+            "the sender owns the stream"
+        );
         Ok(())
     }
 

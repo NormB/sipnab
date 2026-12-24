@@ -72,6 +72,7 @@ fn center(dir: &Path) -> Result<Center, TestError> {
     Center::start(&[
         "--listen",
         "127.0.0.1:0",
+        "--plain-http",
         "--store",
         store.to_str().ok_or("utf-8")?,
         "--store-key-file",
@@ -96,7 +97,7 @@ fn member(dir: &Path, name: &str, center: &str, pcap: &str) -> Result<ApiServer,
     std::fs::write(
         &cfg,
         format!(
-            "[fleet]\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
+            "[fleet]\nallow_http = true\nreport_url = \"http://{center}\"\nreport_token_file = {:?}\n\
              spool_dir = {:?}\nheartbeat_secs = 1\nrollup_secs = 1\n",
             tok.to_str().ok_or("utf-8")?,
             spool.to_str().ok_or("utf-8")?,
@@ -272,7 +273,7 @@ fn the_centers_totals_equal_each_members_own_aggregate() -> Result<(), TestError
     std::fs::write(
         &center_file,
         format!(
-            "[[host]]\nname = \"center\"\nurl = \"http://{addr}\"\ntoken_file = {:?}\n",
+            "[[host]]\nname = \"center\"\nallow_http = true\nurl = \"http://{addr}\"\ntoken_file = {:?}\n",
             reader.to_str().ok_or("utf-8")?
         ),
     )?;
@@ -330,7 +331,7 @@ fn a_rollups_bytes_per_member_per_day_are_measured() -> Result<(), TestError> {
     assert!(arrived, "the rollups arrive");
     // The rollups as the center holds them, read back from its store.
     use sipnab::app::fleet_history::{CLASS_ROLLUPS, History, Query, RollupRow};
-    use sipnab::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
     let keys = Keys::new(
         MasterKey::parse("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?,
         Vec::new(),

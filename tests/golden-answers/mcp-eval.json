@@ -471,7 +471,7 @@
         "call_id": "1-1966@10.0.2.20"
       },
       "answer": "/streams/0/codec",
-      "expected": "PCMU",
+      "expected": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "derivation": "tshark -r <pcap> -Y rtp -T fields -e rtp.ssrc -e rtp.p_type => payload type 0 on SSRC 0x343da99b, and RFC 3551 Table 4 assigns static payload type 0 to PCMU.",
       "oracle": {
         "kind": "recorded"
@@ -486,7 +486,7 @@
         "call_id": "1-1968@10.0.2.20"
       },
       "answer": "/streams/0/codec",
-      "expected": "PCMA",
+      "expected": "⟦untrusted-capture-data⟧PCMA⟦/untrusted-capture-data⟧",
       "derivation": "tshark -r <pcap> -Y rtp -T fields -e rtp.ssrc -e rtp.p_type => payload type 8 on SSRC 0x343ffa34, and RFC 3551 Table 4 assigns static payload type 8 to PCMA. The two calls in this file use DIFFERENT codecs despite the file's name, which is the point of asking both: a tool that reported one codec for the capture would answer this one wrongly.",
       "oracle": {
         "kind": "recorded"

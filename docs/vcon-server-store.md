@@ -126,6 +126,11 @@ it: leave it out for this store.
     an `RSA` JWK: `{"keys": [{"kty": "RSA", "n": "<the modulus, base64url>", "e": "AQAB"}]}`.
   - An EC P-256 `sign_key` signs `ES256`, which vcon-server also verifies,
     from an `EC` JWK. See [Which key to choose](vcon.md#which-key-to-choose).
+  - An ML-DSA `sign_key`, from sipnab 0.6.0 on, signs `ML-DSA-44`, `ML-DSA-65`
+    or `ML-DSA-87`. Its JWK has the `kty` `AKP`
+    ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)). vcon-server
+    0.5.0 does not verify it: look in the release notes of vcon-server for
+    ML-DSA before you sign with one.
 - With `signatures.require` on, vcon-server refuses an encrypted container,
   whose signature it cannot read, unless the tenant's `encrypted_vcons`
   setting is `accept`.

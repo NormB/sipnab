@@ -33,6 +33,14 @@
       "default": "`false`",
       "type": "boolean"
     },
+    "api.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "api.plain_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "api.tls_cert": {
       "default": null,
       "type": "string"
@@ -225,6 +233,10 @@
       "default": null,
       "type": "string"
     },
+    "fleet.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "fleet.answer_asks": {
       "default": "`false`",
       "type": "boolean"
@@ -262,6 +274,14 @@
       "type": "boolean"
     },
     "fleet.report_ca_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.report_client_cert_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.report_client_key_file": {
       "default": null,
       "type": "string"
     },
@@ -529,7 +549,15 @@
       "default": null,
       "type": "table"
     },
+    "mcp.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "mcp.output_schemas": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "mcp.plain_http": {
       "default": "`false`",
       "type": "boolean"
     },
@@ -568,6 +596,14 @@
     "metrics.allowed_hosts": {
       "default": "`[]`",
       "type": "array of strings"
+    },
+    "metrics.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "metrics.plain_http": {
+      "default": "`false`",
+      "type": "boolean"
     },
     "metrics.tls_cert": {
       "default": null,
@@ -773,6 +809,10 @@
       "default": "`5`",
       "type": "integer"
     },
+    "signatures.algorithms": {
+      "default": "every one",
+      "type": "array"
+    },
     "sip.active_idle_window_secs": {
       "default": "`3600`",
       "type": "integer"
@@ -861,6 +901,10 @@
       "default": "`\"yellow\"`",
       "type": "string"
     },
+    "tls.allow_classical_tls": {
+      "default": "`true`",
+      "type": "boolean"
+    },
     "tls.profile": {
       "default": "`\"hybrid\"`",
       "type": "string"
@@ -897,12 +941,24 @@
       "default": null,
       "type": "string"
     },
+    "vcon_fetch.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "vcon_fetch.auth_file": {
       "default": null,
       "type": "string"
     },
     "vcon_fetch.ca": {
       "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_fetch.client_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.client_key": {
+      "default": null,
       "type": "string"
     },
     "vcon_fetch.decrypt_key": {
@@ -941,6 +997,10 @@
       "default": null,
       "type": "string"
     },
+    "vcon_forward.allow_http": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "vcon_forward.auth_file": {
       "default": null,
       "type": "string"
@@ -955,6 +1015,14 @@
     },
     "vcon_forward.ca": {
       "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_forward.client_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.client_key": {
+      "default": null,
       "type": "string"
     },
     "vcon_forward.content_type": {

@@ -23,6 +23,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/rules:/etc/prometheus/rules:ro
+      - ./prometheus/sipnab-ca.pem:/etc/prometheus/sipnab-ca.pem:ro
       - prometheus-data:/prometheus
     <<: *sipnab-host
     networks: [observability]

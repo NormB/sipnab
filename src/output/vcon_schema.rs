@@ -765,6 +765,7 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
                 .get(..8)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://") && url.len() > 8)
         {
+            let url = crate::app::run_provenance::redact_url_userinfo(url);
             out.push(SchemaFinding {
                 instance_path: format!("{path}/url"),
                 keyword: "2.4.1-https",
@@ -1349,7 +1350,6 @@ fn is_did(text: &str) -> bool {
 /// and neither is an algorithm other than `sha512`, `sha384` or `sha256`.
 fn inline_hash_mismatch(object: &Value) -> Option<&str> {
     use base64::Engine as _;
-    use sha2::Digest as _;
     if object.get("url").is_some() {
         return None;
     }
@@ -1374,9 +1374,9 @@ fn inline_hash_mismatch(object: &Value) -> Option<&str> {
             return false;
         };
         let real = match algorithm {
-            "sha512" => sha2::Sha512::digest(&bytes).to_vec(),
-            "sha384" => sha2::Sha384::digest(&bytes).to_vec(),
-            "sha256" => sha2::Sha256::digest(&bytes).to_vec(),
+            "sha512" => crate::crypto::sha512(&bytes).to_vec(),
+            "sha384" => crate::crypto::sha384(&bytes).to_vec(),
+            "sha256" => crate::crypto::sha256(&bytes).to_vec(),
             _ => return false,
         };
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(real) != claimed

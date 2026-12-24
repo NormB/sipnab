@@ -175,7 +175,7 @@ The borrow checker does not help here either.
 - Most of this crate's 172 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)
   and [`process_isolation.rs`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs)) and capture setup.
-- Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
+- Recount with `grep -rc 'unsafe {' src/ crates/sipnab-common/src/` rather than trusting that figure.
   This sentence said 49 until 2026-09-06, when the tree held 92.
 
 Three things about it are deliberate.
@@ -919,7 +919,7 @@ Branch protection sets `required_status_checks.strict: true`.
 - This paragraph used to say the opposite.
   It dates from before `ci_success_gates_every_job` added them.
 
-**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab`.
+**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-common -p sipnab-g729 -p sipnab`.
 
 - That builds each crate from its own `.crate` file.
 - So a file the build reads but the `include` allowlist in `Cargo.toml` does not ship
@@ -1941,7 +1941,7 @@ locally:
 | Location | Form |
 |---|---|
 | [`.github/actions/rust-toolchain`](https://github.com/NormB/sipnab/blob/main/.github/actions/rust-toolchain/action.yml), which every workflow uses | `default: '1.99.0'` of the `toolchain` input |
-| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types/Cargo.toml), [`crates/g729/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
+| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types/Cargo.toml), [`crates/sipnab-common/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/Cargo.toml), [`crates/g729/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
 | `Dockerfile`, [`harness/sipnab/Dockerfile`](https://github.com/NormB/sipnab/blob/main/harness/sipnab/Dockerfile) | `FROM rust:1.99-slim-trixie@sha256:<digest>` |
 
 - `rust_toolchain_pins_agree` reads the action's default, and any `toolchain: X.Y.Z` a workflow step passes, and requires one version.
@@ -2134,7 +2134,7 @@ The script:
 - checks the tag against `Cargo.toml`
 - asks crates.io about every publishable crate before uploading any
 - uploads only the versions crates.io answers 404 for
-- uploads `sipnab-bpf-types` first, because `sipnab` depends on it
+- uploads `sipnab-bpf-types`, `sipnab-common` and `sipnab-g729` first, because `sipnab` depends on them
 
 So a re-run after a partial or hand-made publish uploads only what is missing.
 
@@ -2272,6 +2272,10 @@ A hook enforces this rather than merely advising it.
     record (`SKIPPED_BY_DESIGN`), not the name; any other skipped run, and a canceled, failed
     or pending run of those workflows, still blocks. Tested in
     [`test_tag_proof_skipped_by_design.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_tag_proof_skipped_by_design.py).
+  - A run of [`contract.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/contract.yml) does not count, in any state: the workflow is
+    advisory ([the contract](@/docs/stability.md)), and a release that breaks a surface on purpose has it red.
+    The script reads the workflow file here too (`ADVISORY`). A check that `main` requires still has to pass.
+    Tested in [`test_tag_proof_advisory.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_tag_proof_advisory.py).
   - The hook prints the pull request and head it used.
   - The rule is `tag_ci` in [`scripts/tag-push-proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/tag-push-proof.py),
     tested in [`test_tag_ci_proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_tag_ci_proof.py) and in the
@@ -2879,6 +2883,7 @@ To close it by hand:
 
 - `no-pr`: GitHub lists no pull request for the branch `release/<version>`, or GitHub closed it without merging.
 - `ci-failed: <names>`: fix the checks, push, and run the train again.
+  A failed `Contract` check does not stop the train here: the workflow is advisory, by the rule of the tag proof (`ADVISORY` in [`scripts/tag-push-proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/tag-push-proof.py)).
 - `awaits a re-run: <names>`: no hosted runner took those jobs, and `rerun-not-acquired.yml` runs them again when their run completes.
   The train keeps waiting and keeps the release window closed.
   When the re-run has not started 600 seconds after the run completed, the train stops at `ci-failed`: re-run the jobs by hand, then run the train again.

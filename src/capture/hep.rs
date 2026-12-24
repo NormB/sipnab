@@ -40,6 +40,7 @@ use super::packet::{Packet, PreParsed};
 use super::parse::ParsedPacket;
 use crate::net::TransportProto;
 use crate::signals;
+use crate::tls_files::expiry;
 
 // ── HEP v3 chunk type constants (vendor 0x0000) ─────────────────────
 
@@ -527,37 +528,6 @@ impl From<crate::rate_limit::Refusal> for HepRefusal {
     }
 }
 
-/// Compute HMAC-SHA256 over the concatenation of `parts` under `key`,
-/// returning the 32-byte tag.
-///
-/// Takes parts rather than one slice so the datagram MAC can skip its own
-/// MAC field without copying the datagram to zero it: the hot path feeds
-/// three borrowed slices and allocates nothing.
-///
-/// Pure; on the impossible key-setup failure it returns an all-zero tag,
-/// which can never match a real MAC, so verification fails closed.
-#[cfg(feature = "hep")]
-fn hmac_sha256_parts(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    use hmac::{Hmac, KeyInit, Mac};
-    // Local alias: HMAC keyed over SHA-256 (the token's MAC algorithm).
-    type HmacSha256 = Hmac<sha2::Sha256>;
-    // HMAC accepts a key of any length, so new_from_slice cannot fail; handle
-    // the Result without panicking (production forbids unwrap/expect). The
-    // impossible Err path returns a zero tag, which fails closed on verify.
-    match HmacSha256::new_from_slice(key) {
-        Ok(mut mac) => {
-            for part in parts {
-                mac.update(part);
-            }
-            let tag = mac.finalize().into_bytes();
-            let mut out = [0u8; 32];
-            out.copy_from_slice(&tag);
-            out
-        }
-        Err(_) => [0u8; 32],
-    }
-}
-
 /// The MAC of a whole HEP datagram: every byte of it except the 32-byte MAC
 /// field itself, which is fed as 32 zeros so both sides compute over the
 /// same bytes.
@@ -599,7 +569,7 @@ fn hmac_over_datagram(key: &[u8], datagram: &[u8], mac_start: usize) -> [u8; 32]
         return [0u8; 32];
     }
     const ZERO_MAC: [u8; 32] = [0u8; 32];
-    hmac_sha256_parts(
+    crate::crypto::hmac_sha256(
         key,
         &[&datagram[..mac_start], &ZERO_MAC, &datagram[mac_end..]],
     )
@@ -2252,6 +2222,9 @@ pub struct HepListenerOpts<'a> {
 /// listener uses, and for the same reason.
 const HEP_STREAM_READ_TIMEOUT: Duration = Duration::from_millis(100);
 
+/// What the log calls this listener over TLS.
+const TLS_SURFACE: &str = "HEP TLS";
+
 /// How long the accept loop sleeps between polls of a non-blocking listener.
 const HEP_ACCEPT_POLL: Duration = Duration::from_millis(20);
 
@@ -2617,22 +2590,24 @@ fn hep_tls_server_config(
     crate::tls_files::server_config(
         cert,
         key_path,
-        "HEP TLS",
+        TLS_SURFACE,
         ("--hep-tls-cert", "--hep-tls-key"),
         Vec::new(),
     )
 }
 
-/// [`crate::tls_files::pem_private_key`] with the HEP listener named in its
+/// [`crate::tls_files::pem_private_keys`] with the HEP listener named in its
 /// errors: the key-label tests below drive it under the name they were
 /// written against.
 ///
 /// # Errors
 ///
-/// As [`crate::tls_files::pem_private_key`].
+/// As [`crate::tls_files::pem_private_keys`].
 #[cfg(test)]
-fn pem_private_key(path: &std::path::Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
-    crate::tls_files::pem_private_key(path, "HEP TLS")
+fn pem_private_keys(
+    path: &std::path::Path,
+) -> Result<Vec<rustls::pki_types::PrivateKeyDer<'static>>> {
+    crate::tls_files::pem_private_keys(path, "HEP TLS")
 }
 
 /// The state every stream connection of one listener shares.
@@ -3505,6 +3480,8 @@ fn capture_hep_stream(
         // The stop the loop has seen, and when. From then on the loop only
         // takes what is waiting in the backlog (CAP-2).
         let mut stopped: Option<(ListenerStop, Instant)> = None;
+        // When the loop last looked at the end of the certificate.
+        let mut looked = Instant::now();
         // Until the pipeline wants nothing more.
         while !tx.finish_requested() {
             match accept_pass(
@@ -3526,6 +3503,10 @@ fn capture_hep_stream(
                     // while the line is written.
                     let sweep = shared.ingest.lock().sweep(now);
                     log_sweep(sweep, bind_addr, false);
+                    if tls.is_some() && now.duration_since(looked) >= expiry::LOOK_EVERY {
+                        looked = now;
+                        expiry::check(TLS_SURFACE, Utc::now());
+                    }
                 }
             }
 
@@ -3616,6 +3597,7 @@ fn hep_tls_accept(
         }
     }
     tracing::debug!("HEP TLS session established with {peer}");
+    crate::tls_files::unapproved::accepted(Some(peer), &conn);
     Some(rustls::StreamOwned::new(conn, sock))
 }
 
@@ -4689,6 +4671,7 @@ impl HepLink for TlsLink {
             conn.complete_io(&mut sock)
                 .map_err(|e| handshake(crate::tls_files::explain_io(e)))?;
         }
+        crate::tls_files::unapproved::connected(&self.name, &conn);
         sock.set_read_timeout(None).map_err(handshake)?;
         sock.set_write_timeout(Some(self.timeout))
             .map_err(handshake)?;
@@ -10347,7 +10330,7 @@ mod tests {
         Ok(())
     }
 
-    /// The three PEM labels `pem_private_key` accepts, spelled exactly.
+    /// The three PEM labels `pem_private_keys` accepts, spelled exactly.
     ///
     /// # The defect this exists for
     ///
@@ -10364,7 +10347,7 @@ mod tests {
     #[test]
     fn every_pem_private_key_label_is_accepted() -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
-        // A body that base64-decodes; `pem_private_key` returns at the first
+        // A body that base64-decodes; `pem_private_keys` reads the first
         // block whose LABEL matches, and does not parse the DER.
         let body = "AAECAwQFBgcICQoLDA0ODw==";
         for label in ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"] {
@@ -10381,7 +10364,7 @@ mod tests {
                     .map_err(|e| format!("chmod 600: {e:?}"))?;
             }
             assert!(
-                pem_private_key(&path).is_ok(),
+                pem_private_keys(&path).is_ok(),
                 "{label} must load; a rename that lands inside this string \
                  stops every TLS key in the tree from loading"
             );
@@ -10411,7 +10394,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
                 .map_err(|e| format!("chmod 600: {e:?}"))?;
         }
-        let err = pem_private_key(&path)
+        let err = pem_private_keys(&path)
             .err()
             .map(|e| format!("{e:#}"))
             .unwrap_or_default();
@@ -13722,8 +13705,9 @@ mod tests {
             use crate::tls_files::post_quantum::{BOTH, peer_provider};
             let chain = crate::tls_files::pem_certificates(cert)
                 .map_err(|e| format!("collector chain: {e:#}"))?;
-            let key = crate::tls_files::pem_private_key(key, "collector TLS")
-                .map_err(|e| format!("collector key: {e:#}"))?;
+            let key = crate::tls_files::pem_private_keys(key, "collector TLS")
+                .map_err(|e| format!("collector key: {e:#}"))?
+                .remove(0);
             Ok(std::sync::Arc::new(
                 rustls::ServerConfig::builder_with_provider(peer_provider(groups))
                     .with_protocol_versions(BOTH)

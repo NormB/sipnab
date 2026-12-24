@@ -6,7 +6,7 @@
 // docs/rest-api.md shows the body of run, between the snippet markers; this
 // file adds where the inputs come from and what a failure prints.
 //
-// SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080).
+// SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080).
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 )
 
 func main() {
-	baseURL := getenv("SIPNAB_URL", "http://127.0.0.1:8080")
+	baseURL := getenv("SIPNAB_URL", "https://127.0.0.1:8080")
 	if err := run(baseURL); err != nil {
 		fmt.Fprintln(os.Stderr, "health:", err)
 		os.Exit(1)

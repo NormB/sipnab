@@ -5,7 +5,7 @@
 //!
 //! Provides parsing of TLS records from TCP payloads, heuristic TLS detection,
 //! and NSS-format SSLKEYLOGFILE parsing for TLS session key extraction. The
-//! actual decryption operations require a [`CryptoBackend`](crate::crypto::CryptoBackend)
+//! actual decryption operations require a [`CryptoBackend`](crate::analysis_crypto::CryptoBackend)
 //! implementation, which is stubbed in this phase.
 
 use std::path::Path;

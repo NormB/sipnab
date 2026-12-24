@@ -193,12 +193,12 @@ The example runs against
       "ssrc": "0x343da99b",
       "src": "10.0.2.15:27942",
       "dst": "10.0.2.20:6000",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "packets": 425,
       "qos": {
         "marking_observed": true,
         "dscp": 0,
-        "name": "CS0 / default (best effort)",
+        "name": "⟦untrusted-capture-data⟧CS0 / default (best effort)⟦/untrusted-capture-data⟧",
         "expedited": false
       },
       "jitter": {
@@ -331,6 +331,8 @@ The example runs against
 Getting the result out of sipnab and into the next tool, the next team, or a bug report someone else can reproduce.
 
 ### `export_audio`
+
+Needs `--mcp-allow-export`.
 
 Writes one call's RTP audio to a WAV in the configured root. Fails when the
 call carries no audio it can decode, rather than writing an empty file.

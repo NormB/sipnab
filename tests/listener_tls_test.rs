@@ -124,6 +124,7 @@ mod mcp {
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             bind,
             "--quiet",
@@ -330,16 +331,22 @@ mod mcp {
         Ok(())
     }
 
-    /// A non-loopback bind warns about plain HTTP, and does not once TLS is
-    /// on. Both halves: without the first, a deleted warning would pass the
-    /// second.
+    /// Off loopback the server does not start without a certificate, warns
+    /// when the option allows plain HTTP, and does not warn with TLS.
     #[test]
-    fn mcp_the_non_loopback_warning_fires_only_without_tls() -> Result<(), TestError> {
-        const WARNING: &str = "without TLS";
+    fn mcp_plain_http_off_loopback_needs_the_option_and_warns() -> Result<(), TestError> {
+        const WARNING: &str = "INSECURE: MCP HTTP serves plain HTTP";
+        const OPTION: &str = "--mcp-insecure-plain-http-on-network";
         let pki = test_pki("mcp-warn")?;
         let mut plain_args = base_on(&fixture(), "0.0.0.0:0");
         plain_args.extend(["--mcp-token", "t"].map(String::from));
-        let plain_refs: Vec<&str> = plain_args.iter().map(String::as_str).collect();
+        let mut plain_refs: Vec<&str> = plain_args.iter().map(String::as_str).collect();
+        assert_refused(
+            &plain_refs,
+            &["--mcp-bind 0.0.0.0:0", CERT, KEY, OPTION],
+            "listening on",
+        )?;
+        plain_refs.push(OPTION);
         let (stderr, _) = super::run_until_exit(&plain_refs, test_timeout(3))?;
         assert!(
             stderr.contains(WARNING),
@@ -470,6 +477,7 @@ mod metrics {
             "127.0.0.1:0",
             "--metrics",
             "127.0.0.1:0",
+            "--metrics-plain-http",
             "--quiet",
         ]
         .iter()
@@ -550,6 +558,50 @@ mod metrics {
             got.kx_group,
             Some(rustls::NamedGroup::X25519MLKEM768),
             "the agreed key-exchange group"
+        );
+        stop(run);
+        Ok(())
+    }
+
+    /// A scrape over plain X25519 shows in the gauge of the algorithms the
+    /// coming default drops, and the gauge names no client.
+    #[test]
+    fn metrics_tls_shows_the_use_of_x25519_alone() -> Result<(), TestError> {
+        let pki = test_pki("metrics-x25519")?;
+        let run = spawn_tls(&pki, &[])?;
+        // The endpoint notes the handshake before it answers, so this scrape
+        // shows its own.
+        let got = super::tls_pki::https_exchange_on(
+            &run.addr,
+            super::tls_pki::Exchange {
+                request_line: "GET /metrics HTTP/1.1",
+                headers: &[],
+                body: &[],
+                ca: &pki.ca,
+                client: None,
+                tls12_only: false,
+                classical: true,
+                timeout: test_timeout(10),
+            },
+        )?;
+        assert_eq!(
+            got.kx_group,
+            Some(rustls::NamedGroup::X25519),
+            "the client's first group"
+        );
+        assert!(
+            got.body.contains(
+                "sipnab_tls_unapproved_last_use_timestamp_seconds{direction=\"inbound\",\
+                 algorithm=\"X25519\"} "
+            ),
+            "{}",
+            got.body
+        );
+        assert!(
+            got.body
+                .contains("sipnab_tls_certificate_expiry_seconds{listener=\"metrics\"} "),
+            "the endpoint's own certificate: {}",
+            got.body
         );
         stop(run);
         Ok(())
@@ -687,11 +739,12 @@ mod metrics {
         Ok(())
     }
 
-    /// A non-loopback bind with Basic auth warns that the credential crosses
-    /// the network unencrypted, and does not once TLS is on.
+    /// Off loopback the endpoint does not start without a certificate, warns
+    /// when the option allows plain HTTP, and does not warn with TLS.
     #[test]
-    fn metrics_the_plaintext_credential_warning_fires_only_without_tls() -> Result<(), TestError> {
-        const WARNING: &str = "not encrypted";
+    fn metrics_plain_http_off_loopback_needs_the_option_and_warns() -> Result<(), TestError> {
+        const WARNING: &str = "INSECURE: metrics server serves plain HTTP";
+        const OPTION: &str = "--metrics-insecure-plain-http-on-network";
         let pki = test_pki("metrics-warn")?;
         let wide: Vec<String> = [
             "-N",
@@ -706,10 +759,17 @@ mod metrics {
         .map(String::from)
         .to_vec();
         let refs: Vec<&str> = wide.iter().map(String::as_str).collect();
-        let (log, _) = super::run_until_exit(&refs, test_timeout(3))?;
+        assert_refused(
+            &refs,
+            &["--metrics 0.0.0.0:0", CERT, KEY, OPTION],
+            LISTENING,
+        )?;
+        let mut allowed = refs.clone();
+        allowed.push(OPTION);
+        let (log, _) = super::run_until_exit(&allowed, test_timeout(3))?;
         assert!(
             log.contains(LISTENING) && log.contains(WARNING),
-            "a plain non-loopback bind must start and warn:\n{log}"
+            "{OPTION} must start and warn:\n{log}"
         );
         let mut args = refs.clone();
         args.extend(pki.args(CERT, KEY));
@@ -912,6 +972,7 @@ mod config_keys {
                 "--mcp",
                 "--mcp-transport",
                 "http",
+                "--mcp-plain-http",
                 "--mcp-bind",
                 "127.0.0.1:0",
                 "--config",
@@ -1416,6 +1477,7 @@ mod client_certs {
             fixture.as_str(),
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--quiet",
         ];
         let tls = pki.args("--api-tls-cert", "--api-tls-key");
@@ -1709,6 +1771,7 @@ mod client_certs {
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--quiet",

@@ -330,8 +330,12 @@ fn utf8(bytes: Vec<u8>) -> std::io::Result<String> {
 /// and the path.
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native"))]
 fn refusal(owner: u32, mode: u32) -> std::io::Result<()> {
-    match crate::privilege::secret_file_refusal(owner, crate::privilege::current_uid(), mode, true)
-    {
+    match crate::privilege::secret_file_refusal(
+        owner,
+        sipnab_common::private_file::current_uid(),
+        mode,
+        true,
+    ) {
         None => Ok(()),
         Some(why) => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -367,12 +371,54 @@ pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
             Entry::Failed { .. } => Err(entry.into_error()),
         };
     }
+    read_private_now(path)
+}
+
+/// [`read_private`] from the disk as it is now, for a file that changed
+/// since the run started: what was read before the privilege drop is the old
+/// file.
+///
+/// # Errors
+///
+/// As [`read_private`].
+pub fn read_private_now(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
     refuse_exposed(&file)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// What a file looked like when it was read: a write in place or a rename
+/// over it changes one of these. For the files a run reads again when they
+/// are renewed.
+#[cfg(any(feature = "api", feature = "vcon"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    /// The modification time.
+    modified: Option<std::time::SystemTime>,
+    /// The length.
+    len: u64,
+    /// The inode, where there is one.
+    inode: u64,
+}
+
+#[cfg(any(feature = "api", feature = "vcon"))]
+impl FileStamp {
+    /// The stamp of `path` now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            inode,
+        })
+    }
 }
 
 /// Refuse an open secret file by [`crate::privilege::secret_file_refusal`]
@@ -538,14 +584,14 @@ mod tests {
             "/tests/fixtures/tls_rsa/key.pem"
         ))?;
         let private = installed_then_removed(dir.path(), "private.pem", &pem, 0o600)?;
-        let loaded = crate::tls_files::pem_private_key(&private, "API TLS");
+        let loaded = crate::tls_files::pem_private_keys(&private, "API TLS");
         assert!(
             loaded.is_ok(),
             "a 0600 key read before the drop loads: {:?}",
             loaded.err()
         );
         let open = installed_then_removed(dir.path(), "open.pem", &pem, 0o644)?;
-        let err = crate::tls_files::pem_private_key(&open, "API TLS")
+        let err = crate::tls_files::pem_private_keys(&open, "API TLS")
             .err()
             .ok_or("a world-readable key must be refused")?;
         assert!(
@@ -553,7 +599,7 @@ mod tests {
             "{err:#}"
         );
         let writable = installed_then_removed(dir.path(), "writable.pem", &pem, 0o602)?;
-        let err = crate::tls_files::pem_private_key(&writable, "API TLS")
+        let err = crate::tls_files::pem_private_keys(&writable, "API TLS")
             .err()
             .ok_or("a key every user can write must be refused")?;
         assert!(
@@ -561,10 +607,10 @@ mod tests {
             "{err:#}"
         );
         // A key another user owns at 0644, as a Kubernetes secret mount is.
-        let me = crate::privilege::current_uid();
+        let me = sipnab_common::private_file::current_uid();
         let other = if me == 0 { 1 } else { 0 };
         let mount = install_as_found(dir.path(), "mount.pem", &pem, other, 0o644);
-        let loaded = crate::tls_files::pem_private_key(&mount, "API TLS");
+        let loaded = crate::tls_files::pem_private_keys(&mount, "API TLS");
         assert!(
             loaded.is_ok(),
             "a 0644 key another user owns loads: {:?}",
@@ -596,7 +642,7 @@ mod tests {
             "/tests/fixtures/tls_rsa/key.pem"
         ))?;
         let path = installed_then_removed(dir.path(), "rsa.pem", &pem, 0o600)?;
-        let loaded = crate::capture::rsa_key::RsaKey::from_pem_file(&path);
+        let loaded = crate::analysis_crypto::rsa_key::RsaKey::from_pem_file(&path);
         assert!(
             loaded.is_ok(),
             "the key read before the drop loads: {:?}",
@@ -632,7 +678,7 @@ mod tests {
         let read = SecretFiles::read_all([file.clone()]);
         assert_eq!(
             read.owner(&file).ok_or("file not read")??,
-            crate::privilege::current_uid(),
+            sipnab_common::private_file::current_uid(),
             "the file this test wrote is its own"
         );
         Ok(())
@@ -665,7 +711,7 @@ mod tests {
 
     /// The private-file rule is unchanged by the advance read: the reader's
     /// own file that other users can read is refused, with the same text
-    /// `privilege::open_private_file` gives.
+    /// `private_file::open_private_file` gives.
     #[cfg(feature = "vcon")]
     #[test]
     fn a_credential_read_before_the_drop_keeps_the_private_file_rule() -> Result<(), TestError> {
@@ -690,7 +736,7 @@ mod tests {
                  (mode 0640); chmod 600 it",
                 path.display()
             ),
-            "the advance read refuses a 0640 file with privilege::open_private_file's text"
+            "the advance read refuses a 0640 file with private_file::open_private_file's text"
         );
         Ok(())
     }
@@ -703,7 +749,7 @@ mod tests {
     #[test]
     fn a_credential_another_user_owns_is_judged_as_its_reader_would() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
-        let other = crate::privilege::current_uid().wrapping_add(1);
+        let other = sipnab_common::private_file::current_uid().wrapping_add(1);
         let path = install_as_found(
             dir.path(),
             "theirs.auth",
@@ -725,7 +771,7 @@ mod tests {
             dir.path(),
             "mine.auth",
             b"Authorization: Bearer t0ken\n",
-            crate::privilege::current_uid(),
+            sipnab_common::private_file::current_uid(),
             0o604,
         );
         let err = crate::app::vcon_forward::AuthHeader::read_file_for(
@@ -917,7 +963,7 @@ mod tests {
     fn an_unreadable_credential_reports_why_with_its_setting() -> Result<(), TestError> {
         use std::os::unix::fs::PermissionsExt;
         // Root reads a 0000 file; the case cannot arise.
-        if !crate::test_prereq::not_root(crate::privilege::current_uid() == 0) {
+        if !crate::test_prereq::not_root(sipnab_common::private_file::current_uid() == 0) {
             return Ok(());
         }
         let dir = tempfile::tempdir()?;
@@ -1294,7 +1340,7 @@ mod tests {
     /// kept, against the user this process runs as.
     #[test]
     fn another_owners_secret_is_read_unless_every_user_can_write_it() -> Result<(), TestError> {
-        let me = crate::privilege::current_uid();
+        let me = sipnab_common::private_file::current_uid();
         let other = if me == 0 { 1 } else { 0 };
         let dir = tempfile::tempdir()?;
         let mount = install_as_found(dir.path(), "k8s-mount", b"s3cret", other, 0o644);

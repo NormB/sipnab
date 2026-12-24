@@ -108,7 +108,7 @@ impl fmt::Debug for ThCallidKey {
 /// Read the secret from `path`.
 ///
 /// The rule is the one sipnab applies to a TLS private key
-/// (`tls_files::pem_private_key`): a world-readable file is refused, and
+/// (`tls_files::pem_private_keys`): a world-readable file is refused, and
 /// group-readable is allowed, because `root:sipnab 0640` is how a secret is
 /// handed to a service account. The file must also be a regular file, so a
 /// FIFO cannot block startup. At most `MAX_SECRET_FILE_BYTES` (4096) are read, and

@@ -20,7 +20,7 @@
 //!
 //! # What is pure and what is not
 //!
-//! [`parse_batch`], [`super::fleet_positions`], [`is_silent`] and the [`Registry`] methods
+//! [`parse_batch`], [`sipnab_common::positions`], [`is_silent`] and the [`Registry`] methods
 //! take their inputs, the clock included, as arguments and hold every rule:
 //! what a record must carry, when a record is a replay, when a member is
 //! silent, what retention removes. [`Store`] is the one type that touches
@@ -416,14 +416,14 @@ pub struct Cursor {
 }
 
 /// The stream and position of `record`'s newest record, as
-/// [`super::fleet_positions::Positions`] reads it.
+/// [`sipnab_common::positions::Positions`] reads it.
 fn newest_of(record: Option<&MemberRecord>) -> Option<(&str, u64)> {
     record.map(|r| (r.cursor.stream.as_str(), r.cursor.seq))
 }
 
 /// Whether the record at position `seq` of `stream` is new for the member
 /// whose record is `record`: the center did not accept it before
-/// ([`super::fleet_positions`]). A record of a stream the center does not
+/// ([`sipnab_common::positions`]). A record of a stream the center does not
 /// remember is new, whatever the member's clock says.
 #[must_use]
 pub fn is_new(record: Option<&MemberRecord>, stream: &str, seq: u64) -> bool {
@@ -466,7 +466,7 @@ fn after_call(
         inventory: serde_json::json!({}),
         call_records: 0,
         calls: None,
-        positions: super::fleet_positions::Positions::default(),
+        positions: sipnab_common::positions::Positions::default(),
     });
     if newest {
         record.cursor = cursor;
@@ -530,9 +530,9 @@ pub struct MemberRecord {
     /// member's stream is then read as accepted up to `cursor`.
     #[serde(
         default,
-        skip_serializing_if = "super::fleet_positions::Positions::is_empty"
+        skip_serializing_if = "sipnab_common::positions::Positions::is_empty"
     )]
-    pub positions: super::fleet_positions::Positions,
+    pub positions: sipnab_common::positions::Positions,
 }
 
 /// Every member's newest accepted heartbeat, and what the center saw of
@@ -587,8 +587,8 @@ pub struct Plan {
     /// added, in order: the rows the history store keeps.
     pub heartbeats: Vec<MemberRecord>,
     /// The positions the center stopped waiting for while it took the
-    /// request ([`super::fleet_positions::GivenUp`]).
-    pub given_up: Vec<super::fleet_positions::GivenUp>,
+    /// request ([`sipnab_common::positions::GivenUp`]).
+    pub given_up: Vec<sipnab_common::positions::GivenUp>,
 }
 
 /// The row of the heartbeat `hb` from `member` at `peer`, received at
@@ -614,12 +614,12 @@ fn heartbeat_row(
         inventory: hb.inventory.clone(),
         call_records: current.map_or(0, |r| r.call_records),
         calls: hb.calls,
-        positions: super::fleet_positions::Positions::default(),
+        positions: sipnab_common::positions::Positions::default(),
     }
 }
 
 /// Log the positions of `member`'s stream the center stopped waiting for.
-fn log_given_up(member: &str, gap: &super::fleet_positions::GivenUp) {
+fn log_given_up(member: &str, gap: &sipnab_common::positions::GivenUp) {
     tracing::warn!(
         "fleet member '{member}': positions {} to {} of stream '{}' never arrived, and {} later \
          gaps are open; the center stops waiting for them and counts a record at one of them as \
@@ -627,7 +627,7 @@ fn log_given_up(member: &str, gap: &super::fleet_positions::GivenUp) {
         gap.from,
         gap.to,
         gap.stream,
-        super::fleet_positions::MAX_RUNS
+        sipnab_common::positions::MAX_RUNS
     );
 }
 
@@ -964,7 +964,7 @@ impl Registry {
 
     /// Apply a plan once the store holds its record, and log the positions
     /// it gave up and a member that is now in conflict
-    /// ([`super::fleet_positions::Positions::in_conflict`]).
+    /// ([`sipnab_common::positions::Positions::in_conflict`]).
     pub fn commit(&mut self, plan: Plan) {
         for row in &plan.heartbeats {
             self.saw(row);
@@ -986,7 +986,7 @@ impl Registry {
                  than one process may report under this member's token (identity_conflict)",
                 record.member,
                 record.positions.active(at, secs),
-                secs.saturating_mul(super::fleet_positions::CONFLICT_INTERVALS)
+                secs.saturating_mul(sipnab_common::positions::CONFLICT_INTERVALS)
             );
         }
         self.members.insert(record.member.clone(), record);
@@ -1213,7 +1213,7 @@ impl MembersQuery {
 
 /// The store file: every member's newest record, sealed.
 ///
-/// The file is a sealed log ([`crate::app::fleet_seal`]): the center never
+/// The file is a sealed log ([`sipnab_common::seal`]): the center never
 /// writes a member's inventory in clear. It is created with mode 0600 and
 /// refused when other users can read it. Each append is synced before the
 /// center answers, so a heartbeat the center acknowledged survives a crash,
@@ -1249,9 +1249,9 @@ impl Store {
     /// path and the layer. A refused file is left as it was found.
     pub fn open(
         path: &Path,
-        keys: Arc<crate::app::fleet_seal::Keys>,
+        keys: Arc<sipnab_common::seal::Keys>,
     ) -> Result<(Self, Vec<MemberRecord>), String> {
-        use crate::app::fleet_seal::{Kind, SealError, open_log};
+        use sipnab_common::seal::{Kind, SealError, open_log};
         let shown = path.display();
         let bytes = match std::fs::read(path) {
             Ok(bytes) => {
@@ -1393,12 +1393,12 @@ fn record_line(record: &MemberRecord) -> std::io::Result<Vec<u8>> {
 /// ([`crate::capture::atomic::sync_parent_dir`]).
 pub(super) fn write_sealed_reading(
     path: &Path,
-    keys: &crate::app::fleet_seal::Keys,
-    kind: crate::app::fleet_seal::Kind,
+    keys: &sipnab_common::seal::Keys,
+    kind: sipnab_common::seal::Kind,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
     read: &dyn Fn(&Path) -> std::io::Result<Vec<u8>>,
-) -> std::io::Result<crate::app::fleet_seal::LogSealer> {
-    use crate::app::fleet_seal::{LogSealer, system_draw};
+) -> std::io::Result<sipnab_common::seal::LogSealer> {
+    use sipnab_common::seal::{LogSealer, system_draw};
     let name = path
         .file_name()
         .map_or_else(|| "store".into(), |n| n.to_string_lossy().into_owned());
@@ -1440,11 +1440,11 @@ pub(super) fn write_sealed_reading(
 /// number of records.
 fn staged_reads_back(
     bytes: &[u8],
-    keys: &crate::app::fleet_seal::Keys,
-    kind: crate::app::fleet_seal::Kind,
+    keys: &sipnab_common::seal::Keys,
+    kind: sipnab_common::seal::Kind,
     count: usize,
 ) -> std::io::Result<()> {
-    let log = crate::app::fleet_seal::open_log(bytes, keys, kind)
+    let log = sipnab_common::seal::open_log(bytes, keys, kind)
         .map_err(|e| std::io::Error::other(format!("the staged store {e}")))?;
     if log.records.len() != count || log.torn_tail {
         return Err(std::io::Error::other(format!(
@@ -1508,16 +1508,16 @@ pub(super) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Refuse a store other users can read, by the rule every private file
-/// sipnab reads follows ([`crate::privilege::permission_refusal`]).
+/// sipnab reads follows ([`sipnab_common::private_file::permission_refusal`]).
 fn check_private(path: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
         let meta =
             std::fs::metadata(path).map_err(|e| format!("--store '{}': {e}", path.display()))?;
-        if let Some(why) = crate::privilege::permission_refusal(
+        if let Some(why) = sipnab_common::private_file::permission_refusal(
             meta.uid(),
-            crate::privilege::current_uid(),
+            sipnab_common::private_file::current_uid(),
             meta.mode(),
             meta.file_type().is_file(),
         ) {
@@ -1529,21 +1529,8 @@ fn check_private(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The refusal for serving plain HTTP on `addr`, or `None`.
-///
-/// Members send their inventory and their bearer token to the center, so
-/// the center serves HTTPS, except on a loopback address, where nothing
-/// crosses a network.
-#[must_use]
-pub fn plain_http_refusal(addr: std::net::SocketAddr, tls: bool) -> Option<String> {
-    if tls || addr.ip().is_loopback() {
-        return None;
-    }
-    Some(format!(
-        "--listen {addr} without --tls-cert and --tls-key would take members' tokens and \
-         inventories in plain HTTP; plain HTTP is refused except on loopback"
-    ))
-}
+/// The center's name in the rule for plain HTTP.
+const FLEET_CENTER: crate::plain_http::HttpListener = crate::plain_http::HttpListener::FleetCenter;
 
 /// What the center's client-certificate refusals call its flags.
 const FLEET_CLIENT_AUTH_LABELS: crate::cli::ClientAuthLabels<'static> =
@@ -1566,7 +1553,7 @@ pub struct ServeArgs {
     /// `--store-old-key-file`: earlier keys the store may still be under.
     pub store_old_key_files: Vec<PathBuf>,
     /// `--store-encryption`: how the store is encrypted.
-    pub store_encryption: crate::app::fleet_seal::Encryption,
+    pub store_encryption: crate::cli::fleet_args::Encryption,
     /// `--signing-key-file`: the key member and reader tokens are minted with.
     pub signing_key_file: PathBuf,
     /// `--revoked-file`: token ids no longer accepted, one per line.
@@ -1578,6 +1565,9 @@ pub struct ServeArgs {
     /// `--tls-client-ca` and `--tls-client-auth`: the member certificates
     /// the HTTPS handshake asks for.
     pub client_auth: crate::config::ClientCertAuth,
+    /// `--insecure-plain-http-on-network`: the plain HTTP the center may
+    /// serve.
+    pub plain_http: crate::plain_http::PlainHttp,
     /// `--retention-hours`: how long call records wait in the intake and
     /// heartbeats are kept in the history store.
     pub retention_hours: u64,
@@ -1719,7 +1709,7 @@ impl Center {
     /// message names the file.
     fn open(
         store: &Path,
-        keys: Arc<crate::app::fleet_seal::Keys>,
+        keys: Arc<sipnab_common::seal::Keys>,
         now: DateTime<Utc>,
         (retention, forget): (chrono::Duration, chrono::Duration),
         intake_max_bytes: u64,
@@ -2377,13 +2367,15 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         (None, None) => false,
         _ => return Err("--tls-cert and --tls-key go together".to_string()),
     };
-    if let Some(refusal) = plain_http_refusal(addr, tls) {
+    // Refused before any file is read. `prepare_listener` applies the same
+    // rule when it binds, and logs the warning.
+    if let Some(refusal) = args.plain_http.refusal(FLEET_CENTER, addr, tls) {
         return Err(refusal);
     }
     crate::cli::client_auth_problem(FLEET_CLIENT_AUTH_LABELS, &args.client_auth, tls)?;
     drill_settings_problem(&args.drill)?;
     let mut key = String::new();
-    crate::privilege::open_private_file(&args.signing_key_file, "--signing-key-file")?
+    sipnab_common::private_file::open_private_file(&args.signing_key_file, "--signing-key-file")?
         .read_to_string(&mut key)
         .map_err(|e| {
             format!(
@@ -2417,6 +2409,8 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         allowed_hosts: args.allowed_hosts.clone(),
         // The fleet center serves its own routes, not the capture API's.
         console: false,
+        listener: FLEET_CENTER,
+        plain_http: args.plain_http,
     };
     // The last step as the starting user: the TLS files are read and the
     // port is bound, which a port below 1024 needs root for.
@@ -2488,16 +2482,21 @@ fn dir_of(path: &Path) -> PathBuf {
 /// The paths the center reaches once it serves: the directory of
 /// `--store`, to write in, and the directory of `--revoked-file`, to read.
 /// The directory and not the file: an editor that saves the list writes a
-/// new file in its place, which a rule on the old file would not reach.
+/// new file in its place, which a rule on the old file would not reach. Where
+/// the file is a link, the directory it leads to as well.
 /// The keys and the TLS files were read before.
 ///
 /// With `--drill-token-dir`, also what a pull reads when it is made: that
 /// directory, the directory of the CA its TLS trusts, and the resolver's
-/// files ([`super::fleet_dialogs::resolver_paths`]).
+/// files ([`crate::sandbox::resolver_paths`]).
 fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
     let mut paths = crate::sandbox::SandboxPaths {
         output_dirs: vec![dir_of(&args.store)],
-        read_files: args.revoked_file.iter().map(|file| dir_of(file)).collect(),
+        read_files: args
+            .revoked_file
+            .iter()
+            .flat_map(|file| super::run_paths::dirs_of(file))
+            .collect(),
         ..crate::sandbox::SandboxPaths::default()
     };
     if let Some(tokens) = &args.drill.token_dir {
@@ -2507,8 +2506,10 @@ fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
             .ca_file
             .clone()
             .or_else(crate::tls_files::host_ca_bundle);
-        paths.read_files.extend(ca.iter().map(|file| dir_of(file)));
-        paths.resolver_files = super::fleet_dialogs::resolver_paths(Path::new("/etc/resolv.conf"));
+        paths
+            .read_files
+            .extend(ca.iter().flat_map(|file| super::run_paths::dirs_of(file)));
+        paths.resolver_files = crate::sandbox::resolver_paths(Path::new("/etc/resolv.conf"));
     }
     paths
 }
@@ -2596,7 +2597,7 @@ struct Opening {
     /// `--store`.
     store: PathBuf,
     /// The keys of the store.
-    keys: Arc<crate::app::fleet_seal::Keys>,
+    keys: Arc<sipnab_common::seal::Keys>,
     /// The verifier of the tokens.
     verifier: crate::auth::TokenVerifier,
     /// `--rate-limit-per-peer`.
@@ -3144,8 +3145,8 @@ fn log_expired(done: Result<super::fleet_history::Expired, String>, what: &str, 
 /// `--store-encryption` names a value this build cannot run, no
 /// `--store-key-file` was given, or a key file is refused. The center
 /// stores nothing in clear, so it does not start without a key.
-fn store_keys(args: &ServeArgs) -> Result<Arc<crate::app::fleet_seal::Keys>, String> {
-    use crate::app::fleet_seal::{Keys, read_key_file};
+fn store_keys(args: &ServeArgs) -> Result<Arc<sipnab_common::seal::Keys>, String> {
+    use sipnab_common::seal::{Keys, read_key_file};
     if let Some(why) = args.store_encryption.unavailable() {
         return Err(why);
     }
@@ -5439,9 +5440,9 @@ fn apply_retention(center: &mut Center, now: DateTime<Utc>, retention_hours: u64
 /// The store keys the tests use: the key of 32 bytes of `byte`, and no
 /// older one.
 #[cfg(test)]
-fn test_keys(byte: u8) -> Arc<crate::app::fleet_seal::Keys> {
-    Arc::new(crate::app::fleet_seal::Keys::new(
-        crate::app::fleet_seal::MasterKey::from_bytes([byte; 32]),
+fn test_keys(byte: u8) -> Arc<sipnab_common::seal::Keys> {
+    Arc::new(sipnab_common::seal::Keys::new(
+        sipnab_common::seal::MasterKey::from_bytes([byte; 32]),
         Vec::new(),
     ))
 }
@@ -5461,7 +5462,7 @@ fn admits(at: Option<&Cursor>, hb: &Heartbeat) -> bool {
         inventory: serde_json::json!({}),
         call_records: 0,
         calls: None,
-        positions: super::fleet_positions::Positions::default(),
+        positions: sipnab_common::positions::Positions::default(),
     });
     is_new(record.as_ref(), &hb.stream, hb.seq)
 }
@@ -6140,7 +6141,7 @@ mod tests {
     #[test]
     fn failure_a_store_an_earlier_release_wrote_past_a_failed_append_is_refused()
     -> Result<(), TestError> {
-        use crate::app::fleet_seal::{Kind, append_counted};
+        use sipnab_common::seal::{Kind, append_counted};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("center.store");
         let mut sealer = write_sealed_reading(
@@ -6179,7 +6180,7 @@ mod tests {
     #[test]
     fn failure_a_store_an_earlier_release_wrote_past_a_partly_written_append_is_refused()
     -> Result<(), TestError> {
-        use crate::app::fleet_seal::{Kind, append_counted};
+        use sipnab_common::seal::{Kind, append_counted};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("center.store");
         let mut sealer = write_sealed_reading(
@@ -6226,7 +6227,7 @@ mod tests {
     /// A store whose two counts were damaged is refused by file and layer.
     #[test]
     fn failure_a_store_whose_counts_were_damaged_is_refused() -> Result<(), TestError> {
-        use crate::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+        use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
         let dir = tempfile::tempdir()?;
         let path = sealed_store_of(dir.path(), &["a", "b"])?;
         let mut bytes = std::fs::read(&path)?;
@@ -6349,26 +6350,6 @@ mod tests {
             again.is_empty(),
             "nobody silent before they were heard: {again:?}"
         );
-        Ok(())
-    }
-
-    /// Plain HTTP is refused on any address but loopback; HTTPS anywhere.
-    #[test]
-    fn plain_http_is_refused_except_on_loopback() -> Result<(), TestError> {
-        for (addr, tls, refused) in [
-            ("127.0.0.1:8443", false, false),
-            ("[::1]:8443", false, false),
-            ("192.0.2.10:8443", false, true),
-            ("0.0.0.0:8443", false, true),
-            ("192.0.2.10:8443", true, false),
-            ("0.0.0.0:8443", true, false),
-        ] {
-            let got = plain_http_refusal(addr.parse()?, tls);
-            assert_eq!(got.is_some(), refused, "{addr} tls={tls}: {got:?}");
-            if let Some(why) = got {
-                assert!(why.contains("--tls-cert"), "{why}");
-            }
-        }
         Ok(())
     }
 }
@@ -6511,6 +6492,7 @@ mod behavior_tests {
                     timeout: std::time::Duration::from_secs(2),
                     max_members: 2,
                     allow_loopback: true,
+                    allow_http: true,
                     ask_ttl: std::time::Duration::from_secs(
                         crate::app::fleet_asks::DEFAULT_ASK_TTL_SECS,
                     ),
@@ -7315,7 +7297,7 @@ mod behavior_tests {
     /// `members` appended, and the path of its file.
     fn sealed_store(
         dir: &Path,
-        keys: Arc<crate::app::fleet_seal::Keys>,
+        keys: Arc<sipnab_common::seal::Keys>,
         members: &[&str],
     ) -> Result<PathBuf, TestError> {
         let path = dir.join("center.store");
@@ -7333,7 +7315,7 @@ mod behavior_tests {
     /// The members a store file opens to under `keys`.
     fn members_of(
         path: &Path,
-        keys: Arc<crate::app::fleet_seal::Keys>,
+        keys: Arc<sipnab_common::seal::Keys>,
     ) -> Result<Vec<String>, String> {
         Store::open(path, keys).map(|(_, r)| r.into_iter().map(|r| r.member).collect())
     }
@@ -7410,7 +7392,7 @@ mod behavior_tests {
     #[test]
     fn success_a_store_under_an_old_key_opens_and_moves_to_the_current_key() -> Result<(), TestError>
     {
-        use crate::app::fleet_seal::{Keys, MasterKey};
+        use sipnab_common::seal::{Keys, MasterKey};
         let dir = tempfile::tempdir()?;
         let path = sealed_store(dir.path(), test_keys(1), &["a", "b"])?;
         let rotated = Arc::new(Keys::new(
@@ -7496,7 +7478,7 @@ mod behavior_tests {
     /// A sealed file of another kind, put where the store is, is refused.
     #[test]
     fn failure_an_intake_file_in_the_stores_place_is_refused() -> Result<(), TestError> {
-        use crate::app::fleet_seal::{Kind, LogSealer, system_draw};
+        use sipnab_common::seal::{Kind, LogSealer, system_draw};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("center.store");
         let keys = test_keys(1);
@@ -7518,7 +7500,7 @@ mod behavior_tests {
     /// refused by its position.
     #[test]
     fn failure_a_sealed_record_that_is_not_a_member_record_is_refused() -> Result<(), TestError> {
-        use crate::app::fleet_seal::{Kind, LogSealer, system_draw};
+        use sipnab_common::seal::{Kind, LogSealer, system_draw};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("center.store");
         let keys = test_keys(1);
@@ -7624,27 +7606,27 @@ mod behavior_tests {
         let good = std::fs::read(&path)?;
         let keys = test_keys(1);
         assert!(
-            staged_reads_back(&good, &keys, crate::app::fleet_seal::Kind::Registry, 2).is_ok(),
+            staged_reads_back(&good, &keys, sipnab_common::seal::Kind::Registry, 2).is_ok(),
             "the rewrite reads back"
         );
         let mut changed = good.clone();
         changed[good.len() / 2] ^= 1;
         assert!(
-            staged_reads_back(&changed, &keys, crate::app::fleet_seal::Kind::Registry, 2).is_err(),
+            staged_reads_back(&changed, &keys, sipnab_common::seal::Kind::Registry, 2).is_err(),
             "a changed byte"
         );
         assert!(
             staged_reads_back(
                 &good[..good.len() - 29],
                 &keys,
-                crate::app::fleet_seal::Kind::Registry,
+                sipnab_common::seal::Kind::Registry,
                 2
             )
             .is_err(),
             "no end of the base"
         );
         assert!(
-            staged_reads_back(&good, &keys, crate::app::fleet_seal::Kind::Registry, 3).is_err(),
+            staged_reads_back(&good, &keys, sipnab_common::seal::Kind::Registry, 3).is_err(),
             "a record short"
         );
         Ok(())
@@ -7675,7 +7657,7 @@ mod behavior_tests {
         let e = write_sealed_reading(
             &path,
             &test_keys(1),
-            crate::app::fleet_seal::Kind::Registry,
+            sipnab_common::seal::Kind::Registry,
             records
                 .iter()
                 .map(|r| serde_json::to_vec(r).map_err(std::io::Error::other)),
@@ -7805,10 +7787,10 @@ mod behavior_tests {
         )
         .await?;
         let bytes = std::fs::read(dir.path().join("center.store"))?;
-        let log = crate::app::fleet_seal::open_log(
+        let log = sipnab_common::seal::open_log(
             &bytes,
             &test_keys(1),
-            crate::app::fleet_seal::Kind::Registry,
+            sipnab_common::seal::Kind::Registry,
         )
         .map_err(|e| e.to_string())?;
         let text = String::from_utf8_lossy(log.records.last().ok_or("a record")?).into_owned();
@@ -8560,7 +8542,7 @@ mod behavior_tests {
         drop(store);
         assert_eq!(
             std::fs::read(&path)?.len(),
-            crate::app::fleet_seal::HEADER_BYTES + 4 + 1 + 8 + 16,
+            sipnab_common::seal::HEADER_BYTES + 4 + 1 + 8 + 16,
             "a header and the end of an empty base"
         );
         assert!(Store::open(&path, test_keys(1))?.1.is_empty(), "no records");
@@ -8581,16 +8563,6 @@ mod behavior_tests {
         reg.commit(p);
         let v = reg.report(t("2026-11-07T12:00:00Z")?, 3, 72);
         assert_eq!(v["members"][0]["seconds_since_heartbeat"], 0, "{v}");
-        Ok(())
-    }
-
-    /// Plain HTTP on a routable IPv6 address is refused.
-    #[test]
-    fn edge_plain_http_on_routable_ipv6_is_refused() -> Result<(), TestError> {
-        assert!(
-            plain_http_refusal("[2001:db8::1]:8444".parse()?, false).is_some(),
-            "routable IPv6"
-        );
         Ok(())
     }
 
@@ -9107,12 +9079,9 @@ mod behavior_tests {
     pub(super) fn intake_ids(dir: &Path) -> Result<Vec<String>, TestError> {
         let path = crate::app::fleet_intake::path_for(&dir.join("center.store"));
         let bytes = std::fs::read(path)?;
-        let log = crate::app::fleet_seal::open_log(
-            &bytes,
-            &test_keys(1),
-            crate::app::fleet_seal::Kind::Intake,
-        )
-        .map_err(|e| e.to_string())?;
+        let log =
+            sipnab_common::seal::open_log(&bytes, &test_keys(1), sipnab_common::seal::Kind::Intake)
+                .map_err(|e| e.to_string())?;
         let mut ids = Vec::new();
         for line in &log.records {
             let v: serde_json::Value = serde_json::from_slice(line)?;
@@ -10234,7 +10203,7 @@ mod heartbeat_rows_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: 0,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: None,
         })
     }
@@ -10753,7 +10722,7 @@ mod heartbeat_rows_tests {
                     .records()
                     .into_iter()
                     .map(|r| MemberRecord {
-                        positions: crate::app::fleet_positions::Positions::default(),
+                        positions: sipnab_common::positions::Positions::default(),
                         ..r.clone()
                     })
                     .collect(),
@@ -12186,7 +12155,13 @@ mod rebuild_window_tests {
         let listener = crate::output::api::prepare_listener(
             std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
             &verifier,
-            &crate::output::api::ApiServerConfig::default(),
+            &crate::output::api::ApiServerConfig {
+                plain_http: crate::plain_http::PlainHttp {
+                    on_loopback: true,
+                    on_network: false,
+                },
+                ..Default::default()
+            },
         )?;
         let addr = listener.local_addr()?.to_string();
         Ok((listener, addr))
@@ -12648,7 +12623,7 @@ mod rebuild_window_tests {
                 heartbeat_secs: 30,
                 inventory: serde_json::json!({"host": "edge.example.com"}),
                 call_records: 0,
-                positions: crate::app::fleet_positions::Positions::default(),
+                positions: sipnab_common::positions::Positions::default(),
                 calls: None,
             })
         }
@@ -12824,7 +12799,7 @@ mod dir_sync_tests {
             write_sealed_reading(
                 &path,
                 &test_keys(1),
-                crate::app::fleet_seal::Kind::Registry,
+                sipnab_common::seal::Kind::Registry,
                 std::iter::empty(),
                 &|staged| std::fs::read(staged),
             )

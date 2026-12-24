@@ -32,7 +32,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 65 Prometheus metrics, and the listener that serves them is off by
+exports 67 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -625,7 +625,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.304",
+  "version": "0.6.0",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -634,6 +634,7 @@ opt-in flags:
   "runtime": {
     "mcp_file_root": null,         // the --mcp-file-root directory when set
     "mcp_allow_shutdown": false,
+    "mcp_allow_export": false,
     "mcp_allow_open_capture": false,
     "mcp_allow_tls_capture": false,
     "mcp_allow_save_findings": false,
@@ -756,7 +757,7 @@ It arrives as `invalid_params` (-32602) with `data.reason: "not_enabled"`.
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
 | `dry_run?` | bool? | `true` reports what would happen. `false` stops the process. | **`true`** — the safe value is the default, so stopping takes a deliberate second call. |
-| `save_to?` | string? | A bare filename inside `--mcp-file-root` to write the capture to before stopping. | sipnab writes nothing. On a live capture holding unsaved packets, the call then refuses unless `discard_unsaved` is `true`. |
+| `save_to?` | string? | A bare filename inside `--mcp-file-root` to write the capture to before stopping. Needs `--mcp-allow-export`. | sipnab writes nothing. On a live capture holding unsaved packets, the call then refuses unless `discard_unsaved` is `true`. |
 | `discard_unsaved?` | bool? | `true` accepts losing the packets a live capture holds in memory. | `false` — a live capture with unsaved packets refuses to stop. |
 
 Returns `dry_run`, `would_stop`, `live`, `unsaved`, `dialogs`, `streams`,

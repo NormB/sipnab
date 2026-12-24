@@ -56,7 +56,7 @@ struct HostsFile {
 pub struct HostEntry {
     /// The name the report shows; unique in the file.
     pub name: String,
-    /// The instance's REST API base URL, `http://` or `https://`.
+    /// The instance's REST API base URL, `https://`.
     pub url: String,
     /// A file holding the bearer token for the instance, readable by this
     /// user only.
@@ -64,6 +64,16 @@ pub struct HostEntry {
     /// A PEM CA file to trust instead of the host's bundle, for `https://`.
     #[serde(default)]
     pub ca_file: Option<PathBuf>,
+    /// Take an `http://` URL, to this machine only.
+    #[serde(default)]
+    pub allow_http: bool,
+    /// The PEM client certificate to present to an instance that asks for
+    /// one; needs `client_key_file`.
+    #[serde(default)]
+    pub client_cert_file: Option<PathBuf>,
+    /// The PEM private key of `client_cert_file`.
+    #[serde(default)]
+    pub client_key_file: Option<PathBuf>,
 }
 
 /// Parse a hosts file.
@@ -71,9 +81,10 @@ pub struct HostEntry {
 /// # Errors
 ///
 /// Not TOML, an unknown key, no `[[host]]` table, an empty or repeated
-/// name, or an empty URL. The message names the problem.
+/// name, or an empty URL. The message names the problem and its place.
 pub fn parse_hosts(text: &str) -> Result<Vec<HostEntry>, String> {
-    let file: HostsFile = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    let file: HostsFile = toml::from_str(text)
+        .map_err(|e| crate::config::toml_error(text, e).message().to_string())?;
     if file.host.is_empty() {
         return Err("the hosts file names no [[host]]".to_string());
     }
@@ -394,6 +405,12 @@ pub fn fetch(entry: &HostEntry, timeout: std::time::Duration) -> HostResult {
     fetch_with(entry, read_files(entry), timeout)
 }
 
+/// The URL of `entry` as the report shows it: one with credentials in it is
+/// refused, and is still in the report.
+fn shown_url(entry: &HostEntry) -> String {
+    super::run_provenance::redact_url_userinfo(&entry.url)
+}
+
 /// [`fetch`], with the files of `entry` already read by [`read_files`].
 /// Reads no file: this is the part that uses the network.
 #[must_use]
@@ -408,9 +425,11 @@ pub fn fetch_with(
         Err(e) => {
             // The report names what the host resolved to even when a file
             // of the entry was refused.
-            if let Ok(base) =
-                super::https_client::Endpoint::parse(&entry.url, super::https_client::UrlUse::FLEET)
-            {
+            if let Ok(base) = super::https_client::Endpoint::parse(
+                &entry.url,
+                super::https_client::UrlUse::FLEET,
+                entry.allow_http,
+            ) {
                 resolve_into(&base, &mut addresses);
             }
             Err(e)
@@ -419,7 +438,7 @@ pub fn fetch_with(
     .unwrap_or_else(Answer::Unreachable);
     HostResult {
         name: entry.name.clone(),
-        url: entry.url.clone(),
+        url: shown_url(entry),
         addresses,
         answer,
     }
@@ -434,7 +453,7 @@ pub struct HostFiles {
     /// The bearer token, checked to be one token on one line.
     token: String,
     /// The TLS client configuration, for an `https` URL.
-    tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
 }
 
 impl HostFiles {
@@ -445,20 +464,58 @@ impl HostFiles {
     }
 }
 
-/// Read the token file and the CA file of `entry`. Makes no connection and
-/// resolves no name.
+/// Read the token file, the CA file and the client certificate of `entry`.
+/// Makes no connection and resolves no name.
 ///
 /// # Errors
 ///
-/// The URL, the token file or the CA file is refused; the text is the
-/// instance's [`Answer::Unreachable`] message, and never quotes the token.
+/// The URL, the token file, the CA file or the client certificate is refused;
+/// the text is the instance's [`Answer::Unreachable`] message, and never
+/// quotes the token.
 pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
+    files_with(entry, |trust| {
+        super::https_client::client_config_with_cert(
+            entry.ca_file.as_deref(),
+            None,
+            trust,
+            crate::tls_files::identity::CertFiles {
+                cert: entry.client_cert_file.as_deref(),
+                key: entry.client_key_file.as_deref(),
+                names: crate::tls_files::identity::CertNames {
+                    cert: "client_cert_file",
+                    key: "client_key_file",
+                },
+            },
+        )
+    })
+}
+
+/// [`read_files`] for a center's drill-down into a member, which presents no
+/// client certificate and has no setting to name one.
+///
+/// # Errors
+///
+/// As [`read_files`].
+pub(crate) fn read_files_without_cert(entry: &HostEntry) -> Result<HostFiles, String> {
+    files_with(entry, |trust| {
+        super::https_client::client_config(entry.ca_file.as_deref(), None, trust)
+    })
+}
+
+/// [`read_files`], with the TLS client of an `https` URL made by `tls` from
+/// the names its trust errors carry.
+fn files_with(
+    entry: &HostEntry,
+    tls: impl FnOnce(
+        &crate::tls_files::TrustNames<'_>,
+    ) -> Result<std::sync::Arc<super::https_client::TlsClient>, String>,
+) -> Result<HostFiles, String> {
     use super::https_client::{Endpoint, UrlUse};
     use std::io::Read as _;
 
-    let base = Endpoint::parse(&entry.url, UrlUse::FLEET)?;
+    let base = Endpoint::parse(&entry.url, UrlUse::FLEET, entry.allow_http)?;
     let mut token = String::new();
-    crate::privilege::open_private_file(&entry.token_file, "token_file")?
+    sipnab_common::private_file::open_private_file(&entry.token_file, "token_file")?
         .read_to_string(&mut token)
         .map_err(|e| format!("token_file '{}': {e}", entry.token_file.display()))?;
     let token = token.trim();
@@ -469,15 +526,11 @@ pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
         ));
     }
     let tls = if base.tls {
-        Some(super::https_client::client_config(
-            entry.ca_file.as_deref(),
-            None,
-            &crate::tls_files::TrustNames {
-                ca: "ca_file",
-                extra: "ca_file",
-                issuer: "the instance's issuer",
-            },
-        )?)
+        Some(tls(&crate::tls_files::TrustNames {
+            ca: "ca_file",
+            extra: "ca_file",
+            issuer: "the instance's issuer",
+        })?)
     } else {
         None
     };
@@ -667,18 +720,19 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             json,
             timeout,
             tls_profile,
+            no_classical_tls,
             run_as,
         } => {
-            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-                tls_profile,
-                None,
-            ));
+            crate::app::bootstrap::install_tls_rules(
+                crate::config::TlsProfile::effective(tls_profile, None),
+                !no_classical_tls,
+            );
             (hosts, json, timeout, run_as)
         }
         crate::cli::fleet_args::FleetCommand::Keygen { out } => {
-            return match super::fleet_seal::write_new_key_file(
+            return match sipnab_common::seal::write_new_key_file(
                 &out,
-                &super::fleet_seal::system_draw,
+                &sipnab_common::seal::system_draw,
             ) {
                 Ok(id) => {
                     let line = format!("{}: key id {id}\n", out.display());
@@ -705,6 +759,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_client_auth,
                 tls_bind_token_to_cert,
                 tls_profile,
+                no_classical_tls,
+                plain_http,
+                insecure_plain_http_on_network,
+                allow_http,
                 retention_hours,
                 forget_after_days,
                 alert_exec,
@@ -727,10 +785,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 run_as,
             } = *flags;
             crate::app::bootstrap::init_logging_at("info");
-            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-                tls_profile,
-                None,
-            ));
+            crate::app::bootstrap::install_tls_rules(
+                crate::config::TlsProfile::effective(tls_profile, None),
+                !no_classical_tls,
+            );
             return super::fleet_center::serve(super::fleet_center::ServeArgs {
                 listen,
                 store,
@@ -746,6 +804,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                     mode: tls_client_auth,
                 },
                 bind_token_to_cert: tls_bind_token_to_cert,
+                plain_http: crate::plain_http::PlainHttp {
+                    on_network: insecure_plain_http_on_network,
+                    on_loopback: plain_http,
+                },
                 retention_hours,
                 forget_after_days,
                 alert_exec,
@@ -764,6 +826,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                     timeout: std::time::Duration::from_secs(drill_timeout_secs),
                     max_members: usize::try_from(drill_max_members).unwrap_or(usize::MAX),
                     allow_loopback: drill_allow_loopback,
+                    allow_http,
                     ask_ttl: std::time::Duration::from_secs(ask_ttl_secs),
                 },
                 audit_retention_days,
@@ -835,7 +898,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             results.extend(handles.into_iter().zip(batch).map(|(h, e)| {
                 h.join().unwrap_or_else(|_| HostResult {
                     name: e.name.clone(),
-                    url: e.url.clone(),
+                    url: shown_url(e),
                     addresses: Vec::new(),
                     answer: Answer::Unreachable("the request thread failed".to_string()),
                 })
@@ -863,6 +926,23 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A URL with credentials in it is refused, and the report shows the
+    /// instance without them.
+    #[test]
+    fn the_report_shows_a_refused_url_without_its_credentials() -> Result<(), String> {
+        let hosts = parse_hosts(
+            "[[host]]\nname = \"a\"\nurl = \"https://user:pw@a.example.net\"\ntoken_file = \"t\"\n",
+        )?;
+        let results = hosts
+            .iter()
+            .map(|entry| fetch_with(entry, read_files(entry), std::time::Duration::ZERO))
+            .collect();
+        let said = serde_json::to_string(&merge(results)).map_err(|e| e.to_string())?;
+        assert!(said.contains("@a.example.net"), "{said}");
+        assert!(!said.contains("pw"), "{said}");
+        Ok(())
+    }
 
     /// An inventory answer read from `wire`, as `ask` reads one.
     fn inventory_of(wire: &[u8]) -> Result<Answer, String> {

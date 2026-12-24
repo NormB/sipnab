@@ -1414,7 +1414,12 @@ fn serve_vcon_fetch_door(
         .arg(env!("CARGO_BIN_EXE_sipnab"))
         .args(["-N", "-q", "-I", arg(&fixture)?, "--user", "nobody"])
         .args(["-f", arg(config)?])
-        .args(["--api", "127.0.0.1:0", "--api-allow-vcon-fetch"])
+        .args([
+            "--api",
+            "127.0.0.1:0",
+            "--api-plain-http",
+            "--api-allow-vcon-fetch",
+        ])
         .args(extra)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -1656,6 +1661,7 @@ fn a_root_run_serves_both_fetch_doors_from_root_only_files() -> Result<(), TestE
         "--mcp",
         "--mcp-transport",
         "http",
+        "--mcp-plain-http",
         "--mcp-bind",
         "127.0.0.1:0",
         "--mcp-allow-vcon-fetch",
@@ -1740,6 +1746,7 @@ fn a_root_only_revocation_list_stops_a_root_run_after_the_drop() -> Result<(), T
         .args([
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-revoked-file",
             arg(&files[0])?,
         ])

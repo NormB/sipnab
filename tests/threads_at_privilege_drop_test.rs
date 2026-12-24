@@ -128,7 +128,15 @@ fn starts_a_thread(source: &str) -> bool {
 
 /// Every tracked file under `src/` that starts a thread.
 fn files_that_start_a_thread() -> Result<BTreeSet<String>, TestError> {
-    let listed = tracked::ls_files(root(), &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root(),
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut found = BTreeSet::new();
     for rel in listed.iter().filter(|rel| !rel.is_empty()) {
         if starts_a_thread(&std::fs::read_to_string(root().join(rel))?) {
@@ -213,7 +221,15 @@ fn the_page_names_every_file_whose_threads_exist_at_the_drop() -> Result<(), Tes
 
 #[test]
 fn the_calls_that_drop_are_the_four_that_were_read() -> Result<(), TestError> {
-    let listed = tracked::ls_files(root(), &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root(),
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut sites = Vec::new();
     for rel in listed.iter().filter(|rel| !rel.is_empty()) {
         if rel == "src/privilege.rs" {
@@ -374,7 +390,7 @@ mod before_the_launch {
             &["--internal-kill-worker"],
         ),
         (
-            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),",
+            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),",
             &[
                 "g729 install",
                 "g729 internal-fetch",
@@ -390,6 +406,7 @@ mod before_the_launch {
                 "fleet history",
                 "fleet calls",
                 "fleet dialogs",
+                "cert create",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:
@@ -469,7 +486,7 @@ mod before_the_launch {
             .collect()
     }
 
-    /// For each line of `text` that ends the process: that line with the three
+    /// For each line of `text` that ends the process: that line with the four
     /// code lines above it.
     fn exit_sites(text: &str) -> Vec<String> {
         let lines = code_lines(text);
@@ -477,7 +494,7 @@ mod before_the_launch {
             .iter()
             .enumerate()
             .filter(|(_, line)| EXIT_SPELLINGS.iter().any(|s| line.contains(s)))
-            .map(|(at, _)| lines[at.saturating_sub(3)..=at].join("\n"))
+            .map(|(at, _)| lines[at.saturating_sub(4)..=at].join("\n"))
             .collect()
     }
 

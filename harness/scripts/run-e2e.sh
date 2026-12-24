@@ -13,7 +13,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 CALLS="${CALLS:-3}"
 SCENARIO="${SCENARIO:-uac_pcap_g711a.xml}"
-PROXY_API="${PROXY_API:-http://127.0.0.1:8080}"
+PROXY_API="${PROXY_API:-https://127.0.0.1:8080}"
 # The relay door depends on WHICH relay is anchoring, because the two publish
 # different host ports so they can run side by side. Asked of the running
 # stack rather than assumed: a hardcoded 8081 reported "relay silent" against a
@@ -25,10 +25,12 @@ case "$RUNNING_ANCHOR" in
   rtpproxy) RELAY_PORT_DEFAULT=8082 ;;
   *)        RELAY_PORT_DEFAULT=8081 ;;
 esac
-RELAY_API="${RELAY_API:-http://127.0.0.1:$RELAY_PORT_DEFAULT}"
+RELAY_API="${RELAY_API:-https://127.0.0.1:$RELAY_PORT_DEFAULT}"
 echo "== anchor: ${RUNNING_ANCHOR:-unknown}, relay door: $RELAY_API"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT="${OUT:-$HERE/results/e2e-$STAMP.md}"
+# The clients below trust the harness's own certificate and no other.
+export SSL_CERT_FILE="$HERE/secrets/tls/ca.pem"
 
 echo "== placing $CALLS call(s) with $SCENARIO"
 # sipp exits non-zero when ANY call fails, and under `set -o pipefail` that

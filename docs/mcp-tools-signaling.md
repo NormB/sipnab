@@ -1519,7 +1519,7 @@ it, and the suppression syntax.
 | `call_id` | string | A Call-ID the store holds. | Required — the call fails. |
 | `rulesets?` | string[]? | The 16 selectors below, OR-ed together. An unknown one fails with `invalid_params` listing all 16. | The whole catalog, reported back as `rulesets: ["all"]`. |
 | `severity_min?` | string? | `info`, `notice`, `warning` or `error`. Anything else fails with `unknown severity 'x'. Valid values: info, notice, warning, error`. | `info`, so the floor drops nothing. |
-| `suppression_file?` | string? | A bare filename inside `--mcp-file-root`. A file sipnab cannot open fails with `invalid_params` rather than linting with every rule on. | sipnab walks for a `.sipnablint` beside the capture and upward to the project root. |
+| `suppression_file?` | string? | A bare filename inside `--mcp-file-root`. A file sipnab cannot open fails with `invalid_params` rather than linting with every rule on. | sipnab takes a `.sipnablint` beside the capture, and none from a directory above it. |
 
 Selectors take two forms — the catalog's own names, and one per RFC the rules
 cite:
@@ -1600,7 +1600,7 @@ packets in one:
   "suppressions": {
     "file": null,
     "findings_suppressed": 0,
-    "patterns": []
+    "pattern_count": 0
   }
 }
 ```
@@ -1632,9 +1632,9 @@ A project silences rules with a `.sipnablint` — one identifier per line, or a
 prefix ending `*`, with `#` starting a comment. [SIP conformance
 rules](sip-lint-rules.md) documents the pattern syntax.
 
-sipnab looks for one beside the capture, then climbs toward the project root
-and stops there. A capture that sits outside any project — a corpus mount, a
-share, `/tmp` — uses only a `.sipnablint` in its own directory.
+An MCP tool takes only the file beside the capture. It does not climb to the
+project root, as `--lint` does, and follows no symbolic link. The answer counts
+the patterns and does not quote them.
 `suppression_file` replaces the search, and a file it names that sipnab cannot
 open fails with `invalid_params` instead of linting with every rule on.
 
@@ -1644,7 +1644,7 @@ call includes both, even when every number is zero:
 ```jsonc
 "suppressions": {
   "file": "/srv/captures/.sipnablint",   // null when none applied
-  "patterns": ["OBS-*", "SIP-3261-8.1.1.6-MAX-FORWARDS-MISSING"],
+  "pattern_count": 2,
   "findings_suppressed": 4
 },
 "findings_withheld": { "suppressed": 4, "below_severity": 2, "capped": 0 }
@@ -1672,7 +1672,7 @@ every finding, which is the index this tool takes.
 |---|---|---|---|
 | `call_id` | string | A Call-ID the store holds. | Required — the call fails. |
 | `index` | u32 | `0` to `msg_count - 1`. Out of range fails with `invalid_params` (-32602) naming the message count. | Required — the call fails. |
-| `suppression_file?` | string? | A bare filename inside `--mcp-file-root`, exactly as [`lint_dialog`](#lint_dialog) takes it. Wins outright over the discovery walk. | sipnab walks for a `.sipnablint` beside the capture and upward. |
+| `suppression_file?` | string? | A bare filename inside `--mcp-file-root`, exactly as [`lint_dialog`](#lint_dialog) takes it. Wins outright over the file beside the capture. | sipnab takes a `.sipnablint` beside the capture. |
 
 There is no `rulesets` or `severity_min` here. Every rule that can run on one
 message runs, and the response reports the rest under `rules_not_evaluated`.
@@ -1770,7 +1770,7 @@ message runs, and the response reports the rest under `rules_not_evaluated`.
   "suppressions": {
     "file": null,
     "findings_suppressed": 0,
-    "patterns": []
+    "pattern_count": 0
   }
 }
 ```
@@ -1858,6 +1858,8 @@ with a vendor extension, and the response gives no meaning for it.
 Getting the result out of sipnab and into the next tool, the next team, or a bug report someone else can reproduce.
 
 ### `generate_repro`
+
+Needs `--mcp-allow-export` to write a file.
 
 A SIPp scenario that replays one call, built around your hypothesis of the
 cause.

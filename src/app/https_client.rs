@@ -45,6 +45,9 @@ pub struct UrlUse {
     /// The setting this surface reads credentials from, or `None` when it
     /// takes none.
     pub credentials: Option<&'static str>,
+    /// The setting that allows `http://` to this machine, as a refusal names
+    /// it, or `None` where no setting does.
+    pub allow_http: Option<&'static str>,
 }
 
 impl UrlUse {
@@ -52,62 +55,87 @@ impl UrlUse {
     pub const FORWARDER: Self = Self {
         client: "the forwarder",
         credentials: Some("--vcon-forward-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_forward] allow_http = true)"),
     };
     /// The forwarder's transparency service URL.
     pub const FORWARDER_SCITT: Self = Self {
         client: "the forwarder",
         credentials: Some("--vcon-forward-scitt-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_forward] allow_http = true)"),
     };
     /// The vCon fetcher's store URL.
     pub const FETCHER: Self = Self {
         client: "the fetcher",
         credentials: Some("--vcon-fetch-auth-file"),
+        allow_http: Some("--allow-http (or [vcon_fetch] allow_http = true)"),
     };
     /// A `[[vcon.enrich]]` service URL.
     pub const ENRICHER: Self = Self {
         client: "the enricher",
         credentials: Some("[[vcon.enrich]] auth_file"),
+        allow_http: Some("--allow-http (or allow_http = true in this [[vcon.enrich]])"),
     };
     /// An instance URL in a `sipnab fleet` hosts file.
     pub const FLEET: Self = Self {
         client: "sipnab fleet",
         credentials: Some("the host's token_file"),
+        allow_http: Some("allow_http = true in its [[host]]"),
     };
     /// A fleet member's center URL, `[fleet] report_url`.
     pub const FLEET_REPORT: Self = Self {
         client: "the fleet member",
         credentials: Some("--fleet-report-token-file"),
+        allow_http: Some("--allow-http (or [fleet] allow_http = true)"),
+    };
+    /// The URL a fleet center pulls a member at.
+    pub const FLEET_DRILL: Self = Self {
+        client: "the fleet center",
+        credentials: Some("--drill-token-dir"),
+        allow_http: Some("--allow-http"),
     };
     /// A URL sipnab reads without credentials: one named inside a vCon, a
     /// transparency service's `Location`, or the G.729 package download.
     pub const DOWNLOAD: Self = Self {
         client: "sipnab",
         credentials: None,
+        allow_http: None,
     };
 }
 
 impl Endpoint {
-    /// Whether the host is this machine: `localhost` or a loopback address.
-    ///
-    /// The one rule for where plain `http://` crosses no network: the vCon
-    /// forwarder warns off it, and a fleet member refuses off it.
-    #[must_use]
-    pub fn is_loopback(&self) -> bool {
-        self.host.eq_ignore_ascii_case("localhost")
-            || self
-                .host
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    }
-
-    /// Parse an `http://` or `https://` URL read by `user`.
+    /// Parse an `https://` URL read by `user`, or with `allow_http` an
+    /// `http://` URL to this machine.
     ///
     /// # Errors
     ///
-    /// Any other scheme, whitespace, an empty host, a bad port, credentials
-    /// in the URL (they would reach the log) or a fragment. The scheme and
-    /// credential refusals name `user`.
-    pub fn parse(url: &str, user: UrlUse) -> Result<Self, String> {
+    /// Any other scheme, `http://` without `allow_http` or to a host with an
+    /// address that is not loopback, whitespace, an empty host, a bad port,
+    /// credentials in the URL (they would reach the log) or a fragment. The
+    /// scheme and credential refusals name `user`.
+    ///
+    /// # Side effects
+    ///
+    /// Resolves the host of an allowed `http://` URL. A name that does not
+    /// resolve yet is accepted: `connect` checks each address again before
+    /// it connects to it.
+    pub fn parse(url: &str, user: UrlUse, allow_http: bool) -> Result<Self, String> {
+        let endpoint = Self::parse_text(url, user, allow_http)?;
+        if !endpoint.tls
+            && let Ok(addrs) = resolve(&endpoint)
+        {
+            check_plain_http(&endpoint, addrs.as_slice())?;
+        }
+        Ok(endpoint)
+    }
+
+    /// [`Self::parse`] without its lookup: the host of an `http://` URL is
+    /// checked only when it is an address. For a URL that another machine
+    /// sent and sipnab does not connect to.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::parse`], but for a name.
+    pub fn parse_text(url: &str, user: UrlUse, allow_http: bool) -> Result<Self, String> {
         // Every refusal below quotes the URL; none may quote its userinfo.
         let shown = crate::app::run_provenance::redact_url_userinfo(url);
         let (tls, rest) = if let Some(rest) = url.strip_prefix("https://") {
@@ -116,10 +144,17 @@ impl Endpoint {
             (false, rest)
         } else {
             let client = user.client;
-            return Err(format!(
-                "'{shown}': {client} speaks http:// and https:// only"
-            ));
+            return Err(format!("'{shown}': {client} speaks https:// only"));
         };
+        if !tls && !allow_http {
+            if let Some(setting) = user.allow_http {
+                return Err(format!(
+                    "'{shown}' is plain HTTP: use https://, or allow plain HTTP to this \
+                     machine with {setting}"
+                ));
+            }
+            return Err(format!("'{shown}' is plain HTTP: use https://"));
+        }
         if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(format!("'{shown}': a URL cannot hold whitespace"));
         }
@@ -159,12 +194,16 @@ impl Endpoint {
         } else {
             target.to_string()
         };
-        Ok(Self {
+        let endpoint = Self {
             tls,
             host: host.to_string(),
             port,
             target,
-        })
+        };
+        if let Ok(ip) = endpoint.host.parse::<std::net::IpAddr>() {
+            check_plain_http(&endpoint, &[(ip, endpoint.port).into()])?;
+        }
+        Ok(endpoint)
     }
 
     /// The port this scheme uses when the URL names none.
@@ -193,6 +232,31 @@ impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let scheme = if self.tls { "https" } else { "http" };
         write!(f, "{scheme}://{}{}", self.host_header(), self.target)
+    }
+}
+
+/// Refuse to send plain HTTP to `endpoint` unless every address of `addrs`
+/// is loopback.
+///
+/// Every address, not the one that is tried first: a name with a loopback
+/// address and another one would send the request to another machine whenever
+/// the first does not answer. Nothing is asked of an `https://` endpoint.
+///
+/// # Errors
+///
+/// The first address that is not loopback, named.
+fn check_plain_http(endpoint: &Endpoint, addrs: &[std::net::SocketAddr]) -> Result<(), String> {
+    if endpoint.tls {
+        return Ok(());
+    }
+    match addrs.iter().find(|a| !crate::net::is_loopback(a.ip())) {
+        None => Ok(()),
+        Some(addr) => Err(format!(
+            "'{}' has the address {}, which is not loopback; sipnab sends plain HTTP to this \
+             machine only. Use https://",
+            endpoint.host,
+            addr.ip()
+        )),
     }
 }
 
@@ -234,7 +298,7 @@ fn split_authority(authority: &str) -> Result<(&str, Option<&str>), String> {
 pub(crate) fn exchange<T>(
     endpoint: &Endpoint,
     timeout: Duration,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -257,10 +321,11 @@ pub(crate) fn exchange_at<T>(
     endpoint: &Endpoint,
     addrs: &[std::net::SocketAddr],
     deadline: std::time::Instant,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
+    check_plain_http(endpoint, addrs)?;
     let mut last = format!("'{}' resolved to no address", endpoint.host);
     for addr in addrs {
         let left = left_until(deadline).map_err(|e| format!("{addr}: {e}"))?;
@@ -356,7 +421,7 @@ impl<T: Read + Write + Send> Duplex for T {}
 pub(crate) fn open(
     endpoint: &Endpoint,
     timeout: Duration,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
 ) -> Result<Box<dyn Duplex>, String> {
     session(connect(endpoint, timeout)?, endpoint, tls)
 }
@@ -366,16 +431,136 @@ pub(crate) fn open(
 fn session(
     sock: Socket,
     endpoint: &Endpoint,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
 ) -> Result<Box<dyn Duplex>, String> {
     if !endpoint.tls {
         return Ok(Box::new(sock));
     }
-    let config = tls.cloned().ok_or("no TLS configuration")?;
+    let client = tls.cloned().ok_or("no TLS configuration")?;
     let name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
         .map_err(|e| format!("'{}' is not a certificate name: {e}", endpoint.host))?;
-    let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-    Ok(Box::new(rustls::StreamOwned::new(conn, sock)))
+    let conn = rustls::ClientConnection::new(Arc::clone(&client.config), name.clone())
+        .map_err(|e| e.to_string())?;
+    Ok(Box::new(TlsSession {
+        stream: rustls::StreamOwned::new(conn, sock),
+        client,
+        server: Some(name),
+    }))
+}
+
+/// What a TLS client connects with: whom it trusts, and the certificate it
+/// presents to a server that asks for one.
+#[derive(Debug)]
+pub struct TlsClient {
+    /// The rustls configuration.
+    config: Arc<rustls::ClientConfig>,
+    /// The certificate it presents, when it has one.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    identity: Option<Arc<crate::tls_files::identity::Identity>>,
+    /// The settings that name that certificate, for a client that has them.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    cert_names: Option<crate::tls_files::identity::CertNames>,
+}
+
+impl TlsClient {
+    /// Take a renewed client certificate into use. Returns how many times
+    /// that happened: a connection opened under a smaller number shows the
+    /// server an old certificate.
+    #[cfg(feature = "api")]
+    pub(crate) fn renewals(&self) -> u64 {
+        self.identity
+            .as_ref()
+            .map_or(0, |identity| identity.refresh(chrono::Utc::now()))
+    }
+
+    /// `e`, with why the server refused this client's certificate added when
+    /// that is what it is.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    fn explain(&self, e: std::io::Error) -> std::io::Error {
+        let Some(rustls::Error::AlertReceived(alert)) = crate::tls_files::rustls_error_in(&e)
+        else {
+            return e;
+        };
+        match crate::tls_files::identity::refusal(*alert, self.identity.as_deref(), self.cert_names)
+        {
+            Some(why) => std::io::Error::new(e.kind(), format!("{e}: {why}")),
+            None => e,
+        }
+    }
+
+    /// `e` as it is: this build's one client presents no certificate.
+    #[cfg(not(any(feature = "vcon", feature = "api")))]
+    fn explain(&self, e: std::io::Error) -> std::io::Error {
+        e
+    }
+
+    /// The rustls configuration, for a test that drives a handshake.
+    #[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+    pub(crate) fn config(&self) -> Arc<rustls::ClientConfig> {
+        Arc::clone(&self.config)
+    }
+}
+
+/// A TLS connection to a server. Its handshake runs inside the first read or
+/// write, so what it agreed is noted after the call that finished it.
+struct TlsSession {
+    /// The connection.
+    stream: rustls::StreamOwned<rustls::ClientConnection, Socket>,
+    /// What it was opened with.
+    client: Arc<TlsClient>,
+    /// The server's name, until the handshake has been noted.
+    server: Option<rustls::pki_types::ServerName<'static>>,
+}
+
+impl TlsSession {
+    /// Note the handshake, once it is done.
+    fn note(&mut self) {
+        if !self.stream.conn.is_handshaking()
+            && let Some(server) = self.server.take()
+        {
+            crate::tls_files::unapproved::connected(&server, &self.stream.conn);
+        }
+    }
+
+    /// `e` as the reason the connection ended.
+    ///
+    /// In TLS 1.3 a server judges the client's certificate after the client
+    /// has begun to send, so its refusal can arrive behind a reset that a
+    /// write meets first. The alert that names the reason is then still
+    /// waiting to be read.
+    fn reason(&mut self, e: std::io::Error) -> std::io::Error {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+        let mut e = e;
+        if matches!(e.kind(), BrokenPipe | ConnectionAborted | ConnectionReset) {
+            while matches!(self.stream.conn.read_tls(&mut self.stream.sock), Ok(n) if n > 0) {
+                if let Err(refused) = self.stream.conn.process_new_packets() {
+                    e = std::io::Error::new(std::io::ErrorKind::InvalidData, refused);
+                    break;
+                }
+            }
+        }
+        self.client.explain(e)
+    }
+}
+
+impl Read for TlsSession {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let got = self.stream.read(buf);
+        self.note();
+        got.map_err(|e| self.reason(e))
+    }
+}
+
+impl Write for TlsSession {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let put = self.stream.write(buf);
+        self.note();
+        put.map_err(|e| self.reason(e))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush().map_err(|e| self.reason(e))
+    }
 }
 
 /// [`exchange`] over one connection.
@@ -392,30 +577,80 @@ fn over<T>(
     read(&mut reader)
 }
 
-/// The rustls client configuration: trusting only `ca` when named, else the
-/// host's CA bundle.
+/// The TLS client of a surface that presents no certificate: trusting only
+/// `ca` when named, else the host's CA bundle, with `extra` added to it.
 ///
-/// `ca_flag` names the setting that names a CA file, for the refusal when
-/// the host has no bundle.
+/// `names` are the settings that name a CA file, for the refusal when the
+/// host has no bundle.
 pub(crate) fn client_config(
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
-) -> Result<Arc<rustls::ClientConfig>, String> {
-    client_config_for(crate::tls_files::active_profile(), ca, extra, names)
+) -> Result<Arc<TlsClient>, String> {
+    client_config_for(crate::tls_files::active_rules(), ca, extra, names)
 }
 
-/// [`client_config`] under `profile` rather than this run's.
+/// [`client_config`] under `rules` rather than this run's.
 ///
 /// # Errors
 ///
 /// As [`client_config`].
 pub(crate) fn client_config_for(
-    profile: crate::tls_files::TlsProfile,
+    rules: impl Into<crate::tls_files::TlsRules>,
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
-) -> Result<Arc<rustls::ClientConfig>, String> {
+) -> Result<Arc<TlsClient>, String> {
+    Ok(Arc::new(TlsClient {
+        config: Arc::new(trusting(rules.into(), ca, extra, names)?.with_no_client_auth()),
+        #[cfg(any(feature = "vcon", feature = "api"))]
+        identity: None,
+        #[cfg(any(feature = "vcon", feature = "api"))]
+        cert_names: None,
+    }))
+}
+
+/// [`client_config`] for a surface with settings for a client certificate:
+/// the one `files` names is presented to a server that asks for one.
+///
+/// # Errors
+///
+/// As [`client_config`], or the certificate or its key is refused.
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) fn client_config_with_cert(
+    ca: Option<&Path>,
+    extra: Option<&Path>,
+    names: &crate::tls_files::TrustNames<'_>,
+    files: crate::tls_files::identity::CertFiles<'_>,
+) -> Result<Arc<TlsClient>, String> {
+    let rules = crate::tls_files::active_rules();
+    let builder = trusting(rules, ca, extra, names)?;
+    let identity = crate::tls_files::identity::Identity::load(rules, files)?.map(Arc::new);
+    let config = match &identity {
+        Some(identity) => {
+            let mut config = builder.with_client_cert_resolver(Arc::clone(identity) as _);
+            // A resumed session keeps the certificate of the handshake it
+            // resumes, so a renewed one would not reach the server.
+            config.resumption = rustls::client::Resumption::disabled();
+            config
+        }
+        None => builder.with_no_client_auth(),
+    };
+    Ok(Arc::new(TlsClient {
+        config: Arc::new(config),
+        identity,
+        cert_names: Some(files.names),
+    }))
+}
+
+/// A rustls client configuration under `rules` that trusts what `ca`,
+/// `extra` and `names` say, before it is told what certificate to present.
+fn trusting(
+    rules: crate::tls_files::TlsRules,
+    ca: Option<&Path>,
+    extra: Option<&Path>,
+    names: &crate::tls_files::TrustNames<'_>,
+) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>, String> {
     let roots = crate::tls_files::trust_roots(
         ca,
         extra,
@@ -423,13 +658,12 @@ pub(crate) fn client_config_for(
         names,
     )
     .map_err(|e| format!("{e:#}"))?;
-    let config =
-        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(profile))
+    Ok(
+        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(rules))
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    Ok(Arc::new(config))
+            .with_root_certificates(roots),
+    )
 }
 
 /// The addresses `endpoint`'s host resolves to, with its port.
@@ -447,9 +681,12 @@ pub(crate) fn resolve(
 }
 
 /// Connect to `endpoint`, trying each address it resolves to, and set the
-/// read and write timeouts.
+/// read and write timeouts. Plain HTTP connects only when every one of those
+/// addresses is loopback, and to the address that was checked: the host is
+/// looked up once.
 fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Socket, String> {
     let addrs = resolve(endpoint)?;
+    check_plain_http(endpoint, addrs.as_slice())?;
     let mut last = format!("'{}' resolved to no address", endpoint.host);
     for addr in addrs {
         match std::net::TcpStream::connect_timeout(&addr, timeout) {
@@ -734,6 +971,86 @@ fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
 mod tests {
     use super::*;
 
+    /// `http://` needs the option, and then goes to loopback only: by
+    /// address, by a name, and by the short forms (`127.1`, `10.1`) that a
+    /// resolver reads as an address.
+    #[test]
+    fn plain_http_goes_to_this_machine_only_and_with_the_option() {
+        for (url, loopback) in [
+            ("http://127.0.0.1:8000/x", true),
+            ("http://127.0.0.2:8000/x", true),
+            ("http://[::1]:8000/x", true),
+            ("http://[::ffff:127.0.0.1]:8000/x", true),
+            ("http://localhost:8000/x", true),
+            ("http://127.1:8000/x", true),
+            ("http://120.0.0.1:8000/x", false),
+            ("http://10.0.0.1:8000/x", false),
+            ("http://10.1:8000/x", false),
+            ("http://0.0.0.0:8000/x", false),
+            ("http://[::]:8000/x", false),
+            ("http://[::ffff:10.0.0.1]:8000/x", false),
+        ] {
+            let without = Endpoint::parse(url, UrlUse::FORWARDER, false);
+            assert!(
+                without.is_err_and(|e| e.contains("--allow-http")),
+                "{url} without the option"
+            );
+            let with = Endpoint::parse(url, UrlUse::FORWARDER, true);
+            assert_eq!(with.is_ok(), loopback, "{url} with the option: {with:?}");
+            if let Err(e) = with {
+                assert!(e.contains("not loopback"), "{url}: {e}");
+            }
+        }
+        // A surface with no such option takes none.
+        let refused = Endpoint::parse("http://127.0.0.1/x", UrlUse::DOWNLOAD, false);
+        assert!(
+            refused.is_err_and(|e| e.contains("use https://")),
+            "a download takes no plain HTTP"
+        );
+    }
+
+    /// A name counts as loopback only when every address it has is: with one
+    /// other address nothing is sent, not even to the loopback one.
+    #[test]
+    fn one_other_address_refuses_the_name() -> Result<(), Box<dyn std::error::Error>> {
+        let endpoint = |scheme: &str| {
+            Endpoint::parse_text(
+                &format!("{scheme}://store.invalid/"),
+                UrlUse::FORWARDER,
+                true,
+            )
+        };
+        let loopback = std::net::SocketAddr::from(([127, 0, 0, 1], 80));
+        let other = std::net::SocketAddr::from(([10, 0, 0, 1], 80));
+        for addrs in [&[loopback, other][..], &[other, loopback], &[other]] {
+            let got = check_plain_http(&endpoint("http")?, addrs);
+            assert!(got.is_err_and(|e| e.contains("10.0.0.1")), "{addrs:?}");
+            assert!(
+                check_plain_http(&endpoint("https")?, addrs).is_ok(),
+                "HTTPS goes to any address: {addrs:?}"
+            );
+        }
+        assert!(
+            check_plain_http(&endpoint("http")?, &[loopback]).is_ok(),
+            "loopback alone is this machine"
+        );
+        Ok(())
+    }
+
+    /// The check runs again when it connects: a name that resolved to
+    /// loopback at the start and to another machine later gets nothing.
+    #[test]
+    fn a_connection_checks_the_addresses_it_uses() -> Result<(), Box<dyn std::error::Error>> {
+        // `10.1` is 10.0.0.1 to a resolver, and no address to the parser.
+        let endpoint = Endpoint::parse_text("http://10.1:9/", UrlUse::FORWARDER, true)?;
+        let got = exchange(&endpoint, Duration::from_secs(5), None, b"x", |_| Ok(()));
+        assert!(
+            got.as_ref().is_err_and(|e| e.contains("not loopback")),
+            "{got:?}"
+        );
+        Ok(())
+    }
+
     /// [`exchange_at`] goes to the addresses it is given and looks nothing
     /// up: the host here has no address at all.
     #[cfg(feature = "api")]
@@ -748,7 +1065,7 @@ mod tests {
                 let _ = sock.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
             }
         });
-        let endpoint = Endpoint::parse("http://member.invalid/", UrlUse::DOWNLOAD)?;
+        let endpoint = Endpoint::parse("http://member.invalid/", UrlUse::DOWNLOAD, true)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         let status = exchange_at(
             &endpoint,

@@ -7,7 +7,7 @@
 The example docs/prometheus-metrics.md shows is the body of show(), between the snippet
 markers; this file adds where the inputs come from and what a failure prints.
 
-SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080) and
+SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080) and
 SIPNAB_API_KEY the bearer token (default my-secret-token).
 Standard library only.
 """
@@ -17,7 +17,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE = os.environ.get("SIPNAB_URL") or "http://127.0.0.1:8080"
+BASE = os.environ.get("SIPNAB_URL") or "https://127.0.0.1:8080"
 TOKEN = os.environ.get("SIPNAB_API_KEY") or "my-secret-token"
 
 

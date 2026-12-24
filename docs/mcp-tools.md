@@ -128,15 +128,15 @@ resource.
 |---|---|---|---|
 | core | 9 | 12,439 | 62,735 |
 | signaling | 22 | 24,361 | 81,391 |
-| captures | 11 | 12,986 | 30,678 |
+| captures | 11 | 12,996 | 30,688 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
-| server | 8 | 5,992 | 40,229 |
-| vcon | 7 | 10,624 | 35,888 |
-| tls | 3 | 2,283 | 4,389 |
-| full | 82 | 93,604 | 348,051 |
+| server | 8 | 5,992 | 40,464 |
+| vcon | 7 | 10,645 | 36,138 |
+| tls | 3 | 2,281 | 4,387 |
+| full | 82 | 93,633 | 348,544 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -558,7 +558,10 @@ The rules:
 
 ### File tools — the shared rule
 
-These tools all require `--mcp-file-root <DIR>` and refuse to run without it:
+These tools all require `--mcp-file-root <DIR>` and refuse to run without it.
+The ones that write a file, `export_capture`, `export_audio`,
+`build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to`,
+also need `--mcp-allow-export`:
 
 - `list_captures`, `export_capture`, `export_audio`,
 - [`compare_captures`](mcp-tools-captures.md#compare_captures),
@@ -736,7 +739,7 @@ parse error as the message:
 | Ceiling on `limit` (clamps higher requests) | 1000 | `--mcp-max-rows` |
 | SIP body / snippet bytes | 4096 | `--mcp-max-body-bytes` |
 | Messages per `get_dialog` page | 100 | the per-call `max_messages`, up to `--mcp-max-rows` |
-| Bytes of one whole paged response | 1048576 | the per-call `max_response_bytes`, up to `--mcp-max-response-bytes` |
+| Bytes of one whole response; sipnab refuses a larger answer that has no pages | 1048576 | the per-call `max_response_bytes`, up to `--mcp-max-response-bytes` |
 
 Set the ceilings for the client that reads the answers: lower for an agent
 with a small context window, higher for a batch client that writes answers to
@@ -804,6 +807,10 @@ that has passed.
 
 ## Reproduce the examples
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 Each tool section on a bundle page names the capture its example ran against.
 Start a server on that capture, then call the tool. These two cover most of
 the examples:
@@ -811,6 +818,7 @@ the examples:
 ```bash
 # The paging examples: 1334 dialogs, no RTP.
 sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --mcp-file-root tests/pcap-samples \
        -I tests/pcap-samples/sipp-branch-scenario.pcapng
 ```
@@ -818,12 +826,13 @@ sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
 ```bash
 # The media examples: two calls (one completed, one still in progress at the end of the file) and two RTP streams.
 sipnab -N --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 \
+  --mcp-tls-cert tls/cert.pem --mcp-tls-key tls/key.pem \
        --mcp-file-root tests/pcap-samples \
        -I tests/pcap-samples/sip-rtp-g711.pcap
 ```
 
 Drive either one with the [raw HTTP test](mcp-deploy.md#test-the-http-wire-by-hand) on the deployment page, or point
-a client at `http://127.0.0.1:8731/mcp`. A loopback bind needs no token.
+a client at `https://127.0.0.1:8731/mcp`. A loopback bind needs no token.
 
 Numbers in the samples are what those captures produce. A file replay reads
 packet timestamps rather than arrival times, so jitter and MOS come out

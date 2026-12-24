@@ -74,15 +74,20 @@ the same findings as structured fields, and
 [`explain_rule`](@/docs/mcp-tools-signaling.md#explain-rule) returns one rule's
 entry.
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Over REST, `GET /v1/dialogs/{call_id}/lint` returns one call's findings. With
 a server holding the same capture:
 
 ```bash
 # Run all of these, in order.
 export SIPNAB_API_KEY="$(openssl rand -hex 32)"
-sipnab -N -I tests/pcap-samples/sip-lint-findings.pcap --api 127.0.0.1:8080 --no-cli-print --quiet &
+sipnab -N -I tests/pcap-samples/sip-lint-findings.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-cli-print --quiet &
 sleep 2
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" "http://127.0.0.1:8080/v1/dialogs/lint-clen@198.51.100.10/lint" | jq -c '{finding_count, findings: [.findings[] | {rule_id, severity, observed, expected}]}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" "https://127.0.0.1:8080/v1/dialogs/lint-clen@198.51.100.10/lint" | jq -c '{finding_count, findings: [.findings[] | {rule_id, severity, observed, expected}]}'
 kill %1
 ```
 

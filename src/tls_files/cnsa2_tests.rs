@@ -42,9 +42,10 @@ const MLDSA87: u16 = 0x0906;
 /// TLS 1.3 alone.
 const TLS13: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13];
 /// TLS 1.2 alone.
-const TLS12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
+pub(super) const TLS12: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
 /// TLS 1.3 and 1.2.
-const BOTH: &[&SupportedProtocolVersion] = &[&rustls::version::TLS13, &rustls::version::TLS12];
+pub(super) const BOTH: &[&SupportedProtocolVersion] =
+    &[&rustls::version::TLS13, &rustls::version::TLS12];
 
 // ---- Certificates ----
 
@@ -54,7 +55,7 @@ fn mldsa87() -> &'static rcgen::SignatureAlgorithm {
 }
 
 /// A CA, a server certificate and a client certificate, as files in `dir`.
-struct Pki {
+pub(super) struct Pki {
     /// Holds the files; removed on drop.
     dir: tempfile::TempDir,
     /// The CA certificate (DER).
@@ -62,11 +63,11 @@ struct Pki {
     /// The CA certificate (PEM file).
     ca_file: PathBuf,
     /// The server chain (PEM file): the leaf, then the CA.
-    cert: PathBuf,
+    pub(super) cert: PathBuf,
     /// The server key (PEM file, mode 0600).
-    key: PathBuf,
+    pub(super) key: PathBuf,
     /// The server chain (DER), the leaf first.
-    chain: Vec<CertificateDer<'static>>,
+    pub(super) chain: Vec<CertificateDer<'static>>,
     /// The server key (PKCS#8 DER).
     key_der: Vec<u8>,
     /// The client chain (DER), the leaf first.
@@ -99,7 +100,7 @@ impl Pki {
 
 /// Issue a [`Pki`]: a CA keyed with `ca_alg`, and a server and a client
 /// certificate keyed with `leaf_alg`, both signed by the CA.
-fn pki(
+pub(super) fn pki(
     ca_alg: &'static rcgen::SignatureAlgorithm,
     leaf_alg: &'static rcgen::SignatureAlgorithm,
 ) -> Result<Pki, TestError> {
@@ -192,9 +193,12 @@ fn good() -> Result<Pki, TestError> {
 // ---- Configurations ----
 
 /// sipnab's server configuration under `profile`, from `pki`'s files.
-fn sipnab_server(profile: TlsProfile, pki: &Pki) -> anyhow::Result<Arc<ServerConfig>> {
+pub(super) fn sipnab_server(
+    rules: impl Into<super::TlsRules>,
+    pki: &Pki,
+) -> anyhow::Result<Arc<ServerConfig>> {
     super::server_config_for(
-        profile,
+        rules,
         &pki.cert,
         &pki.key,
         "test TLS",
@@ -244,14 +248,18 @@ fn sipnab_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, Te
             extra: "--test-extra-ca",
             issuer: "the test server's issuer",
         },
-    )?)
+    )?
+    .config())
 }
 
 /// sipnab's client configuration under `profile`, built the way every
 /// sipnab client builds it, trusting only `pki`'s CA.
-fn profile_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, TestError> {
+pub(super) fn profile_client(
+    rules: impl Into<super::TlsRules>,
+    pki: &Pki,
+) -> Result<Arc<ClientConfig>, TestError> {
     Ok(Arc::new(
-        ClientConfig::builder_with_provider(super::provider_for(profile))
+        ClientConfig::builder_with_provider(super::provider_for(rules))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(pki.roots()?)
             .with_no_client_auth(),
@@ -260,7 +268,7 @@ fn profile_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, T
 
 /// A peer's provider: aws-lc-rs with these groups and suites, verifying
 /// every signature algorithm it knows.
-fn peer_provider(
+pub(super) fn peer_provider(
     groups: &[&'static dyn SupportedKxGroup],
     suites: &[SupportedCipherSuite],
 ) -> Arc<CryptoProvider> {
@@ -280,7 +288,7 @@ fn cnsa_peer() -> Arc<CryptoProvider> {
 }
 
 /// A peer client on `provider` and `versions`, trusting `pki`'s CA.
-fn peer_client(
+pub(super) fn peer_client(
     provider: Arc<CryptoProvider>,
     versions: &[&'static SupportedProtocolVersion],
     pki: &Pki,
@@ -310,7 +318,7 @@ fn peer_client_with_cert(
 }
 
 /// A peer server on `provider` and `versions`, presenting `pki`'s chain.
-fn peer_server(
+pub(super) fn peer_server(
     provider: Arc<CryptoProvider>,
     versions: &[&'static SupportedProtocolVersion],
     pki: &Pki,
@@ -327,7 +335,7 @@ fn peer_server(
 
 /// Which end refused a handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum End {
+pub(super) enum End {
     /// The server.
     Server,
     /// The client.
@@ -336,11 +344,11 @@ enum End {
 
 /// What one completed handshake agreed, as the client saw it.
 #[derive(Debug)]
-struct Agreed {
+pub(super) struct Agreed {
     /// The key-exchange group, as each end saw it.
-    groups: (Option<u16>, Option<u16>),
+    pub(super) groups: (Option<u16>, Option<u16>),
     /// The cipher suite, as each end saw it.
-    suites: (Option<u16>, Option<u16>),
+    pub(super) suites: (Option<u16>, Option<u16>),
     /// The protocol version.
     version: Option<ProtocolVersion>,
     /// Full, full after a HelloRetryRequest, or resumed.
@@ -353,7 +361,7 @@ struct Agreed {
 
 /// Move every record `from` wants to write into `to`, and let `to` process
 /// them; an error is `to`'s.
-fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::Error> {
+pub(super) fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::Error> {
     let mut wire = Vec::new();
     while from.wants_write() {
         if from.write_tls(&mut wire).is_err() {
@@ -372,7 +380,7 @@ fn deliver(from: &mut Connection, to: &mut Connection) -> Result<bool, rustls::E
 
 /// One handshake in memory. A refusal names the end that refused and its
 /// rustls error.
-fn handshake(
+pub(super) fn handshake(
     server: Arc<ServerConfig>,
     client: Arc<ClientConfig>,
 ) -> Result<Agreed, (End, rustls::Error)> {
@@ -1318,9 +1326,9 @@ fn f_an_unknown_profile_name_is_refused() {
 // Edge
 // =====================================================================
 
-/// E1. The hybrid default's groups are unchanged.
+/// E1. The hybrid default's groups: the two with ML-KEM, then the classical.
 #[test]
-fn e_the_hybrid_groups_are_unchanged() {
+fn e_the_hybrid_groups_are_the_named_ones() {
     let groups: Vec<NamedGroup> = super::provider_for(TlsProfile::Hybrid)
         .kx_groups
         .iter()
@@ -1330,6 +1338,7 @@ fn e_the_hybrid_groups_are_unchanged() {
         groups,
         vec![
             NamedGroup::X25519MLKEM768,
+            NamedGroup::secp256r1MLKEM768,
             NamedGroup::X25519,
             NamedGroup::secp256r1,
             NamedGroup::secp384r1,
@@ -1372,7 +1381,7 @@ fn e_the_hybrid_verify_schemes_are_unchanged() {
 fn e_no_install_means_hybrid() {
     // No lib test installs cnsa2 (see `e_install_is_once`), so the run's
     // profile here is the default.
-    assert_eq!(super::active_profile(), TlsProfile::Hybrid, "default");
+    assert_eq!(super::active_rules(), TlsProfile::Hybrid.into(), "default");
     let groups: Vec<NamedGroup> = super::provider()
         .kx_groups
         .iter()
@@ -1389,12 +1398,15 @@ fn e_no_install_means_hybrid() {
 /// refused and the first stays.
 #[test]
 fn e_install_is_once() {
-    assert!(super::install_profile(TlsProfile::Hybrid).is_ok(), "first");
     assert!(
-        super::install_profile(TlsProfile::Hybrid).is_ok(),
+        super::install_rules(TlsProfile::Hybrid.into()).is_ok(),
+        "first"
+    );
+    assert!(
+        super::install_rules(TlsProfile::Hybrid.into()).is_ok(),
         "same again"
     );
-    let err = super::install_profile(TlsProfile::Cnsa2)
+    let err = super::install_rules(TlsProfile::Cnsa2.into())
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
@@ -1403,8 +1415,8 @@ fn e_install_is_once() {
         "a change is refused: {err:?}"
     );
     assert_eq!(
-        super::active_profile(),
-        TlsProfile::Hybrid,
+        super::active_rules(),
+        TlsProfile::Hybrid.into(),
         "the first stays"
     );
 }
@@ -1473,16 +1485,16 @@ fn e_a_hybrid_listener_takes_mldsa87() -> Result<(), TestError> {
     Ok(())
 }
 
-/// E10. The hybrid ClientHello is unchanged: X25519MLKEM768 first, TLS 1.3
-/// and 1.2.
+/// E10. The hybrid ClientHello: X25519MLKEM768 first, SecP256r1MLKEM768
+/// second, then the classical groups; TLS 1.3 and 1.2.
 #[test]
-fn e_the_hybrid_hello_is_unchanged() -> Result<(), TestError> {
+fn e_the_hybrid_hello_names_its_groups_and_versions() -> Result<(), TestError> {
     let pki = good()?;
     let (_, exts) = client_hello(profile_client(TlsProfile::Hybrid, &pki)?)?;
     let groups = u16_list(ext(&exts, 10).ok_or("supported_groups")?, 2);
     assert_eq!(
         groups,
-        vec![0x11ec, 0x001d, 0x0017, 0x0018],
+        vec![0x11ec, 0x11eb, 0x001d, 0x0017, 0x0018],
         "hybrid supported_groups"
     );
     let versions = u16_list(ext(&exts, 43).ok_or("supported_versions")?, 1);
@@ -1610,12 +1622,16 @@ fn e_hybrid_checks_no_chain() -> Result<(), TestError> {
     Ok(())
 }
 
-/// E18. The profile names: `hybrid` and `cnsa2`, in that order, the same
+/// E18. The profile names: `hybrid`, `approved` and `cnsa2`, in that order, the same
 /// in the flag, the key and Display.
 #[test]
 fn e_the_profile_names() -> Result<(), TestError> {
     let names: Vec<&str> = TlsProfile::ALL.iter().map(|p| p.name()).collect();
-    assert_eq!(names, vec!["hybrid", "cnsa2"], "names and order");
+    assert_eq!(
+        names,
+        vec!["hybrid", "approved", "cnsa2"],
+        "names and order"
+    );
     for p in TlsProfile::ALL {
         assert_eq!(p.to_string(), p.name(), "Display is the name");
         let text = format!("[tls]\nprofile = \"{}\"\n", p.name());
@@ -1710,12 +1726,12 @@ fn e_the_pki_files_match_the_chain() -> Result<(), TestError> {
 #[test]
 fn e_the_startup_line_names_each_profiles_versions() {
     assert_eq!(
-        super::served_versions(TlsProfile::Hybrid),
+        super::served_versions(TlsProfile::Hybrid.into()),
         "TLS 1.2/1.3",
         "hybrid"
     );
     assert_eq!(
-        super::served_versions(TlsProfile::Cnsa2),
+        super::served_versions(TlsProfile::Cnsa2.into()),
         "TLS 1.3, CNSA 2.0 profile",
         "cnsa2 serves TLS 1.3 only"
     );

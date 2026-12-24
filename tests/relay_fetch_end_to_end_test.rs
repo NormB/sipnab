@@ -312,7 +312,13 @@ fn the_polled_reading_is_readable_over_rest() -> Result<(), TestError> {
     })?;
     let mut run = Run::start(
         &relay,
-        &["--relay-stats-interval", "1", "--api", "127.0.0.1:0"],
+        &[
+            "--relay-stats-interval",
+            "1",
+            "--api",
+            "127.0.0.1:0",
+            "--api-plain-http",
+        ],
     )?;
     assert!(
         run.wait_stderr("REST API listening on"),
@@ -391,6 +397,7 @@ fn the_polled_reading_is_readable_over_mcp_http() -> Result<(), TestError> {
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
         ],
@@ -762,7 +769,15 @@ fn relay_holdings_json_is_what_rest_returns() -> Result<(), TestError> {
     assert_eq!(done.code, Some(0), "{}", done.dump());
     let mut cli = last_json(&done)?;
 
-    let mut server = Run::start(&relay, &["--api", "127.0.0.1:0", "--api-allow-relay-query"])?;
+    let mut server = Run::start(
+        &relay,
+        &[
+            "--api",
+            "127.0.0.1:0",
+            "--api-plain-http",
+            "--api-allow-relay-query",
+        ],
+    )?;
     assert!(
         server.wait_stderr("REST API listening on "),
         "{}",
@@ -1132,10 +1147,12 @@ fn relay_sessions_is_one_answer_on_the_cli_rest_and_mcp() -> Result<(), TestErro
         &[
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-allow-relay-query",
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--mcp-allow-relay-query",
@@ -1310,10 +1327,12 @@ fn the_cap_flag_is_the_default_of_a_rest_and_an_mcp_scan() -> Result<(), TestErr
         &[
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-allow-relay-query",
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--mcp-allow-relay-query",
@@ -1438,7 +1457,7 @@ fn relay_sessions_with_no_answer_is_unreachable_and_asks_nothing_more() -> Resul
 #[test]
 fn rest_without_the_opt_in_and_a_scrape_send_nothing() -> Result<(), TestError> {
     let relay = holding_sessions()?;
-    let mut server = Run::start(&relay, &["--api", "127.0.0.1:0"])?;
+    let mut server = Run::start(&relay, &["--api", "127.0.0.1:0", "--api-plain-http"])?;
     assert!(
         server.wait_stderr("REST API listening on "),
         "{}",
@@ -1674,6 +1693,7 @@ fn a_rest_call_question_goes_to_the_engine_the_captured_sdp_names() -> Result<()
             &row,
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-allow-relay-query",
         ],
     )?;
@@ -1807,6 +1827,7 @@ fn an_mcp_call_question_goes_to_the_engine_the_captured_sdp_names() -> Result<()
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--mcp-allow-relay-query",
@@ -1967,6 +1988,7 @@ fn a_rest_call_question_goes_to_the_engine_the_newest_ng_offer_reached() -> Resu
             &sdp_row,
             "--api",
             "127.0.0.1:0",
+            "--api-plain-http",
             "--api-allow-relay-query",
         ],
     )?;
@@ -2092,6 +2114,7 @@ fn an_mcp_call_question_goes_to_the_engine_the_newest_ng_offer_reached() -> Resu
             "--mcp",
             "--mcp-transport",
             "http",
+            "--mcp-plain-http",
             "--mcp-bind",
             "127.0.0.1:0",
             "--mcp-allow-relay-query",

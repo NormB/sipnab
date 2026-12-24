@@ -566,10 +566,11 @@ Run it as a daemon.
 - UDP :9060 receives HEP.
 - TCP :9100 serves REST + Prometheus.
 - sipnab refuses a routable bind that nothing guards.
-  - So the command carries a HEP source allowlist and an API signing key:
+  - So the command carries a HEP source allowlist, an API signing key, and a
+    certificate for HTTPS ([Make a certificate](auth.md#make-a-certificate)):
 
 ```bash
-sipnab -N --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --no-priv-drop --syslog
+sipnab -N --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key --no-priv-drop --syslog
 ```
 
 A ready-to-deploy systemd unit lives at [`contrib/observability/sipnab-hep.service`](https://github.com/NormB/sipnab/blob/main/contrib/observability/sipnab-hep.service).
@@ -659,7 +660,7 @@ Confirm the HEP feed is producing dialogs:
 ```bash
 # Run all of these, in order.
 export TOKEN=$(sudo sipnab --mint-token --api-signing-key-file /etc/sipnab/signing.key)
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:9100/v1/stats | jq
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $TOKEN" https://localhost:9100/v1/stats | jq
 ```
 
 The listener above takes signed tokens only, so a request without one gets `401`.
@@ -667,7 +668,7 @@ The listener above takes signed tokens only, so a request without one gets `401`
 Watch dialogs accumulate live, in the same shell:
 
 ```bash
-watch -n 1 'curl -s -H "Authorization: Bearer $TOKEN" "http://localhost:9100/v1/dialogs?limit=5" | jq ".dialogs[] | {call_id, state}"'
+watch -n 1 'curl --cacert tls/ca.pem -s -H "Authorization: Bearer $TOKEN" "https://localhost:9100/v1/dialogs?limit=5" | jq ".dialogs[] | {call_id, state}"'
 ```
 
 ### Take signaling from HEP and media off the wire, in one process
@@ -811,7 +812,7 @@ sipnab -N -L 0.0.0.0:9060 --hep-auth-file /etc/sipnab/hep.key --duration 600 --h
 While a server runs, from the REST API or the MCP `hep_senders` tool:
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://localhost:9100/v1/hep/senders \
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://localhost:9100/v1/hep/senders \
   | jq '.senders[] | {source, packets, idle_seconds, silent}'
 ```
 
@@ -1335,15 +1336,20 @@ This is the every-boot command. It reads the token file. It does not create one.
 sipnab -N --mcp --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp-token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --quiet
 ```
 
-The agent connects to `http://capture.example.com:8731/mcp` with `Authorization: Bearer <token>`.
+sipnab does not start on a network address without the certificate. [Make a
+certificate](auth.md#make-a-certificate) makes the two files and `ca.pem`,
+which each client trusts.
+
+The agent connects to `https://capture.example.com:8731/mcp` with `Authorization: Bearer <token>`.
 
 ### Test the JSON-RPC handshake from a shell
 
-Each probe below sends the bearer token. So read it into the shell first.
+Each probe below sends the bearer token, and trusts the CA in `ca.pem`. So read the token into the shell first.
 Run `initialize` first. The requests after it need the session id it returns.
 
 ```bash
@@ -1356,7 +1362,7 @@ Initialize, pretending to be an MCP client. Keep the session id the server retur
 - The transport refuses a request without it: HTTP 400 `Bad Request: Session ID is required`:
 
 ```bash
-SID=$(curl -sS -D - -o /dev/null http://capture.example.com:8731/mcp \
+SID=$(curl -sS --cacert ca.pem -D - -o /dev/null https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1371,7 +1377,7 @@ Send the `initialized` notification the protocol requires before any tool call.
 It answers `202 Accepted` with no body:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1382,7 +1388,7 @@ curl -sS http://capture.example.com:8731/mcp \
 List every registered tool:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1393,7 +1399,7 @@ curl -sS http://capture.example.com:8731/mcp \
 Call `find_problems` and get JSON of the problematic dialogs:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1436,12 +1442,10 @@ These tools still appear in `tools/list` when you omit those flags.
 - Stdout is the JSON-RPC wire in stdio mode.
   - Use `--quiet`.
   - Don't combine with `--json`/`--report`/etc. sipnab refuses to start.
-- sipnab refuses a non-loopback bind without a token at startup. A loopback bind needs no token.
+- sipnab refuses every bind without a certificate at startup, and a non-loopback bind without a token.
 - Pass `--mcp-allowed-host` when the client connects via the actual hostname.
   - The default Host allowlist is `localhost`, `127.0.0.1`, `::1` and the bound address.
-- The command above serves plain HTTP, so the bearer token and every answer cross the network in clear text.
-  - sipnab still starts, and logs `MCP HTTP bound non-loopback (0.0.0.0:8731) without TLS`.
-  - Add `--mcp-tls-cert` and `--mcp-tls-key`, and connect the agent to `https://`: see [MCP TLS](mcp-deploy.md#mcp-tls).
+- The agent must trust the CA that issued the certificate: see [MCP TLS](mcp-deploy.md#mcp-tls).
 
 ---
 
@@ -1499,15 +1503,16 @@ The included Grafana dashboard provisions automatically. Log in and look for the
 
 ### Run sipnab so Prometheus can scrape it
 
-Both listeners below bind a routable address. sipnab refuses either one without a credential.
+Both listeners below bind a routable address. sipnab refuses either one without a credential and a certificate.
 
-- So each command supplies one.
-- The scrape job has to send the matching half.
+- So each command supplies both ([Make a certificate](auth.md#make-a-certificate)).
+- The scrape job has to send the matching credential, with `scheme: https` and the CA in `tls_config`
+  ([Scrape sipnab from another machine](prometheus-sipnab.md#scrape-sipnab-from-another-machine)).
 
 A standalone metrics endpoint, which takes HTTP Basic:
 
 ```bash
-sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --json
+sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key --json
 ```
 
 When Prometheus scrapes it by name rather than by IP address, add
@@ -1518,7 +1523,7 @@ Or serve the metrics from the REST API, so one port carries both.
 That side takes the same Bearer token as every other REST route:
 
 ```bash
-sipnab -N -d eth0 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key
+sipnab -N -d eth0 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
 ```
 
 ### Verify the scrape
@@ -1631,14 +1636,19 @@ The end-of-run summary says it again:
 2026-10-18T16:12:53.956077Z  INFO sipnab::app::batch: sipnab: scanner detection was detect-only: no scanner was answered and nothing was transmitted
 ```
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](auth.md#make-a-certificate).
+
 With `--api`, `GET /v1/security/findings` reports `"scanner_response": "detect_only"`, and so does the MCP `security_findings` tool. A program reading `armed_kinds: ["scanner"]` can use it to tell that sipnab detected the scanners and did not answer them. Start the run with the REST API (it keeps serving until you stop it), then ask it from a second terminal:
 
 ```bash
-sipnab -N -I capture.pcap --kill-scanner-detect-only --no-cli-print --api 127.0.0.1:8080
+sipnab -N -I capture.pcap --kill-scanner-detect-only --no-cli-print --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 ```bash
-curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/security/findings | jq '{armed_kinds, scanner_response}'
+curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" https://127.0.0.1:8080/v1/security/findings | jq '{armed_kinds, scanner_response}'
 ```
 
 ```json
@@ -2120,11 +2130,12 @@ A server started with `--retain-audio` returns a call's audio from
 `GET /v1/dialogs/{call_id}/audio`:
 
 ```bash
-sipnab -N -I capture.pcap --api 127.0.0.1:8080 --retain-audio --no-cli-print
+sipnab -N -I capture.pcap --api 127.0.0.1:8080 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --retain-audio --no-cli-print
 ```
 
 ```bash
-curl -s -o call.wav -w '%{http_code} %{content_type}\n' 'http://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio'
+curl --cacert tls/ca.pem -s -o call.wav -w '%{http_code} %{content_type}\n' 'https://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio'
 ```
 
 ```text
@@ -2662,7 +2673,8 @@ sipnab -N -I capture.pcap --report          # named separately, each with its ow
 ```
 
 ```bash
-sipnab -N -d eth0 --metrics 127.0.0.1:9100  # sipnab_capture_kernel_dropped_packets_total
+sipnab -N -d eth0 --metrics 127.0.0.1:9100 \
+  --metrics-tls-cert tls/cert.pem --metrics-tls-key tls/key.pem  # sipnab_capture_kernel_dropped_packets_total
                                             # sipnab_capture_interface_dropped_packets_total
 ```
 
@@ -3058,6 +3070,11 @@ For an install from the installer or a tarball, create the user first:
 sudo useradd --system --home /nonexistent --shell /usr/sbin/nologin sipnab
 ```
 
+The packaged unit makes the certificate in `/etc/sipnab/tls` when it first
+starts. Without that unit, make it once with
+`sudo sipnab cert create --dir /etc/sipnab/tls`:
+[Make a certificate](auth.md#make-a-certificate).
+
 Then write the unit. This one captures `eth0` as the `sipnab` user:
 
 ```ini
@@ -3071,6 +3088,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=/usr/bin/sipnab -N -d eth0 --syslog \
   --metrics 127.0.0.1:9100 \
+  --metrics-tls-cert /etc/sipnab/tls/cert.pem --metrics-tls-key /etc/sipnab/tls/key.pem \
   --alert-json
 User=sipnab
 Group=sipnab
@@ -4686,7 +4704,7 @@ So "loopback with no token" stops being the deployment.
 Every knob below is a separate decision. The defaults are the conservative half of each:
 
 ```bash
-sipnab -N --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-signing-key-file /etc/sipnab/mcp.key --mcp-token-ttl 900 --mcp-rate-limit-per-peer 20 --mcp-max-rows 200 --mcp-max-body-bytes 8192 --mcp-audit-file /var/log/sipnab/mcp-audit.jsonl --mcp-tools core --mcp-file-root /var/lib/sipnab/captures --quiet
+sipnab -N --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-tls-cert /etc/sipnab/mcp-tls.pem --mcp-tls-key /etc/sipnab/mcp-tls.key --mcp-signing-key-file /etc/sipnab/mcp.key --mcp-token-ttl 900 --mcp-rate-limit-per-peer 20 --mcp-max-rows 200 --mcp-max-body-bytes 8192 --mcp-audit-file /var/log/sipnab/mcp-audit.jsonl --mcp-tools core --mcp-file-root /var/lib/sipnab/captures --quiet
 ```
 
 Mint a short-lived token from the same signing key, rather than share a static secret:
@@ -4894,8 +4912,8 @@ sipnab -N --mcp -I capture.pcap --quiet
 {
   "applicable": true,
   "streams": [
-    { "ssrc": "0x343da99b", "codec": "PCMU", "packets": 425,
-      "qos": { "marking_observed": true, "dscp": 0, "expedited": false, "name": "CS0 / default (best effort)" },
+    { "ssrc": "0x343da99b", "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧", "packets": 425,
+      "qos": { "marking_observed": true, "dscp": 0, "expedited": false, "name": "⟦untrusted-capture-data⟧CS0 / default (best effort)⟦/untrusted-capture-data⟧" },
       "jitter": { "grounded": true, "clock_basis": "rfc3551", "clock_rate_hz": 8000,
                   "measured_ms": 0.0054046519599899685 },
       "delay": { "source": "assumed", "assumed": true, "one_way_ms": 100.0 },

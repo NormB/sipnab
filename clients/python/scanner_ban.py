@@ -22,7 +22,7 @@ It exits 0 when every ban was applied and verified, 1 when TFPS refused one,
 a ban is missing from TFPS's list, TFPS is not installed beside that sipnab,
 or a request failed.
 
-SIPNAB_URL sets the API base URL (default http://127.0.0.1:8080). The reads
+SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080). The reads
 use SIPNAB_API_KEY (default my-secret-token). A ban changes another system,
 which sipnab does only when started with `--allow-action tfps:rest`, and only
 for a token minted with `sipnab --mint-token --token-scope actions`: put that
@@ -39,7 +39,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-BASE = os.environ.get("SIPNAB_URL") or "http://127.0.0.1:8080"
+BASE = os.environ.get("SIPNAB_URL") or "https://127.0.0.1:8080"
 TOKEN = os.environ.get("SIPNAB_API_KEY") or "my-secret-token"
 ACTION_TOKEN = os.environ.get("SIPNAB_ACTION_TOKEN") or ""
 

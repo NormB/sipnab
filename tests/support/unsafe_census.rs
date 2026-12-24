@@ -463,3 +463,28 @@ fn test_only_files(root: &Path, scans: &BTreeMap<&PathBuf, FileScan>) -> BTreeSe
         }
     }
 }
+
+/// The source trees of the code every sipnab links, relative to the
+/// repository: its own, and the crate it shares with the other programs.
+const SHIPPED_ROOTS: [&str; 2] = ["src", "crates/sipnab-common/src"];
+
+/// [`census`] over [`SHIPPED_ROOTS`] of the repository at `repo`, summed. The
+/// per-file map is keyed by the path relative to `repo`.
+///
+/// # Errors
+/// As [`census`].
+pub fn shipped_census(repo: &Path) -> Result<(usize, usize, BTreeMap<String, usize>), TestError> {
+    let (mut raw, mut non_test, mut per_file) = (0, 0, BTreeMap::new());
+    for root in SHIPPED_ROOTS {
+        let (r, n, files) = census(&repo.join(root))?;
+        let above = root.trim_end_matches("src");
+        raw += r;
+        non_test += n;
+        per_file.extend(
+            files
+                .into_iter()
+                .map(|(f, count)| (format!("{above}{f}"), count)),
+        );
+    }
+    Ok((raw, non_test, per_file))
+}

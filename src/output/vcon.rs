@@ -88,9 +88,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use sha2::{Digest, Sha256, Sha512};
 
 use crate::analysis::{CaptureAnalysis, CaptureFacts, Severity};
+use crate::crypto::Sha256;
 use crate::output::vcon_schema::Syntax;
 use crate::provenance::node_name;
 use crate::rtp::audio_export::DialogAudio;
@@ -1644,9 +1644,7 @@ pub fn sealed_json(
 ///   sent. [`sealed_json`] produces it.
 #[must_use]
 pub fn container_digest(bytes: &[u8]) -> String {
-    use sha2::Digest as _;
-
-    sha2::Sha256::digest(bytes)
+    crate::crypto::sha256(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -3371,7 +3369,7 @@ fn place_recording(
 /// value that maps to this one; a digest of the encoded text is a number
 /// nothing outside this container could reproduce.
 pub fn content_hash(media: &[u8]) -> String {
-    let digest = Sha512::digest(media);
+    let digest = crate::crypto::sha512(media);
     format!("{CONTENT_HASH_PREFIX}{}", URL_SAFE_NO_PAD.encode(digest))
 }
 
@@ -5360,7 +5358,7 @@ impl UuidDomain {
     /// refuses the name.
     pub fn new(fqhn: &str) -> Result<Self, &'static str> {
         let name = crate::config::normalize_uuid_domain(fqhn)?;
-        let digest = <sha1::Sha1 as sha1::Digest>::digest(name.as_bytes());
+        let digest = crate::crypto::sha1_for_names(name.as_bytes());
         let mut top = [0u8; 8];
         top.copy_from_slice(&digest[..8]);
         Ok(Self {
@@ -5487,7 +5485,7 @@ fn dialog_seed(key: &str, capture_id: &str) -> [u8; 32] {
     seed.update(key.as_bytes());
     seed.update([0x1e]);
     seed.update(capture_identity_key(capture_id).as_bytes());
-    seed.finalize().into()
+    seed.finish()
 }
 
 /// The UUIDv8 octets for a 48-bit timestamp, a 12-bit `rand_a` and a 62-bit
@@ -5639,7 +5637,7 @@ fn node_uuid(started: DateTime<Utc>, key: &str, capture_id: &str, node: &str) ->
     seed.update(key.as_bytes());
     seed.update([0x1e]);
     seed.update(capture_id.as_bytes());
-    let seed = seed.finalize();
+    let seed = seed.finish();
     let rand_a = u16::from_be_bytes([seed[0], seed[1]]) >> 4;
     // Version 8 in the high nibble of octet 6, per RFC 9562 §4.2.
     bytes[6] = 0x80 | u8::try_from(rand_a >> 8).unwrap_or(0);
@@ -5669,7 +5667,7 @@ fn node_uuid(started: DateTime<Utc>, key: &str, capture_id: &str, node: &str) ->
     host.update(key.as_bytes());
     host.update([0x1e]);
     host.update(capture_id.as_bytes());
-    let host = host.finalize();
+    let host = host.finish();
     let mut top = [0u8; 8];
     top.copy_from_slice(&host[..8]);
     let rand_b = u64::from_be_bytes(top) >> 2;
@@ -5779,7 +5777,7 @@ fn revision_seed(base: &str, revision: u32) -> [u8; 32] {
     seed.update(base.as_bytes());
     seed.update([0x1e]);
     seed.update(revision.to_be_bytes());
-    seed.finalize().into()
+    seed.finish()
 }
 
 /// The capture identity a uuid is seeded from, with one file spelled one way.
@@ -11969,9 +11967,9 @@ mod tests {
     /// The high 62 bits of SHA-1 over `name`, computed here rather than by the
     /// exporter, as the 64-bit value of octets 8 to 15 with variant `10`.
     fn sha1_custom_c(name: &str) -> u64 {
-        let digest = <sha1::Sha1 as sha1::Digest>::digest(name.as_bytes());
+        let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, name.as_bytes());
         let mut top = [0u8; 8];
-        top.copy_from_slice(&digest[..8]);
+        top.copy_from_slice(&digest.as_ref()[..8]);
         (0b10_u64 << 62) | (u64::from_be_bytes(top) >> 2)
     }
 
@@ -12013,7 +12011,8 @@ mod tests {
     fn a_domain_uuid_follows_the_section_4_1_2_layout() -> Result<(), TestError> {
         // The digest the test recomputes is SHA-1: RFC 3174's first vector.
         assert_eq!(
-            <sha1::Sha1 as sha1::Digest>::digest(b"abc")
+            ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, b"abc")
+                .as_ref()
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>(),

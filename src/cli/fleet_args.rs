@@ -48,10 +48,15 @@ pub enum FleetCommand {
               value_parser = clap::value_parser!(u64).range(1..=300))]
         timeout: u64,
         /// TLS profile of the connections to the instances: hybrid
-        /// (default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024
-        /// and ML-DSA-87 only).
+        /// (default), approved (no X25519 alone, no ChaCha20-Poly1305) or
+        /// cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87
+        /// only).
         #[arg(long, value_name = "PROFILE")]
         tls_profile: Option<crate::config::TlsProfile>,
+        /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+        /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+        #[arg(long)]
+        no_classical_tls: bool,
         /// The user to run as when started as root.
         #[command(flatten)]
         run_as: RunAs,
@@ -258,10 +263,14 @@ pub struct CenterFlags {
     #[arg(long, value_name = "SECS", default_value_t = 30,
           value_parser = clap::value_parser!(u64).range(1..=300))]
     pub timeout: u64,
-    /// TLS profile of the connection to the center: hybrid (default) or
-    /// cnsa2.
+    /// TLS profile of the connection to the center: hybrid (default),
+    /// approved or cnsa2.
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
+    /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+    /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    #[arg(long)]
+    pub no_classical_tls: bool,
     /// The user to run as when started as root.
     #[command(flatten)]
     pub run_as: RunAs,
@@ -384,8 +393,8 @@ pub fn parse_day(text: &str) -> Result<chrono::NaiveDate, String> {
 /// The flags of `sipnab fleet serve`.
 #[derive(clap::Args, Debug)]
 pub struct ServeFlags {
-    /// The address to serve on, `HOST:PORT`. Anything but loopback needs
-    /// `--tls-cert` and `--tls-key`.
+    /// The address to serve on, `HOST:PORT`. Needs `--tls-cert` and
+    /// `--tls-key`, or on a loopback address `--plain-http`.
     #[arg(long, value_name = "ADDR")]
     pub listen: String,
     /// The store file. Created with mode 0600; refused when other users
@@ -424,6 +433,21 @@ pub struct ServeFlags {
     /// account's group).
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<String>,
+    /// Serve plain HTTP on a loopback address, without `--tls-cert`: for a
+    /// TLS proxy on this machine. The center logs a warning at each start.
+    #[arg(long)]
+    pub plain_http: bool,
+    /// Serve plain HTTP on an address that is not loopback, without
+    /// `--tls-cert`: only for a TLS proxy in front, as in a container.
+    /// Members' tokens and call data then cross that network in clear text,
+    /// and the center logs a warning at each start.
+    #[arg(long)]
+    pub insecure_plain_http_on_network: bool,
+    /// Pull a member's calls at an `http://` URL, to this machine only: every
+    /// address its host resolves to must be loopback. For
+    /// `--drill-allow-loopback`.
+    #[arg(long)]
+    pub allow_http: bool,
     /// Require each member to present a TLS client certificate issued
     /// by a CA in this PEM file, as well as its token. Needs
     /// `--tls-cert`. Alone it means `--tls-client-auth required`.
@@ -439,11 +463,16 @@ pub struct ServeFlags {
     /// `--tls-client-auth required`. A `fleet-admin` token needs it always.
     #[arg(long, value_name = "NAME")]
     pub tls_bind_token_to_cert: Option<crate::config::CertBinding>,
-    /// TLS profile of the listener: hybrid (default) or cnsa2 (TLS 1.3,
+    /// TLS profile of the listener: hybrid (default), approved (no X25519
+    /// alone, no ChaCha20-Poly1305) or cnsa2 (TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; the
     /// certificate and key must be ML-DSA-87).
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
+    /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+    /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    #[arg(long)]
+    pub no_classical_tls: bool,
     /// Hours call records wait in the intake for a filing, and
     /// heartbeats are kept in the history store.
     #[arg(long, value_name = "HOURS", default_value_t = 72,
@@ -646,6 +675,41 @@ impl Encryption {
                  encryption; `sealed` is the one value it runs under",
                 self.as_str()
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Encryption;
+
+    #[test]
+    fn sealed_is_available_in_this_build() {
+        assert_eq!(
+            Encryption::Sealed.unavailable(),
+            None,
+            "sealed runs in this build"
+        );
+        assert_eq!(
+            Encryption::default(),
+            Encryption::Sealed,
+            "sealed is the default"
+        );
+    }
+
+    #[test]
+    fn modular_and_both_say_this_build_cannot_run_them() {
+        for mode in [Encryption::Modular, Encryption::Both] {
+            let why = mode.unavailable().unwrap_or_default();
+            assert!(
+                why.contains(&format!("--store-encryption {}", mode.as_str())),
+                "{why}"
+            );
+            assert!(
+                why.contains("sealed"),
+                "it names the value that works: {why}"
+            );
+            assert!(!why.contains("  "), "one line, single spaces: {why}");
         }
     }
 }

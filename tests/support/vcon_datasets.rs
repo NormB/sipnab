@@ -431,13 +431,15 @@ pub fn fetch_round_trip(
     std::fs::set_permissions(&auth_file, std::fs::Permissions::from_mode(0o600))?;
     let settings = FetchSettings {
         url: read_url(
-            &Endpoint::parse(&format!("{}/{{uuid}}", store.base), UrlUse::FETCHER)?,
+            &Endpoint::parse(&format!("{}/{{uuid}}", store.base), UrlUse::FETCHER, true)?,
             StoreKind::Generic,
         )?,
         kind: StoreKind::Generic,
         auth: AuthHeader::read_file_for(&auth_file, "--vcon-fetch-auth-file", StoreKind::Generic)?,
         ca: None,
         extra_ca: None,
+        client_cert: None,
+        client_key: None,
         timeout: Duration::from_secs(30),
         limits: FetchLimits {
             response_head: 64 * 1024,

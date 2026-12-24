@@ -115,7 +115,7 @@ decompression, and file names chosen by its author.
 | A member named `../../etc/cron.d/x` writes outside the extraction directory. | sipnab never uses a member's name as a path. It writes each member to a name it generates (`m00003.pcap`) inside a private temporary directory, creates the file exclusively with owner-only permissions, and never materializes links, device nodes or named pipes. | [`src/capture/archive/mod.rs::ExtractDir`](https://github.com/NormB/sipnab/blob/main/src/capture/archive/mod.rs) |
 | An output option points at an input and destroys the evidence. | sipnab compares canonical paths, after resolving symlinks and `..`, and refuses before it opens anything for writing. | [`src/capture/output_guard.rs::canonical_target`](https://github.com/NormB/sipnab/blob/main/src/capture/output_guard.rs) |
 | A pcapng file embeds TLS secrets that travel with a shared copy. | sipnab reads Decryption Secrets Blocks so it can decrypt, and `--strip-secrets` writes a copy with every one removed, for use before anyone shares a capture. | [`src/capture/pcapng_meta.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/pcapng_meta.rs), [`src/cli.rs`](https://github.com/NormB/sipnab/blob/main/src/cli.rs) (`strip_secrets`) |
-| An archive password leaks through the process list, a URL or a readable file. | `--archive-password` prints a warning naming the safer options on every use. sipnab refuses a password file you own that other users can read. The REST API refuses a password in a query string and limits wrong guesses to five per token and archive in 15 minutes. | [`src/capture/archive/password.rs::INLINE_WARNING`](https://github.com/NormB/sipnab/blob/main/src/capture/archive/password.rs), [`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/output/api.rs::refuse_password_in_url_mw`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/api.rs::ARCHIVE_WRONG_LIMIT`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| An archive password leaks through the process list, a URL or a readable file. | `--archive-password` prints a warning naming the safer options on every use. sipnab refuses a password file you own that other users can read. The REST API refuses a password in a query string and limits wrong guesses to five per token and archive in 15 minutes. | [`src/capture/archive/password.rs::INLINE_WARNING`](https://github.com/NormB/sipnab/blob/main/src/capture/archive/password.rs), [`crates/sipnab-common/src/private_file.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/private_file.rs), [`src/output/api.rs::refuse_password_in_url_mw`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/api.rs::ARCHIVE_WRONG_LIMIT`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 
 ## HEP senders
 
@@ -182,13 +182,13 @@ command of its own, with its own listener.
 
 | Threat | Mitigation | Where |
 |---|---|---|
-| A member's token and records cross the network in clear text. | The center refuses a `--listen` address other than loopback without `--tls-cert` and `--tls-key`, and exits 2. Its listener is the REST API's, so the key-file checks, the handshake limits and the key exchange of the REST API apply to it. | [`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::prepare_listener`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| A member's token and records cross the network in clear text. | The center refuses to start without `--tls-cert` and `--tls-key`, and exits 2. Its listener is the REST API's, so the key-file checks, the handshake limits and the key exchange of the REST API apply to it. | [`src/plain_http.rs::refusal`](https://github.com/NormB/sipnab/blob/main/src/plain_http.rs), [`src/output/api.rs::prepare_listener`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | Anyone who reaches the port reports to the center or reads the fleet. | Each of the center's four routes needs a bearer token signed with the key in `--signing-key-file`, which the command requires. `POST /v1/fleet/ingest` takes only a `fleet-report` token, and that token's id names the member. `--tls-client-ca` also requires a member certificate from the operator's own CA ([Require member certificates on a fleet center](mtls.md#require-member-certificates-on-a-fleet-center)). | [`src/app/fleet_center.rs::ingest`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::verify_bearer`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | A web page uses DNS rebinding to reach a loopback center through a browser. | The center applies the REST API's `Host` allowlist; `--allowed-host` adds the name members use. | [`src/output/api.rs::with_host_allowlist`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | One address, many addresses or one member token floods the center. | Before it reads a body the center holds at most 256 requests at once, charges each request to a limit per network (an IPv4 address or an IPv6 `/64`) that forgets the network heard from longest ago instead of refusing a new one, checks the token, charges the token's id to the same limit (100 requests per second unless `--rate-limit-per-peer` says otherwise), and checks the member's budget of 4 MiB and 2,000 records a second. It bounds the time a request's headers and an ingest body take to 30 seconds each. It refuses an ingest body over 4 MiB or 1,000 records, an inventory over 64 KiB and a call over 256 KiB. One member holds at most a quarter of the intake (64 MiB unless `--intake-high-water-mib` says otherwise), the center refuses an append past either with `503` rather than pushing other members' records out, the center removes no record it acknowledged for room, and `--history-max-gib` bounds the history store. | [`src/app/fleet_gate.rs`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_gate.rs), [`src/app/fleet_center.rs::MAX_INGEST_BYTES`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/app/fleet_intake.rs::DEFAULT_INTAKE_BYTES`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_intake.rs) |
-| The stored records leak from a disk or a backup. | The center refuses to start without `--store-key-file`, and seals every file it stores with AES-256-GCM under that key. It refuses a store file of its own user that other users can read or write. | [`src/app/fleet_center.rs::store_keys`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/app/fleet_seal.rs::wrap`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_seal.rs), [`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) |
+| The stored records leak from a disk or a backup. | The center refuses to start without `--store-key-file`, and seals every file it stores with AES-256-GCM under that key. It refuses a store file of its own user that other users can read or write. | [`src/app/fleet_center.rs::store_keys`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`crates/sipnab-common/src/seal.rs::wrap`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/seal.rs), [`crates/sipnab-common/src/private_file.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/private_file.rs) |
 | Another local user reads a member's token or spool key. | A member refuses a `--fleet-report-token-file` or a `[fleet] spool_key_file` that other users can read or write. | [`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs), [`src/app/fleet_member.rs::read_spool_key`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs) |
-| A member clock far ahead, or one forged future record, makes the member's later records duplicates. | The center decides a duplicate by member, stream and position only, never by the member's clock. It counts each member's duplicates in the members answer and logs them. | [`src/app/fleet_positions.rs::Positions`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_positions.rs), [`src/app/fleet_center.rs::Duplicates`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs) |
+| A member clock far ahead, or one forged future record, makes the member's later records duplicates. | The center decides a duplicate by member, stream and position only, never by the member's clock. It counts each member's duplicates in the members answer and logs them. | [`crates/sipnab-common/src/positions.rs::Positions`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/positions.rs), [`src/app/fleet_center.rs::Duplicates`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs) |
 | A defect in the center reaches files beyond its store, or a program it runs gains privileges. | Every `sipnab fleet` command sets no-new-privs. After the privilege drop, `fleet serve` installs a Landlock ruleset that reaches the directory of `--store` and the directory of `--revoked-file` only; `--sandbox required` refuses to start without it. | [`src/main.rs::run_fleet_command`](https://github.com/NormB/sipnab/blob/main/src/main.rs), [`src/app/fleet_center.rs::install_sandbox`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs) |
 | A reader of one trust domain reads the members of another. | A reader token minted with `--token-members` patterns reaches the matching members only, on every reader route: each answer leaves the others out, and a question naming one gets `403`. | [`src/auth.rs::MemberScope`](https://github.com/NormB/sipnab/blob/main/src/auth.rs), [`src/app/fleet_history.rs::reads_member`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_history.rs) |
 | Any MCP caller of scope `read` reads the fleet through the center file's token. | The MCP fleet tools ask the center only with `[fleet] mcp_tools = true` beside `[fleet] center_file`. | [`src/config.rs::mcp_center_file`](https://github.com/NormB/sipnab/blob/main/src/config.rs) |
@@ -232,7 +232,7 @@ covers the options.
 | A crash writes keys into a core file. | With any key option present, sipnab turns off core dumps for itself (`PR_SET_DUMPABLE`) and exits if that fails, unless `--allow-coredump` says otherwise. | [`src/privilege.rs::disable_core_dumps`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/app/bootstrap.rs`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs) |
 | The kernel writes keys to swap. | sipnab locks its memory with `mlockall`. If the host's `RLIMIT_MEMLOCK` forbids that, it logs a warning and continues. | [`src/privilege.rs::lock_key_memory`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) |
 | Keys linger in freed memory. | Key-log entries, key-log read buffers and derived SRTP session keys wipe themselves on drop. | [`src/capture/tls.rs::zeroize_material`](https://github.com/NormB/sipnab/blob/main/src/capture/tls.rs), [`src/capture/keylog_source.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/keylog_source.rs), [`src/rtp/srtp.rs::DerivedSessionKeys`](https://github.com/NormB/sipnab/blob/main/src/rtp/srtp.rs) |
-| A private key reaches a log line. | The RSA key type prints as `RsaKey(<redacted>)`, and a parse error never echoes key bytes. | [`src/capture/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/rsa_key.rs) |
+| A private key reaches a log line. | The RSA key type prints as `RsaKey(<redacted>)`, and a parse error never echoes key bytes. | [`src/analysis_crypto/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/analysis_crypto/rsa_key.rs) |
 | A libpcap defect reads another run's key log. | The opt-in Landlock sandbox (`--sandbox best-effort` or `required`) limits which paths the process can open after startup. | [`src/sandbox.rs::install`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs) |
 
 ## Configuration files and the command line
@@ -284,19 +284,23 @@ Each item below is a threat the code does not fully answer today.
 - An operator who needs protection against one of these has to supply it
   outside sipnab.
 
-- **TLS is opt-in on the listeners of a capture run.**
+- **An operator can allow plain HTTP.**
   - The REST API, HTTP MCP and the metrics endpoint serve HTTPS only when
     given a certificate and key. These come from `--api-tls-cert`,
     `--mcp-tls-cert`, `--metrics-tls-cert` and their key flags, or the
     `tls_cert` / `tls_key` keys in `sipnab.toml`
     ([`src/cli.rs::tls_settings_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs)).
     The HEP listener uses TLS only with `--hep-listen-transport tls`.
-  - Without them, the REST API, HTTP MCP and the metrics endpoint log a
-    warning on a non-loopback bind but still start.
-  - The fleet center is the exception: it refuses a non-loopback `--listen`
-    without TLS
-    ([`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs)).
-  - Without TLS or a reverse proxy, these cross the network in clear text:
+  - Without them, the REST API, HTTP MCP, the metrics endpoint and the fleet
+    center do not start, on loopback too
+    ([`src/plain_http.rs::refusal`](https://github.com/NormB/sipnab/blob/main/src/plain_http.rs)).
+  - `--api-plain-http` and the same option of the other listeners allow it on
+    loopback. While sipnab is down, any local program can then take the port
+    and read the tokens clients send.
+  - `--api-insecure-plain-http-on-network` and the same option of the other
+    listeners allow it on any address, for a TLS proxy in front. sipnab logs a
+    warning at each start with either option.
+  - These then cross that network in clear text:
     - bearer tokens,
     - the metrics endpoint's Basic credential (encoding, not encryption),
     - capture data.
@@ -351,7 +355,7 @@ Each item below is a threat the code does not fully answer today.
     credential files of the vCon forwarder, fetch and enrich, the
     forwarder's SCITT signing key, the `token_file` of a `sipnab fleet` hosts
     entry, and the fleet center's signing key, store key and store
-    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+    ([`crates/sipnab-common/src/private_file.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/private_file.rs)).
   - It refuses these when every user can write them, whoever owns them, or
     when they belong to the user sipnab reads them as and every user can read
     them. Group bits are never refused, since a run started as root reads the
@@ -388,9 +392,9 @@ Each item below is a threat the code does not fully answer today.
   - No enforcing seccomp allowlist ships in the binary.
   - [Turn on the file sandbox and the system-call filter](confine.md) turns
     both on for the packaged unit and the container.
-  - Under the sandbox, features that write outside the paths a run names
-    fail: `--export-vcon-dir` and `[[vcon.rule]]` directories,
-    `--evidence-out`, and `--alert-exec` commands.
+  - Under the sandbox a run writes only where its settings name a path
+    ([`src/app/run_paths.rs::written`](https://github.com/NormB/sipnab/blob/main/src/app/run_paths.rs)),
+    and starts no other program: `--alert-exec` commands and `tfps_ctl` fail.
 - **A non-root run gives up its capabilities one thread at a time.**
   - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
     sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to

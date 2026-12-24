@@ -110,7 +110,12 @@ pub struct MetricsAccess {
     /// ([`crate::host_allowlist`]: loopback names and the bound address by
     /// default); a literal `*` disables the check.
     pub allowed_hosts: Vec<String>,
+    /// The plain HTTP the endpoint may serve; by default none.
+    pub plain_http: crate::plain_http::PlainHttp,
 }
+
+/// What the log calls this listener when it serves HTTPS.
+const SURFACE: &str = "metrics TLS";
 
 /// Start a standalone Prometheus metrics HTTP server in a background thread.
 ///
@@ -143,8 +148,9 @@ pub struct MetricsAccess {
 /// # Errors
 ///
 /// Fails when the bind is non-loopback with no `basic_auth` configured
-/// (fail-closed policy, SN-02), when the TCP listener cannot be bound, or
-/// when the server thread cannot be spawned.
+/// (fail-closed policy, SN-02), or with neither `tls` nor
+/// `access.plain_http` allowing it, when the TCP listener cannot be bound,
+/// or when the server thread cannot be spawned.
 ///
 /// # Side effects
 ///
@@ -152,8 +158,7 @@ pub struct MetricsAccess {
 /// turn spawns one short-lived `metrics-conn` thread per accepted
 /// connection (bounded by the connection gate; excess connections get an
 /// immediate 503, or a closed connection over HTTPS), logs the bound address,
-/// and warns when Basic auth is used on a non-loopback bind without TLS. The
-/// loop exits on shutdown request.
+/// and warns when it serves plain HTTP. The loop exits on shutdown request.
 pub fn start_metrics_server(
     bind_addr: SocketAddr,
     dialog_store: Arc<RwLock<DialogStore>>,
@@ -166,6 +171,7 @@ pub fn start_metrics_server(
     let MetricsAccess {
         basic_auth,
         allowed_hosts,
+        plain_http,
     } = access;
     // Fail closed on a non-loopback bind without authentication, matching
     // the REST API and MCP HTTP transports (SN-02). An unauthenticated
@@ -178,13 +184,13 @@ pub fn start_metrics_server(
              127.0.0.1, or set credentials to publish on a routable address."
         );
     }
-    if tls.is_none() && !bind_addr.ip().is_loopback() {
-        tracing::warn!(
-            "metrics server bound non-loopback ({bind_addr}) with Basic auth only — \
-             credentials are base64-encoded, not encrypted; serve HTTPS with \
-             --metrics-tls-cert/--metrics-tls-key or terminate TLS upstream."
-        );
-    }
+    plain_http
+        .check(
+            crate::plain_http::HttpListener::Metrics,
+            bind_addr,
+            tls.is_some(),
+        )
+        .map_err(anyhow::Error::msg)?;
 
     let listener = TcpListener::bind(bind_addr)
         .map_err(|e| anyhow::anyhow!("Failed to bind metrics server on {bind_addr}: {e}"))?;
@@ -200,7 +206,7 @@ pub fn start_metrics_server(
     if tls.is_some() {
         tracing::info!(
             "Prometheus metrics server serves HTTPS only ({})",
-            crate::tls_files::served_versions(crate::tls_files::active_profile())
+            crate::tls_files::served_versions(crate::tls_files::active_rules())
         );
     }
     tracing::info!("Prometheus metrics server listening on {actual_addr}");
@@ -214,6 +220,11 @@ pub fn start_metrics_server(
             for stream in listener.incoming() {
                 if crate::signals::shutdown_requested() {
                     break;
+                }
+                // This loop waits for a connection and for nothing else, so
+                // the day's first scrape brings the day's warning.
+                if tls.is_some() {
+                    crate::tls_files::expiry::check(SURFACE, chrono::Utc::now());
                 }
 
                 let mut stream = match stream {
@@ -286,10 +297,7 @@ pub fn start_metrics_server(
                                 let Ok(conn) = rustls::ServerConnection::new(config) else {
                                     return;
                                 };
-                                let peer = stream.peer_addr().map_or_else(
-                                    |_| "an unknown peer".to_string(),
-                                    |a| a.ip().to_string(),
-                                );
+                                let peer = stream.peer_addr().ok().map(|a| a.ip());
                                 let mut tls = rustls::StreamOwned::new(conn, stream);
                                 // The handshake runs here rather than inside
                                 // the first read, so a refused one is logged
@@ -299,6 +307,10 @@ pub fn start_metrics_server(
                                         Ok((0, 0)) => return,
                                         Ok(_) => {}
                                         Err(e) => {
+                                            let peer = peer.map_or_else(
+                                                || "an unknown peer".to_string(),
+                                                |ip| ip.to_string(),
+                                            );
                                             tracing::debug!(
                                                 "Metrics TLS handshake with {peer} failed: {}",
                                                 crate::tls_files::describe(&e)
@@ -307,6 +319,7 @@ pub fn start_metrics_server(
                                         }
                                     }
                                 }
+                                crate::tls_files::unapproved::accepted(peer, &tls.conn);
                                 let after = serve(&mut tls);
                                 tls.conn.send_close_notify();
                                 let _ = tls.flush();
@@ -391,7 +404,7 @@ pub fn metrics_tls_config(
     crate::tls_files::server_config(
         std::path::Path::new(chain),
         std::path::Path::new(pem),
-        "metrics TLS",
+        SURFACE,
         crate::cli::METRICS_TLS_FLAGS,
         Vec::new(),
     )
@@ -702,27 +715,7 @@ fn check_basic_auth(auth_value: &str, expected_creds: &str) -> bool {
     };
 
     // Constant-time comparison to prevent timing attacks
-    constant_time_eq(decoded.as_bytes(), expected_creds.as_bytes())
-}
-
-/// Constant-time byte comparison to prevent timing side-channel attacks.
-/// Returns `true` iff `a` and `b` have equal length and contents; always
-/// scans `max(len)` bytes regardless of where they differ.
-///
-/// `#[inline(never)]` prevents the optimizer from rewriting the loop into
-/// a short-circuiting form. `black_box` on the accumulator forces the
-/// compiler to materialize it, blocking dead-store elimination.
-#[inline(never)]
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    let len_match = a.len() == b.len();
-    let max_len = a.len().max(b.len());
-    let mut byte_diff = 0u8;
-    for i in 0..max_len {
-        let x = a.get(i).copied().unwrap_or(0);
-        let y = b.get(i).copied().unwrap_or(0);
-        byte_diff |= x ^ y;
-    }
-    len_match && std::hint::black_box(byte_diff) == 0
+    crate::crypto::constant_time_eq(decoded.as_bytes(), expected_creds.as_bytes())
 }
 
 /// Parse a bind address string into a `SocketAddr`.
@@ -972,6 +965,17 @@ mod tests {
         SocketAddr::from(([127, 0, 0, 1], 0))
     }
 
+    /// The access of `--metrics-plain-http`: no certificate, on loopback.
+    fn on_loopback() -> MetricsAccess {
+        MetricsAccess {
+            plain_http: crate::plain_http::PlainHttp {
+                on_loopback: true,
+                on_network: false,
+            },
+            ..MetricsAccess::default()
+        }
+    }
+
     /// Send a raw HTTP request and return the full response as a string.
     fn http_request(addr: SocketAddr, raw: &str) -> Result<String, TestError> {
         let mut stream = TcpStream::connect(addr)?;
@@ -1111,7 +1115,7 @@ mod tests {
             ephemeral(),
             populated_dialog_store()?,
             populated_stream_store(),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1136,7 +1140,7 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1158,7 +1162,7 @@ mod tests {
             Arc::new(RwLock::new(StreamStore::new(10))),
             MetricsAccess {
                 basic_auth: Some("user:pass".to_string()),
-                allowed_hosts: Vec::new(),
+                ..on_loopback()
             },
             None,
             None,
@@ -1215,7 +1219,7 @@ mod tests {
     fn a_request_head_past_the_bound_is_refused() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
-            allowed_hosts: Vec::new(),
+            ..on_loopback()
         })?;
         let bound = usize::try_from(MAX_REQUEST_HEAD_BYTES)?;
         let head = |pad: usize| {
@@ -1252,7 +1256,7 @@ mod tests {
     fn a_host_not_on_the_allowlist_is_refused_before_the_credential() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: Some("user:pass".to_string()),
-            allowed_hosts: Vec::new(),
+            ..on_loopback()
         })?;
         let port = addr.port();
         let creds = "Authorization: Basic dXNlcjpwYXNz\r\n";
@@ -1306,6 +1310,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["prometheus-target.example".to_string()],
+            ..on_loopback()
         })?;
         let resp = http_request(
             addr,
@@ -1319,6 +1324,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["*".to_string()],
+            ..on_loopback()
         })?;
         let resp = http_request(
             addr,
@@ -1373,26 +1379,30 @@ mod tests {
         Ok(())
     }
 
-    /// A non-loopback bind is allowed once a credential is configured.
+    /// A credential alone does not open a non-loopback bind: it needs TLS or
+    /// the option for plain HTTP as well.
     #[test]
-    fn allows_non_loopback_bind_with_auth() -> Result<(), TestError> {
+    fn a_non_loopback_bind_with_auth_needs_tls_or_the_option() -> Result<(), TestError> {
         let bind: SocketAddr = "0.0.0.0:0".parse()?;
-        let handle = start_metrics_server(
-            bind,
-            Arc::new(RwLock::new(DialogStore::new(10, false))),
-            Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess {
-                basic_auth: Some("user:pass".to_string()),
-                allowed_hosts: Vec::new(),
-            },
-            None,
-            None,
-            DEFAULT_MAX_CONCURRENT_CONNECTIONS,
-        );
-        assert!(
-            handle.is_ok(),
-            "auth-configured non-loopback bind should start"
-        );
+        for on_network in [false, true] {
+            let handle = start_metrics_server(
+                bind,
+                Arc::new(RwLock::new(DialogStore::new(10, false))),
+                Arc::new(RwLock::new(StreamStore::new(10))),
+                MetricsAccess {
+                    basic_auth: Some("user:pass".to_string()),
+                    plain_http: crate::plain_http::PlainHttp {
+                        on_network,
+                        ..Default::default()
+                    },
+                    ..MetricsAccess::default()
+                },
+                None,
+                None,
+                DEFAULT_MAX_CONCURRENT_CONNECTIONS,
+            );
+            assert_eq!(handle.is_ok(), on_network, "on_network: {on_network}");
+        }
         Ok(())
     }
 
@@ -1403,7 +1413,7 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess::default(),
+            on_loopback(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,

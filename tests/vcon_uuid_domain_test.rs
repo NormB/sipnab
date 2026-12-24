@@ -116,9 +116,9 @@ fn a_uuid_domain_container_follows_the_section_4_1_2_layout() -> Result<(), Test
         "the 48-bit timestamp is the call's start in milliseconds ({start}): {uuid}"
     );
 
-    let digest = <sha1::Sha1 as sha1::Digest>::digest(DOMAIN.as_bytes());
+    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, DOMAIN.as_bytes());
     let mut top = [0u8; 8];
-    top.copy_from_slice(&digest[..8]);
+    top.copy_from_slice(&digest.as_ref()[..8]);
     let custom_c = u64::from_be_bytes(top) >> 2;
     let expected = format!("{:016x}", (0b10_u64 << 62) | custom_c);
     assert_eq!(&hex[16..], expected, "rand_b/custom_c: {uuid}");

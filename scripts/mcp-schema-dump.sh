@@ -41,7 +41,7 @@
 # USAGE
 #
 #   scripts/mcp-schema-dump.sh capture.pcap
-#   scripts/mcp-schema-dump.sh http://127.0.0.1:8731/mcp
+#   scripts/mcp-schema-dump.sh https://127.0.0.1:8731/mcp
 #   SIPNAB_MCP_TOKEN=$(cat ~/.config/sipnab/prod01.token) \
 #       scripts/mcp-schema-dump.sh https://capture.example.com/mcp
 #

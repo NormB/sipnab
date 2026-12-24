@@ -9,9 +9,10 @@
 //!
 //! - the signed form ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)):
 //!   a General JWS JSON Serialization ([RFC 7515 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2.1))
-//!   whose payload is the unsigned container, signed `RS256` (an RSA key)
-//!   or `ES256` (an EC P-256 key) with the signer's certificate chain in
-//!   `x5c`;
+//!   whose payload is the unsigned container, signed `RS256` (an RSA key),
+//!   `ES256` (an EC P-256 key) or with ML-DSA (`ML-DSA-44`, `ML-DSA-65` or
+//!   `ML-DSA-87`, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)),
+//!   the signer's certificate chain in `x5c`;
 //! - the encrypted form: a General JWE JSON Serialization
 //!   ([RFC 7516 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7516.html#section-7.2.1))
 //!   whose plaintext is that signed form, with one content key encrypted to
@@ -53,11 +54,14 @@
 //! whoever reads the container, which [`SignerTrust`] makes for
 //! [`Opener::open`].
 
-use aws_lc_rs::rand::SecureRandom as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use rsa::pkcs8::DecodePublicKey as _;
-use rsa::traits::PublicKeyParts as _;
+
+use crate::config::SignatureAlgorithm;
+use crate::crypto::{self, jose};
+use zeroize::Zeroizing;
+
+use crate::tls_files::certificate_validity;
 
 /// JWE key encryption, the value core-05 section 6.3.3 names.
 pub const JWE_ALG: &str = "RSA-OAEP";
@@ -65,9 +69,6 @@ pub const JWE_ALG: &str = "RSA-OAEP";
 pub const JWE_ENC: &str = "A256CBC-HS512";
 /// JWS signature algorithm, the value core-05 section 6.2.2 names.
 pub const JWS_ALG: &str = "RS256";
-/// JWS signature algorithm of an EC P-256 signer: ECDSA with SHA-256
-/// ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
-pub const JWS_ALG_ES256: &str = "ES256";
 /// JWE key management for an EC P-256 recipient: ECDH-ES with the content
 /// key wrapped by AES-256 key wrap
 /// ([RFC 7518 section 4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6)),
@@ -99,6 +100,11 @@ const RSA_ENCRYPTION_OID: &[u8] = &[
 /// The DER of the `id-ecPublicKey` object identifier, 1.2.840.10045.2.1
 /// ([RFC 5480 section 2.1.1](https://www.rfc-editor.org/rfc/rfc5480.html#section-2.1.1)).
 const EC_PUBLIC_KEY_OID: &[u8] = &[0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
+
+/// The DER of the ML-DSA object identifiers, 2.16.840.1.101.3.4.3.17 to .19,
+/// up to the last octet
+/// ([RFC 9881 section 2](https://www.rfc-editor.org/rfc/rfc9881.html#section-2)).
+const ML_DSA_OID: &[u8] = &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03];
 
 /// The DER of the `secp256r1` (P-256) curve identifier, 1.2.840.10045.3.1.7.
 const P256_OID: &[u8] = &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
@@ -192,9 +198,55 @@ impl Compression {
 /// The private key a signature is made with.
 enum SigningKey {
     /// An RSA key: `RS256`.
-    Rsa(aws_lc_rs::signature::RsaKeyPair),
+    Rsa(jose::RsaSigningKey),
     /// An EC P-256 key: `ES256`.
-    Es256(aws_lc_rs::signature::EcdsaKeyPair),
+    Es256(jose::P256SigningKey),
+    /// An ML-DSA key: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`.
+    MlDsa(jose::MlDsaSigningKey),
+}
+
+/// The algorithms [`install_allowed_algorithms`] set for this run.
+static ALLOWED: std::sync::OnceLock<Vec<SignatureAlgorithm>> = std::sync::OnceLock::new();
+
+/// Set the signature algorithms that count in this run
+/// (`--signature-algorithms`, `[signatures] algorithms`), once, before
+/// anything is signed or verified. Never called, every one counts.
+///
+/// # Errors
+///
+/// Another list was installed before.
+pub fn install_allowed_algorithms(algorithms: Vec<SignatureAlgorithm>) -> Result<(), String> {
+    let set = ALLOWED.get_or_init(|| algorithms.clone());
+    if *set == algorithms {
+        Ok(())
+    } else {
+        Err("the allowed signature algorithms are already set for this run".into())
+    }
+}
+
+/// The signature algorithms that count in this run.
+fn allowed() -> &'static [SignatureAlgorithm] {
+    ALLOWED
+        .get()
+        .map_or(&SignatureAlgorithm::ALL, Vec::as_slice)
+}
+
+/// `algorithms` as a refusal names them: `RS256, ML-DSA-65`.
+fn names_of(algorithms: &[SignatureAlgorithm]) -> String {
+    algorithms
+        .iter()
+        .map(|a| a.name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// How a refusal ends that `algorithms` caused: which setting it is, and
+/// what it allows.
+fn not_allowed(algorithms: &[SignatureAlgorithm]) -> String {
+    format!(
+        "which [signatures] algorithms (--signature-algorithms) does not allow: it allows {}",
+        names_of(algorithms)
+    )
 }
 
 /// The key and certificate chain a container is signed with.
@@ -212,10 +264,42 @@ pub struct Signer {
 
 impl Signer {
     /// A signer from a PEM private key and a PEM certificate chain, leaf
-    /// first. The key is RSA (`PRIVATE KEY` or `RSA PRIVATE KEY`), which signs
-    /// `RS256`, or EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which signs
-    /// `ES256`. The leaf must be the key's own certificate.
+    /// first. The leaf must be the key's own certificate. The key is as for
+    /// [`Self::from_key_pem`].
     pub fn from_pem(key_pem: &str, chain_pem: &str) -> Result<Self, String> {
+        let signer = Self::from_key_pem(key_pem)?;
+        let chain = certificates(chain_pem);
+        let leaf = chain
+            .first()
+            .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
+        if public_key(subject_public_key_info(leaf)?)? != signer.public_key() {
+            return Err(
+                "the signing certificate (the first in its file) does not match the signing key"
+                    .into(),
+            );
+        }
+        Ok(Self {
+            x5c: chain.iter().map(|der| STANDARD.encode(der)).collect(),
+            ..signer
+        })
+    }
+
+    /// A signer from a PEM private key alone, with no certificate to name in
+    /// a signature. The key is RSA (`PRIVATE KEY` or `RSA PRIVATE KEY`), which
+    /// signs `RS256`, EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which
+    /// signs `ES256`, or ML-DSA (`PRIVATE KEY`), which signs with its own
+    /// parameter set.
+    ///
+    /// # Errors
+    ///
+    /// Another key, or one whose algorithm this run does not allow
+    /// ([`install_allowed_algorithms`]).
+    pub fn from_key_pem(key_pem: &str) -> Result<Self, String> {
+        Self::from_key_allowing(key_pem, allowed())
+    }
+
+    /// [`Self::from_key_pem`] with the algorithms `allowed`.
+    fn from_key_allowing(key_pem: &str, allowed: &[SignatureAlgorithm]) -> Result<Self, String> {
         let (label, der) = pem_blocks(key_pem)
             .into_iter()
             .find(|(label, _)| {
@@ -227,57 +311,53 @@ impl Signer {
             )?;
         let not_usable = |e: &dyn std::fmt::Display| {
             format!(
-                "the signing key is neither an RSA key of {MIN_RSA_BITS} to 8192 bits nor an \
-                 EC P-256 key that can sign: {e}"
+                "the signing key is not an RSA key of {MIN_RSA_BITS} to 8192 bits, an EC P-256 \
+                 key or an ML-DSA key that can sign: {e}"
             )
         };
         let key = match label.as_str() {
             "RSA PRIVATE KEY" => SigningKey::Rsa(
-                aws_lc_rs::signature::RsaKeyPair::from_der(&der)
+                jose::RsaSigningKey::from_pkcs1(&der)
                     .map_err(|e| rsa_too_small(&der).unwrap_or_else(|| not_usable(&e)))?,
             ),
-            "EC PRIVATE KEY" => SigningKey::Es256(es256_from_sec1(&der)?),
-            _ => match aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der) {
+            "EC PRIVATE KEY" => SigningKey::Es256(
+                jose::P256SigningKey::from_der(&der)
+                    .map_err(|e| format!("the signing key is not an EC P-256 key: {e}"))?,
+            ),
+            _ => match jose::RsaSigningKey::from_pkcs8(&der) {
                 Ok(rsa) => SigningKey::Rsa(rsa),
-                Err(rsa_error) => SigningKey::Es256(
-                    aws_lc_rs::signature::EcdsaKeyPair::from_pkcs8(
-                        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-                        &der,
-                    )
+                Err(rsa_error) => jose::P256SigningKey::from_der(&der)
+                    .map(SigningKey::Es256)
+                    .or_else(|_| jose::MlDsaSigningKey::from_pkcs8(&der).map(SigningKey::MlDsa))
                     .map_err(|_| rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error)))?,
-                ),
             },
         };
         if let SigningKey::Rsa(rsa) = &key {
-            use aws_lc_rs::signature::KeyPair as _;
-            check_rsa_signing_exponent(rsa.public_key().as_ref()).map_err(|e| not_usable(&e))?;
+            check_rsa_signing_exponent(rsa.public_key()).map_err(|e| not_usable(&e))?;
         }
-        let chain = certificates(chain_pem);
-        let leaf = chain
-            .first()
-            .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
-        let matches = match (&key, public_key(subject_public_key_info(leaf)?)?) {
-            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => {
-                use aws_lc_rs::signature::KeyPair as _;
-                public == rsa.public_key().as_ref()
-            }
-            (SigningKey::Es256(ec), PublicKey::P256(point)) => {
-                use aws_lc_rs::signature::KeyPair as _;
-                point == ec.public_key().as_ref()
-            }
-            _ => false,
-        };
-        if !matches {
-            return Err(
-                "the signing certificate (the first in its file) does not match the signing key"
-                    .into(),
-            );
-        }
-        Ok(Self {
+        let signer = Self {
             key,
-            x5c: chain.iter().map(|der| STANDARD.encode(der)).collect(),
+            x5c: Vec::new(),
             x5u: None,
-        })
+        };
+        if allowed.contains(&signer.algorithm()) {
+            Ok(signer)
+        } else {
+            Err(format!(
+                "the signing key signs {}, {}",
+                signer.algorithm(),
+                not_allowed(allowed)
+            ))
+        }
+    }
+
+    /// The public half of the key.
+    pub(crate) fn public_key(&self) -> PublicKey<'_> {
+        match &self.key {
+            SigningKey::Rsa(key) => PublicKey::Rsa(key.public_key()),
+            SigningKey::Es256(key) => PublicKey::P256(key.public_key()),
+            SigningKey::MlDsa(key) => PublicKey::MlDsa(key.set(), key.public_key()),
+        }
     }
 
     /// This signer, also naming its chain by the URL `url` in `x5u`.
@@ -292,38 +372,29 @@ impl Signer {
         Ok(self)
     }
 
-    /// The JWS `alg` this signer signs with: `RS256` or `ES256`.
+    /// The algorithm this signer signs with.
+    #[must_use]
+    pub fn algorithm(&self) -> SignatureAlgorithm {
+        self.public_key().algorithm()
+    }
+
+    /// The JWS `alg` this signer signs with, such as `RS256` or `ML-DSA-65`.
     #[must_use]
     pub fn alg(&self) -> &'static str {
-        match self.key {
-            SigningKey::Rsa(_) => JWS_ALG,
-            SigningKey::Es256(_) => JWS_ALG_ES256,
-        }
+        self.algorithm().name()
     }
 
     /// The signature over `input`: `RS256` (RSASSA-PKCS1-v1_5 with
     /// SHA-256) for an RSA key, `ES256` (ECDSA P-256 with SHA-256, the
-    /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key.
+    /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key,
+    /// and ML-DSA with an empty context for an ML-DSA key ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
     pub fn sign_input(&self, input: &[u8]) -> Result<Vec<u8>, String> {
-        let random = aws_lc_rs::rand::SystemRandom::new();
         match &self.key {
-            SigningKey::Rsa(key) => {
-                let mut signature = vec![0; key.public_modulus_len()];
-                key.sign(
-                    &aws_lc_rs::signature::RSA_PKCS1_SHA256,
-                    &random,
-                    input,
-                    &mut signature,
-                )
-                .map_err(|_| "RS256 signing failed".to_owned())?;
-                Ok(signature)
-            }
-            SigningKey::Es256(key) => Ok(key
-                .sign(&random, input)
-                .map_err(|_| "ES256 signing failed".to_owned())?
-                .as_ref()
-                .to_vec()),
+            SigningKey::Rsa(key) => key.sign(input),
+            SigningKey::Es256(key) => key.sign(input),
+            SigningKey::MlDsa(key) => key.sign(input),
         }
+        .map_err(|e| e.to_string())
     }
 
     /// [`Self::sign_input`] for an RSA signer.
@@ -334,16 +405,11 @@ impl Signer {
 
 /// The refusal of the RSA signing key `der` (PKCS #8 or PKCS #1) when it is
 /// under [`MIN_RSA_BITS`], naming its size; `None` for any other key, whose
-/// refusal is the general one. aws-lc-rs refuses such a key without saying
+/// refusal is the general one. The library refuses such a key without saying
 /// why, so the size is read here.
 fn rsa_too_small(der: &[u8]) -> Option<String> {
-    use rsa::pkcs1::DecodeRsaPrivateKey as _;
-    use rsa::pkcs8::DecodePrivateKey as _;
-    let key = rsa::PrivateKey::from_pkcs8_der(der)
-        .or_else(|_| rsa::PrivateKey::from_pkcs1_der(der))
-        .ok()?;
-    let bits = key.n().bit_width();
-    (usize::try_from(bits).ok()? < MIN_RSA_BITS).then(|| {
+    let bits = rsa_private_key_bits(der)?;
+    (bits < MIN_RSA_BITS).then(|| {
         format!(
             "the signing key is an RSA key of {bits} bits; {JWS_ALG} needs one of at least \
              {MIN_RSA_BITS} bits"
@@ -351,36 +417,68 @@ fn rsa_too_small(der: &[u8]) -> Option<String> {
     })
 }
 
-/// An `ES256` key pair from a SEC1 `EC PRIVATE KEY`
-/// ([RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html)): p256 reads
-/// it, and aws-lc-rs takes the scalar and the point.
-fn es256_from_sec1(der: &[u8]) -> Result<aws_lc_rs::signature::EcdsaKeyPair, String> {
-    let secret = p256::SecretKey::from_sec1_der(der)
-        .map_err(|e| format!("the signing key is not an EC P-256 key: {e}"))?;
-    let point = secret.public_key().to_sec1_bytes();
-    aws_lc_rs::signature::EcdsaKeyPair::from_private_key_and_public_key(
-        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-        secret.to_bytes().as_slice(),
-        &point,
-    )
-    .map_err(|e| format!("the signing key is not an EC P-256 key that can sign: {e}"))
+/// The modulus size of the RSA private key `der`, a PKCS #8 `PrivateKeyInfo`
+/// or a PKCS #1 `RSAPrivateKey`: `None` when it is neither.
+fn rsa_private_key_bits(der: &[u8]) -> Option<usize> {
+    let (0x30, key, _, _) = der_element(der)? else {
+        return None;
+    };
+    // Both start with a version. PKCS #1 has the modulus next; PKCS #8 has the
+    // algorithm, and the PKCS #1 key inside an OCTET STRING.
+    let (0x02, _, _, rest) = der_element(key)? else {
+        return None;
+    };
+    match der_element(rest)? {
+        (0x02, modulus, _, _) => Some(integer_bits(modulus)),
+        (0x30, algorithm, _, rest) if algorithm.starts_with(RSA_ENCRYPTION_OID) => {
+            match der_element(rest)? {
+                (0x04, inner, _, _) => rsa_private_key_bits(inner),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The size in bits of the non-negative DER INTEGER with `contents`.
+fn integer_bits(contents: &[u8]) -> usize {
+    let digits = contents
+        .iter()
+        .position(|b| *b != 0)
+        .map_or(&[][..], |first| &contents[first..]);
+    digits.first().map_or(0, |top| {
+        digits.len() * 8 - usize::try_from(top.leading_zeros()).unwrap_or(0)
+    })
+}
+
+/// The modulus and the public exponent, as DER INTEGER contents, of the
+/// PKCS #1 `RSAPublicKey` `der`.
+pub(crate) fn rsa_public_parts(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (0x30, key, _, _) = der_element(der)? else {
+        return None;
+    };
+    let (0x02, modulus, _, rest) = der_element(key)? else {
+        return None;
+    };
+    let (0x02, exponent, _, _) = der_element(rest)? else {
+        return None;
+    };
+    Some((modulus, exponent))
 }
 
 /// The smallest public exponent an RSA signing key may have: 65537, the
 /// first value of 17 bits that an RSA exponent can take (65536 is even).
 /// ring, the library sipnab signed with through 0.5.282, refused a key
 /// under it; aws-lc-rs does not, so the rule is kept here.
-const MIN_RSA_SIGNING_EXPONENT_BITS: u32 = 17;
+const MIN_RSA_SIGNING_EXPONENT_BITS: usize = 17;
 
 /// Refuses an RSA signing key whose public exponent, read from its PKCS#1
 /// `RSAPublicKey` DER, is under 65537. Under 17 bits is the same test: the
 /// one 17-bit value under 65537 is 65536, and no RSA key has an even
 /// exponent, since it must be coprime to the even phi(n).
 fn check_rsa_signing_exponent(public_der: &[u8]) -> Result<(), String> {
-    use rsa::pkcs1::DecodeRsaPublicKey as _;
-    let key = rsa::PublicKey::from_pkcs1_der(public_der)
-        .map_err(|e| format!("its public key does not parse: {e}"))?;
-    if key.e().bit_width() < MIN_RSA_SIGNING_EXPONENT_BITS {
+    let (_, exponent) = rsa_public_parts(public_der).ok_or("its public key does not parse")?;
+    if integer_bits(exponent) < MIN_RSA_SIGNING_EXPONENT_BITS {
         return Err("its public exponent is under 65537".into());
     }
     Ok(())
@@ -389,7 +487,7 @@ fn check_rsa_signing_exponent(public_der: &[u8]) -> Result<(), String> {
 /// The certificate a container is encrypted to.
 pub enum Recipient {
     /// An RSA key: the content key is encrypted `RSA-OAEP`.
-    Rsa(rsa::PublicKey),
+    Rsa(jose::RsaEncryptionKey),
     /// An EC P-256 key, as the uncompressed point: the content key is
     /// wrapped under a key agreed `ECDH-ES+A256KW`.
     P256(Vec<u8>),
@@ -405,20 +503,34 @@ impl Recipient {
             .first()
             .ok_or("the recipient file holds no certificate (PEM `CERTIFICATE`)")?;
         let spki = subject_public_key_info(leaf)?;
-        if let PublicKey::P256(point) = public_key(spki)? {
-            p256::PublicKey::from_sec1_bytes(point)
-                .map_err(|e| format!("the recipient certificate's EC key does not parse: {e}"))?;
-            return Ok(Self::P256(point.to_vec()));
-        }
-        let key = rsa::PublicKey::from_public_key_der(spki)
-            .map_err(|e| format!("the recipient certificate's RSA key does not parse: {e}"))?;
-        let bits = key.size().saturating_mul(8);
+        let public = match public_key(spki)? {
+            PublicKey::P256(point) => {
+                // An agreement is what shows that the point is on the curve.
+                jose::p256_ephemeral(point).map_err(|e| {
+                    format!("the recipient certificate's EC key does not parse: {e}")
+                })?;
+                return Ok(Self::P256(point.to_vec()));
+            }
+            PublicKey::Rsa(public) => public,
+            PublicKey::MlDsa(..) => {
+                return Err(
+                    "the recipient certificate holds an ML-DSA key, which signs and cannot \
+                     encrypt: a recipient needs an RSA or an EC P-256 key"
+                        .into(),
+                );
+            }
+        };
+        let bits = rsa_public_parts(public)
+            .map(|(modulus, _)| integer_bits(modulus))
+            .ok_or("the recipient certificate's RSA key does not parse")?;
         if bits < MIN_RSA_BITS {
             return Err(format!(
                 "the recipient certificate's RSA key is {bits} bits; at least {MIN_RSA_BITS} are required"
             ));
         }
-        Ok(Self::Rsa(key))
+        jose::RsaEncryptionKey::from_spki(spki)
+            .map(Self::Rsa)
+            .map_err(|e| format!("the recipient certificate's RSA key does not parse: {e}"))
     }
 }
 
@@ -432,15 +544,10 @@ pub fn a256cbc_hs512_seal(
     aad: &[u8],
     plaintext: &[u8],
 ) -> Result<(Vec<u8>, [u8; 32]), String> {
-    use cbc::cipher::{BlockModeEncrypt as _, KeyIvInit as _};
-    use hmac::Mac as _;
-    let (mac_key, enc_key) = key.split_at(32);
-    let ciphertext = cbc::Encryptor::<aes::Aes256>::new_from_slices(enc_key, iv)
-        .map_err(|e| format!("AES-256-CBC key: {e}"))?
-        .encrypt_padded_vec::<cbc::cipher::block_padding::Pkcs7>(plaintext);
-    let mac = cbc_hs512_mac(mac_key, iv, aad, &ciphertext)?;
-    let mut tag = [0; 32];
-    tag.copy_from_slice(&mac.finalize().into_bytes()[..32]);
+    let (mac_key, enc_key) = split_key(key);
+    let ciphertext =
+        jose::aes256_cbc_encrypt(&enc_key, iv, plaintext).map_err(|e| e.to_string())?;
+    let tag = cbc_hs512_tag(&*mac_key, iv, aad, &ciphertext)?;
     Ok((ciphertext, tag))
 }
 
@@ -453,39 +560,38 @@ pub fn a256cbc_hs512_open(
     ciphertext: &[u8],
     tag: &[u8; 32],
 ) -> Result<Vec<u8>, String> {
-    use cbc::cipher::{BlockModeDecrypt as _, KeyIvInit as _};
-    use hmac::Mac as _;
-    let (mac_key, enc_key) = key.split_at(32);
-    cbc_hs512_mac(mac_key, iv, aad, ciphertext)?
-        .verify_truncated_left(tag)
-        .map_err(|_| "the authentication tag does not match".to_owned())?;
-    let mut buf = ciphertext.to_vec();
-    let plaintext = cbc::Decryptor::<aes::Aes256>::new_from_slices(enc_key, iv)
-        .map_err(|e| format!("AES-256-CBC key: {e}"))?
-        .decrypt_padded::<cbc::cipher::block_padding::Pkcs7>(&mut buf)
-        .map_err(|e| format!("AES-256-CBC: {e}"))?;
-    Ok(plaintext.to_vec())
+    let (mac_key, enc_key) = split_key(key);
+    if !crypto::constant_time_eq(&cbc_hs512_tag(&*mac_key, iv, aad, ciphertext)?, tag) {
+        return Err("the authentication tag does not match".to_owned());
+    }
+    jose::aes256_cbc_decrypt(&enc_key, iv, ciphertext).map_err(|e| e.to_string())
 }
 
-/// The HMAC-SHA-512 of [RFC 7518 section 5.2.2.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-5.2.2.1), before truncation.
-fn cbc_hs512_mac(
+/// The MAC key and the encryption key, the two halves of an `A256CBC-HS512`
+/// key.
+fn split_key(key: &[u8; 64]) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 32]>) {
+    let (mut mac, mut enc) = (Zeroizing::new([0; 32]), Zeroizing::new([0; 32]));
+    mac.copy_from_slice(&key[..32]);
+    enc.copy_from_slice(&key[32..]);
+    (mac, enc)
+}
+
+/// The authentication tag of [RFC 7518 section 5.2.2.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-5.2.2.1):
+/// the first half of the HMAC-SHA-512.
+fn cbc_hs512_tag(
     mac_key: &[u8],
     iv: &[u8],
     aad: &[u8],
     ciphertext: &[u8],
-) -> Result<hmac::Hmac<sha2::Sha512>, String> {
-    use hmac::{KeyInit as _, Mac as _};
+) -> Result<[u8; 32], String> {
     let aad_bits = u64::try_from(aad.len())
         .ok()
         .and_then(|n| n.checked_mul(8))
         .ok_or("the AAD is too long")?;
-    let mut mac = hmac::Hmac::<sha2::Sha512>::new_from_slice(mac_key)
-        .map_err(|e| format!("HMAC-SHA-512 key: {e}"))?;
-    mac.update(aad);
-    mac.update(iv);
-    mac.update(ciphertext);
-    mac.update(&aad_bits.to_be_bytes());
-    Ok(mac)
+    let mac = crypto::hmac_sha512(mac_key, &[aad, iv, ciphertext, &aad_bits.to_be_bytes()]);
+    let mut tag = [0; 32];
+    tag.copy_from_slice(&mac[..32]);
+    Ok(tag)
 }
 
 /// The signed form of `unsigned`: a General JWS JSON Serialization.
@@ -597,14 +703,8 @@ fn encrypt_under(
     if recipients.is_empty() {
         return Err("the container has no recipient to encrypt to".into());
     }
-    let random = aws_lc_rs::rand::SystemRandom::new();
-    let fresh = || "the system random source failed".to_owned();
-    let cek: [u8; 64] = aws_lc_rs::rand::generate(&random)
-        .map_err(|_| fresh())?
-        .expose();
-    let iv: [u8; 16] = aws_lc_rs::rand::generate(&random)
-        .map_err(|_| fresh())?
-        .expose();
+    let cek: Zeroizing<[u8; 64]> = Zeroizing::new(crypto::random().map_err(|e| e.to_string())?);
+    let iv: [u8; 16] = crypto::random().map_err(|e| e.to_string())?;
     let protected = headers
         .protected
         .as_ref()
@@ -615,18 +715,14 @@ fn encrypt_under(
     for recipient in recipients {
         let (header, encrypted_key) = match recipient {
             Recipient::Rsa(key) => {
-                let mut seed = Prefilled::new(&random)?;
-                let encrypted_key = key
-                    .encrypt(&mut seed, rsa::Oaep::<sha1::Sha1>::new(), &cek)
-                    .map_err(|e| format!("RSA-OAEP: {e}"))?;
-                seed.finish()?;
+                let encrypted_key = key.encrypt(&*cek).map_err(|e| e.to_string())?;
                 (headers.recipient.clone(), encrypted_key)
             }
             Recipient::P256(point) => {
-                let (epk, kek) = ecdh_es_kek_for(point, &random)?;
+                let (epk, kek) = ecdh_es_kek_for(point)?;
                 (
                     Some(serde_json::json!({ "alg": JWE_ALG_ECDH, "epk": epk })),
-                    aes_key_wrap(&kek, &cek)?,
+                    aes_key_wrap(&kek, &*cek)?,
                 )
             }
         };
@@ -1004,6 +1100,16 @@ fn decrypt_layer(
                 .into(),
         );
     }
+    if [&protected, &value["unprotected"]]
+        .into_iter()
+        .chain(recipients.iter().map(|r| &r["header"]))
+        .any(|h| h.get("crit").is_some())
+    {
+        return Err(unknown_extension(
+            "the container",
+            "RFC 7516 section 4.1.13",
+        ));
+    }
     let mut last = "the container has no recipients".to_owned();
     for recipient in recipients {
         let headers = [&protected, &value["unprotected"], &recipient["header"]];
@@ -1019,9 +1125,7 @@ fn decrypt_layer(
         }
         let encrypted_key = b64u_field(recipient, "encrypted_key")?;
         let opened = match (&key, alg.as_deref()) {
-            (DecryptionKey::Rsa(rsa), Some(JWE_ALG)) => rsa
-                .decrypt(rsa::Oaep::<sha1::Sha1>::new(), &encrypted_key)
-                .ok(),
+            (DecryptionKey::Rsa(rsa), Some(JWE_ALG)) => rsa.decrypt(&encrypted_key),
             (DecryptionKey::P256(secret), Some(agreement)) if agreement != JWE_ALG => {
                 content_key_by_ecdh(secret, &headers, agreement, &encrypted_key)?
             }
@@ -1031,9 +1135,7 @@ fn decrypt_layer(
             last = "no recipient's content key opens with this private key".into();
             continue;
         };
-        let cek: [u8; 64] = cek
-            .try_into()
-            .map_err(|_| "the content key is not 64 bytes".to_owned())?;
+        let cek: Zeroizing<[u8; 64]> = array_of(&cek).ok_or("the content key is not 64 bytes")?;
         let plaintext = a256cbc_hs512_open(&cek, &iv, aad.as_bytes(), &ciphertext, &tag)?;
         let gzipped = plaintext.starts_with(&GZIP_MAGIC);
         let plaintext = if gzipped {
@@ -1045,6 +1147,12 @@ fn decrypt_layer(
         return Ok((plaintext, Layout::of_0_5_0(layout), gzipped));
     }
     Err(last)
+}
+
+/// The refusal of `what`, whose `crit` header lists extensions its reader has
+/// to understand or refuse it, as `section` says. sipnab knows no extension.
+fn unknown_extension(what: &str, section: &str) -> String {
+    format!("{what} has a `crit` header, and sipnab knows no extension ({section})")
 }
 
 /// The unprotected `uuid`, when present, is the uuid of the vCon inside.
@@ -1068,7 +1176,8 @@ fn check_uuid(outer: Option<&serde_json::Value>, signed: &[u8]) -> Result<(), St
 }
 
 /// The unsigned container inside a signed one, once every signature verifies
-/// as `RS256` against the first certificate of its `x5c`. A gzip payload is
+/// against the first certificate of its `x5c`, by an algorithm this run
+/// allows ([`install_allowed_algorithms`]). A gzip payload is
 /// inflated, up to the `--vcon-fetch-max-size` default ([`verify_capped`]).
 /// A signature whose header names a `uuid` other than that of the vCon in
 /// the payload is refused (`check_named_uuid`).
@@ -1082,7 +1191,7 @@ pub fn verify(jws: &[u8]) -> Result<Vec<u8>, String> {
 /// would inflate to far more is refused without the larger vCon ever being
 /// held.
 pub fn verify_capped(jws: &[u8], max_unsigned: usize) -> Result<Vec<u8>, String> {
-    verify_with_signer(jws, max_unsigned, None).map(|(unsigned, _)| unsigned)
+    verify_with_signer(jws, max_unsigned, None).map(|layer| layer.unsigned)
 }
 
 /// What fetches the PEM chain an `x5u` URL serves: the readers' HTTPS
@@ -1101,6 +1210,7 @@ fn check_x5u(url: &str) -> Result<(), String> {
     if lower.starts_with("https://") && url.len() > "https://".len() {
         Ok(())
     } else {
+        let url = crate::app::run_provenance::redact_url_userinfo(url);
         Err(format!(
             "x5u {url:?} is not an https URL, which draft-ietf-vcon-vcon-core-05 section \
              6.2.2 requires"
@@ -1128,17 +1238,16 @@ pub fn gunzip_capped(source: impl std::io::Read, cap: usize) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// [`verify`], and the DER of the certificate the first signature verified
-/// against.
+/// [`verify`], and what it learned of the signer.
 fn verify_with_signer(
     jws: &[u8],
     max_unsigned: usize,
     x5u: Option<&X5uFetch>,
-) -> Result<(Vec<u8>, Vec<Vec<u8>>), String> {
-    let layer = verify_layer(jws, max_unsigned, x5u, false)?;
+) -> Result<VerifiedLayer, String> {
+    let layer = verify_layer(jws, max_unsigned, x5u, false, allowed())?;
     check_named_uuid(&layer.named, &layer.unsigned, max_unsigned)?;
     check_layout(&layer.layout, &layer.unsigned, max_unsigned)?;
-    Ok((layer.unsigned, layer.chain))
+    Ok(layer)
 }
 
 /// One signed layer, taken off.
@@ -1147,13 +1256,16 @@ struct VerifiedLayer {
     unsigned: Vec<u8>,
     /// The DER chain the first signature verified against, leaf first.
     chain: Vec<Vec<u8>>,
+    /// The algorithm of that signature; `None` when none was verified.
+    algorithm: Option<SignatureAlgorithm>,
     /// Each `uuid` a Signature Object of the layer names.
     named: Vec<String>,
     /// What core-05 sections 6.2.1 and 6.2.2, and core-04 section 5.2.1,
     /// refuse of the layer's Signature Objects: the first one found of each.
     layout: Layout,
-    /// The index of each Signature Object read without being verified.
-    not_verified: Vec<usize>,
+    /// The index of each Signature Object read without being verified, and
+    /// why it was not.
+    not_verified: Vec<(usize, String)>,
 }
 
 /// What the draft of one version refuses of one Signature Object whose
@@ -1226,6 +1338,7 @@ fn verify_layer(
     max_unsigned: usize,
     x5u: Option<&X5uFetch>,
     skip_unfetched: bool,
+    allowed: &[SignatureAlgorithm],
 ) -> Result<VerifiedLayer, String> {
     let value: serde_json::Value =
         serde_json::from_slice(jws).map_err(|e| format!("not JSON: {e}"))?;
@@ -1239,10 +1352,11 @@ fn verify_layer(
         .as_array()
         .filter(|s| !s.is_empty())
         .ok_or("`signatures` is not a non-empty array")?;
-    let mut signer: Option<Vec<Vec<u8>>> = None;
+    let mut signer: Option<(Vec<Vec<u8>>, SignatureAlgorithm)> = None;
     let mut named: Vec<String> = Vec::new();
     let mut layout = Layout::default();
     let mut not_verified = Vec::new();
+    let mut refused: Option<String> = None;
     for (index, signature) in signatures.iter().enumerate() {
         let protected_b64 = signature
             .get("protected")
@@ -1252,10 +1366,27 @@ fn verify_layer(
         layout = layout.or(signature_layout(signature, &protected));
         let headers = [&protected, &signature["header"]];
         let alg = one_header(&headers, "alg")?;
-        if alg.as_deref() != Some(JWS_ALG) && alg.as_deref() != Some(JWS_ALG_ES256) {
-            return Err(format!(
-                "a signature uses alg {alg:?}; sipnab verifies {JWS_ALG} and {JWS_ALG_ES256}"
+        // A signature by an algorithm sipnab does not know, or one this run
+        // does not allow, counts for nothing, and another may be enough.
+        let Some(algorithm) = alg.as_deref().and_then(SignatureAlgorithm::named) else {
+            let known = names_of(&SignatureAlgorithm::ALL);
+            refused.get_or_insert(format!(
+                "a signature uses alg {alg:?}; sipnab verifies {known}"
             ));
+            not_verified.push((
+                index,
+                format!("it uses alg {alg:?}, and sipnab verifies {known}"),
+            ));
+            continue;
+        };
+        if !allowed.contains(&algorithm) {
+            let why = format!("it is signed {algorithm}, {}", not_allowed(allowed));
+            refused.get_or_insert(format!("signature {index} does not count: {why}"));
+            not_verified.push((index, why));
+            continue;
+        }
+        if headers.iter().any(|h| h.get("crit").is_some()) {
+            return Err(unknown_extension("a signature", "RFC 7515 section 4.1.11"));
         }
         let placed: Vec<&serde_json::Value> = headers.iter().filter_map(|h| h.get("x5c")).collect();
         if placed.windows(2).any(|pair| pair[0] != pair[1]) {
@@ -1287,7 +1418,12 @@ fn verify_layer(
                     if !skip_unfetched {
                         return Err(X5U_NOT_FETCHED.into());
                     }
-                    not_verified.push(index);
+                    not_verified.push((
+                        index,
+                        "it names its certificate by `x5u` and carries no `x5c`, and the chain \
+                         is fetched only with --vcon-x5u-ca"
+                            .to_owned(),
+                    ));
                     named.extend(one_header(&headers, "uuid")?);
                     continue;
                 };
@@ -1306,29 +1442,27 @@ fn verify_layer(
             .ok_or("a signature carries no `x5c` certificate")?;
         // The algorithm the key's type allows, and the `alg` must agree:
         // a changed `alg` cannot pick another verification.
-        let (algorithm, public): (&dyn aws_lc_rs::signature::VerificationAlgorithm, &[u8]) =
-            match (public_key(subject_public_key_info(leaf)?)?, alg.as_deref()) {
-                (PublicKey::Rsa(key), Some(JWS_ALG)) => {
-                    (&aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256, key)
-                }
-                (PublicKey::P256(point), Some(JWS_ALG_ES256)) => {
-                    (&aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED, point)
-                }
-                _ => {
-                    return Err(format!(
-                        "a signature's alg {alg:?} is not the algorithm of its certificate's key"
-                    ));
-                }
-            };
-        aws_lc_rs::signature::UnparsedPublicKey::new(algorithm, public)
-            .verify(
-                format!("{protected_b64}.{payload_b64}").as_bytes(),
-                &b64u_field(signature, "signature")?,
-            )
-            .map_err(|_| "a signature does not verify against its certificate".to_owned())?;
+        let key = public_key(subject_public_key_info(leaf)?)?;
+        if key.algorithm() != algorithm {
+            return Err(format!(
+                "a signature's alg {alg:?} is not the algorithm of its certificate's key"
+            ));
+        }
+        if !key.verifies(
+            format!("{protected_b64}.{payload_b64}").as_bytes(),
+            &b64u_field(signature, "signature")?,
+        ) {
+            return Err("a signature does not verify against its certificate".to_owned());
+        }
         named.extend(one_header(&headers, "uuid")?);
-        signer.get_or_insert(chain);
+        signer.get_or_insert((chain, algorithm));
     }
+    if signer.is_none()
+        && let Some(why) = refused
+    {
+        return Err(why);
+    }
+    let (chain, algorithm) = signer.unzip();
     let payload = URL_SAFE_NO_PAD
         .decode(payload_b64)
         .map_err(|e| format!("`payload` is not base64url: {e}"))?;
@@ -1341,7 +1475,8 @@ fn verify_layer(
     };
     Ok(VerifiedLayer {
         unsigned,
-        chain: signer.unwrap_or_default(),
+        chain: chain.unwrap_or_default(),
+        algorithm,
         named,
         layout,
         not_verified,
@@ -1378,9 +1513,13 @@ fn check_named_uuid(named: &[String], unsigned: &[u8], max_unsigned: usize) -> R
 }
 
 /// What the vCon inside every signed layer says of itself.
-struct Innermost {
+pub(crate) struct Innermost {
     /// Its `uuid`, when that is a string.
     uuid: Option<String>,
+    /// Its `created_at`, when that is a string.
+    pub(crate) created_at: Option<String>,
+    /// Its `updated_at`; `None` for `null` too.
+    pub(crate) updated_at: Option<serde_json::Value>,
     /// Its `vcon` member, when that is a string: the version of the syntax.
     version: Option<String>,
     /// For a vCon with no `vcon` member, the version its members are of
@@ -1396,13 +1535,16 @@ struct Innermost {
 /// others, while [`Opener::unwrap_at`] verifies every layer before it
 /// compares.
 ///
-/// Only `uuid`, `vcon`, `payload` and `signatures` are read, so no other
-/// member of the vCon is held.
-fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> {
+/// The members of [`Innermost`], `payload` and `signatures` alone are read,
+/// so no other member of the vCon is held. An encrypted container has none of
+/// them outside its ciphertext.
+pub(crate) fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> {
     #[derive(serde::Deserialize)]
     struct Named<'a> {
         uuid: Option<serde_json::Value>,
         vcon: Option<serde_json::Value>,
+        created_at: Option<serde_json::Value>,
+        updated_at: Option<serde_json::Value>,
         #[serde(borrow)]
         payload: Option<std::borrow::Cow<'a, str>>,
         signatures: Option<serde::de::IgnoredAny>,
@@ -1430,6 +1572,8 @@ fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> 
             };
             return Ok(Innermost {
                 uuid: text(&vcon.uuid),
+                created_at: text(&vcon.created_at),
+                updated_at: vcon.updated_at,
                 version: text(&vcon.vcon),
                 by_members,
             });
@@ -1490,31 +1634,38 @@ fn b64u_field(value: &serde_json::Value, name: &str) -> Result<Vec<u8>, String> 
 /// The private key an encrypted container is opened with.
 enum DecryptionKey {
     /// An RSA key, for an `RSA-OAEP` recipient.
-    Rsa(Box<rsa::PrivateKey>),
+    Rsa(jose::RsaDecryptionKey),
     /// An EC P-256 key, for an `ECDH-ES+A256KW` or `ECDH-ES` recipient.
-    P256(p256::SecretKey),
+    P256(jose::P256KeyAgreement),
 }
 
 /// A PEM private key: RSA (PKCS #8 or PKCS #1) or EC P-256 (PKCS #8 or
 /// SEC1 `EC PRIVATE KEY`).
 fn decryption_key(pem: &str) -> Result<DecryptionKey, String> {
-    // p256 and rsa implement the one `pkcs8` 0.11 trait.
-    use p256::pkcs8::DecodePrivateKey as _;
-    use rsa::pkcs1::DecodeRsaPrivateKey as _;
-    if let Ok(key) =
-        rsa::PrivateKey::from_pkcs8_pem(pem).or_else(|_| rsa::PrivateKey::from_pkcs1_pem(pem))
-    {
-        return Ok(DecryptionKey::Rsa(Box::new(key)));
-    }
-    pem_blocks(pem)
-        .into_iter()
+    let blocks = pem_blocks(pem);
+    let rsa = |key: Result<jose::RsaDecryptionKey, _>| key.ok().map(DecryptionKey::Rsa);
+    let ec = |der: &[u8]| {
+        jose::P256KeyAgreement::from_der(der)
+            .ok()
+            .map(DecryptionKey::P256)
+    };
+    blocks
+        .iter()
         .find_map(|(label, der)| match label.as_str() {
-            "PRIVATE KEY" => p256::SecretKey::from_pkcs8_der(&der).ok(),
-            "EC PRIVATE KEY" => p256::SecretKey::from_sec1_der(&der).ok(),
+            "PRIVATE KEY" => rsa(jose::RsaDecryptionKey::from_pkcs8(der)).or_else(|| ec(der)),
+            "RSA PRIVATE KEY" => rsa(jose::RsaDecryptionKey::from_pkcs1(der)),
+            "EC PRIVATE KEY" => ec(der),
             _ => None,
         })
-        .map(DecryptionKey::P256)
-        .ok_or_else(|| "the private key is neither a PEM RSA key nor a PEM EC P-256 key".into())
+        .ok_or_else(
+            || match blocks.iter().find_map(|(_, der)| rsa_private_key_bits(der)) {
+                Some(bits) if !(MIN_RSA_BITS..=8192).contains(&bits) => format!(
+                    "the private key is an RSA key of {bits} bits; sipnab opens a container with \
+                     one of {MIN_RSA_BITS} to 8192 bits"
+                ),
+                _ => "the private key is neither a PEM RSA key nor a PEM EC P-256 key".into(),
+            },
+        )
 }
 
 /// The content key of an ECDH-ES recipient whose headers are `headers`,
@@ -1527,11 +1678,11 @@ fn decryption_key(pem: &str) -> Result<DecryptionKey, String> {
 ///
 /// An `epk`, `apu` or `apv` that is not what [RFC 7518 section 4.6.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6.1) says.
 fn content_key_by_ecdh(
-    secret: &p256::SecretKey,
+    secret: &jose::P256KeyAgreement,
     headers: &[&serde_json::Value],
     alg: &str,
     encrypted_key: &[u8],
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     let epk = headers
         .iter()
         .find_map(|h| h.get("epk"))
@@ -1546,7 +1697,8 @@ fn content_key_by_ecdh(
         }
     };
     let (apu, apv) = (party("apu")?, party("apv")?);
-    let Some(z) = ecdh_static(secret, &point) else {
+    // `None`: the point is not on the curve.
+    let Some(z) = secret.agree(&point) else {
         return Ok(None);
     };
     if alg == JWE_ALG_ECDH_DIRECT {
@@ -1555,46 +1707,30 @@ fn content_key_by_ecdh(
         }
         return Ok(Some(concat_kdf(&z, JWE_ENC, &apu, &apv, 64)));
     }
-    let kek: [u8; 32] = concat_kdf(&z, JWE_ALG_ECDH, &apu, &apv, 32)
-        .try_into()
-        .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
+    let kek: Zeroizing<[u8; 32]> = array_of(&concat_kdf(&z, JWE_ALG_ECDH, &apu, &apv, 32))
+        .ok_or("the key-encryption key is not 32 bytes")?;
     Ok(aes_key_unwrap(&kek, encrypted_key).ok())
-}
-
-/// The ECDH shared secret `Z` of `secret` and the uncompressed P-256
-/// `point`, or `None` when the point is not on the curve.
-fn ecdh_static(secret: &p256::SecretKey, point: &[u8]) -> Option<Vec<u8>> {
-    let public = p256::PublicKey::from_sec1_bytes(point).ok()?;
-    let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), public.as_affine());
-    Some(shared.raw_secret_bytes().to_vec())
 }
 
 /// A fresh ephemeral key agreed with the recipient's uncompressed P-256
 /// `point`: the ephemeral public key as the JWK `epk`, and the
 /// `ECDH-ES+A256KW` key-encryption key derived from the agreement with no
 /// `apu` or `apv`.
-fn ecdh_es_kek_for(
-    point: &[u8],
-    random: &aws_lc_rs::rand::SystemRandom,
-) -> Result<(serde_json::Value, [u8; 32]), String> {
-    use aws_lc_rs::agreement;
-    let ephemeral = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, random)
-        .map_err(|_| "the system random source failed".to_owned())?;
-    let public = ephemeral
-        .compute_public_key()
-        .map_err(|_| "the ephemeral EC key has no public key".to_owned())?;
-    let epk = jwk_of_point(public.as_ref())?;
-    let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, point);
-    let kek = agreement::agree_ephemeral(
-        ephemeral,
-        peer,
-        "ECDH with the recipient's EC key failed".to_owned(),
-        |z| Ok(concat_kdf(z, JWE_ALG_ECDH, &[], &[], 32)),
-    )?;
-    let kek: [u8; 32] = kek
-        .try_into()
-        .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
+fn ecdh_es_kek_for(point: &[u8]) -> Result<(serde_json::Value, Zeroizing<[u8; 32]>), String> {
+    let (public, z) = jose::p256_ephemeral(point).map_err(|e| e.to_string())?;
+    let epk = jwk_of_point(&public)?;
+    let kek = array_of(&concat_kdf(&z, JWE_ALG_ECDH, &[], &[], 32))
+        .ok_or("the key-encryption key is not 32 bytes")?;
     Ok((epk, kek))
+}
+
+/// `key` as an array, or `None` when it has another length.
+fn array_of<const N: usize>(key: &[u8]) -> Option<Zeroizing<[u8; N]>> {
+    let mut out = Zeroizing::new([0; N]);
+    (key.len() == N).then(|| {
+        out.copy_from_slice(key);
+        out
+    })
 }
 
 /// The JWK of an uncompressed P-256 point
@@ -1638,8 +1774,7 @@ fn point_of_jwk(jwk: &serde_json::Value) -> Result<Vec<u8>, String> {
 /// secret `z`, with `AlgorithmID` `alg`, `PartyUInfo` `apu`, `PartyVInfo`
 /// `apv` and `SuppPubInfo` the key length in bits.
 #[must_use]
-pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Vec<u8> {
-    use sha2::Digest as _;
+pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Zeroizing<Vec<u8>> {
     let field = |bytes: &[u8]| {
         let mut out = u32::try_from(bytes.len())
             .unwrap_or(u32::MAX)
@@ -1653,26 +1788,20 @@ pub fn concat_kdf(z: &[u8], alg: &str, apu: &[u8], apv: &[u8], len: usize) -> Ve
     other.extend(field(apv));
     let bits = u32::try_from(len.saturating_mul(8)).unwrap_or(u32::MAX);
     other.extend_from_slice(&bits.to_be_bytes());
-    let mut out = Vec::with_capacity(len + 32);
+    // Room for a whole last round, so the buffer never moves.
+    let mut out = Zeroizing::new(Vec::with_capacity(len + 32));
     let mut round: u32 = 1;
     while out.len() < len {
-        let mut hash = sha2::Sha256::new();
+        let mut hash = crypto::Sha256::new();
         hash.update(round.to_be_bytes());
         hash.update(z);
         hash.update(&other);
-        out.extend_from_slice(&hash.finalize());
+        out.extend_from_slice(&hash.finish());
         round = round.saturating_add(1);
     }
     out.truncate(len);
     out
 }
-
-/// The default initial value of AES key wrap
-/// ([RFC 3394 section 2.2.3.1](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.3.1)):
-/// the starting value of the integrity check register `A`, which unwrapping
-/// must reproduce. A public constant every implementation shares, not key
-/// material.
-const RFC3394_DEFAULT_A: [u8; 8] = [0xA6; 8];
 
 /// AES-256 key wrap ([RFC 3394 section 2.2.1](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.1))
 /// of `key`, a whole number of 64-bit blocks, at least two, under `kek`.
@@ -1681,35 +1810,10 @@ const RFC3394_DEFAULT_A: [u8; 8] = [0xA6; 8];
 ///
 /// A `key` that is not a whole number of at least two 64-bit blocks.
 pub fn aes_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, String> {
-    use aes::cipher::{BlockCipherEncrypt as _, KeyInit as _};
     if !key.len().is_multiple_of(8) || key.len() < 16 {
         return Err("AES key wrap takes a whole number of at least two 64-bit blocks".into());
     }
-    let cipher = aes::Aes256::new_from_slice(kek).map_err(|e| format!("AES-256 key: {e}"))?;
-    let mut check = RFC3394_DEFAULT_A;
-    let mut blocks: Vec<[u8; 8]> = key.as_chunks::<8>().0.to_vec();
-    let count = blocks.len() as u64;
-    for round in 0..6u64 {
-        for (index, block) in blocks.iter_mut().enumerate() {
-            let mut buffer = aes::Block::default();
-            buffer[..8].copy_from_slice(&check);
-            buffer[8..].copy_from_slice(block);
-            cipher.encrypt_block(&mut buffer);
-            let step = count * round + (index as u64) + 1;
-            for (out, (high, counter)) in check
-                .iter_mut()
-                .zip(buffer[..8].iter().zip(step.to_be_bytes()))
-            {
-                *out = high ^ counter;
-            }
-            block.copy_from_slice(&buffer[8..]);
-        }
-    }
-    let mut wrapped = check.to_vec();
-    for block in blocks {
-        wrapped.extend_from_slice(&block);
-    }
-    Ok(wrapped)
+    jose::aes256_key_wrap(kek, key).map_err(|e| e.to_string())
 }
 
 /// AES-256 key unwrap ([RFC 3394 section 2.2.2](https://www.rfc-editor.org/rfc/rfc3394.html#section-2.2.2)):
@@ -1719,52 +1823,31 @@ pub fn aes_key_wrap(kek: &[u8; 32], key: &[u8]) -> Result<Vec<u8>, String> {
 ///
 /// A length that is not a wrapped key's, or an integrity check that fails:
 /// the wrong `kek`, or bytes changed.
-pub fn aes_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Vec<u8>, String> {
-    use aes::cipher::{BlockCipherDecrypt as _, KeyInit as _};
+pub fn aes_key_unwrap(kek: &[u8; 32], wrapped: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
     if !wrapped.len().is_multiple_of(8) || wrapped.len() < 24 {
         return Err("a wrapped key is a whole number of at least three 64-bit blocks".into());
     }
-    let cipher = aes::Aes256::new_from_slice(kek).map_err(|e| format!("AES-256 key: {e}"))?;
-    let mut check: [u8; 8] = wrapped[..8].try_into().unwrap_or([0; 8]);
-    let mut blocks: Vec<[u8; 8]> = wrapped[8..].as_chunks::<8>().0.to_vec();
-    let count = blocks.len() as u64;
-    for round in (0..6u64).rev() {
-        for (index, block) in blocks.iter_mut().enumerate().rev() {
-            let step = count * round + (index as u64) + 1;
-            let mut buffer = aes::Block::default();
-            for (out, (high, counter)) in buffer[..8]
-                .iter_mut()
-                .zip(check.iter().zip(step.to_be_bytes()))
-            {
-                *out = high ^ counter;
-            }
-            buffer[8..].copy_from_slice(block);
-            cipher.decrypt_block(&mut buffer);
-            check.copy_from_slice(&buffer[..8]);
-            block.copy_from_slice(&buffer[8..]);
-        }
-    }
-    if check != RFC3394_DEFAULT_A {
-        return Err("the wrapped key's integrity check fails".into());
-    }
-    Ok(blocks.concat())
+    jose::aes256_key_unwrap(kek, wrapped).map_err(|e| e.to_string())
 }
 
-/// Every `-----BEGIN <label>-----` block in `text`, decoded.
-fn pem_blocks(text: &str) -> Vec<(String, Vec<u8>)> {
+/// Every `-----BEGIN <label>-----` block in `text`, decoded. Wiped when it is
+/// dropped, because a block can be a private key.
+fn pem_blocks(text: &str) -> Vec<(String, Zeroizing<Vec<u8>>)> {
     let mut blocks = Vec::new();
-    let mut current: Option<(String, String)> = None;
+    let mut current: Option<(String, Zeroizing<String>)> = None;
     for line in text.lines().map(str::trim) {
         if let Some(label) = line
             .strip_prefix("-----BEGIN ")
             .and_then(|l| l.strip_suffix("-----"))
         {
-            current = Some((label.to_owned(), String::new()));
+            // Room for all of it, so the text never moves.
+            let body = Zeroizing::new(String::with_capacity(text.len()));
+            current = Some((label.to_owned(), body));
         } else if line.starts_with("-----END ") {
             if let Some((label, body)) = current.take()
-                && let Ok(der) = STANDARD.decode(body)
+                && let Ok(der) = STANDARD.decode(body.as_bytes())
             {
-                blocks.push((label, der));
+                blocks.push((label, Zeroizing::new(der)));
             }
         } else if let Some((_, body)) = current.as_mut() {
             body.push_str(line);
@@ -1778,7 +1861,7 @@ fn certificates(pem: &str) -> Vec<Vec<u8>> {
     pem_blocks(pem)
         .into_iter()
         .filter(|(label, _)| label == "CERTIFICATE")
-        .map(|(_, der)| der)
+        .map(|(_, mut der)| std::mem::take(&mut *der))
         .collect()
 }
 
@@ -1834,18 +1917,44 @@ fn subject_public_key_info(certificate: &[u8]) -> Result<&[u8], String> {
 }
 
 /// The public key a certificate carries.
-enum PublicKey<'a> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PublicKey<'a> {
     /// The PKCS #1 `RSAPublicKey` of an `rsaEncryption` key.
     Rsa(&'a [u8]),
     /// The uncompressed point of an `id-ecPublicKey` key on P-256.
     P256(&'a [u8]),
+    /// An ML-DSA key, as FIPS 204 encodes it, and its parameter set.
+    MlDsa(jose::MlDsa, &'a [u8]),
 }
 
-/// The key inside a SubjectPublicKeyInfo: RSA, or EC on P-256
-/// ([RFC 5480 section 2](https://www.rfc-editor.org/rfc/rfc5480.html#section-2)).
+impl PublicKey<'_> {
+    /// The one algorithm sipnab uses the key with.
+    pub(crate) fn algorithm(self) -> SignatureAlgorithm {
+        match self {
+            Self::Rsa(_) => SignatureAlgorithm::Rs256,
+            Self::P256(_) => SignatureAlgorithm::Es256,
+            Self::MlDsa(jose::MlDsa::MlDsa44, _) => SignatureAlgorithm::MlDsa44,
+            Self::MlDsa(jose::MlDsa::MlDsa65, _) => SignatureAlgorithm::MlDsa65,
+            Self::MlDsa(jose::MlDsa::MlDsa87, _) => SignatureAlgorithm::MlDsa87,
+        }
+    }
+
+    /// Whether `signature` over `message` is this key's.
+    fn verifies(self, message: &[u8], signature: &[u8]) -> bool {
+        match self {
+            Self::Rsa(key) => jose::verify_rs256(key, message, signature),
+            Self::P256(point) => jose::verify_es256(point, message, signature),
+            Self::MlDsa(set, key) => jose::verify_ml_dsa(set, key, message, signature),
+        }
+    }
+}
+
+/// The key inside a SubjectPublicKeyInfo: RSA, EC on P-256
+/// ([RFC 5480 section 2](https://www.rfc-editor.org/rfc/rfc5480.html#section-2)),
+/// or ML-DSA ([RFC 9881 section 4](https://www.rfc-editor.org/rfc/rfc9881.html#section-4)).
 fn public_key(spki: &[u8]) -> Result<PublicKey<'_>, String> {
     const NOT_KNOWN: &str =
-        "the certificate's key is neither an RSA key (rsaEncryption) nor an EC P-256 key";
+        "the certificate's key is not an RSA key (rsaEncryption), an EC P-256 key or an ML-DSA key";
     let (_, spki, _, _) = der_element(spki).ok_or(NOT_KNOWN)?;
     let (0x30, algorithm, _, rest) = der_element(spki).ok_or(NOT_KNOWN)? else {
         return Err(NOT_KNOWN.into());
@@ -1856,89 +1965,23 @@ fn public_key(spki: &[u8]) -> Result<PublicKey<'_>, String> {
     if algorithm.starts_with(RSA_ENCRYPTION_OID) {
         return Ok(PublicKey::Rsa(key));
     }
+    if let Some([last]) = algorithm.strip_prefix(ML_DSA_OID) {
+        let set = match last {
+            0x11 => jose::MlDsa::MlDsa44,
+            0x12 => jose::MlDsa::MlDsa65,
+            0x13 => jose::MlDsa::MlDsa87,
+            _ => return Err(NOT_KNOWN.into()),
+        };
+        if key.len() != set.public_len() {
+            return Err("the certificate's ML-DSA key has the wrong length".into());
+        }
+        return Ok(PublicKey::MlDsa(set, key));
+    }
     match algorithm.strip_prefix(EC_PUBLIC_KEY_OID) {
         Some(P256_OID) if key.len() == 65 && key[0] == 0x04 => Ok(PublicKey::P256(key)),
         _ => Err(NOT_KNOWN.into()),
     }
 }
-
-/// Randomness drawn from the system source before RSA-OAEP runs, served to
-/// the `rsa` crate's infallible `fill_bytes`. A draw past the end is recorded
-/// and [`Prefilled::finish`] then refuses the result, so a short source never
-/// passes silently.
-struct Prefilled {
-    /// The randomness drawn before the encryption.
-    bytes: [u8; 128],
-    /// How many of `bytes` have been served.
-    used: usize,
-    /// Whether a draw asked for more than `bytes` held.
-    overrun: bool,
-}
-
-impl Prefilled {
-    /// Draw the randomness from `random`.
-    fn new(random: &aws_lc_rs::rand::SystemRandom) -> Result<Self, String> {
-        let mut bytes = [0u8; 128];
-        random
-            .fill(&mut bytes)
-            .map_err(|_| "the system random source failed".to_owned())?;
-        Ok(Self {
-            bytes,
-            used: 0,
-            overrun: false,
-        })
-    }
-
-    /// `Err` when a draw ran past the prepared bytes.
-    fn finish(self) -> Result<(), String> {
-        if self.overrun {
-            Err("RSA-OAEP drew more randomness than was prepared".into())
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl Prefilled {
-    /// Serve the next `dest.len()` prepared bytes. A draw past the end fills
-    /// `dest` with zeros and records the overrun for [`Self::finish`].
-    fn fill(&mut self, dest: &mut [u8]) {
-        let end = self.used.saturating_add(dest.len());
-        match self.bytes.get(self.used..end) {
-            Some(src) => {
-                dest.copy_from_slice(src);
-                self.used = end;
-            }
-            None => {
-                dest.fill(0);
-                self.overrun = true;
-            }
-        }
-    }
-}
-
-impl rsa::rand_core::TryRng for Prefilled {
-    type Error = std::convert::Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut b = [0u8; 4];
-        self.fill(&mut b);
-        Ok(u32::from_le_bytes(b))
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut b = [0u8; 8];
-        self.fill(&mut b);
-        Ok(u64::from_le_bytes(b))
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
-        self.fill(dest);
-        Ok(())
-    }
-}
-
-impl rsa::rand_core::TryCryptoRng for Prefilled {}
 
 /// What a sealing `[[vcon.rule]]` seals its containers with: an encrypting
 /// rule signs and encrypts, a `sign_only` rule signs.
@@ -1994,8 +2037,8 @@ impl Sealing {
         encrypt_under(file, &self.recipients, &headers)
     }
 
-    /// What this sealing writes that core-05 does not recommend: `ES256`
-    /// from an EC P-256 signing key, where section 6.2.2 says `alg` SHOULD
+    /// What this sealing writes that core-05 does not recommend: `ES256` or
+    /// ML-DSA from a signing key that is not RSA, where section 6.2.2 says `alg` SHOULD
     /// be `RS256`, and `ECDH-ES+A256KW` for an EC P-256 recipient, where
     /// section 6.3.3 says SHOULD `RSA-OAEP`. Each part names the RSA key
     /// that writes the draft's algorithm. `None` when every algorithm is the
@@ -2005,7 +2048,7 @@ impl Sealing {
         let mut parts = Vec::new();
         if self.signer.alg() != JWS_ALG {
             parts.push(format!(
-                "it signs {} with an EC P-256 sign_key, where draft-ietf-vcon-vcon-core-05 \
+                "its sign_key signs {}, where draft-ietf-vcon-vcon-core-05 \
                  section 6.2.2 says alg SHOULD be {JWS_ALG}; an RSA sign_key of \
                  {MIN_RSA_BITS} bits or more signs {JWS_ALG}",
                 self.signer.alg()
@@ -2149,16 +2192,25 @@ impl SignerTrust {
     /// chain does not lead to a trusted CA within every certificate's
     /// validity period.
     pub fn check(&self, chain: &[Vec<u8>], now: u64) -> Result<(), String> {
-        use sha2::Digest as _;
+        self.check_allowing(chain, now, allowed())
+    }
+
+    /// [`Self::check`], each certificate signed by one of `allowed`.
+    fn check_allowing(
+        &self,
+        chain: &[Vec<u8>],
+        now: u64,
+        allowed: &[SignatureAlgorithm],
+    ) -> Result<(), String> {
         let leaf = chain
             .first()
             .ok_or("the signature carries no certificate")?;
         if let Some(pin) = &self.sha256
-            && sha2::Sha256::digest(leaf).as_slice() != pin.as_slice()
+            && crypto::sha256(leaf).as_slice() != pin.as_slice()
         {
             return Err(format!(
                 "the signing certificate's SHA-256 fingerprint is {}, not the pinned {}",
-                colon_hex(&sha2::Sha256::digest(leaf)),
+                colon_hex(&crypto::sha256(leaf)),
                 colon_hex(pin)
             ));
         }
@@ -2182,7 +2234,7 @@ impl SignerTrust {
             .map_err(|e| format!("the signing certificate does not parse: {e:?}"))?;
         end_entity
             .verify_for_usage(
-                webpki::ALL_VERIFICATION_ALGS,
+                &chain_algorithms(allowed),
                 &anchors,
                 &intermediates,
                 rustls::pki_types::UnixTime::since_unix_epoch(std::time::Duration::from_secs(now)),
@@ -2200,6 +2252,34 @@ impl SignerTrust {
                 }
             })
     }
+}
+
+/// The algorithms a certificate in a signer's chain may be signed with. With
+/// every algorithm allowed, all that webpki has: a CA can use one sipnab does
+/// not sign a vCon with, such as ECDSA on P-384. Otherwise those of the
+/// allowed key types alone.
+fn chain_algorithms(
+    allowed: &[SignatureAlgorithm],
+) -> Vec<&'static dyn rustls::pki_types::SignatureVerificationAlgorithm> {
+    use webpki::aws_lc_rs as algs;
+    if SignatureAlgorithm::ALL.iter().all(|a| allowed.contains(a)) {
+        return webpki::ALL_VERIFICATION_ALGS.to_vec();
+    }
+    let mut out: Vec<&'static dyn rustls::pki_types::SignatureVerificationAlgorithm> = Vec::new();
+    for algorithm in allowed {
+        match algorithm {
+            SignatureAlgorithm::Rs256 => out.extend([
+                algs::RSA_PKCS1_2048_8192_SHA256,
+                algs::RSA_PKCS1_2048_8192_SHA384,
+                algs::RSA_PKCS1_2048_8192_SHA512,
+            ]),
+            SignatureAlgorithm::Es256 => out.push(algs::ECDSA_P256_SHA256),
+            SignatureAlgorithm::MlDsa44 => out.push(algs::ML_DSA_44),
+            SignatureAlgorithm::MlDsa65 => out.push(algs::ML_DSA_65),
+            SignatureAlgorithm::MlDsa87 => out.push(algs::ML_DSA_87),
+        }
+    }
+    out
 }
 
 /// The signing certificate's extended key usage is not checked: no usage is
@@ -2230,7 +2310,7 @@ fn colon_hex(bytes: &[u8]) -> String {
 /// still verifies a signed container ([`Opener::unwrap`]).
 pub struct Opener {
     /// The PEM text of the RSA private key, when one was given.
-    key_pem: Option<String>,
+    key_pem: Option<Zeroizing<String>>,
     /// Who must have signed what it opens.
     trust: SignerTrust,
     /// What fetches an `x5u` chain; `None` fetches none.
@@ -2252,6 +2332,8 @@ pub struct Opened {
     /// The SHA-256 fingerprint of the certificate the signature verified
     /// against, as `openssl x509 -noout -fingerprint -sha256` prints it.
     pub signer_sha256: String,
+    /// The algorithm of that signature.
+    pub algorithm: Option<SignatureAlgorithm>,
 }
 
 impl Opener {
@@ -2324,23 +2406,23 @@ impl Opener {
     /// container is the container's `content_hash`, which the caller checks
     /// over `jwe`.
     pub fn open_file(&self, jwe: &[u8]) -> Result<Vec<u8>, String> {
-        let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+        let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
         decrypt(jwe, key)
     }
 
     /// [`Self::open`] at `now`, in seconds since the Unix epoch: the time the
     /// signer's certificates must be valid at.
     pub fn open_at(&self, jwe: &[u8], max_unsigned: usize, now: u64) -> Result<Opened, String> {
-        use sha2::Digest as _;
-        let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+        let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
         let signed = decrypt(jwe, key)?;
-        let (unsigned, chain) = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
-        self.trust.check(&chain, now)?;
-        let signer = chain.first().cloned().unwrap_or_default();
-        let signer_sha256 = colon_hex(&sha2::Sha256::digest(&signer));
+        let layer = verify_with_signer(&signed, max_unsigned, self.x5u.as_deref())?;
+        self.trust.check(&layer.chain, now)?;
+        let signer = layer.chain.first().cloned().unwrap_or_default();
+        let signer_sha256 = colon_hex(&crypto::sha256(&signer));
         Ok(Opened {
-            unsigned,
+            unsigned: layer.unsigned,
             signer_sha256,
+            algorithm: layer.algorithm,
         })
     }
 }
@@ -2384,8 +2466,9 @@ pub fn resign_at(
         );
     }
     let inner = opener.unwrap_at(signed, max_unsigned, now)?;
-    let (_, chain) = verify_with_signer(signed, max_unsigned, opener.x5u.as_deref())?;
-    let leaf = chain
+    let layer = verify_with_signer(signed, max_unsigned, opener.x5u.as_deref())?;
+    let leaf = layer
+        .chain
         .first()
         .ok_or("the signature carries no `x5c` certificate")?;
     let (not_before, not_after) = certificate_validity(leaf)?;
@@ -2408,56 +2491,6 @@ pub fn resign_at(
     sign(signed, &uuid, signer)
 }
 
-/// The validity period of a DER certificate
-/// ([RFC 5280 section 4.1.2.5](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5)),
-/// `notBefore` and `notAfter` in seconds since the Unix epoch.
-///
-/// # Errors
-///
-/// A certificate that is not DER X.509, or a time that does not parse.
-pub fn certificate_validity(certificate: &[u8]) -> Result<(u64, u64), String> {
-    const BAD: &str = "the certificate is not DER X.509";
-    let (0x30, body, _, _) = der_element(certificate).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let (0x30, tbs, _, _) = der_element(body).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let mut rest = tbs;
-    if rest.first() == Some(&0xA0) {
-        rest = der_element(rest).ok_or(BAD)?.3;
-    }
-    // serialNumber, signature, issuer
-    for _ in 0..3 {
-        rest = der_element(rest).ok_or(BAD)?.3;
-    }
-    let (0x30, validity, _, _) = der_element(rest).ok_or(BAD)? else {
-        return Err(BAD.into());
-    };
-    let (tag, first, _, after) = der_element(validity).ok_or(BAD)?;
-    let (tag2, second, _, _) = der_element(after).ok_or(BAD)?;
-    Ok((x509_time(tag, first)?, x509_time(tag2, second)?))
-}
-
-/// A `UTCTime` (tag 0x17, `YYMMDDHHMMSSZ`, years 1950 to 2049) or
-/// `GeneralizedTime` (tag 0x18, `YYYYMMDDHHMMSSZ`) in seconds since the
-/// Unix epoch (RFC 5280 sections 4.1.2.5.1 and 4.1.2.5.2).
-fn x509_time(tag: u8, text: &[u8]) -> Result<u64, String> {
-    let text = std::str::from_utf8(text).map_err(|_| "a certificate time is not ASCII")?;
-    let full = match (tag, text.len()) {
-        (0x17, 13) => {
-            let year: u32 = text[..2].parse().map_err(|_| "a UTCTime year")?;
-            format!("{}{text}", if year >= 50 { "19" } else { "20" })
-        }
-        (0x18, 15) => text.to_owned(),
-        _ => return Err("a certificate time is neither UTCTime nor GeneralizedTime".into()),
-    };
-    let parsed = chrono::NaiveDateTime::parse_from_str(&full, "%Y%m%d%H%M%SZ")
-        .map_err(|e| format!("a certificate time does not parse: {e}"))?;
-    u64::try_from(parsed.and_utc().timestamp())
-        .map_err(|_| "a certificate time is before 1970".to_owned())
-}
-
 /// Why an encrypted container was not opened: no decryption key was given.
 pub const NO_KEY: &str = "the container is encrypted (draft-ietf-vcon-vcon-core-05 section 6.3), \
      and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file";
@@ -2476,9 +2509,15 @@ pub enum Layer {
     Gzip,
     /// The encrypted form, decrypted.
     Encrypted,
-    /// The signed form, verified: the SHA-256 fingerprint of the signing
-    /// certificate, as `openssl x509 -noout -fingerprint -sha256` prints it.
-    Signed(String),
+    /// The signed form, verified.
+    Signed {
+        /// The SHA-256 fingerprint of the signing certificate, as
+        /// `openssl x509 -noout -fingerprint -sha256` prints it.
+        signer_sha256: String,
+        /// The algorithm of the signature; `None` when a report read the
+        /// layer without verifying one.
+        algorithm: Option<SignatureAlgorithm>,
+    },
 }
 
 impl std::fmt::Display for Layer {
@@ -2486,9 +2525,20 @@ impl std::fmt::Display for Layer {
         match self {
             Self::Gzip => f.write_str("gzip format, inflated"),
             Self::Encrypted => f.write_str("encrypted form, decrypted"),
-            Self::Signed(fingerprint) => {
-                write!(f, "signed form, verified, signer SHA-256 {fingerprint}")
-            }
+            Self::Signed {
+                signer_sha256,
+                algorithm: Some(algorithm),
+            } => write!(
+                f,
+                "signed form, verified, {algorithm}, signer SHA-256 {signer_sha256}"
+            ),
+            Self::Signed {
+                signer_sha256,
+                algorithm: None,
+            } => write!(
+                f,
+                "signed form, not verified, signer SHA-256 {signer_sha256}"
+            ),
         }
     }
 }
@@ -2501,9 +2551,10 @@ pub struct Unwrapped {
     pub unsigned: Vec<u8>,
     /// The layers taken off, outermost first. Empty for an unsigned vCon.
     pub layers: Vec<Layer>,
-    /// Each signature that was read and not verified, with why: only
-    /// [`Opener::unwrap_reporting`] reads one, for a chain named by `x5u`
-    /// that it may not fetch.
+    /// Each signature that was read and not verified, with why: one by an
+    /// algorithm this run does not allow, beside one that verified, and for
+    /// [`Opener::unwrap_reporting`] one whose chain is named by an `x5u` that
+    /// it may not fetch.
     pub not_verified: Vec<String>,
 }
 
@@ -2592,7 +2643,6 @@ impl Opener {
         now: u64,
         reporting: bool,
     ) -> Result<Reported, String> {
-        use sha2::Digest as _;
         let mut layers = Vec::new();
         let mut not_verified = Vec::new();
         let mut layout = Layout::default();
@@ -2610,7 +2660,7 @@ impl Opener {
             if reporting && self.key_pem.is_none() {
                 return Ok(Reported::Sealed(encrypted_layout(&current)));
             }
-            let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
+            let key = self.key_pem.as_ref().ok_or(NO_KEY)?;
             let (plaintext, refused, gzipped) = decrypt_layer(&current, key, max_unsigned)?;
             current = plaintext;
             layout = refused;
@@ -2645,16 +2695,25 @@ impl Opener {
             let VerifiedLayer {
                 unsigned,
                 chain,
+                algorithm,
                 named: layer_named,
                 layout: layer_layout,
                 not_verified: skipped,
-            } = verify_layer(&current, max_unsigned, self.x5u.as_deref(), reporting)?;
-            not_verified.extend(skipped.into_iter().map(|index| {
-                format!(
-                    "signature {index} of signed layer {depth} was not verified: it names its \
-                     certificate by `x5u` and carries no `x5c`, and the chain is fetched only \
-                     with --vcon-x5u-ca"
-                )
+            } = verify_layer(
+                &current,
+                max_unsigned,
+                self.x5u.as_deref(),
+                reporting,
+                // The setting judges the outermost signer. An archive re-signs
+                // an old signature, and the new one covers its bytes.
+                if depth == 1 {
+                    allowed()
+                } else {
+                    &SignatureAlgorithm::ALL
+                },
+            )?;
+            not_verified.extend(skipped.into_iter().map(|(index, why)| {
+                format!("signature {index} of signed layer {depth} was not verified: {why}")
             }));
             named.extend(layer_named);
             layout = layout.or(layer_layout);
@@ -2665,7 +2724,10 @@ impl Opener {
                 self.trust.check(&chain, now)?;
             }
             let signer = chain.first().cloned().unwrap_or_default();
-            layers.push(Layer::Signed(colon_hex(&sha2::Sha256::digest(&signer))));
+            layers.push(Layer::Signed {
+                signer_sha256: colon_hex(&crypto::sha256(&signer)),
+                algorithm,
+            });
             current = unsigned;
         }
         // Every layer verified, so the vCon is the one the signers signed:
@@ -2689,7 +2751,7 @@ impl Opener {
 /// before the privilege drop (`[vcon_fetch] decrypt_key`) is judged by the
 /// mode it had then. The rule names no owner, so the advance read changes no
 /// verdict.
-fn read_private_key(what: &str, path: &std::path::Path) -> Result<String, String> {
+fn read_private_key(what: &str, path: &std::path::Path) -> Result<Zeroizing<String>, String> {
     #[cfg(unix)]
     {
         let mode = crate::secret_files::mode(path)
@@ -2703,6 +2765,7 @@ fn read_private_key(what: &str, path: &std::path::Path) -> Result<String, String
         }
     }
     crate::secret_files::read_to_string(path)
+        .map(Zeroizing::new)
         .map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
@@ -3059,10 +3122,9 @@ mod tests {
     /// CA.
     #[test]
     fn the_pin_compares_the_signing_certificate_fingerprint() -> TestResult {
-        use sha2::Digest as _;
         let pki = pki("pinned", 2040)?;
         let chain = x5c(&pki);
-        let right: [u8; 32] = sha2::Sha256::digest(&chain[0]).into();
+        let right: [u8; 32] = crypto::sha256(&chain[0]);
         let mut wrong = right;
         wrong[31] ^= 1;
         SignerTrust::default()
@@ -3077,7 +3139,7 @@ mod tests {
         let both = SignerTrust::from_ca_pem(&pki.ca, true)?.pinned(wrong);
         assert!(both.check(&chain, IN_2030).is_err());
         // The pin is of the signing certificate, not of the intermediate.
-        let mid: [u8; 32] = sha2::Sha256::digest(&chain[1]).into();
+        let mid: [u8; 32] = crypto::sha256(&chain[1]);
         assert!(
             SignerTrust::default()
                 .pinned(mid)
@@ -3182,7 +3244,7 @@ mod tests {
                 .map(|l| match l {
                     Layer::Gzip => "gzip",
                     Layer::Encrypted => "encrypted",
-                    Layer::Signed(_) => "signed",
+                    Layer::Signed { .. } => "signed",
                 })
                 .collect();
             assert_eq!(names, want);
@@ -3322,7 +3384,7 @@ mod tests {
             "28C9F404C4B810F4 CBCCB35CFB87F826 3F5786E2D80ED326 CBC7F0E71A99F43B FB988B9B7A02DD21",
         );
         assert_eq!(aes_key_wrap(&kek, &key)?, wrapped);
-        assert_eq!(aes_key_unwrap(&kek, &wrapped)?, key);
+        assert_eq!(*aes_key_unwrap(&kek, &wrapped)?, key);
         let mut changed = wrapped.clone();
         changed[20] ^= 1;
         assert!(aes_key_unwrap(&kek, &changed).is_err());
@@ -3338,15 +3400,17 @@ mod tests {
     #[test]
     fn ecdh_and_the_concat_kdf_match_rfc_7518_appendix_c() -> TestResult {
         let d = URL_SAFE_NO_PAD.decode("VEmDZpDXXK8p8N0Cndsxs924q6nS1RXFASRl6BfUqdw")?;
-        let bob = p256::SecretKey::from_slice(&d)?;
+        // The SEC1 `ECPrivateKey` of `d`: version 1 and the 32-byte scalar.
+        let sec1 = [&[0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20][..], &d].concat();
+        let bob = jose::P256KeyAgreement::from_der(&sec1)?;
         let alice = point_of_jwk(&serde_json::json!({
             "kty": "EC", "crv": "P-256",
             "x": "gI0GAILBdu7T53akrFmMyGcsF3n5dO7MmwNBHKW5SV0",
             "y": "SLW_xSffzlPWrHEVI30DHM_4egVwt3NQqeUD7nMFpps",
         }))?;
-        let z = ecdh_static(&bob, &alice).ok_or("not on the curve")?;
+        let z = bob.agree(&alice).ok_or("not on the curve")?;
         assert_eq!(
-            z,
+            *z,
             [
                 158, 86, 217, 29, 129, 113, 53, 211, 114, 131, 66, 131, 191, 132, 38, 156, 251, 49,
                 110, 163, 218, 128, 106, 72, 246, 218, 167, 121, 140, 254, 144, 196
@@ -3355,6 +3419,15 @@ mod tests {
         let key = concat_kdf(&z, "A128GCM", b"Alice", b"Bob", 16);
         assert_eq!(URL_SAFE_NO_PAD.encode(key), "VqqN6vgjbSBcIijNcacQGg");
         Ok(())
+    }
+
+    /// The key of its own format that the PKCS #8 `der` holds: an
+    /// `RSAPrivateKey` or an `ECPrivateKey`.
+    fn inside_pkcs8(der: &[u8]) -> Option<Vec<u8>> {
+        let (_, info, _, _) = der_element(der)?;
+        let after_version = der_element(info)?.3;
+        let after_algorithm = der_element(after_version)?.3;
+        Some(der_element(after_algorithm)?.1.to_vec())
     }
 
     /// A fresh EC P-256 key and its self-signed certificate, PEM.
@@ -3402,7 +3475,7 @@ mod tests {
             concat_kdf(z, JWE_ENC, b"", b"", 64)
         })
         .map_err(|_| "agree")?;
-        let cek: [u8; 64] = cek.try_into().map_err(|_| "cek")?;
+        let cek: Zeroizing<[u8; 64]> = array_of(&cek).ok_or("cek")?;
         let iv: [u8; 16] = ring::rand::generate(&random).map_err(|_| "iv")?.expose();
         let signed = sign(&unsigned(), UUID, &signer()?)?;
         let (ciphertext, tag) = a256cbc_hs512_seal(&cek, &iv, b"", &signed)?;
@@ -3424,7 +3497,7 @@ mod tests {
     fn an_ec_signer_signs_es256_and_alg_must_match_the_key() -> TestResult {
         let (key, cert) = ec_pair()?;
         let ec = Signer::from_pem(&key, &cert)?;
-        assert_eq!(ec.alg(), JWS_ALG_ES256);
+        assert_eq!(ec.alg(), SignatureAlgorithm::Es256.name());
         let signed = sign(&unsigned(), UUID, &ec)?;
         assert_eq!(verify(&signed)?, unsigned());
         let payload = URL_SAFE_NO_PAD.encode(unsigned());
@@ -3474,15 +3547,16 @@ mod tests {
     /// its size and the size `RS256` needs, in both PEM forms of the key.
     #[test]
     fn an_rsa_signing_key_under_2048_bits_is_refused_with_its_size() -> TestResult {
-        use rsa::pkcs1::EncodeRsaPrivateKey as _;
-        use rsa::pkcs8::DecodePrivateKey as _;
         let pkcs8 = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/tls_rsa/key_512.pem"
         ))?;
-        let pkcs1 = rsa::PrivateKey::from_pkcs8_pem(&pkcs8)?
-            .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)?
-            .to_string();
+        let (_, der) = pem_blocks(&pkcs8).pop().ok_or("the key's PEM block")?;
+        let inner = inside_pkcs8(&der).ok_or("the PKCS #1 key in the PKCS #8 key")?;
+        let pkcs1 = format!(
+            "-----BEGIN RSA PRIVATE KEY-----\n{}\n-----END RSA PRIVATE KEY-----\n",
+            STANDARD.encode(inner)
+        );
         for (form, key) in [("PKCS #8", pkcs8), ("PKCS #1", pkcs1)] {
             let err = Signer::from_pem(&key, &fixture("fake_grp.crt")?)
                 .err()
@@ -3545,11 +3619,10 @@ mod tests {
     /// recipient's key, and the signer is vcon-server's certificate.
     #[test]
     fn vcon_server_written_rs256_and_rsa_oaep_containers_open() -> TestResult {
-        use sha2::Digest as _;
         let dir = format!("{FIXTURES}/vcon-server");
         let read = |name: &str| std::fs::read(format!("{dir}/{name}"));
         let signer_cert = certificates(&std::fs::read_to_string(format!("{dir}/signer.crt"))?);
-        let fingerprint = colon_hex(&sha2::Sha256::digest(
+        let fingerprint = colon_hex(&crypto::sha256(
             signer_cert
                 .first()
                 .ok_or("signer.crt holds no certificate")?,
@@ -3566,7 +3639,9 @@ mod tests {
             "gzip payload"
         );
         let opener = Opener {
-            key_pem: Some(std::fs::read_to_string(format!("{dir}/alice.key"))?),
+            key_pem: Some(Zeroizing::new(std::fs::read_to_string(format!(
+                "{dir}/alice.key"
+            ))?)),
             trust: SignerTrust::default(),
             x5u: None,
         };
@@ -3578,7 +3653,10 @@ mod tests {
             let opened = opener.unwrap(&jwe, usize::MAX)?;
             assert_eq!(opened.unsigned, unsigned, "{name}");
             assert!(
-                opened.layers.contains(&Layer::Signed(fingerprint.clone())),
+                opened.layers.contains(&Layer::Signed {
+                    signer_sha256: fingerprint.clone(),
+                    algorithm: Some(SignatureAlgorithm::Rs256),
+                }),
                 "{name}: {:?}",
                 opened.layers
             );
@@ -3614,7 +3692,7 @@ mod tests {
             }
             let opened = result.map_err(|e| format!("{name}: {e}"))?;
             assert!(
-                matches!(opened.layers.first(), Some(Layer::Signed(_))),
+                matches!(opened.layers.first(), Some(Layer::Signed { .. })),
                 "{name}: {:?}",
                 opened.layers
             );
@@ -3622,7 +3700,9 @@ mod tests {
         }
         assert_eq!(verified, 7, "every signed vector with an x5c chain");
         let opener = Opener {
-            key_pem: Some(fixture("vcon-server/conformance-recipient.key")?),
+            key_pem: Some(Zeroizing::new(fixture(
+                "vcon-server/conformance-recipient.key",
+            )?)),
             trust: SignerTrust::default(),
             x5u: None,
         };
@@ -3641,17 +3721,13 @@ mod tests {
     /// from a PKCS#8 and from a SEC1 key, and sipnab verifies ring's.
     #[test]
     fn es256_agrees_with_an_independent_implementation() -> TestResult {
-        use p256::pkcs8::DecodePrivateKey as _;
         use ring::signature::KeyPair as _;
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
         let cert = rcgen::CertificateParams::default().self_signed(&key)?;
-        let sec1 = p256::SecretKey::from_pkcs8_der(&key.serialize_der())
-            .map_err(|e| e.to_string())?
-            .to_sec1_der()
-            .map_err(|e| e.to_string())?;
+        let sec1 = inside_pkcs8(&key.serialize_der()).ok_or("the SEC1 key in the PKCS #8 key")?;
         let sec1_pem = format!(
             "-----BEGIN EC PRIVATE KEY-----\n{}\n-----END EC PRIVATE KEY-----\n",
-            STANDARD.encode(&*sec1)
+            STANDARD.encode(&sec1)
         );
         let random = ring::rand::SystemRandom::new();
         let theirs = ring::signature::EcdsaKeyPair::from_pkcs8(
@@ -3665,8 +3741,8 @@ mod tests {
             theirs.public_key().as_ref().to_vec(),
         );
         let payload = URL_SAFE_NO_PAD.encode(unsigned());
-        let protected =
-            URL_SAFE_NO_PAD.encode(serde_json::json!({ "alg": JWS_ALG_ES256 }).to_string());
+        let protected = URL_SAFE_NO_PAD
+            .encode(serde_json::json!({ "alg": SignatureAlgorithm::Es256.name() }).to_string());
         let input = format!("{protected}.{payload}");
         for pem in [key.serialize_pem(), sec1_pem] {
             let ours = Signer::from_pem(&pem, &cert.pem())?;
@@ -4400,6 +4476,357 @@ mod tests {
             vcon,
             "alg and enc protected, as 0.5.217 wrote"
         );
+        Ok(())
+    }
+
+    // ---- ML-DSA and the allowed algorithms ----
+
+    /// A fresh key of `alg` and its self-signed certificate, PEM.
+    fn pair_of(
+        alg: &'static rcgen::SignatureAlgorithm,
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
+        let key = rcgen::KeyPair::generate_for(alg)?;
+        let cert = rcgen::CertificateParams::default().self_signed(&key)?;
+        Ok((key.serialize_pem(), cert.pem()))
+    }
+
+    /// The ML-DSA signature algorithms, each with the one that makes its keys.
+    fn ml_dsa_sets() -> [(SignatureAlgorithm, &'static rcgen::SignatureAlgorithm); 3] {
+        [
+            (SignatureAlgorithm::MlDsa44, &rcgen::PKCS_ML_DSA_44),
+            (SignatureAlgorithm::MlDsa65, &rcgen::PKCS_ML_DSA_65),
+            (SignatureAlgorithm::MlDsa87, &rcgen::PKCS_ML_DSA_87),
+        ]
+    }
+
+    /// Each ML-DSA key signs its own `alg` of RFC 9964 and verifies with its
+    /// certificate; a changed payload, a changed signature, another key's
+    /// certificate and the `alg` of another parameter set are refused.
+    #[test]
+    fn an_ml_dsa_signer_signs_and_verifies_under_its_own_alg() -> TestResult {
+        for (algorithm, set) in ml_dsa_sets() {
+            let (key, cert) = pair_of(set)?;
+            let signed = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+            let value: serde_json::Value = serde_json::from_slice(&signed)?;
+            let header = decode_header(value["signatures"][0]["protected"].as_str().unwrap_or(""))?;
+            assert_eq!(header["alg"], algorithm.name(), "the alg of RFC 9964");
+            let opened = Opener::without_key().unwrap_at(&signed, usize::MAX, IN_2030)?;
+            assert_eq!(opened.unsigned, unsigned(), "{algorithm} verifies");
+            let Some(Layer::Signed { algorithm: got, .. }) = opened.layers.first() else {
+                return Err("no signed layer".into());
+            };
+            assert_eq!(*got, Some(algorithm), "the layer names its algorithm");
+
+            let (_, other_cert) = pair_of(set)?;
+            let (_, other_set) = pair_of(if algorithm == SignatureAlgorithm::MlDsa65 {
+                &rcgen::PKCS_ML_DSA_87
+            } else {
+                &rcgen::PKCS_ML_DSA_65
+            })?;
+            for (what, bad) in [
+                ("a changed payload", {
+                    let mut v = value.clone();
+                    v["payload"] = URL_SAFE_NO_PAD.encode(b"{\"vcon\":\"0.4.0\"}").into();
+                    v
+                }),
+                ("a changed signature", {
+                    let mut v = value.clone();
+                    let text = v["signatures"][0]["signature"].as_str().unwrap_or("");
+                    let mut bytes = URL_SAFE_NO_PAD.decode(text)?;
+                    bytes[100] ^= 1;
+                    v["signatures"][0]["signature"] = URL_SAFE_NO_PAD.encode(bytes).into();
+                    v
+                }),
+                ("another certificate", with_x5c(&value, &other_cert)?),
+                (
+                    "a certificate of another set",
+                    with_x5c(&value, &other_set)?,
+                ),
+            ] {
+                assert!(
+                    verify(bad.to_string().as_bytes()).is_err(),
+                    "{algorithm}: {what} was accepted"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// `jws` with the certificates of `chain_pem` as its `x5c`, wherever the
+    /// form has it.
+    fn with_x5c(
+        jws: &serde_json::Value,
+        chain_pem: &str,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let x5c: Vec<String> = certificates(chain_pem)
+            .iter()
+            .map(|der| STANDARD.encode(der))
+            .collect();
+        let mut jws = jws.clone();
+        let signature = &mut jws["signatures"][0];
+        if signature["header"].get("x5c").is_none() {
+            return Err("x5c is not in the unprotected header".into());
+        }
+        signature["header"]["x5c"] = x5c.into();
+        Ok(jws)
+    }
+
+    /// The example signature of RFC 9964 for ML-DSA-65 verifies with the key
+    /// that its seed, 32 zero bytes, gives; and a key read from that seed
+    /// alone ([RFC 9881 section 6](https://www.rfc-editor.org/rfc/rfc9881.html#section-6)) signs what that public key verifies.
+    #[test]
+    fn the_ml_dsa_65_example_of_rfc_9964_verifies() -> TestResult {
+        let mut seed_only = vec![
+            0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
+            0x03, 0x04, 0x03, 0x12, 0x04, 0x22, 0x80, 0x20,
+        ];
+        seed_only.extend([0; 32]);
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(seed_only)
+        );
+        let signer = Signer::from_key_pem(&pem)?;
+        assert_eq!(signer.algorithm(), SignatureAlgorithm::MlDsa65, "the set");
+        let example = fixture("rfc9964-ml-dsa-65.jws")?;
+        let (input, signature) = example.trim().rsplit_once('.').ok_or("a compact JWS")?;
+        let signature = URL_SAFE_NO_PAD.decode(signature)?;
+        let key = signer.public_key();
+        assert!(
+            key.verifies(input.as_bytes(), &signature),
+            "the example of the RFC"
+        );
+        assert!(
+            !key.verifies(&input.as_bytes()[1..], &signature),
+            "a shortened input was accepted"
+        );
+        let ours = signer.sign_input(input.as_bytes())?;
+        assert!(key.verifies(input.as_bytes(), &ours), "our own signature");
+        Ok(())
+    }
+
+    /// Under a list without RS256 a container signed RS256 alone is refused
+    /// with the setting's name, not read as unsigned, and one signed RS256 and
+    /// ML-DSA counts by its ML-DSA signature, with the other one reported.
+    #[test]
+    fn a_disallowed_signature_counts_for_nothing() -> TestResult {
+        const ONLY: [SignatureAlgorithm; 1] = [SignatureAlgorithm::MlDsa65];
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let old = sign(&unsigned(), UUID, &signer()?)?;
+        let new = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+        let err = verify_layer(&old, usize::MAX, None, false, &ONLY)
+            .err()
+            .ok_or("RS256 was accepted")?;
+        assert!(
+            err.contains("RS256") && err.contains("--signature-algorithms"),
+            "{err}"
+        );
+
+        let mut both: serde_json::Value = serde_json::from_slice(&old)?;
+        let second: serde_json::Value = serde_json::from_slice(&new)?;
+        both["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .push(second["signatures"][0].clone());
+        let both = both.to_string();
+        let layer = verify_layer(both.as_bytes(), usize::MAX, None, false, &ONLY)?;
+        assert_eq!(
+            layer.algorithm,
+            Some(SignatureAlgorithm::MlDsa65),
+            "what counts"
+        );
+        assert_eq!(layer.chain, certificates(&cert), "whose signature counts");
+        assert_eq!(layer.not_verified.len(), 1, "{:?}", layer.not_verified);
+        assert_eq!(layer.not_verified[0].0, 0, "the RS256 one is reported");
+        Ok(())
+    }
+
+    /// A signature by an algorithm sipnab does not know counts for nothing
+    /// beside one that verifies, and refuses the container alone.
+    #[test]
+    fn an_unknown_signature_beside_a_good_one_counts_for_nothing() -> TestResult {
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let good = sign(&unsigned(), UUID, &Signer::from_pem(&key, &cert)?)?;
+        let mut value: serde_json::Value = serde_json::from_slice(&good)?;
+        let mut unknown = value["signatures"][0].clone();
+        unknown["protected"] = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA"}"#).into();
+        value["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .insert(0, unknown);
+        let layer = verify_layer(
+            value.to_string().as_bytes(),
+            usize::MAX,
+            None,
+            false,
+            &SignatureAlgorithm::ALL,
+        )?;
+        assert_eq!(
+            layer.algorithm,
+            Some(SignatureAlgorithm::MlDsa65),
+            "what counts"
+        );
+        let reported: Vec<usize> = layer.not_verified.iter().map(|(at, _)| *at).collect();
+        assert_eq!(reported, [0], "the EdDSA one is reported");
+
+        value["signatures"]
+            .as_array_mut()
+            .ok_or("signatures")?
+            .pop();
+        let err = verify(value.to_string().as_bytes())
+            .err()
+            .ok_or("EdDSA alone was accepted")?;
+        assert!(
+            err.contains("EdDSA") && err.contains("sipnab verifies"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    /// `crit` lists extensions a reader has to know or refuse the object
+    /// ([RFC 7515 section 4.1.11](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.11)): in either header, a signature that would
+    /// verify without it is refused.
+    #[test]
+    fn a_signature_with_a_critical_header_is_refused() -> TestResult {
+        let signer = signer()?;
+        let good: serde_json::Value = serde_json::from_slice(&sign(&unsigned(), UUID, &signer)?)?;
+        let mut unprotected = good.clone();
+        unprotected["signatures"][0]["header"]["crit"] = serde_json::json!(["exp"]);
+        let mut protected = good.clone();
+        let header = URL_SAFE_NO_PAD
+            .encode(serde_json::json!({"alg": "RS256", "crit": ["exp"], "exp": 1}).to_string());
+        let input = format!("{header}.{}", good["payload"].as_str().ok_or("payload")?);
+        let signature = URL_SAFE_NO_PAD.encode(signer.sign_input(input.as_bytes())?);
+        protected["signatures"][0]["protected"] = header.into();
+        protected["signatures"][0]["signature"] = signature.into();
+        assert!(
+            verify(good.to_string().as_bytes()).is_ok(),
+            "without `crit`"
+        );
+        for value in [unprotected, protected] {
+            let err = verify(value.to_string().as_bytes())
+                .err()
+                .ok_or("a critical header was ignored")?;
+            assert!(err.contains("`crit`"), "{err}");
+        }
+        Ok(())
+    }
+
+    /// The same rule for an encrypted container ([RFC 7516 section 4.1.13](https://www.rfc-editor.org/rfc/rfc7516.html#section-4.1.13)),
+    /// in each of the three headers a recipient reads.
+    #[test]
+    fn an_encrypted_container_with_a_critical_header_is_refused() -> TestResult {
+        let key = fixture("fake_grp.key")?;
+        let good = seal(&unsigned(), UUID, &signer()?, &recipient()?)?;
+        assert!(decrypt(&good, &key).is_ok(), "without `crit`");
+        for place in ["protected", "unprotected", "recipient"] {
+            let mut value: serde_json::Value = serde_json::from_slice(&good)?;
+            let crit = serde_json::json!(["exp"]);
+            match place {
+                "protected" => {
+                    value["protected"] = URL_SAFE_NO_PAD
+                        .encode(serde_json::json!({ "crit": crit }).to_string())
+                        .into();
+                }
+                "unprotected" => value["unprotected"]["crit"] = crit,
+                _ => value["recipients"][0]["header"] = serde_json::json!({ "crit": crit }),
+            }
+            let err = decrypt(value.to_string().as_bytes(), &key)
+                .err()
+                .ok_or("a critical header was ignored")?;
+            assert!(err.contains("`crit`"), "{place}: {err}");
+        }
+        Ok(())
+    }
+
+    /// A key whose algorithm the list leaves out is refused before it signs.
+    #[test]
+    fn a_disallowed_signing_key_is_refused() -> TestResult {
+        let err = Signer::from_key_allowing(
+            &fixture("fake_grp.key")?,
+            &[SignatureAlgorithm::MlDsa65, SignatureAlgorithm::MlDsa87],
+        )
+        .err()
+        .ok_or("an RSA key was accepted")?;
+        assert!(
+            err.contains("signs RS256") && err.contains("allows ML-DSA-65, ML-DSA-87"),
+            "{err}"
+        );
+        Ok(())
+    }
+
+    /// An ML-DSA leaf under an ECDSA authority is trusted when every algorithm
+    /// counts, and refused when ML-DSA alone does: a forged certificate would
+    /// be as good as a forged signature. Under an ML-DSA authority it is
+    /// trusted by both.
+    #[test]
+    fn the_chain_is_held_to_the_allowed_algorithms_too() -> TestResult {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+        const ONLY: [SignatureAlgorithm; 1] = [SignatureAlgorithm::MlDsa65];
+        for (ca_alg, trusted_by_ml_dsa_alone) in [
+            (&rcgen::PKCS_ECDSA_P256_SHA256, false),
+            (&rcgen::PKCS_ML_DSA_65, true),
+        ] {
+            let ca_key = KeyPair::generate_for(ca_alg)?;
+            let mut ca = CertificateParams::default();
+            ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            let ca_pem = ca.self_signed(&ca_key)?.pem();
+            let leaf_key = KeyPair::generate_for(&rcgen::PKCS_ML_DSA_65)?;
+            let leaf =
+                CertificateParams::default().signed_by(&leaf_key, &Issuer::new(ca, &ca_key))?;
+            let trust = SignerTrust::from_ca_pem(&ca_pem, true)?;
+            let chain = [leaf.der().to_vec()];
+            trust.check_allowing(&chain, IN_2030, &SignatureAlgorithm::ALL)?;
+            assert_eq!(
+                trust.check_allowing(&chain, IN_2030, &ONLY).is_ok(),
+                trusted_by_ml_dsa_alone,
+                "under an ML-DSA list, a chain signed by {ca_alg:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// An archive signs an old ES256 vCon again with ML-DSA-65; the layers
+    /// name both algorithms, and only the outermost is the archive's.
+    #[test]
+    fn an_es256_vcon_is_signed_again_with_ml_dsa() -> TestResult {
+        let (key, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let (ec_key, ec_cert) = ec_pair()?;
+        let old = sign(&unsigned(), UUID, &Signer::from_pem(&ec_key, &ec_cert)?)?;
+        let opener = Opener::without_key();
+        let again = resign_at(
+            &old,
+            &Signer::from_pem(&key, &cert)?,
+            &opener,
+            usize::MAX,
+            IN_2030,
+        )?;
+        let opened = opener.unwrap_at(&again, usize::MAX, IN_2030)?;
+        assert_eq!(opened.unsigned, unsigned(), "the vCon inside");
+        let algorithms: Vec<_> = opened
+            .layers
+            .iter()
+            .filter_map(|layer| match layer {
+                Layer::Signed { algorithm, .. } => *algorithm,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            algorithms,
+            [SignatureAlgorithm::MlDsa65, SignatureAlgorithm::Es256],
+            "outermost first"
+        );
+        Ok(())
+    }
+
+    /// An ML-DSA certificate names no encryption key, so it is refused as a
+    /// recipient, with the reason.
+    #[test]
+    fn an_ml_dsa_certificate_is_no_recipient() -> TestResult {
+        let (_, cert) = pair_of(&rcgen::PKCS_ML_DSA_65)?;
+        let err = Recipient::from_cert_pem(&cert)
+            .err()
+            .ok_or("an ML-DSA recipient was accepted")?;
+        assert!(err.contains("ML-DSA"), "{err}");
         Ok(())
     }
 }
