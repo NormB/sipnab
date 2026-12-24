@@ -5921,6 +5921,15 @@ refuses it with or without `report_url`.
 
 **Exit code:** 1.
 
+### `fleet member: {name} was not moved to {FAILED_DIR}/: {e}`
+
+In a release newer than 0.5.303. A warning. The center refused the spool file `{name}` for
+good, and the member could not move it to `failed/` in its spool. The file
+stays, and the member sends it again with the next delivery.
+
+**What to do:** Read `{e}`. Give the user the run runs as write access to the spool
+directory and to `failed/` in it, or free disk space.
+
 ### `--fleet-report-token-file '{shown}' can be read or written by other users (mode {:04o}); chmod 600 it`
 
 The member's token file lets other users read it, by its mode when the run
@@ -7956,6 +7965,33 @@ The terminal UI returned an error. Setting up the terminal (raw mode, the altern
 **What to do:** Run sipnab in an interactive terminal, or add `-N` for a run without the TUI.
 
 **Exit code:** 1.
+
+### `the path sandbox lets this run start no other program, so these cannot run: {}`
+
+In a release newer than 0.5.303. A warning, with `--sandbox` in force. The settings in `{}`
+start a program: a command for an alert or a call, a `[[vcon.enrich]]`
+`command`, or `tfps_ctl` for an action. The kernel denies each start. The run
+goes on, and the actions journal still records what a caller asked for.
+
+**What to do:** Run without `--sandbox` when you need these programs, or
+remove the settings. See [What each control blocks](confine.md#what-each-control-blocks).
+
+### `--sandbox: the directory of {}, '{}', could not be created: {e}`
+
+In a release newer than 0.5.303. A warning. The path sandbox can grant only a directory that
+exists, so sipnab creates the ones the run writes into before it confines
+itself. It could not create this one for the setting it names. The writer that
+needs it reports its own error later.
+
+**What to do:** Create the directory, writable by the user the run runs as.
+
+### `archives opened later in this run cannot be unpacked: {e}`
+
+In a release newer than 0.5.303. A warning, with `--sandbox` in force. sipnab makes one
+directory in the temporary directory for the archives a user or a caller opens
+during the run, and could not. Archives named with `-I` are not affected.
+
+**What to do:** Set `TMPDIR` to a directory the run's user can write.
 
 ## Analysis warnings
 

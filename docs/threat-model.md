@@ -392,9 +392,9 @@ Each item below is a threat the code does not fully answer today.
   - No enforcing seccomp allowlist ships in the binary.
   - [Turn on the file sandbox and the system-call filter](confine.md) turns
     both on for the packaged unit and the container.
-  - Under the sandbox, features that write outside the paths a run names
-    fail: `--export-vcon-dir` and `[[vcon.rule]]` directories,
-    `--evidence-out`, and `--alert-exec` commands.
+  - Under the sandbox a run writes only where its settings name a path
+    ([`src/app/run_paths.rs::written`](https://github.com/NormB/sipnab/blob/main/src/app/run_paths.rs)),
+    and starts no other program: `--alert-exec` commands and `tfps_ctl` fail.
 - **A non-root run gives up its capabilities one thread at a time.**
   - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
     sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to

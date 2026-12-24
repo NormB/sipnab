@@ -2487,7 +2487,7 @@ fn dir_of(path: &Path) -> PathBuf {
 ///
 /// With `--drill-token-dir`, also what a pull reads when it is made: that
 /// directory, the directory of the CA its TLS trusts, and the resolver's
-/// files ([`super::fleet_dialogs::resolver_paths`]).
+/// files ([`crate::sandbox::resolver_paths`]).
 fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
     let mut paths = crate::sandbox::SandboxPaths {
         output_dirs: vec![dir_of(&args.store)],
@@ -2502,7 +2502,7 @@ fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
             .clone()
             .or_else(crate::tls_files::host_ca_bundle);
         paths.read_files.extend(ca.iter().map(|file| dir_of(file)));
-        paths.resolver_files = super::fleet_dialogs::resolver_paths(Path::new("/etc/resolv.conf"));
+        paths.resolver_files = crate::sandbox::resolver_paths(Path::new("/etc/resolv.conf"));
     }
     paths
 }

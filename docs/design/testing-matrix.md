@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 436 | 366 | 26 | 44 | 0 |
+| CLI flags | 442 | 370 | 26 | 46 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -57,7 +57,7 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 44 flags it could only call
+The generator understates. Of the 46 flags it could only call
 `referenced`, a read of the tests found 85 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
@@ -85,8 +85,8 @@ behind them.
 |---|---|---|---|---|---|---|---|
 | `--help` | `-h` |  | Options | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +12 |  |  |
 | `--version` | `-V` |  | Options | e2e | `tests/api_test.rs`, `tests/cli_options_test.rs` +9 |  |  |
-| `--device` | `-d` | `IFACE` | Capture | e2e | `src/app/tui_mode.rs`, `tests/capture_file_tail_test.rs` +9 |  |  |
-| `--input` | `-I` |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/accused_sources_test.rs` +178 |  |  |
+| `--device` | `-d` | `IFACE` | Capture | e2e | `src/app/tui_mode.rs`, `tests/capture_file_tail_test.rs` +10 |  |  |
+| `--input` | `-I` |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/accused_sources_test.rs` +179 |  |  |
 | `--drop-method` |  | `METHOD` | Capture | e2e | `tests/cores_parity_test.rs` |  |  |
 | `--only-method` |  | `METHOD` | Capture | e2e | `tests/cores_parity_test.rs` |  |  |
 | `--recursive` |  |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/input_set_accounting_test.rs` +1 |  |  |
@@ -126,11 +126,11 @@ behind them.
 | `--archive-password` |  | `PASSWORD` | Archives | e2e | `tests/archive_password_test.rs` |  |  |
 | `--archive-password-encoding` |  | `ENC` | Archives | e2e | `tests/archive_password_test.rs` |  |  |
 | `--no-password-prompt` |  |  | Archives | referenced | `tests/archive_password_prompt_test.rs` |  |  |
-| `--no-tui` | `-N` |  | Mode | e2e | `tests/accused_sources_test.rs`, `tests/actions_journal_mcp_test.rs` +170 |  |  |
+| `--no-tui` | `-N` |  | Mode | e2e | `tests/accused_sources_test.rs`, `tests/actions_journal_mcp_test.rs` +171 |  |  |
 | `--calls-only` | `-c` |  | Mode | e2e | `tests/calls_only_dialogs_test.rs`, `tests/capture_file_tail_test.rs` +8 |  |  |
 | `--telephone-event` | `-t` |  | Mode | e2e | `tests/cli_options_test.rs`, `tests/cores_refusal_test.rs` +6 |  |  |
 | `--dtmf-cleartext` |  |  | Mode | e2e | `tests/decryption_wrapper_matrix_test.rs`, `tests/dtmf_dynamic_payload_type_test.rs` +1 | **behavior** | dtmf_cleartext_emits_the_digit_value_at_debug_level (tests/dtmf_masking_test.rs), with an anti-vacuity guard |
-| `--quiet` | `-q` |  | Mode | e2e | `tests/app_servers_wiring_test.rs`, `tests/batch_run_paths_test.rs` +84 |  |  |
+| `--quiet` | `-q` |  | Mode | e2e | `tests/app_servers_wiring_test.rs`, `tests/batch_run_paths_test.rs` +85 |  |  |
 | `--resolve` |  |  | Name resolution | e2e | `tests/integration_test.rs` |  |  |
 | `--no-resolve` |  |  | Name resolution | referenced | `src/cli.rs` |  |  |
 | `--reverse-dns` |  |  | Name resolution | parsed | `src/cli.rs` |  |  |
@@ -161,7 +161,7 @@ behind them.
 | `--nat-issues` |  |  | Diagnostic aliases | e2e | `tests/cli_options_test.rs`, `tests/filter_corpus_test.rs` +1 | **behavior** | nat_issues_filter plus the_nat_issues_alias_selects_the_rewritten_call (tests/media_diagnosis_wiring_test.rs) |
 | `--sngrep-mode` |  |  | Output | parsed | `src/tui/sngrep_mode_tests.rs` |  |  |
 | `--no-sngrep-mode` |  |  | Output | parsed | `src/tui/sngrep_mode_tests.rs` |  |  |
-| `--json` |  |  | Output | e2e | `tests/annotate_cli_test.rs`, `tests/archive_input_test.rs` +49 |  |  |
+| `--json` |  |  | Output | e2e | `tests/annotate_cli_test.rs`, `tests/archive_input_test.rs` +50 |  |  |
 | `--json-pretty` |  |  | Output | e2e | `tests/cli_options_test.rs`, `tests/json_schema_test.rs` +4 |  |  |
 | `--json-dialogs` |  |  | Output | e2e | `tests/archive_input_test.rs`, `tests/archive_password_prompt_test.rs` +55 |  |  |
 | `--plugin` |  | `PATH` | Output | e2e | `tests/partial_run_exit_code_test.rs`, `tests/plugin_example_test.rs` |  |  |
@@ -208,7 +208,7 @@ behind them.
 | `--group-by` |  | `FIELD` | Output | e2e | `tests/cli_options_test.rs`, `tests/config_cli_flag_values_test.rs` +3 |  |  |
 | `--max-groups` |  | `N` | Output | referenced | `src/cli.rs`, `src/output/group.rs` | **behavior** | via config key: probe_max_groups (tests/config_wiring_test.rs); flag and key share one resolver. The flag itself is never passed |
 | `--max-grouped-messages` |  | `N` | Output | referenced | `src/cli.rs`, `src/output/group.rs` | **behavior** | via config key: probe_max_grouped_messages; same shared resolver, same caveat |
-| `--node-name` |  | `NAME` | Output | e2e | `tests/api_capture_identity_test.rs`, `tests/demo_mcp_stdio_test.rs` +12 | **behavior** | the_node_name_flag_lands_in_capture_identity (tests/node_identity_test.rs); read back through MCP |
+| `--node-name` |  | `NAME` | Output | e2e | `tests/api_capture_identity_test.rs`, `tests/demo_mcp_stdio_test.rs` +13 | **behavior** | the_node_name_flag_lands_in_capture_identity (tests/node_identity_test.rs); read back through MCP |
 | `--limit` | `-l` | `N` | Dialog | e2e | `src/app/tui_mode.rs`, `tests/batch_run_paths_test.rs` +6 |  |  |
 | `--rotate` | `-R` |  | Dialog | e2e | `tests/cli_flag_behavior_test.rs`, `tests/cli_options_test.rs` +2 |  |  |
 | `--no-rotate` |  |  | Dialog | e2e | `tests/cli_flag_behavior_test.rs`, `tests/cores_parity_test.rs` |  |  |
@@ -237,18 +237,18 @@ behind them.
 | `--no-kill-scanner` |  |  | Security | referenced | `src/app/bootstrap.rs`, `src/cli.rs` +1 |  |  |
 | `--kill-scanner-detect-only` |  |  | Security | e2e | `tests/cli_options_test.rs`, `tests/offline_never_transmits_test.rs` |  |  |
 | `--no-kill-scanner-detect-only` |  |  | Security | parsed | `src/app/bootstrap.rs` |  |  |
-| `--sandbox` |  | `MODE` | Security | e2e | `tests/batch_run_paths_test.rs`, `tests/cores_refusal_test.rs` +2 |  |  |
+| `--sandbox` |  | `MODE` | Security | e2e | `tests/batch_run_paths_test.rs`, `tests/cores_refusal_test.rs` +3 |  |  |
 | `--seccomp` |  | `MODE` | Security | e2e | `tests/cores_refusal_test.rs`, `tests/sandbox_test.rs` +1 |  |  |
 | `--kill-ua` |  | `PATTERN` | Security | e2e | `tests/cli_options_test.rs` | **behavior** | FIXED THIS PASS. Was a silent no-op without --kill-scanner; now refused, and kill_ua_pattern_reaches_the_detector_that_reads_it asserts the match |
 | `--kill-response` |  | `CODE` | Security | e2e | `tests/cli_options_test.rs`, `tests/config_wiring_test.rs` +1 |  |  |
 | `--kill-target` | `-K` |  | Security | e2e | `tests/cli_options_test.rs`, `tests/offline_never_transmits_test.rs` +1 |  |  |
 | `--kill-spoof` |  | `MODE` | Security | e2e | `tests/offline_never_transmits_test.rs`, `tests/scanner_kill_process_test.rs` |  |  |
 | `--hep-allow-kill` |  |  | Security | e2e | `tests/cli_flag_behavior_test.rs`, `tests/scanner_kill_process_test.rs` |  |  |
-| `--tfps-ctl` |  | `PATH` | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +5 |  |  |
-| `--journal-dir` |  | `DIR` | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +5 |  |  |
+| `--tfps-ctl` |  | `PATH` | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +6 |  |  |
+| `--journal-dir` |  | `DIR` | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +6 |  |  |
 | `--journal-show` |  |  | Security | e2e | `tests/actions_cli_test.rs` |  |  |
 | `--revert-actions` |  |  | Security | e2e | `tests/actions_cli_test.rs` |  |  |
-| `--allow-action` |  |  | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +5 |  |  |
+| `--allow-action` |  |  | Security | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_mcp_test.rs` +6 |  |  |
 | `--fraud-detect` |  |  | Security | e2e | `src/app/tui_mode.rs`, `tests/cli_options_test.rs` +2 |  |  |
 | `--no-fraud-detect` |  |  | Security | referenced | `src/cli.rs` |  |  |
 | `--evidence-out` |  |  | Security | e2e | `tests/batch_run_paths_test.rs`, `tests/cli_flag_behavior_test.rs` +2 |  |  |
@@ -276,7 +276,7 @@ behind them.
 | `--findings-history` |  | `N` | Security | parsed | `src/cli.rs` |  |  |
 | `--digest-leak` |  |  | Security | e2e | `src/app/tui_mode.rs`, `tests/cli_options_test.rs` | **parse-only** | INTRUSION DETECTOR. The only tests assert the flag changes nothing on a clean fixture; a regression that stops building the detector passes them |
 | `--alert` |  | `CHANNEL` | Security | e2e | `tests/cli_flag_behavior_test.rs`, `tests/cli_options_test.rs` +2 |  |  |
-| `--alert-exec` |  | `CMD` | Security | referenced | `src/app/batch.rs`, `src/app/fleet_center.rs` +3 | **mention-only** | COMMAND EXECUTION. The mechanism is extremely well tested, always by constructing AlertEngine directly. Nothing proves the flag reaches it |
+| `--alert-exec` |  | `CMD` | Security | referenced | `src/app/batch.rs`, `src/app/fleet_center.rs` +4 | **mention-only** | COMMAND EXECUTION. The mechanism is extremely well tested, always by constructing AlertEngine directly. Nothing proves the flag reaches it |
 | `--stir-shaken` |  |  | Security | e2e | `tests/batch_run_paths_test.rs`, `tests/cli_options_test.rs` +1 |  |  |
 | `--syslog` |  |  | Security | e2e | `tests/cores_refusal_test.rs` | **mention-only** | No occurrence anywhere outside comments. Acknowledged in flag_coverage_test's KNOWN_UNTESTED ("requires a syslog daemon") |
 | `--alert-json` |  |  | Security | e2e | `tests/cli_options_test.rs`, `tests/howto_claims_test.rs` | **parse-only** | asserts exit 0 on a fixture where no alert fires; set_json_output has one caller and no test |
@@ -288,7 +288,7 @@ behind them.
 | `--exec-rate-limit` |  | `N` | Event execution | e2e | `tests/cli_options_test.rs` | **parse-only** | the value's effect is proven only via engine.set_exec_rate_limit(0) called in-test; neither wiring site is asserted |
 | `--exec-queue-depth` |  | `N` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0 |
 | `--exec-pass-env` |  | `NAME` | Event execution | referenced | `src/app/batch.rs`, `tests/bootstrap_test.rs` | **behavior** | exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it |
-| `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
+| `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/fleet_member_cert_test.rs`, `tests/tls_profile_test.rs` |  |  |
 | `--allow-http` |  |  | Network listeners | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +4 |  |  |
 | `--metrics` |  | `ADDR` | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/config_cli_flag_values_test.rs` +7 |  |  |
 | `--metrics-auth` |  |  | Network listeners | e2e | `tests/http_early_answer_test.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind |
@@ -300,7 +300,7 @@ behind them.
 | `--metrics-insecure-plain-http-on-network` |  |  | Network listeners | referenced | `src/plain_http.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it |
 | `--api` |  | `ADDR` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_test.rs` +21 |  |  |
 | `--api-key` |  | `KEY` | Network listeners | e2e | `tests/actions_optin_rest_test.rs`, `tests/api_test.rs` +11 | **behavior** | auth_accepts_correct_bearer_and_rejects_everything_else (tests/api_test.rs): 200 vs 401 across five shapes |
-| `--api-signing-key` |  | `KEY` | Network listeners | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_rest_test.rs` +11 | **behavior** | seven tests in tests/api_token_test.rs: expiry, forgery, tampering, rotation, scope |
+| `--api-signing-key` |  | `KEY` | Network listeners | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_rest_test.rs` +12 | **behavior** | seven tests in tests/api_token_test.rs: expiry, forgery, tampering, rotation, scope |
 | `--api-signing-key-file` |  | `FILE` | Network listeners | e2e | `tests/cli_flag_behavior_test.rs`, `tests/fleet_inventory_test.rs` +2 |  |  |
 | `--api-revoked-file` |  | `FILE` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_token_test.rs` +1 | **behavior** | revoked_id_is_rejected_via_denylist_file: denylisted 401, fresh 200, both with valid tokens |
 | `--api-token-ttl` |  | `SECS` | Network listeners | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
@@ -320,10 +320,12 @@ behind them.
 | `--api-file-root` |  | `DIR` | Network listeners | e2e | `tests/api_test.rs`, `tests/app_servers_wiring_test.rs` +2 |  |  |
 | `--api-accept-archive-passwords` |  |  | Network listeners | e2e | `tests/archive_password_test.rs` |  |  |
 | `--api-rate-limit-per-peer` |  | `N` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_test.rs` +1 | **behavior** | via config key: probe_api_rate_limit_per_peer counts HTTP 503 refusals from one peer |
-| `--fleet-report-url` |  | `URL` | Fleet | e2e | `tests/fleet_member_test.rs` |  |  |
-| `--fleet-report-token-file` |  | `FILE` | Fleet | e2e | `tests/config_cli_flag_values_test.rs`, `tests/fleet_member_test.rs` |  |  |
-| `--fleet-report-ca-file` |  | `FILE` | Fleet | e2e | `tests/fleet_member_test.rs` |  |  |
-| `--fleet-spool-dir` |  | `DIR` | Fleet | e2e | `tests/config_cli_flag_values_test.rs`, `tests/fleet_member_test.rs` |  |  |
+| `--fleet-report-url` |  | `URL` | Fleet | e2e | `tests/fleet_member_cert_test.rs`, `tests/fleet_member_test.rs` |  |  |
+| `--fleet-report-token-file` |  | `FILE` | Fleet | e2e | `tests/config_cli_flag_values_test.rs`, `tests/fleet_member_cert_test.rs` +1 |  |  |
+| `--fleet-report-ca-file` |  | `FILE` | Fleet | e2e | `tests/fleet_member_cert_test.rs`, `tests/fleet_member_test.rs` |  |  |
+| `--fleet-report-client-cert-file` |  | `FILE` | Fleet | e2e | `tests/fleet_member_cert_test.rs` |  |  |
+| `--fleet-report-client-key-file` |  | `FILE` | Fleet | e2e | `tests/fleet_member_cert_test.rs` |  |  |
+| `--fleet-spool-dir` |  | `DIR` | Fleet | e2e | `tests/config_cli_flag_values_test.rs`, `tests/fleet_member_cert_test.rs` +1 |  |  |
 | `--mcp` |  |  | MCP (Model Context Protocol) | e2e | `tests/actions_journal_mcp_test.rs`, `tests/analyze_test.rs` +29 |  |  |
 | `--mcp-transport` |  | `TRANSPORT` | MCP (Model Context Protocol) | e2e | `tests/config_cli_defects_test.rs`, `tests/config_cli_flag_values_test.rs` +12 |  |  |
 | `--mcp-bind` |  | `ADDR` | MCP (Model Context Protocol) | e2e | `tests/doc_commands_run_test.rs`, `tests/howto_claims_test.rs` +8 |  |  |
@@ -456,6 +458,8 @@ behind them.
 | `--vcon-forward-content-type` |  | `TYPE` | vCon forwarder | e2e | `tests/howto_claims_test.rs`, `tests/vcon_forward_test.rs` +1 |  |  |
 | `--vcon-forward-ca` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs`, `tests/vcon_server_peer_test.rs` |  |  |
 | `--vcon-forward-extra-ca` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
+| `--vcon-forward-client-cert` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
+| `--vcon-forward-client-key` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-scitt-url` |  | `URL` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-auth-file` |  | `FILE` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +3 |  |  |
 | `--vcon-forward-scitt-ca` |  | `FILE` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +1 |  |  |
@@ -473,6 +477,8 @@ behind them.
 | `--vcon-fetch-max-response-head` |  | `BYTES` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-ca` |  | `FILE` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs`, `tests/vcon_server_peer_test.rs` |  |  |
 | `--vcon-fetch-extra-ca` |  | `FILE` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
+| `--vcon-fetch-client-cert` |  | `FILE` | vCon fetcher | referenced | `src/app/bootstrap.rs`, `src/app/vcon_fetch.rs` +2 |  |  |
+| `--vcon-fetch-client-key` |  | `FILE` | vCon fetcher | referenced | `src/app/bootstrap.rs`, `src/app/vcon_fetch.rs` +2 |  |  |
 | `--vcon-fetch-decrypt-key` |  | `FILE` | vCon fetcher | e2e | `tests/config_cli_flag_values_test.rs`, `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-signer-ca` |  |  | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-signer-sha256` |  | `HEX` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
@@ -486,8 +492,8 @@ behind them.
 | `--vcon-resign-key` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--vcon-resign-cert` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--vcon-resign-out` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
-| `--config` | `-f` | `FILE` | Config | e2e | `tests/actions_journal_mcp_test.rs`, `tests/actions_journal_rest_test.rs` +64 |  |  |
-| `--no-config` | `-F` |  | Config | e2e | `tests/annotate_cli_test.rs`, `tests/api_test.rs` +47 |  |  |
+| `--config` | `-f` | `FILE` | Config | e2e | `tests/actions_journal_mcp_test.rs`, `tests/actions_journal_rest_test.rs` +65 |  |  |
+| `--no-config` | `-F` |  | Config | e2e | `tests/annotate_cli_test.rs`, `tests/api_test.rs` +48 |  |  |
 | `--dump-config` | `-D` |  | Config | e2e | `tests/api_test.rs`, `tests/cli_flag_behavior_test.rs` +12 |  |  |
 | `--completions` |  | `SHELL` | Config | e2e | `tests/cli_help_test.rs`, `tests/stdout_unwritable_test.rs` | **behavior** | completions_emit_scripts_for_each_shell runs the real binary for bash/zsh/fish; unknown shell exits 2 |
 | `--timeline` |  |  | Queries | e2e | `tests/cli_timeline_test.rs` |  |  |
@@ -566,7 +572,7 @@ behind them.
 | `/v1/streams` | exercised | `tests/api_capture_identity_test.rs`, `tests/api_operator_flows_test.rs` +4 |
 | `/v1/streams/{id}` | exercised | `tests/api_capture_identity_test.rs`, `tests/api_operator_flows_test.rs` +1 |
 | `/v1/talkers` | exercised | `tests/api_capture_identity_test.rs`, `tests/api_test.rs` +2 |
-| `/v1/tfps/ban` | exercised | `tests/actions_cli_test.rs`, `tests/actions_journal_rest_test.rs` +2 |
+| `/v1/tfps/ban` | exercised | `tests/actions_cli_test.rs`, `tests/actions_journal_rest_test.rs` +3 |
 | `/v1/tfps/banned` | exercised | `tests/actions_optin_rest_test.rs`, `tests/api_capture_identity_test.rs` +1 |
 | `/v1/tfps/dropped` | exercised | `tests/api_capture_identity_test.rs`, `tests/tfps_surfaces_test.rs` |
 | `/v1/tfps/labels` | exercised | `tests/api_capture_identity_test.rs`, `tests/tfps_surfaces_test.rs` |

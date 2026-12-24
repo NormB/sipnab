@@ -298,7 +298,7 @@ fn split_authority(authority: &str) -> Result<(&str, Option<&str>), String> {
 pub(crate) fn exchange<T>(
     endpoint: &Endpoint,
     timeout: Duration,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -321,7 +321,7 @@ pub(crate) fn exchange_at<T>(
     endpoint: &Endpoint,
     addrs: &[std::net::SocketAddr],
     deadline: std::time::Instant,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -421,7 +421,7 @@ impl<T: Read + Write + Send> Duplex for T {}
 pub(crate) fn open(
     endpoint: &Endpoint,
     timeout: Duration,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
 ) -> Result<Box<dyn Duplex>, String> {
     session(connect(endpoint, timeout)?, endpoint, tls)
 }
@@ -431,19 +431,74 @@ pub(crate) fn open(
 fn session(
     sock: Socket,
     endpoint: &Endpoint,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<TlsClient>>,
 ) -> Result<Box<dyn Duplex>, String> {
     if !endpoint.tls {
         return Ok(Box::new(sock));
     }
-    let config = tls.cloned().ok_or("no TLS configuration")?;
+    let client = tls.cloned().ok_or("no TLS configuration")?;
     let name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
         .map_err(|e| format!("'{}' is not a certificate name: {e}", endpoint.host))?;
-    let conn = rustls::ClientConnection::new(config, name.clone()).map_err(|e| e.to_string())?;
+    let conn = rustls::ClientConnection::new(Arc::clone(&client.config), name.clone())
+        .map_err(|e| e.to_string())?;
     Ok(Box::new(TlsSession {
         stream: rustls::StreamOwned::new(conn, sock),
+        client,
         server: Some(name),
     }))
+}
+
+/// What a TLS client connects with: whom it trusts, and the certificate it
+/// presents to a server that asks for one.
+#[derive(Debug)]
+pub struct TlsClient {
+    /// The rustls configuration.
+    config: Arc<rustls::ClientConfig>,
+    /// The certificate it presents, when it has one.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    identity: Option<Arc<crate::tls_files::identity::Identity>>,
+    /// The settings that name that certificate, for a client that has them.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    cert_names: Option<crate::tls_files::identity::CertNames>,
+}
+
+impl TlsClient {
+    /// Take a renewed client certificate into use. Returns how many times
+    /// that happened: a connection opened under a smaller number shows the
+    /// server an old certificate.
+    #[cfg(feature = "api")]
+    pub(crate) fn renewals(&self) -> u64 {
+        self.identity
+            .as_ref()
+            .map_or(0, |identity| identity.refresh(chrono::Utc::now()))
+    }
+
+    /// `e`, with why the server refused this client's certificate added when
+    /// that is what it is.
+    #[cfg(any(feature = "vcon", feature = "api"))]
+    fn explain(&self, e: std::io::Error) -> std::io::Error {
+        let Some(rustls::Error::AlertReceived(alert)) = crate::tls_files::rustls_error_in(&e)
+        else {
+            return e;
+        };
+        match crate::tls_files::identity::refusal(*alert, self.identity.as_deref(), self.cert_names)
+        {
+            Some(why) => std::io::Error::new(e.kind(), format!("{e}: {why}")),
+            None => e,
+        }
+    }
+
+    /// `e` as it is: this build's one client presents no certificate.
+    #[cfg(not(any(feature = "vcon", feature = "api")))]
+    fn explain(&self, e: std::io::Error) -> std::io::Error {
+        e
+    }
+
+    /// The rustls configuration, for a test that drives a handshake.
+    #[cfg(test)]
+    pub(crate) fn config(&self) -> Arc<rustls::ClientConfig> {
+        Arc::clone(&self.config)
+    }
 }
 
 /// A TLS connection to a server. Its handshake runs inside the first read or
@@ -451,6 +506,8 @@ fn session(
 struct TlsSession {
     /// The connection.
     stream: rustls::StreamOwned<rustls::ClientConnection, Socket>,
+    /// What it was opened with.
+    client: Arc<TlsClient>,
     /// The server's name, until the handshake has been noted.
     server: Option<rustls::pki_types::ServerName<'static>>,
 }
@@ -464,13 +521,33 @@ impl TlsSession {
             crate::tls_files::unapproved::connected(&server, &self.stream.conn);
         }
     }
+
+    /// `e` as the reason the connection ended.
+    ///
+    /// In TLS 1.3 a server judges the client's certificate after the client
+    /// has begun to send, so its refusal can arrive behind a reset that a
+    /// write meets first. The alert that names the reason is then still
+    /// waiting to be read.
+    fn reason(&mut self, e: std::io::Error) -> std::io::Error {
+        use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset};
+        let mut e = e;
+        if matches!(e.kind(), BrokenPipe | ConnectionAborted | ConnectionReset) {
+            while matches!(self.stream.conn.read_tls(&mut self.stream.sock), Ok(n) if n > 0) {
+                if let Err(refused) = self.stream.conn.process_new_packets() {
+                    e = std::io::Error::new(std::io::ErrorKind::InvalidData, refused);
+                    break;
+                }
+            }
+        }
+        self.client.explain(e)
+    }
 }
 
 impl Read for TlsSession {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         let got = self.stream.read(buf);
         self.note();
-        got
+        got.map_err(|e| self.reason(e))
     }
 }
 
@@ -478,11 +555,11 @@ impl Write for TlsSession {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let put = self.stream.write(buf);
         self.note();
-        put
+        put.map_err(|e| self.reason(e))
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.stream.flush()
+        self.stream.flush().map_err(|e| self.reason(e))
     }
 }
 
@@ -500,16 +577,16 @@ fn over<T>(
     read(&mut reader)
 }
 
-/// The rustls client configuration: trusting only `ca` when named, else the
-/// host's CA bundle.
+/// The TLS client of a surface that presents no certificate: trusting only
+/// `ca` when named, else the host's CA bundle, with `extra` added to it.
 ///
-/// `ca_flag` names the setting that names a CA file, for the refusal when
-/// the host has no bundle.
+/// `names` are the settings that name a CA file, for the refusal when the
+/// host has no bundle.
 pub(crate) fn client_config(
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
-) -> Result<Arc<rustls::ClientConfig>, String> {
+) -> Result<Arc<TlsClient>, String> {
     client_config_for(crate::tls_files::active_profile(), ca, extra, names)
 }
 
@@ -523,7 +600,57 @@ pub(crate) fn client_config_for(
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
-) -> Result<Arc<rustls::ClientConfig>, String> {
+) -> Result<Arc<TlsClient>, String> {
+    Ok(Arc::new(TlsClient {
+        config: Arc::new(trusting(profile, ca, extra, names)?.with_no_client_auth()),
+        #[cfg(any(feature = "vcon", feature = "api"))]
+        identity: None,
+        #[cfg(any(feature = "vcon", feature = "api"))]
+        cert_names: None,
+    }))
+}
+
+/// [`client_config`] for a surface with settings for a client certificate:
+/// the one `files` names is presented to a server that asks for one.
+///
+/// # Errors
+///
+/// As [`client_config`], or the certificate or its key is refused.
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) fn client_config_with_cert(
+    ca: Option<&Path>,
+    extra: Option<&Path>,
+    names: &crate::tls_files::TrustNames<'_>,
+    files: crate::tls_files::identity::CertFiles<'_>,
+) -> Result<Arc<TlsClient>, String> {
+    let profile = crate::tls_files::active_profile();
+    let builder = trusting(profile, ca, extra, names)?;
+    let identity = crate::tls_files::identity::Identity::load(profile, files)?.map(Arc::new);
+    let config = match &identity {
+        Some(identity) => {
+            let mut config = builder.with_client_cert_resolver(Arc::clone(identity) as _);
+            // A resumed session keeps the certificate of the handshake it
+            // resumes, so a renewed one would not reach the server.
+            config.resumption = rustls::client::Resumption::disabled();
+            config
+        }
+        None => builder.with_no_client_auth(),
+    };
+    Ok(Arc::new(TlsClient {
+        config: Arc::new(config),
+        identity,
+        cert_names: Some(files.names),
+    }))
+}
+
+/// A rustls client configuration under `profile` that trusts what `ca`,
+/// `extra` and `names` say, before it is told what certificate to present.
+fn trusting(
+    profile: crate::tls_files::TlsProfile,
+    ca: Option<&Path>,
+    extra: Option<&Path>,
+    names: &crate::tls_files::TrustNames<'_>,
+) -> Result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>, String> {
     let roots = crate::tls_files::trust_roots(
         ca,
         extra,
@@ -531,13 +658,12 @@ pub(crate) fn client_config_for(
         names,
     )
     .map_err(|e| format!("{e:#}"))?;
-    let config =
+    Ok(
         rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(profile))
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-    Ok(Arc::new(config))
+            .with_root_certificates(roots),
+    )
 }
 
 /// The addresses `endpoint`'s host resolves to, with its port.

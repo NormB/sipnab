@@ -245,7 +245,8 @@ fn sipnab_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, Te
             extra: "--test-extra-ca",
             issuer: "the test server's issuer",
         },
-    )?)
+    )?
+    .config())
 }
 
 /// sipnab's client configuration under `profile`, built the way every

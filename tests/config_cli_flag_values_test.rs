@@ -1307,6 +1307,22 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     (
+        "fleet-report-client-cert-file",
+        Kind::Text {
+            accept: &["x", " ", "0"],
+            reject: &[("", 2)],
+        },
+        &[],
+    ),
+    (
+        "fleet-report-client-key-file",
+        Kind::Text {
+            accept: &["x", " ", "0"],
+            reject: &[("", 2)],
+        },
+        &[],
+    ),
+    (
         "fleet-spool-dir",
         Kind::Text {
             accept: &["x", " ", "0"],
@@ -3020,6 +3036,36 @@ static SPECS: &[Spec] = &[
         ],
     ),
     (
+        "vcon-forward-client-cert",
+        Kind::Text {
+            accept: &["x", " ", "0", "-1"],
+            reject: &[("", 2)],
+        },
+        &[
+            "--vcon-forward-url",
+            "https://127.0.0.1:9/x",
+            "--vcon-forward-auth-file",
+            "/nonexistent/auth",
+            "--vcon-forward",
+            "/var/tmp",
+        ],
+    ),
+    (
+        "vcon-forward-client-key",
+        Kind::Text {
+            accept: &["x", " ", "0", "-1"],
+            reject: &[("", 2)],
+        },
+        &[
+            "--vcon-forward-url",
+            "https://127.0.0.1:9/x",
+            "--vcon-forward-auth-file",
+            "/nonexistent/auth",
+            "--vcon-forward",
+            "/var/tmp",
+        ],
+    ),
+    (
         "vcon-forward-extra-ca",
         Kind::Text {
             accept: &["x", " ", "0", "-1"],
@@ -3468,6 +3514,36 @@ static SPECS: &[Spec] = &[
     ),
     (
         "vcon-fetch-ca",
+        Kind::Text {
+            accept: &["x", " ", "0", "-1"],
+            reject: &[("", 2)],
+        },
+        &[
+            "--vcon-fetch-url",
+            "https://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-auth-file",
+            "/nonexistent/auth",
+            "--vcon-fetch",
+            "018bcfe5-6800-8a6b-a667-78f1c5213800",
+        ],
+    ),
+    (
+        "vcon-fetch-client-cert",
+        Kind::Text {
+            accept: &["x", " ", "0", "-1"],
+            reject: &[("", 2)],
+        },
+        &[
+            "--vcon-fetch-url",
+            "https://127.0.0.1:9/v/{uuid}",
+            "--vcon-fetch-auth-file",
+            "/nonexistent/auth",
+            "--vcon-fetch",
+            "018bcfe5-6800-8a6b-a667-78f1c5213800",
+        ],
+    ),
+    (
+        "vcon-fetch-client-key",
         Kind::Text {
             accept: &["x", " ", "0", "-1"],
             reject: &[("", 2)],
@@ -4386,6 +4462,14 @@ const PRECEDENCE_ELSEWHERE: &[(&str, &str)] = &[
     // src/app/fleet_member.rs proves each flag overrides its key.
     (
         "fleet-report-ca-file",
+        "src/app/fleet_member.rs a_member_plan_is_resolved_and_checked",
+    ),
+    (
+        "fleet-report-client-cert-file",
+        "src/app/fleet_member.rs a_member_plan_is_resolved_and_checked",
+    ),
+    (
+        "fleet-report-client-key-file",
         "src/app/fleet_member.rs a_member_plan_is_resolved_and_checked",
     ),
     (

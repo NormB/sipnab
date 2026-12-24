@@ -37,8 +37,14 @@ pub(super) const PROFILE: &str = "the CNSA 2.0 TLS profile (cnsa2)";
 
 /// The DER content of ML-DSA-87's AlgorithmIdentifier: its OID,
 /// 2.16.840.1.101.3.4.3.19, and no parameters ([RFC 9881 section 2](https://www.rfc-editor.org/rfc/rfc9881.html#section-2)).
-/// Used by [`check_chain`], which only a listener needs.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+/// Used by [`check_chain`], which only an end that presents a certificate
+/// needs.
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 const MLDSA87_ALGID: &[u8] = &[
     0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13,
 ];
@@ -197,7 +203,12 @@ pub(super) fn find_rustls<'a>(
 
 /// Check every certificate of `chain`: an ML-DSA-87 public key, signed
 /// with ML-DSA-87.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 pub(super) fn check_chain(chain: &[rustls::pki_types::CertificateDer<'_>]) -> anyhow::Result<()> {
     anyhow::ensure!(!chain.is_empty(), "no certificate in the chain");
     for (i, cert) in chain.iter().enumerate() {
@@ -223,7 +234,12 @@ pub(super) fn check_chain(chain: &[rustls::pki_types::CertificateDer<'_>]) -> an
 }
 
 /// "an ECDSA P-256", "an RSA": the name with its article, for a message.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 fn with_article(name: &str) -> String {
     let vowel_sound = name.starts_with(['E', 'R', 'M', 'a', 'e', 'i', 'o', 'u']);
     format!("{} {name}", if vowel_sound { "an" } else { "a" })
@@ -231,7 +247,12 @@ fn with_article(name: &str) -> String {
 
 /// The DER contents of a certificate's public-key AlgorithmIdentifier and
 /// of its signatureAlgorithm, or `None` when `der` is not a certificate.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 fn certificate_algorithms(der: &[u8]) -> Option<(&[u8], &[u8])> {
     use super::der_tlv;
     let (0x30, cert, _) = der_tlv(der)? else {

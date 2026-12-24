@@ -131,6 +131,38 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_staged(path, bytes, Some(0o600))
 }
 
+/// Move the private file `from` to `to`, a directory of the same spool.
+///
+/// The kernel refuses a rename from one directory to another inside a path
+/// sandbox (`crate::sandbox::handled_access_fs`), with the error of a move
+/// between file systems. The file is then written anew and the old one
+/// removed: it exists twice for a moment, and is never lost.
+///
+/// # Errors
+///
+/// The file cannot be moved, or read, written and removed.
+#[cfg(feature = "api")]
+pub(crate) fn move_private(from: &Path, to: &Path) -> std::io::Result<()> {
+    move_private_by(from, to, |from, to| std::fs::rename(from, to))
+}
+
+/// [`move_private`] with the rename passed in, so that a kernel's refusal of
+/// it can be tried on any kernel.
+#[cfg(feature = "api")]
+fn move_private_by(
+    from: &Path,
+    to: &Path,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    match rename(from, to) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            write_private(to, &std::fs::read(from)?)?;
+            std::fs::remove_file(from)
+        }
+        moved => moved,
+    }
+}
+
 /// Create the spool directory `path` and those above it that are missing,
 /// for the owner alone (`0700`), and narrow it to `0700` when it exists
 /// with more: a spool created by an earlier release took the umask.
@@ -281,6 +313,39 @@ mod dir_sync_tests {
         write_atomically(&path, b"{}")?;
         assert_eq!(std::fs::read(&path)?, b"{}", "written");
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1, "only the record");
+        Ok(())
+    }
+
+    /// A refused delivery reaches `failed/` though the kernel refuses the
+    /// rename, as it does inside a path sandbox: the file is written there,
+    /// private, and removed from the spool. Any other refusal leaves the
+    /// file where it was.
+    #[cfg(feature = "api")]
+    #[test]
+    fn a_move_the_kernel_refuses_across_directories_is_a_copy() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir()?;
+        let failed = dir.path().join("failed");
+        std::fs::create_dir(&failed)?;
+        let (from, to) = (dir.path().join("1.json"), failed.join("1.json"));
+        std::fs::write(&from, b"{}")?;
+
+        let denied = move_private_by(&from, &to, |_, _| {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        });
+        assert!(denied.is_err() && from.exists(), "{denied:?}");
+        assert!(!to.exists(), "nothing was copied");
+
+        move_private_by(&from, &to, |_, _| {
+            Err(std::io::Error::from_raw_os_error(libc::EXDEV))
+        })?;
+        assert!(!from.exists(), "it no longer waits in the spool");
+        assert_eq!(std::fs::read(&to)?, b"{}", "it is in failed/, whole");
+        assert_eq!(
+            std::fs::metadata(&to)?.permissions().mode() & 0o777,
+            0o600,
+            "as private as it was"
+        );
         Ok(())
     }
 }

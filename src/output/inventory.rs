@@ -325,6 +325,12 @@ fn binary_digest() -> &'static Result<String, String> {
     DIGEST.get_or_init(|| running_image().and_then(|p| file_sha256(&p)))
 }
 
+/// Hash the running binary now, for a run whose path sandbox will not let it
+/// open the file later. A failure is kept, and reported by each inventory.
+pub fn digest_running_image() {
+    let _ = binary_digest();
+}
+
 /// One inventory record.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]

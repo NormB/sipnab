@@ -735,12 +735,14 @@ pub fn pull(
     )?;
     let deadline = std::time::Instant::now() + timeout;
     let addrs = check_addresses(&endpoint, settings.allow_loopback)?;
-    let files = super::fleet::read_files(&super::fleet::HostEntry {
+    let files = super::fleet::read_files_without_cert(&super::fleet::HostEntry {
         name: member.to_string(),
         url: url.to_string(),
         token_file: token_file.to_path_buf(),
         ca_file: settings.ca_file.clone(),
         allow_http: settings.allow_http,
+        client_cert_file: None,
+        client_key_file: None,
     })?;
     check_drill_token(files.token(), Utc::now())?;
     super::fleet::get_at(&files, &query.target(), &addrs, deadline, &mut |reader| {
@@ -1157,30 +1159,6 @@ fn in_reach(
         }
     }
     Some(record)
-}
-
-/// The files the system's name lookup reads, for a sandbox that must let a
-/// pull resolve a member's host. `resolv_conf` is often a link to a file
-/// that its owner replaces whenever the network changes, so when it leads
-/// out of its directory the directory it leads to is listed too.
-#[must_use]
-pub fn resolver_paths(resolv_conf: &Path) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = ["hosts", "nsswitch.conf", "host.conf", "gai.conf"]
-        .iter()
-        .map(|name| resolv_conf.with_file_name(name))
-        .collect();
-    paths.push(resolv_conf.to_path_buf());
-    let real = std::fs::canonicalize(resolv_conf).ok();
-    let real_dir = real.as_deref().and_then(Path::parent);
-    let own_dir = resolv_conf
-        .parent()
-        .and_then(|dir| std::fs::canonicalize(dir).ok());
-    if let Some(dir) = real_dir
-        && own_dir.as_deref() != Some(dir)
-    {
-        paths.push(dir.to_path_buf());
-    }
-    paths
 }
 
 /// The audit records the lines `lines` of the file shown as `shown` spell,
@@ -1844,35 +1822,6 @@ mod tests {
             rows[0]["members"],
             serde_json::json!(["edge-a"]),
             "without the member out of reach"
-        );
-        Ok(())
-    }
-
-    /// The resolver's files are listed, and the directory a linked
-    /// `resolv.conf` leads to, not the one a plain file is in.
-    #[cfg(unix)]
-    #[test]
-    fn success_the_resolver_paths_follow_a_linked_resolv_conf() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let (etc, run) = (dir.path().join("etc"), dir.path().join("run"));
-        std::fs::create_dir(&etc)?;
-        std::fs::create_dir(&run)?;
-        let conf = etc.join("resolv.conf");
-        std::fs::write(&conf, "")?;
-        let plain = resolver_paths(&conf);
-        assert!(
-            plain.contains(&conf) && plain.contains(&etc.join("hosts")),
-            "the files themselves: {plain:?}"
-        );
-        assert!(!plain.contains(&etc), "never all of its directory");
-        std::fs::remove_file(&conf)?;
-        std::fs::write(run.join("stub.conf"), "")?;
-        std::os::unix::fs::symlink(run.join("stub.conf"), &conf)?;
-        let linked = resolver_paths(&conf);
-        let run = std::fs::canonicalize(&run)?;
-        assert!(
-            linked.contains(&run) && !linked.contains(&etc),
-            "the directory the link leads to: {linked:?}"
         );
         Ok(())
     }

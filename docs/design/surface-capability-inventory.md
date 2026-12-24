@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 436, TUI 25, REST 54, MCP 82.
+Totals: CLI 442, TUI 25, REST 54, MCP 82.
 
-## CLI flags (436)
+## CLI flags (442)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -109,6 +109,8 @@ Totals: CLI 436, TUI 25, REST 54, MCP 82.
 - `--find-in-files`
 - `--findings-history`
 - `--fleet-report-ca-file`
+- `--fleet-report-client-cert-file`
+- `--fleet-report-client-key-file`
 - `--fleet-report-token-file`
 - `--fleet-report-url`
 - `--fleet-spool-dir`
@@ -398,6 +400,8 @@ Totals: CLI 436, TUI 25, REST 54, MCP 82.
 - `--vcon-fetch`
 - `--vcon-fetch-auth-file`
 - `--vcon-fetch-ca`
+- `--vcon-fetch-client-cert`
+- `--vcon-fetch-client-key`
 - `--vcon-fetch-decrypt-key`
 - `--vcon-fetch-extra-ca`
 - `--vcon-fetch-kind`
@@ -415,6 +419,8 @@ Totals: CLI 436, TUI 25, REST 54, MCP 82.
 - `--vcon-forward-backoff-cap`
 - `--vcon-forward-backoff-first`
 - `--vcon-forward-ca`
+- `--vcon-forward-client-cert`
+- `--vcon-forward-client-key`
 - `--vcon-forward-content-type`
 - `--vcon-forward-done`
 - `--vcon-forward-extra-ca`

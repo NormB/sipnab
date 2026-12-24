@@ -282,6 +282,14 @@ pub const FLAGS: &[(&str, Link)] = &[
         Link::Key("fleet", "report_ca_file", Merge::Override),
     ),
     (
+        "fleet-report-client-cert-file",
+        Link::Key("fleet", "report_client_cert_file", Merge::Override),
+    ),
+    (
+        "fleet-report-client-key-file",
+        Link::Key("fleet", "report_client_key_file", Merge::Override),
+    ),
+    (
         "fleet-report-token-file",
         Link::Key("fleet", "report_token_file", Merge::Override),
     ),
@@ -887,6 +895,14 @@ pub const FLAGS: &[(&str, Link)] = &[
         Link::Key("vcon_fetch", "ca", Merge::Override),
     ),
     (
+        "vcon-fetch-client-cert",
+        Link::Key("vcon_fetch", "client_cert", Merge::Override),
+    ),
+    (
+        "vcon-fetch-client-key",
+        Link::Key("vcon_fetch", "client_key", Merge::Override),
+    ),
+    (
         "vcon-fetch-decrypt-key",
         Link::Key("vcon_fetch", "decrypt_key", Merge::Override),
     ),
@@ -945,6 +961,14 @@ pub const FLAGS: &[(&str, Link)] = &[
     (
         "vcon-forward-ca",
         Link::Key("vcon_forward", "ca", Merge::Override),
+    ),
+    (
+        "vcon-forward-client-cert",
+        Link::Key("vcon_forward", "client_cert", Merge::Override),
+    ),
+    (
+        "vcon-forward-client-key",
+        Link::Key("vcon_forward", "client_key", Merge::Override),
     ),
     (
         "vcon-forward-content-type",

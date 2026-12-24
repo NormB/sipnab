@@ -371,12 +371,54 @@ pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
             Entry::Failed { .. } => Err(entry.into_error()),
         };
     }
+    read_private_now(path)
+}
+
+/// [`read_private`] from the disk as it is now, for a file that changed
+/// since the run started: what was read before the privilege drop is the old
+/// file.
+///
+/// # Errors
+///
+/// As [`read_private`].
+pub fn read_private_now(path: &Path) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
     refuse_exposed(&file)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+/// What a file looked like when it was read: a write in place or a rename
+/// over it changes one of these. For the files a run reads again when they
+/// are renewed.
+#[cfg(any(feature = "api", feature = "vcon"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    /// The modification time.
+    modified: Option<std::time::SystemTime>,
+    /// The length.
+    len: u64,
+    /// The inode, where there is one.
+    inode: u64,
+}
+
+#[cfg(any(feature = "api", feature = "vcon"))]
+impl FileStamp {
+    /// The stamp of `path` now; `None` when it cannot be read.
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            inode,
+        })
+    }
 }
 
 /// Refuse an open secret file by [`crate::privilege::secret_file_refusal`]

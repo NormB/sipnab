@@ -350,6 +350,8 @@ impl Rig {
             timeout: Duration::from_secs(5),
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             kind: StoreKind::Generic,
             backoff: BackoffPolicy::default(),
             limits: ReadLimits::default(),
@@ -1518,6 +1520,90 @@ fn https_delivers_to_a_store_the_named_ca_vouches_for() -> Result<(), TestError>
         seen.last().map(|r| r.body.clone()),
         Some(bytes.into_bytes())
     );
+    Ok(())
+}
+
+/// The configuration of a store that serves with `pki` and requires a client
+/// certificate `ca` issued.
+fn mutual_tls(
+    pki: &tls_pki::TestPki,
+    ca: &tls_pki::ClientCa,
+) -> Result<Arc<rustls::ServerConfig>, TestError> {
+    use rustls::pki_types::pem::PemObject;
+    let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
+        .collect::<Result<Vec<_>, _>>()?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
+    let mut roots = rustls::RootCertStore::empty();
+    for issuer in rustls::pki_types::CertificateDer::pem_file_iter(&ca.ca_file)? {
+        roots.add(issuer?)?;
+    }
+    let clients = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(roots),
+        tls_pki::provider(),
+    )
+    .build()?;
+    Ok(Arc::new(
+        rustls::ServerConfig::builder_with_provider(tls_pki::provider())
+            .with_safe_default_protocol_versions()?
+            .with_client_cert_verifier(clients)
+            .with_single_cert(chain, key)?,
+    ))
+}
+
+/// A store that requires a client certificate takes a container from a
+/// forwarder that presents one, named by the flags or the config keys.
+/// Without one the container waits, and the log says which settings name it.
+#[test]
+fn a_store_that_requires_a_client_certificate_is_delivered_to() -> Result<(), TestError> {
+    let pki = tls_pki::test_pki("vcon-forward-mtls")?;
+    let ca = tls_pki::client_ca("vcon-forward-mtls")?;
+    let own = ca.issue("forwarder", tls_pki::Validity::Current)?;
+    let store = FakeStore::start_with(
+        Arc::new(|_: &Recorded, _| Reply::Status(201, String::new())),
+        Some(mutual_tls(&pki, &ca)?),
+    )?;
+    let url = format!("https://{}/v1/vcons", store.addr);
+    let run = |extra: &[String]| -> Result<(Option<i32>, String), TestError> {
+        let rig = Rig::new(&url, "Authorization")?;
+        rig.drop_in("m.vcon.json", &container("018bcfe5-14", RECORDING))?;
+        let mut args = forward_args(&rig, &url);
+        if extra.iter().any(|a| a == "--config") {
+            args.retain(|a| a != "--no-config");
+        }
+        args.extend(["--vcon-forward-ca".into(), pki.ca_file.clone()]);
+        args.extend_from_slice(extra);
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (_, err, code) = sipnab(&argv)?;
+        Ok((code, err))
+    };
+
+    let (code, err) = run(&[])?;
+    assert_ne!(code, Some(0), "{err}");
+    assert!(
+        err.contains("name one with --vcon-forward-client-cert and its key with"),
+        "{err}"
+    );
+    assert!(store.requests().is_empty(), "nothing was delivered");
+
+    let flags = [
+        "--vcon-forward-client-cert".into(),
+        own.cert_file.clone(),
+        "--vcon-forward-client-key".into(),
+        own.key_file.clone(),
+    ];
+    let (code, err) = run(&flags)?;
+    assert_eq!(code, Some(0), "by the flags: {err}");
+    let config = pki.dir.path().join("sipnab.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[vcon_forward]\nclient_cert = {:?}\nclient_key = {:?}\n",
+            own.cert_file, own.key_file
+        ),
+    )?;
+    let (code, err) = run(&["--config".into(), config.display().to_string()])?;
+    assert_eq!(code, Some(0), "by the keys: {err}");
+    assert_eq!(store.requests().len(), 2, "one delivery each");
     Ok(())
 }
 

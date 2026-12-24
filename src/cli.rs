@@ -3485,6 +3485,21 @@ pub struct ListenerArgs {
     #[arg(help_heading = "Fleet", long, value_name = "FILE")]
     pub fleet_report_ca_file: Option<std::path::PathBuf>,
 
+    /// The client certificate (PEM chain, this member's own first) this
+    /// member presents to a center that asks for one
+    /// (`sipnab fleet serve --tls-client-auth`). Needs
+    /// --fleet-report-client-key-file. Both files are read again when they
+    /// change, so a renewed certificate needs no restart. Overrides
+    /// `[fleet] report_client_cert_file`.
+    #[arg(help_heading = "Fleet", long, value_name = "FILE")]
+    pub fleet_report_client_cert_file: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --fleet-report-client-cert-file: an ECDSA,
+    /// Ed25519, RSA or ML-DSA key. Refused when every user can read or write
+    /// it. Overrides `[fleet] report_client_key_file`.
+    #[arg(help_heading = "Fleet", long, value_name = "FILE")]
+    pub fleet_report_client_key_file: Option<std::path::PathBuf>,
+
     /// The directory heartbeats wait in until the center takes them,
     /// created when absent. It keeps at most `[fleet] spool_max_files` of
     /// them (default 2880), the oldest going first. Overrides
@@ -5852,6 +5867,29 @@ pub struct VconForwardArgs {
     )]
     pub vcon_forward_extra_ca: Option<std::path::PathBuf>,
 
+    /// The client certificate (PEM chain, the forwarder's own first) to present to
+    /// an `https://` store that asks for one. Needs
+    /// --vcon-forward-client-key. Both files are read again when they
+    /// change, so a renewed certificate needs no restart. Overrides `[vcon_forward] client_cert`.
+    #[arg(
+        help_heading = "vCon forwarder",
+        long = "vcon-forward-client-cert",
+        value_name = "FILE",
+        requires = "vcon_forward"
+    )]
+    pub vcon_forward_client_cert: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --vcon-forward-client-cert: an ECDSA, Ed25519,
+    /// RSA or ML-DSA key. Refused when every user can read or write it.
+    /// Overrides `[vcon_forward] client_key`.
+    #[arg(
+        help_heading = "vCon forwarder",
+        long = "vcon-forward-client-key",
+        value_name = "FILE",
+        requires = "vcon_forward"
+    )]
+    pub vcon_forward_client_key: Option<std::path::PathBuf>,
+
     /// Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01)
     /// with the transparency service at this URL: `vcon_created` and
     /// `vcon_sent` for each container delivered, each a signed statement
@@ -6223,6 +6261,28 @@ pub struct VconFetchArgs {
     )]
     pub vcon_fetch_extra_ca: Option<std::path::PathBuf>,
 
+    /// The client certificate (PEM chain, the fetcher's own first) to present to
+    /// an `https://` store that asks for one. Needs
+    /// --vcon-fetch-client-key. Overrides `[vcon_fetch] client_cert`.
+    #[arg(
+        help_heading = "vCon fetcher",
+        long = "vcon-fetch-client-cert",
+        value_name = "FILE",
+        requires = "vcon_fetch"
+    )]
+    pub vcon_fetch_client_cert: Option<std::path::PathBuf>,
+
+    /// The private key (PEM) of --vcon-fetch-client-cert: an ECDSA, Ed25519,
+    /// RSA or ML-DSA key. Refused when every user can read or write it.
+    /// Overrides `[vcon_fetch] client_key`.
+    #[arg(
+        help_heading = "vCon fetcher",
+        long = "vcon-fetch-client-key",
+        value_name = "FILE",
+        requires = "vcon_fetch"
+    )]
+    pub vcon_fetch_client_key: Option<std::path::PathBuf>,
+
     /// Decrypt each encrypted container (draft-ietf-vcon-vcon-core-05 section
     /// 6.3) with the RSA private key in this PEM file, verify its signature,
     /// and write the unsigned vCon inside. The file must be readable by its
@@ -6288,6 +6348,14 @@ impl VconFetchArgs {
                 self.vcon_fetch_max_response_head.is_some(),
             ),
             ("--vcon-fetch-ca", self.vcon_fetch_ca.is_some()),
+            (
+                "--vcon-fetch-client-cert",
+                self.vcon_fetch_client_cert.is_some(),
+            ),
+            (
+                "--vcon-fetch-client-key",
+                self.vcon_fetch_client_key.is_some(),
+            ),
         ]
         .into_iter()
         .find_map(|(flag, given)| given.then_some(flag))
@@ -6346,6 +6414,14 @@ impl VconForwardArgs {
                 self.vcon_forward_content_type.is_some(),
             ),
             ("--vcon-forward-ca", self.vcon_forward_ca.is_some()),
+            (
+                "--vcon-forward-client-cert",
+                self.vcon_forward_client_cert.is_some(),
+            ),
+            (
+                "--vcon-forward-client-key",
+                self.vcon_forward_client_key.is_some(),
+            ),
             (
                 "--vcon-forward-scitt-url",
                 self.vcon_forward_scitt_url.is_some(),

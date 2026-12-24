@@ -277,6 +277,14 @@
       "default": null,
       "type": "string"
     },
+    "fleet.report_client_cert_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.report_client_key_file": {
+      "default": null,
+      "type": "string"
+    },
     "fleet.report_token_file": {
       "default": null,
       "type": "string"
@@ -937,6 +945,14 @@
       "default": "host bundle",
       "type": "string"
     },
+    "vcon_fetch.client_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.client_key": {
+      "default": null,
+      "type": "string"
+    },
     "vcon_fetch.decrypt_key": {
       "default": null,
       "type": "string"
@@ -991,6 +1007,14 @@
     },
     "vcon_forward.ca": {
       "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_forward.client_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.client_key": {
+      "default": null,
       "type": "string"
     },
     "vcon_forward.content_type": {

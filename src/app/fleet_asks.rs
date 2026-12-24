@@ -514,7 +514,7 @@ pub struct Asker {
     /// The center.
     pub url: super::https_client::Endpoint,
     /// The TLS configuration for the center, when its URL is `https://`.
-    pub tls: Option<Arc<rustls::ClientConfig>>,
+    pub tls: Option<Arc<super::https_client::TlsClient>>,
     /// The member's `fleet-report` token, read again when its file changes.
     pub token: super::fleet_member::TokenCopy,
     /// The capture files a drill-down reads, with `[fleet] drill_history`.

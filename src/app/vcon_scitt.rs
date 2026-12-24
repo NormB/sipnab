@@ -491,7 +491,7 @@ fn events(container: &[u8]) -> Result<(Vec<Event>, String, String), String> {
 #[must_use]
 pub fn register_delivery(
     settings: &ScittSettings,
-    tls: Option<&Arc<rustls::ClientConfig>>,
+    tls: Option<&Arc<super::https_client::TlsClient>>,
     timeout: Duration,
     container: &[u8],
     store: &str,
@@ -569,7 +569,7 @@ struct Link<'a> {
     /// The service.
     settings: &'a ScittSettings,
     /// The client configuration for an `https://` service.
-    tls: Option<&'a Arc<rustls::ClientConfig>>,
+    tls: Option<&'a Arc<super::https_client::TlsClient>>,
     /// The connect, read and write timeout.
     timeout: Duration,
     /// When the registration's time runs out: no poll starts after it.

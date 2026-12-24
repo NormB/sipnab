@@ -670,6 +670,24 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "fleet",
+        "report_client_cert_file",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "fleet",
+        "report_client_key_file",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "fleet",
         "report_token_file",
         KeyKind::Literal {
             accept: &["\"x\"", "\" \"", "\"0\""],
@@ -2111,6 +2129,24 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "vcon_fetch",
+        "client_cert",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\"", "\"/var/lib/sipnab/fetched\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon_fetch",
+        "client_key",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\"", "\"/var/lib/sipnab/fetched\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon_fetch",
         "decrypt_key",
         KeyKind::Literal {
             accept: &[
@@ -2299,6 +2335,24 @@ static KEY_SPECS: &[KeySpec] = &[
     (
         "vcon_forward",
         "ca",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\"", "\"/var/spool/sipnab-vcon\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon_forward",
+        "client_cert",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\"", "\"/var/spool/sipnab-vcon\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon_forward",
+        "client_key",
         KeyKind::Literal {
             accept: &["\"x\"", "\" \"", "\"0\"", "\"/var/spool/sipnab-vcon\""],
             reject: &["\"\""],

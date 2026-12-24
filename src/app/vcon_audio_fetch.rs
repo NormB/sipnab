@@ -218,7 +218,7 @@ pub fn audio_of(
 /// Where each recording's bytes come from.
 enum Source {
     /// An `https://` GET with this client.
-    Https(Arc<rustls::ClientConfig>),
+    Https(Arc<super::https_client::TlsClient>),
     /// The file of the URL's name in this directory.
     Local(PathBuf),
 }

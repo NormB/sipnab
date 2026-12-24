@@ -53,6 +53,7 @@ pub mod recording_law;
 pub mod relay_engines;
 pub mod relay_poller;
 pub mod relay_reconciler;
+pub mod run_paths;
 pub mod run_provenance;
 pub mod servers;
 #[cfg(any(feature = "vcon", feature = "api"))]

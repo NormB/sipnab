@@ -885,6 +885,24 @@
           "value": "<FILE>",
           "values": null
         },
+        "--fleet-report-client-cert-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--fleet-report-client-key-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--fleet-report-token-file": {
           "default": null,
           "env": null,
@@ -3585,6 +3603,24 @@
           "value": "<FILE>",
           "values": null
         },
+        "--vcon-fetch-client-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-client-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--vcon-fetch-decrypt-key": {
           "default": null,
           "env": null,
@@ -3735,6 +3771,24 @@
           "values": null
         },
         "--vcon-forward-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-client-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-client-key": {
           "default": null,
           "env": null,
           "repeated": false,

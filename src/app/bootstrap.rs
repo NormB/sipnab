@@ -179,7 +179,7 @@ fn tui_notes_refusal(_path: &str) -> Option<String> {
 }
 
 /// Whether this run is the interactive TUI.
-fn runs_the_tui(cli: &Cli) -> bool {
+pub(crate) fn runs_the_tui(cli: &Cli) -> bool {
     select_run_mode(cli).is_tui()
 }
 
@@ -604,6 +604,8 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
             args.fleet_report_url.is_some()
                 || args.fleet_report_token_file.is_some()
                 || args.fleet_report_ca_file.is_some()
+                || args.fleet_report_client_cert_file.is_some()
+                || args.fleet_report_client_key_file.is_some()
                 || args.fleet_spool_dir.is_some(),
         );
         crate::app::fleet_member::MemberPlan::resolve(cli, config)
@@ -4287,30 +4289,30 @@ type PrivilegedKeylog = Option<crate::capture::keylog_source::KeylogSource>;
 #[cfg(not(feature = "tls"))]
 type PrivilegedKeylog = ();
 
-/// The files the advance read reads: `files`, plus, when the run chroots,
-/// the host's CA bundle that `pin` finds before the chroot.
+/// The files the advance read reads: `files`, plus, when the run puts the
+/// host's CA bundle out of its own reach (`loses_bundle`: it chroots, or
+/// confines itself to the paths it names), the bundle that `pin` finds
+/// before that.
 ///
 /// A TLS client with no CA file of its own (`--hep-send-transport tls`
 /// without `--hep-tls-ca`, an HTTPS `[vcon_fetch]` store without `ca`) trusts
 /// the host's bundle. After a chroot both its lookup and its read ran inside
 /// the new root, which normally holds no bundle, and the run stopped with "no
-/// system CA bundle found". A run that does not chroot keeps reading the
-/// bundle when its client is built, as before.
+/// system CA bundle found". Inside a path sandbox the read is denied. Any
+/// other run keeps reading the bundle when its client is built, as before.
 fn advance_read_paths(
     mut files: Vec<std::path::PathBuf>,
-    chroot: Option<&str>,
+    loses_bundle: bool,
     pin: impl FnOnce() -> Option<std::path::PathBuf>,
 ) -> Vec<std::path::PathBuf> {
-    if chroot.is_some()
-        && let Some(bundle) = pin()
-    {
+    if loses_bundle && let Some(bundle) = pin() {
         files.push(bundle);
     }
     files
 }
 
 /// [`advance_read_paths`] for this run: its secret files, and the host's CA
-/// bundle when it chroots.
+/// bundle when it chroots or asks for a path sandbox.
 fn this_runs_advance_read(cli: &Cli, config: &Config) -> Vec<std::path::PathBuf> {
     #[cfg(any(feature = "hep", feature = "vcon", feature = "g729", feature = "api"))]
     let pin = crate::tls_files::pin_host_ca_bundle;
@@ -4318,7 +4320,8 @@ fn this_runs_advance_read(cli: &Cli, config: &Config) -> Vec<std::path::PathBuf>
     let pin = || None;
     advance_read_paths(
         secret_file_paths(cli, config),
-        effective_chroot(cli, config),
+        effective_chroot(cli, config).is_some()
+            || sandbox_mode(cli) != crate::sandbox::SandboxMode::Off,
         pin,
     )
 }
@@ -4388,8 +4391,8 @@ pub struct SecretFile {
 ///   change, so they cannot be read once. `revocation_file_refusal` stops the
 ///   run when the user it dropped to cannot read one. They hold token ids,
 ///   not secrets, and are not listed.
-/// - `[vcon_fetch]` files (the credential, the decryption key and the three
-///   CA files), which `--api-allow-vcon-fetch` and `--mcp-allow-vcon-fetch`
+/// - `[vcon_fetch]` files (the credential, the decryption key, the client
+///   certificate and its key, and the three CA files), which `--api-allow-vcon-fetch` and `--mcp-allow-vcon-fetch`
 ///   read when the servers start, are read in advance like the others. The
 ///   credential's permission rule depends on which user reads it, so the
 ///   advance read keeps each file's owner and mode, and
@@ -4412,7 +4415,7 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
     let flag_or_key = |flag: &Option<PathBuf>, key: &Option<PathBuf>| flag.clone().or(key.clone());
     let signer_ca = flag_or_key(&fetch.vcon_fetch_signer_ca, &config.vcon_fetch.signer_ca)
         .filter(|p| p.as_os_str() != crate::config::SIGNER_CA_SYSTEM);
-    let advance: [(&str, Option<PathBuf>); 28] = [
+    let advance: [(&str, Option<PathBuf>); 33] = [
         (
             "--api-signing-key-file",
             cli.listener_args
@@ -4463,6 +4466,28 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
                 .clone()
                 .or(config.fleet.report_token_file.clone()),
         ),
+        // And what it trusts the center by, and presents to it.
+        (
+            "--fleet-report-ca-file",
+            flag_or_key(
+                &cli.listener_args.fleet_report_ca_file,
+                &config.fleet.report_ca_file,
+            ),
+        ),
+        (
+            "--fleet-report-client-cert-file",
+            flag_or_key(
+                &cli.listener_args.fleet_report_client_cert_file,
+                &config.fleet.report_client_cert_file,
+            ),
+        ),
+        (
+            "--fleet-report-client-key-file",
+            flag_or_key(
+                &cli.listener_args.fleet_report_client_key_file,
+                &config.fleet.report_client_key_file,
+            ),
+        ),
         // And its spool key, which seals the call records that wait.
         (
             "[fleet] spool_key_file",
@@ -4489,9 +4514,20 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
             "--vcon-fetch-extra-ca",
             flag_or_key(&fetch.vcon_fetch_extra_ca, &config.vcon_fetch.extra_ca),
         ),
+        (
+            "--vcon-fetch-client-cert",
+            flag_or_key(
+                &fetch.vcon_fetch_client_cert,
+                &config.vcon_fetch.client_cert,
+            ),
+        ),
+        (
+            "--vcon-fetch-client-key",
+            flag_or_key(&fetch.vcon_fetch_client_key, &config.vcon_fetch.client_key),
+        ),
         ("--vcon-fetch-signer-ca", signer_ca),
     ];
-    let planned: [(&str, Option<PathBuf>); 7] = [
+    let planned: [(&str, Option<PathBuf>); 9] = [
         (
             "--archive-password-file",
             cli.archive_args.archive_password_file.clone(),
@@ -4503,6 +4539,20 @@ pub fn secret_files(cli: &Cli, config: &Config) -> Vec<SecretFile> {
         (
             "--vcon-forward-auth-file",
             flag_or_key(&fwd.vcon_forward_auth_file, &config.vcon_forward.auth_file),
+        ),
+        (
+            "--vcon-forward-client-cert",
+            flag_or_key(
+                &fwd.vcon_forward_client_cert,
+                &config.vcon_forward.client_cert,
+            ),
+        ),
+        (
+            "--vcon-forward-client-key",
+            flag_or_key(
+                &fwd.vcon_forward_client_key,
+                &config.vcon_forward.client_key,
+            ),
         ),
         (
             "--vcon-forward-scitt-auth-file",
@@ -5435,37 +5485,68 @@ fn sandbox_mode(cli: &Cli) -> crate::sandbox::SandboxMode {
 /// asked for -- at `info` when it is in force, at `warn` when it is not,
 /// because the second is the one an operator must not scroll past.
 fn install_path_sandbox(cli: &Cli, config: &Config) -> crate::sandbox::LandlockStatus {
+    use crate::app::run_paths;
     let mode = sandbox_mode(cli);
     if mode == crate::sandbox::SandboxMode::Off {
         return crate::sandbox::LandlockStatus::Disabled;
     }
-    // `--seccomp enforce` reads its allowlist AFTER this ruleset installs (step
-    // 19), so the list must be one of the files the ruleset lets it read.
-    let allowlist = (seccomp_mode(cli) == crate::seccomp::SeccompMode::Enforce)
-        .then(|| std::env::var_os(crate::seccomp::ALLOWLIST_ENV))
-        .flatten()
-        .map(std::path::PathBuf::from);
-    let paths = sandbox_paths(
-        cli,
-        config,
-        &crate::capture::archive::run_extraction_dirs(),
-        allowlist.as_deref(),
-    );
-    let status = crate::sandbox::install(&paths);
+    // A kernel that cannot confine the run gets nothing prepared for it.
+    let status = match crate::sandbox::kernel_abi() {
+        Ok(_) => confine_to_named_paths(cli, config),
+        Err(status) => status,
+    };
     let line = crate::sandbox::startup_line(&status);
     if status.is_enforced() {
         tracing::info!("{line}");
+        let programs = run_paths::programs(cli, config);
+        if !programs.is_empty() {
+            tracing::warn!(
+                "the path sandbox lets this run start no other program, so these cannot run: {}",
+                programs.join(", ")
+            );
+        }
     } else {
         tracing::warn!("{line}");
     }
     status
 }
 
-/// Which paths a run legitimately needs.
+/// Prepare what the ruleset must name, then install it.
 ///
-/// Directories rather than files wherever the run creates names later: the
-/// output writer is lazy and `--split` invents siblings, so a rule anchored on
-/// the file that exists today would deny the one written in an hour.
+/// # Side effects
+///
+/// Creates the directories the run's writers would create later, and one for
+/// the archives it may unpack, since a rule needs a directory that exists.
+/// Confines this thread and those it starts from here on.
+fn confine_to_named_paths(cli: &Cli, config: &Config) -> crate::sandbox::LandlockStatus {
+    use crate::app::run_paths;
+    // `--seccomp enforce` reads its allowlist AFTER this ruleset installs
+    // (step 19), so the list must be one of the files the ruleset lets it
+    // read.
+    let allowlist = (seccomp_mode(cli) == crate::seccomp::SeccompMode::Enforce)
+        .then(|| std::env::var_os(crate::seccomp::ALLOWLIST_ENV))
+        .flatten()
+        .map(std::path::PathBuf::from);
+    run_paths::create_missing(&run_paths::written(cli, config));
+    if run_paths::opens_archives_later(cli)
+        && let Err(e) = crate::capture::archive::extract_inside_run_dir()
+    {
+        tracing::warn!("archives opened later in this run cannot be unpacked: {e}");
+    }
+    // The inventory reads the running binary, which the ruleset does not
+    // name.
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    crate::output::inventory::digest_running_image();
+    crate::sandbox::install(&sandbox_paths(
+        cli,
+        config,
+        &crate::capture::archive::run_extraction_dirs(),
+        allowlist.as_deref(),
+    ))
+}
+
+/// Which paths a run legitimately needs: what it reads from the start, and
+/// what [`crate::app::run_paths`] says it writes and reads later.
 ///
 /// `extracted` is where `-I` unpacked archive members. Passed in rather than
 /// read from the run's holder here, so the plan is a function of its
@@ -5474,12 +5555,13 @@ fn install_path_sandbox(cli: &Cli, config: &Config) -> crate::sandbox::LandlockS
 /// `seccomp_allowlist` is the file `--seccomp enforce` reads after the
 /// ruleset is in force; `None` when the run does not enforce one. Passed in,
 /// not read from the environment here, for the same reason.
-fn sandbox_paths(
+pub(crate) fn sandbox_paths(
     cli: &Cli,
     config: &Config,
     extracted: &[std::path::PathBuf],
     seccomp_allowlist: Option<&std::path::Path>,
 ) -> crate::sandbox::SandboxPaths {
+    use crate::app::run_paths;
     let mut paths = crate::sandbox::SandboxPaths::default();
 
     for input in &cli.capture_args.input {
@@ -5489,24 +5571,11 @@ fn sandbox_paths(
     // deletes them on its way out, so the directory is writable rather than
     // read-only. It holds nothing but sipnab's own copies.
     paths.output_dirs.extend(extracted.iter().cloned());
-    if let Some(out) = cli
-        .capture_args
-        .output
-        .as_ref()
-        .map(std::path::PathBuf::from)
-    {
-        // The DIRECTORY, because the writer opens its file later and `--split`
-        // adds siblings. A rule on the file would deny both.
-        if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
-            paths.output_dirs.push(dir.to_path_buf());
-        }
-    }
-    // The MCP file tools open, write and create directories under
-    // `--mcp-file-root` after the ruleset is in force: read and write, and
-    // only when the root is named.
-    if let Some(root) = cli.mcp_args.mcp_file_root.as_ref() {
-        paths.output_dirs.push(std::path::PathBuf::from(root));
-    }
+    paths.output_dirs.extend(
+        run_paths::written(cli, config)
+            .into_iter()
+            .map(|one| one.dir),
+    );
     #[cfg(feature = "tls")]
     if let Some(keylog) = cli.tls_args.keylog.as_ref() {
         paths.read_files.push(std::path::PathBuf::from(keylog));
@@ -5517,6 +5586,13 @@ fn sandbox_paths(
     }
     if let Some(list) = seccomp_allowlist {
         paths.read_files.push(list.to_path_buf());
+    }
+    paths.read_files.extend(run_paths::read_late(cli, config));
+    #[cfg(feature = "plugins")]
+    paths.plugins.extend(cli.output_args.plugin.iter().cloned());
+    if run_paths::resolves_names(cli, config) {
+        paths.resolver_files =
+            crate::sandbox::resolver_paths(std::path::Path::new("/etc/resolv.conf"));
     }
     // The same directory the panic hook writes to, resolved the one way it
     // is resolved anywhere: a second reading of the config would be a second
@@ -14785,7 +14861,15 @@ mod startup_refusal_tests {
     #[test]
     fn the_sandbox_grants_each_input_and_the_output_directory_not_the_file() -> Result<(), TestError>
     {
-        let cli = cli_from(&["-I", "a.pcap", "-I", "caps/", "-O", "/srv/out/run.pcap"]);
+        let cli = cli_from(&[
+            "-N",
+            "-I",
+            "a.pcap",
+            "-I",
+            "caps/",
+            "-O",
+            "/srv/out/run.pcap",
+        ]);
         let paths = sandbox_paths(&cli, &Config::default(), &[], None);
         assert_eq!(
             paths.inputs,
@@ -14802,15 +14886,13 @@ mod startup_refusal_tests {
         Ok(())
     }
 
-    /// A bare output filename has an empty parent, and an empty path is not a
-    /// directory to grant: nothing is added rather than a rule on "".
     /// Where `-I` unpacked an archive is granted as a writable directory: the
     /// capture thread reads the members there, and the run deletes them.
     #[test]
     fn the_sandbox_grants_the_archive_extraction_directory() -> Result<(), TestError> {
         let extracted = std::path::PathBuf::from("/tmp/sipnab-archive-test");
         let paths = sandbox_paths(
-            &cli_from(&["-I", "set.tgz"]),
+            &cli_from(&["-N", "-I", "set.tgz"]),
             &Config::default(),
             std::slice::from_ref(&extracted),
             None,
@@ -14820,15 +14902,17 @@ mod startup_refusal_tests {
         Ok(())
     }
 
+    /// A bare output filename is written into the working directory, which is
+    /// granted by a name that opens, never by the empty path.
     #[test]
-    fn a_bare_output_filename_adds_no_output_directory() -> Result<(), TestError> {
+    fn a_bare_output_filename_grants_the_working_directory() -> Result<(), TestError> {
         let paths = sandbox_paths(
-            &cli_from(&["-O", "run.pcap"]),
+            &cli_from(&["-N", "-O", "run.pcap"]),
             &Config::default(),
             &[],
             None,
         );
-        assert!(paths.output_dirs.is_empty(), "got {:?}", paths.output_dirs);
+        assert_eq!(paths.output_dirs, vec![std::path::PathBuf::from(".")]);
         Ok(())
     }
 
@@ -14839,6 +14923,7 @@ mod startup_refusal_tests {
     fn the_sandbox_grants_the_mcp_file_root_only_when_named() -> Result<(), TestError> {
         let root = std::path::PathBuf::from("/srv/sipnab-mcp");
         let named = cli_from(&[
+            "-N",
             "-I",
             "a.pcap",
             "--mcp",
@@ -14851,7 +14936,7 @@ mod startup_refusal_tests {
             vec![root.clone()],
             "the MCP file root must be writable under the sandbox"
         );
-        let unnamed = cli_from(&["-I", "a.pcap", "--mcp"]);
+        let unnamed = cli_from(&["-N", "-I", "a.pcap", "--mcp"]);
         let paths = sandbox_paths(&unnamed, &Config::default(), &[], None);
         assert!(
             !paths.output_dirs.contains(&root) && paths.output_dirs.is_empty(),
@@ -14868,13 +14953,13 @@ mod startup_refusal_tests {
     fn the_keylog_and_the_tls_key_are_granted_as_files_to_read() -> Result<(), TestError> {
         let cli = cli_from(&["--keylog", "keys.log", "--tls-key", "server.pem"]);
         let paths = sandbox_paths(&cli, &Config::default(), &[], None);
-        assert_eq!(
-            paths.read_files,
-            vec![
-                std::path::PathBuf::from("keys.log"),
-                std::path::PathBuf::from("server.pem")
-            ]
-        );
+        for file in ["keys.log", "server.pem"] {
+            assert!(
+                paths.read_files.contains(&std::path::PathBuf::from(file)),
+                "{file}: {:?}",
+                paths.read_files
+            );
+        }
         Ok(())
     }
 
@@ -14886,9 +14971,8 @@ mod startup_refusal_tests {
         let cli = cli_from(&["-I", "a.pcap"]);
         let list = std::path::Path::new("/etc/sipnab/seccomp.allow");
         let paths = sandbox_paths(&cli, &Config::default(), &[], Some(list));
-        assert_eq!(
-            paths.read_files,
-            vec![list.to_path_buf()],
+        assert!(
+            paths.read_files.contains(&list.to_path_buf()),
             "the allowlist enforce reads after the ruleset must be readable under it"
         );
         Ok(())
@@ -17401,9 +17485,7 @@ mod secret_read_tests {
     #[test]
     fn a_chroot_run_reads_the_host_bundle_before_the_chroot() {
         let bundle = std::path::PathBuf::from("/etc/ssl/certs/ca-certificates.crt");
-        let paths = advance_read_paths(vec!["/s/key".into()], Some("/var/empty"), || {
-            Some(bundle.clone())
-        });
+        let paths = advance_read_paths(vec!["/s/key".into()], true, || Some(bundle.clone()));
         assert_eq!(
             paths,
             [std::path::PathBuf::from("/s/key"), bundle],
@@ -17416,7 +17498,7 @@ mod secret_read_tests {
     #[test]
     fn a_run_without_a_chroot_leaves_the_bundle_to_its_reader() {
         let looked = std::cell::Cell::new(false);
-        let paths = advance_read_paths(vec!["/s/key".into()], None, || {
+        let paths = advance_read_paths(vec!["/s/key".into()], false, || {
             looked.set(true);
             None
         });
@@ -17431,7 +17513,7 @@ mod secret_read_tests {
     /// A chroot run on a host with no bundle adds nothing to read.
     #[test]
     fn a_chroot_run_on_a_host_with_no_bundle_adds_nothing() {
-        let paths = advance_read_paths(Vec::new(), Some("/var/empty"), || None);
+        let paths = advance_read_paths(Vec::new(), true, || None);
         assert!(
             paths.is_empty(),
             "no secret files and no host bundle: nothing to read"

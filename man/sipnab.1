@@ -816,6 +816,12 @@ The file holding this member's \fBfleet\-report\fR token, minted with the center
 \fB\-\-fleet\-report\-ca\-file\fR \fIFILE\fR
 A PEM CA file to trust for the center instead of the host's CA bundle. Overrides \fB[fleet] report_ca_file\fR.
 .TP
+\fB\-\-fleet\-report\-client\-cert\-file\fR \fIFILE\fR
+The client certificate (PEM chain, this member's own first) this member presents to a center that asks for one (\fBsipnab fleet serve \-\-tls\-client\-auth\fR). Needs \-\-fleet\-report\-client\-key\-file. Both files are read again when they change, so a renewed certificate needs no restart. Overrides \fB[fleet] report_client_cert_file\fR.
+.TP
+\fB\-\-fleet\-report\-client\-key\-file\fR \fIFILE\fR
+The private key (PEM) of \-\-fleet\-report\-client\-cert\-file: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[fleet] report_client_key_file\fR.
+.TP
 \fB\-\-fleet\-spool\-dir\fR \fIDIR\fR
 The directory heartbeats wait in until the center takes them, created when absent. It keeps at most \fB[fleet] spool_max_files\fR of them (default 2880), the oldest going first. Overrides \fB[fleet] spool_dir\fR.
 .SS MCP (Model Context Protocol)
@@ -1246,6 +1252,12 @@ Trust only the CA certificates in this PEM file for an \fBhttps://\fR store. Wit
 \fB\-\-vcon\-forward\-extra\-ca\fR \fIFILE\fR
 Trust the CA certificates in this PEM file for an \fBhttps://\fR store in addition to the host's CA bundle: the store's certificate is accepted when the host's bundle or this file issued it. Use \-\-vcon\-forward\-ca instead to trust only the named file. Either flag replaces both \fB[vcon_forward] ca\fR and \fB[vcon_forward] extra_ca\fR.
 .TP
+\fB\-\-vcon\-forward\-client\-cert\fR \fIFILE\fR
+The client certificate (PEM chain, the forwarder's own first) to present to an \fBhttps://\fR store that asks for one. Needs \-\-vcon\-forward\-client\-key. Both files are read again when they change, so a renewed certificate needs no restart. Overrides \fB[vcon_forward] client_cert\fR.
+.TP
+\fB\-\-vcon\-forward\-client\-key\fR \fIFILE\fR
+The private key (PEM) of \-\-vcon\-forward\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_forward] client_key\fR.
+.TP
 \fB\-\-vcon\-forward\-scitt\-url\fR \fIURL\fR
 Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. Needs \-\-vcon\-forward\-scitt\-sign\-key, \-\-vcon\-forward\-scitt\-sign\-cert and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
 .TP
@@ -1298,6 +1310,12 @@ Trust only the CA certificates in this PEM file for an \fBhttps://\fR store. Wit
 .TP
 \fB\-\-vcon\-fetch\-extra\-ca\fR \fIFILE\fR
 Trust the CA certificates in this PEM file for an \fBhttps://\fR store in addition to the host's CA bundle: the store's certificate is accepted when the host's bundle or this file issued it. Use \-\-vcon\-fetch\-ca instead to trust only the named file. Either flag replaces both \fB[vcon_fetch] ca\fR and \fB[vcon_fetch] extra_ca\fR.
+.TP
+\fB\-\-vcon\-fetch\-client\-cert\fR \fIFILE\fR
+The client certificate (PEM chain, the fetcher's own first) to present to an \fBhttps://\fR store that asks for one. Needs \-\-vcon\-fetch\-client\-key. Overrides \fB[vcon_fetch] client_cert\fR.
+.TP
+\fB\-\-vcon\-fetch\-client\-key\fR \fIFILE\fR
+The private key (PEM) of \-\-vcon\-fetch\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_fetch] client_key\fR.
 .TP
 \fB\-\-vcon\-fetch\-decrypt\-key\fR \fIFILE\fR
 Decrypt each encrypted container (draft\-ietf\-vcon\-vcon\-core\-05 section 6.3) with the RSA private key in this PEM file, verify its signature, and write the unsigned vCon inside. The file must be readable by its owner only. Without it the fetcher writes an encrypted container as the store holds it. Overrides \fB[vcon_fetch] decrypt_key\fR.

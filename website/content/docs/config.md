@@ -1171,6 +1171,8 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it, and beside `--vcon-forward-auth` or `SIPNAB_VCON_FORWARD_AUTH`. A file sipnab cannot read, or one that holds no credential, stops the forwarder with exit 1, as any refused key does. `--vcon-forward-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-forward-ca` overrides it |
 | `extra_ca` | path | -- | A CA (PEM) trusted for an `https://` store in addition to the host's CA bundle. Refused beside `ca`. `--vcon-forward-ca` and `--vcon-forward-extra-ca` each replace both keys |
+| `client_cert` | path | -- | The client certificate (PEM chain) presented to an `https://` store that asks for one. Needs `client_key`. `--vcon-forward-client-cert` overrides it |
+| `client_key` | path | -- | The PEM private key of `client_cert`, refused when every user can read or write it. `--vcon-forward-client-key` overrides it |
 | `done` | path | `<SPOOL_DIR>/delivered` | Where a delivered container goes. Must be on the spool's file system. `--vcon-forward-done` overrides it |
 | `failed` | path | `<SPOOL_DIR>/failed` | Where a refused container goes, beside `<name>.error.json`. Must be on the spool's file system. `--vcon-forward-failed` overrides it |
 | `interval` | integer | `5` | Seconds between passes over the spool, 1 to 3600. `--vcon-forward-interval` overrides it |
@@ -1222,6 +1224,8 @@ more uuids, see
 | `auth_file` | path | -- | File holding the credential: one `Header-Name: value` line, or the bare key with a `kind` other than `generic`. Refused when other users can read it. A file sipnab cannot read, or one that holds no credential, stops the fetcher with exit 1, as any refused key does. `--vcon-fetch-auth-file` overrides it |
 | `ca` | path | host bundle | The only CA (PEM) trusted for an `https://` store. `--vcon-fetch-ca` overrides it |
 | `extra_ca` | path | -- | A CA (PEM) trusted for an `https://` store in addition to the host's CA bundle. Refused beside `ca`. `--vcon-fetch-ca` and `--vcon-fetch-extra-ca` each replace both keys |
+| `client_cert` | path | -- | The client certificate (PEM chain) presented to an `https://` store that asks for one. Needs `client_key`. `--vcon-fetch-client-cert` overrides it |
+| `client_key` | path | -- | The PEM private key of `client_cert`, refused when every user can read or write it. `--vcon-fetch-client-key` overrides it |
 | `decrypt_key` | path | -- | The RSA private key (PEM, readable by its owner only) that decrypts an encrypted container. `--vcon-fetch-decrypt-key` overrides it |
 | `signer_ca` | path | -- | The CA (PEM) a signed or decrypted container's signing certificate must chain to, through the intermediates in its `x5c`, every certificate within its validity period; `system` for the host's CA bundle. Needs no key for a signed container; an encrypted one needs `decrypt_key`. `--vcon-fetch-signer-ca` overrides it |
 | `signer_sha256` | string | -- | The SHA-256 fingerprint the signing certificate of a signed or decrypted container must have: 64 hex digits, plain or colon-separated, either case. Needs no key for a signed container; an encrypted one needs `decrypt_key`. `--vcon-fetch-signer-sha256` overrides it |
@@ -1369,6 +1373,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `allow_http` | boolean | `false` | Take `http://` in `report_url` and `advertise_url`, to this machine only: every address the host has must be loopback. `--allow-http` turns it on |
 | `report_token_file` | string | -- | The member's `fleet-report` token, readable by this user only. Flag: `--fleet-report-token-file` |
 | `report_ca_file` | string | -- | A PEM CA file to trust for the center. Flag: `--fleet-report-ca-file` |
+| `report_client_cert_file` | string | -- | The client certificate (PEM chain) this member presents to a center that asks for one. Needs `report_client_key_file`. sipnab reads both files again when they change. See [Give sipnab's own clients a certificate](@/docs/mtls.md#give-sipnab-s-own-clients-a-certificate). Flag: `--fleet-report-client-cert-file` |
+| `report_client_key_file` | string | -- | The PEM private key of `report_client_cert_file`, refused when every user can read or write it. Flag: `--fleet-report-client-key-file` |
 | `spool_dir` | string | -- | Where heartbeats wait until the center takes them. Flag: `--fleet-spool-dir` |
 | `heartbeat_secs` | integer | `30` (`DEFAULT_HEARTBEAT_SECS`) | Seconds between heartbeats, 1 to 3600. The center reports the member silent after `--silent-after-missed` of these |
 | `spool_max_files` | integer | `2880` | The most files, heartbeats and deliveries of call records, the spool keeps while the center is away, at least 1; the oldest go first |
@@ -1389,6 +1395,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 report_url = "https://center.example.net:8444"
 report_token_file = "/etc/sipnab/fleet/edge-a.report.token"
 report_ca_file = "/etc/sipnab/fleet/internal-ca.pem"
+report_client_cert_file = "/etc/sipnab/fleet/edge-a.pem"
+report_client_key_file = "/etc/sipnab/fleet/edge-a.key"
 spool_dir = "/var/lib/sipnab/fleet-spool"
 heartbeat_secs = 30
 spool_key_file = "/etc/sipnab/fleet/spool.key"

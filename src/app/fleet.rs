@@ -67,6 +67,13 @@ pub struct HostEntry {
     /// Take an `http://` URL, to this machine only.
     #[serde(default)]
     pub allow_http: bool,
+    /// The PEM client certificate to present to an instance that asks for
+    /// one; needs `client_key_file`.
+    #[serde(default)]
+    pub client_cert_file: Option<PathBuf>,
+    /// The PEM private key of `client_cert_file`.
+    #[serde(default)]
+    pub client_key_file: Option<PathBuf>,
 }
 
 /// Parse a hosts file.
@@ -439,7 +446,7 @@ pub struct HostFiles {
     /// The bearer token, checked to be one token on one line.
     token: String,
     /// The TLS client configuration, for an `https` URL.
-    tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
 }
 
 impl HostFiles {
@@ -450,14 +457,52 @@ impl HostFiles {
     }
 }
 
-/// Read the token file and the CA file of `entry`. Makes no connection and
-/// resolves no name.
+/// Read the token file, the CA file and the client certificate of `entry`.
+/// Makes no connection and resolves no name.
 ///
 /// # Errors
 ///
-/// The URL, the token file or the CA file is refused; the text is the
-/// instance's [`Answer::Unreachable`] message, and never quotes the token.
+/// The URL, the token file, the CA file or the client certificate is refused;
+/// the text is the instance's [`Answer::Unreachable`] message, and never
+/// quotes the token.
 pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
+    files_with(entry, |trust| {
+        super::https_client::client_config_with_cert(
+            entry.ca_file.as_deref(),
+            None,
+            trust,
+            crate::tls_files::identity::CertFiles {
+                cert: entry.client_cert_file.as_deref(),
+                key: entry.client_key_file.as_deref(),
+                names: crate::tls_files::identity::CertNames {
+                    cert: "client_cert_file",
+                    key: "client_key_file",
+                },
+            },
+        )
+    })
+}
+
+/// [`read_files`] for a center's drill-down into a member, which presents no
+/// client certificate and has no setting to name one.
+///
+/// # Errors
+///
+/// As [`read_files`].
+pub(crate) fn read_files_without_cert(entry: &HostEntry) -> Result<HostFiles, String> {
+    files_with(entry, |trust| {
+        super::https_client::client_config(entry.ca_file.as_deref(), None, trust)
+    })
+}
+
+/// [`read_files`], with the TLS client of an `https` URL made by `tls` from
+/// the names its trust errors carry.
+fn files_with(
+    entry: &HostEntry,
+    tls: impl FnOnce(
+        &crate::tls_files::TrustNames<'_>,
+    ) -> Result<std::sync::Arc<super::https_client::TlsClient>, String>,
+) -> Result<HostFiles, String> {
     use super::https_client::{Endpoint, UrlUse};
     use std::io::Read as _;
 
@@ -474,15 +519,11 @@ pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
         ));
     }
     let tls = if base.tls {
-        Some(super::https_client::client_config(
-            entry.ca_file.as_deref(),
-            None,
-            &crate::tls_files::TrustNames {
-                ca: "ca_file",
-                extra: "ca_file",
-                issuer: "the instance's issuer",
-            },
-        )?)
+        Some(tls(&crate::tls_files::TrustNames {
+            ca: "ca_file",
+            extra: "ca_file",
+            issuer: "the instance's issuer",
+        })?)
     } else {
         None
     };

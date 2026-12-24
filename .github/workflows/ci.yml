@@ -694,7 +694,7 @@ jobs:
         run: |
           set -o pipefail
           case "$RUNNER_OS" in
-            Linux) SIPNAB_REQUIRE_PREREQS=sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history ;;
+            Linux) SIPNAB_REQUIRE_PREREQS=sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,openssl,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history ;;
             macOS) SIPNAB_REQUIRE_PREREQS=sudo,non-root,ca-bundle,non-loopback-address,git-checkout,git-dir,release-history ;;
             *) SIPNAB_REQUIRE_PREREQS= ;;
           esac

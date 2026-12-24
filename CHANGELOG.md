@@ -20,6 +20,12 @@ entry that carries them.
 
 ### Added
 
+- **sipnab's own HTTPS clients present a client certificate to a server that asks for one.**
+  - Was: a center with `--tls-client-auth required` refused every member that runs sipnab, and every `sipnab fleet` command.
+  - Effect: `--fleet-report-client-cert-file` and `--fleet-report-client-key-file` name a member's; `client_cert_file` and `client_key_file` a hosts file entry's.
+  - Effect: for a vCon store: `--vcon-forward-client-cert`, `--vcon-forward-client-key`, `--vcon-fetch-client-cert`, `--vcon-fetch-client-key`; a renewed pair needs no restart.
+  - Limit: `[[vcon.enrich]]`, SCITT, a center's drill-downs and HEP over TLS present none.
+  - Docs: [Give sipnab's own clients a certificate](docs/mtls.md#give-sipnabs-own-clients-a-certificate)
 - **`sipnab cert create` makes a certificate for a first try or a private network.**
   - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
   - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
@@ -64,6 +70,15 @@ entry that carries them.
   - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
   - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.
   - Effect: No command, setting or stored file changes.
+
+### Fixed
+
+- **`--sandbox` lets a run write every directory its settings name.**
+  - Was: a fleet member wrote no heartbeat under it, and a run with `--allow-action` stopped because its journal was denied.
+  - Was: vCon export directories, `--evidence-out`, the audit files and a bare `-O` file name were denied too.
+  - Effect: the vCon, spool and journal directories are created before the sandbox installs.
+  - Limit: programs sipnab starts still cannot run under it; a warning at the start names them.
+  - Docs: [What each control blocks](docs/confine.md#what-each-control-blocks)
 
 ## [0.5.304] - 2026-12-24
 

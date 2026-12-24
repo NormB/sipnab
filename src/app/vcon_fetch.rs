@@ -14,10 +14,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::app::vcon_forward::{
-    AuthHeader, Endpoint, Envelope, MAX_AUTH_FILE, Members, StoreKind, client_config, exchange,
-    header_value, is_path_uuid, read_body_parts, read_head, read_quoted_body, request_head,
-    status_of,
+    AuthHeader, Endpoint, Envelope, MAX_AUTH_FILE, Members, StoreKind, TlsClient,
+    client_config_with_cert, exchange, header_value, is_path_uuid, read_body_parts, read_head,
+    read_quoted_body, request_head, status_of,
 };
+use crate::tls_files::identity::{CertFiles, CertNames};
 
 /// What one fetched container's file is named after its uuid.
 pub const OUT_SUFFIX: &str = ".vcon.json";
@@ -44,6 +45,11 @@ pub struct FetchSettings {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// The connect, read and write timeout.
     pub timeout: Duration,
     /// How much of an answer is read.
@@ -146,6 +152,11 @@ pub struct FetchPlan {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// The connect, read and write timeout.
     pub timeout: Duration,
     /// How much of an answer is read.
@@ -232,6 +243,12 @@ const FETCH_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::Tru
     ca: "--vcon-fetch-ca",
     extra: "--vcon-fetch-extra-ca",
     issuer: "the store's CA",
+};
+
+/// The settings of the client certificate the fetcher presents.
+const FETCH_CERT: CertNames = CertNames {
+    cert: "--vcon-fetch-client-cert",
+    key: "--vcon-fetch-client-key",
 };
 
 /// The value of `--vcon-fetch` that asks for the uuids on standard input.
@@ -385,6 +402,14 @@ impl FetchPlan {
             auth,
             ca,
             extra_ca,
+            client_cert: args
+                .vcon_fetch_client_cert
+                .clone()
+                .or_else(|| keys.client_cert.clone()),
+            client_key: args
+                .vcon_fetch_client_key
+                .clone()
+                .or_else(|| keys.client_key.clone()),
             timeout: Duration::from_secs(timeout),
             limits: FetchLimits {
                 response_head: usize::try_from(head).unwrap_or(usize::MAX),
@@ -464,6 +489,8 @@ impl FetchPlan {
             auth,
             ca: self.ca,
             extra_ca: self.extra_ca,
+            client_cert: self.client_cert,
+            client_key: self.client_key,
             timeout: self.timeout,
             limits: self.limits,
             out_dir: self.out_dir,
@@ -670,7 +697,7 @@ pub struct Fetcher {
     /// What it was started with.
     settings: FetchSettings,
     /// The TLS client configuration, when the URL is `https://`.
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<TlsClient>>,
 }
 
 impl Fetcher {
@@ -702,10 +729,15 @@ impl Fetcher {
             ));
         }
         let tls = if settings.url.tls {
-            Some(client_config(
+            Some(client_config_with_cert(
                 settings.ca.as_deref(),
                 settings.extra_ca.as_deref(),
                 &FETCH_TRUST,
+                CertFiles {
+                    cert: settings.client_cert.as_deref(),
+                    key: settings.client_key.as_deref(),
+                    names: FETCH_CERT,
+                },
             )?)
         } else {
             None
@@ -1313,7 +1345,7 @@ pub(crate) fn prepare_out_dir(dir: &Path, flag: &str) -> Result<(), String> {
 pub(crate) fn get_body(
     url: &Endpoint,
     timeout: Duration,
-    tls: &Arc<rustls::ClientConfig>,
+    tls: &Arc<TlsClient>,
     limits: FetchLimits,
     max_size_setting: &str,
 ) -> Result<Vec<u8>, String> {
@@ -2397,6 +2429,8 @@ pub(crate) mod stub_store {
             auth: AuthHeader::read_file_for(&auth, super::AUTH_KEY, StoreKind::Conserver)?,
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             timeout: Duration::from_secs(5),
             limits: super::FetchLimits {
                 response_head: 64 * 1024,

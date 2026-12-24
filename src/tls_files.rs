@@ -229,6 +229,14 @@ pub(crate) fn explain_io(e: std::io::Error) -> std::io::Error {
     }
 }
 
+/// The rustls error behind `e`, if there is one.
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) fn rustls_error_in<'a>(
+    e: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a rustls::Error> {
+    cnsa2::find_rustls(e)
+}
+
 /// Check that every certificate of a chain this run presents meets
 /// `profile`.
 ///
@@ -236,7 +244,12 @@ pub(crate) fn explain_io(e: std::io::Error) -> std::io::Error {
 ///
 /// A certificate whose key or signature is not one the profile allows, or
 /// which cannot be parsed.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
 pub(crate) fn check_own_chain(
     profile: TlsProfile,
     chain: &[rustls::pki_types::CertificateDer<'_>],
@@ -248,6 +261,8 @@ pub(crate) fn check_own_chain(
 }
 
 mod cnsa2;
+#[cfg(any(feature = "vcon", feature = "api"))]
+pub(crate) mod identity;
 pub(crate) mod unapproved;
 
 /// One DER TLV at the start of `input`: `(tag, contents, the rest)`; `None`
@@ -858,7 +873,19 @@ pub(crate) fn pem_certificates(
 ) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
     // Read before the privilege drop when this run drops; see
     // `crate::secret_files`.
-    let pem = crate::secret_files::read(path).with_context(|| format!("{}", path.display()))?;
+    certificates_in(path, crate::secret_files::read(path))
+}
+
+/// [`pem_certificates`] of `pem`, what reading `path` gave.
+///
+/// # Errors
+///
+/// As [`pem_certificates`].
+fn certificates_in(
+    path: &std::path::Path,
+    pem: std::io::Result<Vec<u8>>,
+) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>> {
+    let pem = pem.with_context(|| format!("{}", path.display()))?;
     let certs: Vec<_> = pem_blocks(&pem)
         .with_context(|| format!("{}", path.display()))?
         .into_iter()
@@ -899,7 +926,26 @@ pub(crate) fn pem_private_key(
     // them, when this run drops: a root-only key is unreadable after it.
     // Judged by `privilege::secret_file_refusal`, the rule of every secret
     // file. See `crate::secret_files::read_private`.
-    let pem = crate::secret_files::read_private(path).map_err(|e| {
+    private_key_in(path, surface, crate::secret_files::read_private(path))
+}
+
+/// [`pem_private_key`] of `pem`, what reading `path` as a secret file gave.
+///
+/// # Errors
+///
+/// As [`pem_private_key`].
+#[cfg(any(
+    feature = "hep",
+    feature = "api",
+    feature = "metrics",
+    feature = "vcon"
+))]
+fn private_key_in(
+    path: &std::path::Path,
+    surface: &str,
+    pem: std::io::Result<Vec<u8>>,
+) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
+    let pem = pem.map_err(|e| {
         // A refusal by the rule (no OS error) names the key's role; an OS
         // error keeps the `path: reason` shape every reader gives.
         if e.kind() == std::io::ErrorKind::PermissionDenied && e.raw_os_error().is_none() {
@@ -1301,7 +1347,8 @@ pub(crate) mod post_quantum {
                 extra: "--test-extra-ca",
                 issuer: "the test server's issuer",
             },
-        )?)
+        )?
+        .config())
     }
 
     /// Assert that both ends agreed on `group`.

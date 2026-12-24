@@ -19,6 +19,7 @@ On this page:
 - [Configure sipnab](#configure-sipnab)
 - [Configure a client](#configure-a-client)
 - [Require member certificates on a fleet center](#require-member-certificates-on-a-fleet-center)
+- [Give sipnab's own clients a certificate](#give-sipnabs-own-clients-a-certificate)
 - [Check that it works](#check-that-it-works)
 - [Troubleshooting](#troubleshooting)
 
@@ -268,8 +269,10 @@ sipnab fleet serve --listen 192.0.2.10:8444 --store /var/lib/sipnab/center.store
   --tls-client-ca /etc/sipnab/members-ca.pem
 ```
 
-A member then posts its heartbeat with its certificate and its
-`fleet-report` token:
+A member that runs sipnab names its certificate in its own settings:
+[Give sipnab's own clients a certificate](#give-sipnabs-own-clients-a-certificate).
+Any other program posts a heartbeat with its certificate and its
+`fleet-report` token, as this curl command does:
 
 ```bash
 curl --cacert ca.pem --cert edge-a.pem --key edge-a.key \
@@ -304,6 +307,183 @@ refuses with its own flags (`--tls-client-ca`, `--tls-client-auth`,
 `--tls-cert`, `--tls-key`). The center's refusal of a member without a
 certificate, and its acceptance of one with, are what
 [`tests/fleet_center_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_center_test.rs) checks. Nobody ran the commands above as written.
+
+## Give sipnab's own clients a certificate
+
+sipnab is itself a client of other servers. In a release newer than 0.5.303 it presents a
+client certificate to one that asks:
+
+| Client | Certificate | Private key |
+|---|---|---|
+| A fleet member's reports and check-ins | `[fleet] report_client_cert_file`, `--fleet-report-client-cert-file` | `[fleet] report_client_key_file`, `--fleet-report-client-key-file` |
+| `sipnab fleet` commands, and the MCP fleet tools | `client_cert_file` in the `[[host]]` table | `client_key_file` in the same table |
+| The vCon forwarder (`--vcon-forward`) | `[vcon_forward] client_cert`, `--vcon-forward-client-cert` | `[vcon_forward] client_key`, `--vcon-forward-client-key` |
+| The vCon fetcher (`--vcon-fetch`, and the servers' fetch) | `[vcon_fetch] client_cert`, `--vcon-fetch-client-cert` | `[vcon_fetch] client_key`, `--vcon-fetch-client-key` |
+
+In 0.5.303 and earlier sipnab has no such setting, and a center with
+`--tls-client-auth required` refuses every member that runs sipnab.
+
+What sipnab holds the two files to:
+
+- **Both or neither.** One without the other stops the run and names the
+  missing setting.
+- **PEM.** The certificate file holds the client's own certificate first, then
+  any intermediate CA certificates. The key file holds an ECDSA, Ed25519, RSA
+  or ML-DSA key. Under `--tls-profile cnsa2` both must be ML-DSA-87.
+- **A private key file.** sipnab refuses a key that every user can read or
+  write, as it refuses every other secret file. A run started as root reads
+  both files before it drops to `--user`.
+- **Read again on renewal.** sipnab looks at both files at each new
+  connection and reads them again when either changed. Until the certificate and
+  the key go together, it keeps the pair it has. After a privilege
+  drop it reads them as the user it dropped to: let that user read
+  both files, or restart the run after a renewal.
+
+These connections present no certificate: `[[vcon.enrich]]` services, the
+SCITT transparency service, the addresses a vCon names, a center's drill-down
+into a member's own REST API, and HEP over TLS.
+
+### Before you give a member its certificate
+
+- The CA files `members-ca.key` and `members-ca.pem`, made as in
+  [Make a CA for client certificates](#make-a-ca-for-client-certificates) under
+  those names.
+- The center's own certificate and key, and the CA that issued them in
+  `internal-ca.pem`.
+- The center's signing key and store key
+  ([Run a fleet center](fleet.md#run-a-fleet-center)).
+- `openssl` where the CA key is.
+- Other systems: none beyond the center and the member. The port is the one the
+  center already serves.
+
+### Issue the certificates
+
+Run these where the CA key is. `edge-a` is the member's token id, which the
+center compares with the certificate's common name. `reader` is a person's
+token for `sipnab fleet` commands.
+
+```bash
+# Run all of these, in order.
+for name in edge-a reader; do
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$name.key" -out "$name.csr" -subj "/O=Example Fleet/CN=$name"
+  printf '%s\n' 'basicConstraints=critical,CA:FALSE' \
+    'keyUsage=critical,digitalSignature' 'extendedKeyUsage=clientAuth' \
+    "subjectAltName=DNS:$name.fleet.example.com" > "$name.ext"
+  openssl x509 -req -in "$name.csr" -CA members-ca.pem -CAkey members-ca.key \
+    -CAcreateserial -out "$name.pem" -days 90 -extfile "$name.ext"
+  chmod 600 "$name.key"
+done
+```
+
+Copy `edge-a.pem` and `edge-a.key` to `/etc/sipnab/fleet/` on the member, and
+the two `reader` files to the machine that asks the center. For an ML-DSA
+certificate, use OpenSSL 3.5 or newer and `-newkey ML-DSA-87`, without the
+`-pkeyopt` option. That form was not run for this page.
+
+### Start the center
+
+```bash
+sipnab fleet serve --listen 192.0.2.10:8444 --store /var/lib/sipnab/center.store \
+  --store-key-file /etc/sipnab/center.storekey \
+  --signing-key-file /etc/sipnab/center.signing \
+  --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key \
+  --tls-client-ca /etc/sipnab/members-ca.pem --tls-client-auth required \
+  --tls-bind-token-to-cert cn
+```
+
+### Configure the member
+
+Mint its token on the center, with the name in its certificate as the id:
+
+```bash
+sipnab --mint-token --token-id edge-a --token-scope fleet-report \
+  --token-audience fleet --api-token-ttl 7776000 \
+  --api-signing-key-file /etc/sipnab/center.signing > edge-a.report.token
+```
+
+Put the token in `/etc/sipnab/fleet/edge-a.report.token` on the member, with
+mode `0600`, and write `/etc/sipnab/fleet/member.toml`:
+
+```toml
+[fleet]
+report_url = "https://192.0.2.10:8444"
+report_token_file = "/etc/sipnab/fleet/edge-a.report.token"
+report_ca_file = "/etc/sipnab/fleet/internal-ca.pem"
+report_client_cert_file = "/etc/sipnab/fleet/edge-a.pem"
+report_client_key_file = "/etc/sipnab/fleet/edge-a.key"
+spool_dir = "/var/lib/sipnab/fleet-spool"
+```
+
+Start the capture:
+
+```bash
+sipnab -N -d eth0 --config /etc/sipnab/fleet/member.toml
+```
+
+### Check that the center takes the member
+
+Ask the center with the reader's certificate. Mint its token, readable by you
+only:
+
+```bash
+# Run all of these, in order.
+umask 077
+sipnab --mint-token --token-id reader --token-scope inventory \
+  --token-audience fleet --api-token-ttl 7776000 \
+  --api-signing-key-file /etc/sipnab/center.signing > /etc/sipnab/fleet/reader.token
+```
+
+Name the center and the certificate in `/etc/sipnab/fleet/center.toml`:
+
+```toml
+[[host]]
+name = "center"
+url = "https://192.0.2.10:8444"
+token_file = "/etc/sipnab/fleet/reader.token"
+ca_file = "/etc/sipnab/fleet/internal-ca.pem"
+client_cert_file = "/etc/sipnab/fleet/reader.pem"
+client_key_file = "/etc/sipnab/fleet/reader.key"
+```
+
+Then list the members:
+
+```bash
+sipnab fleet members --center /etc/sipnab/fleet/center.toml
+```
+
+The table has a row for `edge-a`. A test runs the commands of this section as
+they stand here, on loopback and with a capture file for `eth0`:
+[`tests/fleet_member_cert_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_member_cert_test.rs).
+
+### Renew a certificate
+
+Issue a new pair under the same name and move both files over the old ones.
+Nothing needs a restart. The member logs the change at its next delivery and
+opens a new connection to the center with the new certificate:
+
+```text
+INFO sipnab::tls_files::identity: the client certificate --fleet-report-client-cert-file '/etc/sipnab/fleet/edge-a.pem' changed; it is used from now on (valid until 2027-03-23T14:02:11Z)
+```
+
+From 7 days before the certificate in use runs out, sipnab warns once a day.
+To go back, move the old pair over the new one.
+
+### When a server refuses the certificate
+
+The refusal reaches the member's log after `the center did not answer`, and a
+command's error output. The heartbeats wait in the spool, and the capture goes
+on.
+
+| The message says | Cause | Fix |
+|---|---|---|
+| `the server requires a client certificate; name one with` | The server asks for one, and the settings name none | Set the two settings the message names |
+| `it is valid from <time> until <time>, and the server's clock says it is not that time` | Expired, or not valid yet | Renew the certificate, or correct the clock of either host |
+| `no CA the server accepts client certificates from issued it` | Another CA issued it, or an intermediate CA certificate is missing from the file | Issue it from a CA in the server's client CA file, or add the intermediates after it |
+| `it is not a certificate for a client` | Its extended key usage lacks `clientAuth` | Issue it with `extendedKeyUsage=clientAuth` |
+| `accepts no signature the key of <setting> makes` | The server does not support the key's type, such as ML-DSA | Use a key type the server supports |
+| `HTTP 403`, and `use the certificate issued to it` | The center binds tokens to certificates, and this certificate names another member | Give the member the certificate with its own token id |
+| `the key is not the certificate's`, at the start or after a renewal | The two files are not a pair | Put the matching key beside the certificate |
 
 ## Check that it works
 

@@ -176,6 +176,8 @@ pub struct ClientCa {
     /// The certificates between this CA and the root, nearest first: empty
     /// for a root. A client certificate this CA issues is sent with them.
     above: Vec<rustls::pki_types::CertificateDer<'static>>,
+    /// The algorithm of the keys it issues certificates for.
+    alg: &'static rcgen::SignatureAlgorithm,
 }
 
 /// A client certificate and its key, in memory for a rustls client and as
@@ -212,12 +214,21 @@ fn ca_params(name: &str) -> rcgen::CertificateParams {
 }
 
 /// A fresh CA for client certificates, named `sipnab <stem> client CA`, its
-/// certificate written to `<stem>-client-ca.pem`.
+/// certificate written to `<stem>-client-ca.pem`. Its keys and those it
+/// issues certificates for are ECDSA P-256.
 pub fn client_ca(stem: &str) -> Result<ClientCa, TestError> {
+    client_ca_with(stem, &rcgen::PKCS_ECDSA_P256_SHA256)
+}
+
+/// [`client_ca`] with every key, the CA's and each client's, made for `alg`.
+pub fn client_ca_with(
+    stem: &str,
+    alg: &'static rcgen::SignatureAlgorithm,
+) -> Result<ClientCa, TestError> {
     let dir = tempfile::tempdir()?;
     let issuer = rcgen::CertifiedIssuer::self_signed(
         ca_params(&format!("sipnab {stem} client CA")),
-        rcgen::KeyPair::generate()?,
+        rcgen::KeyPair::generate_for(alg)?,
     )?;
     let ca_file = dir.path().join(format!("{stem}-client-ca.pem"));
     std::fs::write(&ca_file, issuer.pem())?;
@@ -225,6 +236,7 @@ pub fn client_ca(stem: &str) -> Result<ClientCa, TestError> {
         ca_file: ca_file.to_string_lossy().into_owned(),
         issuer,
         above: Vec::new(),
+        alg,
         dir,
     })
 }
@@ -318,7 +330,7 @@ impl ClientCa {
         validity: Validity,
         usage: rcgen::ExtendedKeyUsagePurpose,
     ) -> Result<ClientCert, TestError> {
-        let key = rcgen::KeyPair::generate()?;
+        let key = rcgen::KeyPair::generate_for(self.alg)?;
         let cert = leaf_params(names, validity, usage)?.signed_by(&key, &self.issuer)?;
         let cert_file = self.dir.path().join(format!("{file}.pem"));
         let key_file = self.dir.path().join(format!("{file}.key"));
@@ -357,6 +369,7 @@ impl ClientCa {
             ca_file: ca_file.to_string_lossy().into_owned(),
             issuer,
             above,
+            alg: self.alg,
             dir,
         })
     }

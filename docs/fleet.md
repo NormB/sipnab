@@ -152,6 +152,9 @@ comes from a run on 2026-11-07 on one host, with a development build of
   - `token_file` holds the instance's `inventory` token on one line.
   - `ca_file` is optional: a PEM CA file to trust instead of the host's CA
     bundle.
+  - `client_cert_file` and `client_key_file` are optional: the client
+    certificate for an instance or a center that asks for one, and its key
+    ([Give sipnab's own clients a certificate](mtls.md#give-sipnabs-own-clients-a-certificate)).
 
   sipnab refuses an unknown key, an empty name, an empty URL and a name used
   twice, with exit `2`.
@@ -685,11 +688,16 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
   heartbeat_secs = 5
   ```
 
+  A center that requires client certificates also needs
+  `report_client_cert_file` and `report_client_key_file`
+  ([Give sipnab's own clients a certificate](mtls.md#give-sipnabs-own-clients-a-certificate)).
+
   The flags `--fleet-report-url`, `--fleet-report-token-file`,
-  `--fleet-report-ca-file` and `--fleet-spool-dir` set the same and override
-  the keys. `report_url` is `https://`. sipnab does not start with `http://`
-  (exit `2` for a flag, `1` for a key), unless you set `--allow-http` (or
-  `[fleet] allow_http = true`) and the center is on this machine.
+  `--fleet-report-ca-file`, `--fleet-report-client-cert-file`,
+  `--fleet-report-client-key-file` and `--fleet-spool-dir` set the same and
+  override the keys. `report_url` is `https://`. sipnab does not start with
+  `http://` (exit `2` for a flag, `1` for a key), unless you set `--allow-http`
+  (or `[fleet] allow_http = true`) and the center is on this machine.
 
 - **[member]** Start the run as usual. It logs where it reports, what it
   pushes and when its token expires. This line comes from a run on
@@ -759,6 +767,10 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 - **`the center did not answer: sending: invalid peer certificate: UnknownIssuer`.**
   The member does not trust the center's certificate. Set `report_ca_file` to
   the certificate of the issuing CA.
+- **`the server requires a client certificate`, or `the server refused the client certificate`.**
+  The center asks for a member certificate. The rest of the line says what is
+  wrong with the one it got
+  ([When a server refuses the certificate](mtls.md#when-a-server-refuses-the-certificate)).
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
   heartbeat says everything an older one did. The ERROR that names sealed

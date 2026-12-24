@@ -438,6 +438,8 @@ pub fn fetch_round_trip(
         auth: AuthHeader::read_file_for(&auth_file, "--vcon-fetch-auth-file", StoreKind::Generic)?,
         ca: None,
         extra_ca: None,
+        client_cert: None,
+        client_key: None,
         timeout: Duration::from_secs(30),
         limits: FetchLimits {
             response_head: 64 * 1024,

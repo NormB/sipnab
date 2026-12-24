@@ -79,6 +79,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "report_url",
             "report_token_file",
             "report_ca_file",
+            "report_client_cert_file",
+            "report_client_key_file",
             "spool_dir",
             "heartbeat_secs",
             "spool_max_files",
@@ -390,6 +392,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "auth_file",
             "ca",
             "extra_ca",
+            "client_cert",
+            "client_key",
             "done",
             "failed",
             "interval",
@@ -419,6 +423,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "auth_file",
             "ca",
             "extra_ca",
+            "client_cert",
+            "client_key",
             "decrypt_key",
             "signer_ca",
             "signer_sha256",
@@ -773,6 +779,13 @@ pub struct FleetConfig {
     /// A PEM CA file to trust for the center instead of the host's bundle.
     /// `--fleet-report-ca-file` overrides it.
     pub report_ca_file: Option<PathBuf>,
+    /// The PEM client certificate this member presents to a center that asks
+    /// for one; needs `report_client_key_file`.
+    /// `--fleet-report-client-cert-file` overrides it.
+    pub report_client_cert_file: Option<PathBuf>,
+    /// The PEM private key of `report_client_cert_file`.
+    /// `--fleet-report-client-key-file` overrides it.
+    pub report_client_key_file: Option<PathBuf>,
     /// The directory heartbeats wait in until the center takes them.
     /// `--fleet-spool-dir` overrides it.
     pub spool_dir: Option<PathBuf>,
@@ -1191,6 +1204,12 @@ pub struct VconForwardConfig {
     /// CA bundle; refused beside `ca`. `--vcon-forward-extra-ca` overrides
     /// it.
     pub extra_ca: Option<PathBuf>,
+    /// The PEM client certificate presented to an `https://` store that asks
+    /// for one; needs `client_key`. `--vcon-forward-client-cert` overrides it.
+    pub client_cert: Option<PathBuf>,
+    /// The PEM private key of `client_cert`. `--vcon-forward-client-key`
+    /// overrides it.
+    pub client_key: Option<PathBuf>,
     /// Where a delivered container goes. `--vcon-forward-done` overrides it.
     pub done: Option<PathBuf>,
     /// Where a refused container goes. `--vcon-forward-failed` overrides it.
@@ -1564,6 +1583,12 @@ pub struct VconFetchConfig {
     /// A CA file trusted for an `https://` store in addition to the host's
     /// CA bundle; refused beside `ca`. `--vcon-fetch-extra-ca` overrides it.
     pub extra_ca: Option<PathBuf>,
+    /// The PEM client certificate presented to an `https://` store that asks
+    /// for one; needs `client_key`. `--vcon-fetch-client-cert` overrides it.
+    pub client_cert: Option<PathBuf>,
+    /// The PEM private key of `client_cert`. `--vcon-fetch-client-key`
+    /// overrides it.
+    pub client_key: Option<PathBuf>,
     /// The RSA private key that decrypts an encrypted container; readable by
     /// its owner only. `--vcon-fetch-decrypt-key` overrides it.
     pub decrypt_key: Option<PathBuf>,
@@ -4589,7 +4614,7 @@ impl Config {
     /// # Errors
     /// `crate::Error::ConfigInvalid`, naming the first such key.
     pub fn validate_paths(&self) -> Result<(), crate::Error> {
-        let keys: [(&str, Option<&Path>); 37] = [
+        let keys: [(&str, Option<&Path>); 41] = [
             ("[hep] tls_ca", self.hep.tls_ca.as_deref()),
             ("[hep] tls_extra_ca", self.hep.tls_extra_ca.as_deref()),
             ("[hep] tls_cert", self.hep.tls_cert.as_deref()),
@@ -4635,6 +4660,14 @@ impl Config {
                 self.vcon_forward.extra_ca.as_deref(),
             ),
             (
+                "[vcon_forward] client_cert",
+                self.vcon_forward.client_cert.as_deref(),
+            ),
+            (
+                "[vcon_forward] client_key",
+                self.vcon_forward.client_key.as_deref(),
+            ),
+            (
                 "[vcon_forward] scitt_auth_file",
                 self.vcon_forward.scitt_auth_file.as_deref(),
             ),
@@ -4658,6 +4691,14 @@ impl Config {
             ),
             ("[vcon_fetch] ca", self.vcon_fetch.ca.as_deref()),
             ("[vcon_fetch] extra_ca", self.vcon_fetch.extra_ca.as_deref()),
+            (
+                "[vcon_fetch] client_cert",
+                self.vcon_fetch.client_cert.as_deref(),
+            ),
+            (
+                "[vcon_fetch] client_key",
+                self.vcon_fetch.client_key.as_deref(),
+            ),
             (
                 "[vcon_fetch] decrypt_key",
                 self.vcon_fetch.decrypt_key.as_deref(),
@@ -5422,6 +5463,26 @@ pub fn default_user_config_path() -> Option<PathBuf> {
         home_dir().as_deref(),
         std::env::var_os("XDG_CONFIG_HOME").as_deref(),
     )
+}
+
+/// The file the terminal UI saves into in a run started with `--config
+/// explicit` and, with `skip_default`, `--no-config`: [`save_target`] of the
+/// file [`Config::load`] reads for them. `None` when no file may be written.
+/// Reads the environment and looks for the files.
+pub fn tui_save_file(explicit: Option<&str>, skip_default: bool) -> Option<PathBuf> {
+    let loaded = if skip_default {
+        None
+    } else {
+        explicit
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("SIPNAB_CONFIG")
+                    .map(PathBuf::from)
+                    .filter(|p| p.exists())
+            })
+            .or_else(|| pick_config(&default_config_paths(), Path::exists).0)
+    };
+    save_target(loaded.as_deref(), default_user_config_path().as_deref()).ok()
 }
 
 /// Write the current manual name mappings into the `[names.manual]` table of the

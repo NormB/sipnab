@@ -74,8 +74,8 @@ pub(crate) use crate::app::spool::{sleep_unless_stopped, write_atomically};
 // The HTTP client lives in `https_client`, shared with `sipnab g729 install`.
 pub use crate::app::https_client::{Endpoint, UrlUse};
 pub(crate) use crate::app::https_client::{
-    client_config, exchange, header_value, read_body, read_body_parts, read_head, read_quoted_body,
-    status_of,
+    TlsClient, client_config, client_config_with_cert, exchange, header_value, read_body,
+    read_body_parts, read_head, read_quoted_body, status_of,
 };
 
 /// The most of a store's answer the stop reason quotes, in bytes.
@@ -114,6 +114,7 @@ const REMOVED: &str = "[auth value removed]";
 // The `User-Agent` every request carries lives in `https_client`, shared
 // with the fleet member.
 pub(crate) use crate::app::https_client::USER_AGENT;
+use crate::tls_files::identity::{CertFiles, CertNames};
 
 /// The flag that bounds an answer's status line and headers, quoted when an
 /// answer passes it.
@@ -730,6 +731,11 @@ pub struct ForwardSettings {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// The kind of store: which statuses count as delivered.
     pub kind: StoreKind,
     /// How retries are spaced.
@@ -804,6 +810,11 @@ pub struct ForwardPlan {
     pub ca: Option<PathBuf>,
     /// A CA file trusted for HTTPS in addition to the host's bundle.
     pub extra_ca: Option<PathBuf>,
+    /// The client certificate (PEM chain) to present to a store that asks
+    /// for one.
+    pub client_cert: Option<PathBuf>,
+    /// The private key (PEM) of `client_cert`.
+    pub client_key: Option<PathBuf>,
     /// How retries are spaced.
     pub backoff: BackoffPolicy,
     /// How much of an answer is read and kept.
@@ -1044,6 +1055,12 @@ const FORWARD_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::T
     issuer: "the store's CA",
 };
 
+/// The settings of the client certificate the forwarder presents.
+const FORWARD_CERT: CertNames = CertNames {
+    cert: "--vcon-forward-client-cert",
+    key: "--vcon-forward-client-key",
+};
+
 /// The names the transparency service's trust errors carry. The service has
 /// no `extra_ca`, so `extra` is never named.
 const SCITT_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::TrustNames {
@@ -1254,6 +1271,14 @@ impl ForwardPlan {
             ca,
             extra_ca,
             allow_http,
+            client_cert: args
+                .vcon_forward_client_cert
+                .clone()
+                .or_else(|| keys.client_cert.clone()),
+            client_key: args
+                .vcon_forward_client_key
+                .clone()
+                .or_else(|| keys.client_key.clone()),
             replace_url: replace.map(|(t, _)| t.to_string()),
             spool,
             kind,
@@ -1306,6 +1331,8 @@ impl ForwardPlan {
                 timeout: self.timeout,
                 ca: self.ca,
                 extra_ca: self.extra_ca,
+                client_cert: self.client_cert,
+                client_key: self.client_key,
                 kind: self.kind,
                 backoff: self.backoff,
                 limits: self.limits,
@@ -1459,7 +1486,7 @@ pub struct Forwarder {
     /// What it was started with.
     settings: ForwardSettings,
     /// The TLS client configuration, when a URL is `https://`.
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<TlsClient>>,
     /// The back-off of each container that failed a try, by name.
     waiting: HashMap<String, Backoff>,
     /// How often the store was asked in vain what it holds under the uuid of a
@@ -1467,7 +1494,7 @@ pub struct Forwarder {
     /// container was sent says nothing of a stored one.
     looks: HashMap<String, u32>,
     /// The TLS client configuration for an `https://` transparency service.
-    scitt_tls: Option<Arc<rustls::ClientConfig>>,
+    scitt_tls: Option<Arc<TlsClient>>,
 }
 
 impl Forwarder {
@@ -1515,10 +1542,15 @@ impl Forwarder {
                 .tls;
         }
         let tls = if needs_tls {
-            Some(client_config(
+            Some(client_config_with_cert(
                 settings.ca.as_deref(),
                 settings.extra_ca.as_deref(),
                 &FORWARD_TRUST,
+                CertFiles {
+                    cert: settings.client_cert.as_deref(),
+                    key: settings.client_key.as_deref(),
+                    names: FORWARD_CERT,
+                },
             )?)
         } else {
             None

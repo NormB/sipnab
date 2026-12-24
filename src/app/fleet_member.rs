@@ -35,6 +35,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 
+use crate::secret_files::FileStamp;
+
 /// The default seconds between heartbeats.
 pub const DEFAULT_HEARTBEAT_SECS: u64 = 30;
 
@@ -69,6 +71,9 @@ pub struct MemberPlan {
     pub token_file: PathBuf,
     /// The CA to trust for the center, if not the host's bundle.
     pub ca_file: Option<PathBuf>,
+    /// The client certificate this member presents to the center, and its
+    /// key.
+    pub client_cert: (Option<PathBuf>, Option<PathBuf>),
     /// Where heartbeats wait.
     pub spool: PathBuf,
     /// Seconds between heartbeats.
@@ -185,11 +190,11 @@ impl MemberPlan {
     /// # Errors
     ///
     /// A URL that does not parse or is plain HTTP to another machine, no
-    /// token file or spool directory named, a CA file that does not load, or
-    /// an interval or cap out of range. The message names the setting. The
-    /// token file itself is read and checked where the member starts
-    /// (`prepare`), through `secret_files`, which read it before the
-    /// privilege drop.
+    /// token file or spool directory named, a CA file or client certificate
+    /// that does not load, or an interval or cap out of range. The message
+    /// names the setting. The token file itself is read and checked where the
+    /// member starts (`prepare`), through `secret_files`, which read it before
+    /// the privilege drop.
     pub fn resolve(
         cli: &crate::cli::Cli,
         config: &crate::config::Config,
@@ -203,6 +208,8 @@ impl MemberPlan {
         let written = [
             ("report_token_file", &keys.report_token_file),
             ("report_ca_file", &keys.report_ca_file),
+            ("report_client_cert_file", &keys.report_client_cert_file),
+            ("report_client_key_file", &keys.report_client_key_file),
             ("spool_dir", &keys.spool_dir),
             ("spool_key_file", &keys.spool_key_file),
             ("center_file", &keys.center_file),
@@ -290,13 +297,22 @@ impl MemberPlan {
             .fleet_report_ca_file
             .clone()
             .or(keys.report_ca_file.clone());
+        let client_cert = (
+            args.fleet_report_client_cert_file
+                .clone()
+                .or(keys.report_client_cert_file.clone()),
+            args.fleet_report_client_key_file
+                .clone()
+                .or(keys.report_client_key_file.clone()),
+        );
         if endpoint.tls {
-            trust(ca_file.as_deref())?;
+            tls_client(ca_file.as_deref(), &client_cert)?;
         }
         Ok(Some(Self {
             url: endpoint,
             token_file,
             ca_file,
+            client_cert,
             spool,
             heartbeat_secs,
             spool_max_files,
@@ -326,15 +342,27 @@ pub fn rollup_secs(keys: &crate::config::FleetConfig) -> Result<u64, String> {
     Ok(secs)
 }
 
-/// The TLS client configuration for the center.
-fn trust(ca_file: Option<&Path>) -> Result<std::sync::Arc<rustls::ClientConfig>, String> {
-    super::https_client::client_config(
+/// The TLS client for the center: it trusts `ca_file`, else the host's CA
+/// bundle, and presents `client_cert`, a certificate and its key.
+fn tls_client(
+    ca_file: Option<&Path>,
+    client_cert: &(Option<PathBuf>, Option<PathBuf>),
+) -> Result<std::sync::Arc<super::https_client::TlsClient>, String> {
+    super::https_client::client_config_with_cert(
         ca_file,
         None,
         &crate::tls_files::TrustNames {
             ca: "--fleet-report-ca-file",
             extra: "--fleet-report-ca-file",
             issuer: "the fleet center's issuer",
+        },
+        crate::tls_files::identity::CertFiles {
+            cert: client_cert.0.as_deref(),
+            key: client_cert.1.as_deref(),
+            names: crate::tls_files::identity::CertNames {
+                cert: "--fleet-report-client-cert-file",
+                key: "--fleet-report-client-key-file",
+            },
         },
     )
 }
@@ -1048,7 +1076,7 @@ struct Ready {
     /// The spool's stream.
     stream: SpoolStream,
     /// The TLS configuration for the center, when its URL is `https://`.
-    tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
     /// The member's token, and its file.
     token: MemberToken,
     /// The spool key, when the member pushes call records.
@@ -1110,7 +1138,7 @@ impl Courier {
     /// The thread cannot be started.
     fn spawn(
         plan: MemberPlan,
-        tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+        tls: Option<std::sync::Arc<super::https_client::TlsClient>>,
         token: MemberToken,
         keys: Option<std::sync::Arc<sipnab_common::seal::Keys>>,
     ) -> std::io::Result<Self> {
@@ -1173,7 +1201,7 @@ struct Seen {
 /// being waited for. Returns after the pass that follows [`Wake::Stop`].
 fn deliver_loop(
     plan: &MemberPlan,
-    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
     mut token: MemberToken,
     keys: Option<&sipnab_common::seal::Keys>,
     mut delivery: Delivery,
@@ -1401,7 +1429,7 @@ fn prepare(plan: &MemberPlan) -> Result<Ready, String> {
     super::spool::create_private_dir(&plan.spool.join(FAILED_DIR))
         .map_err(|e| format!("--fleet-spool-dir '{}': {e}", plan.spool.display()))?;
     let tls = if plan.url.tls {
-        Some(trust(plan.ca_file.as_deref())?)
+        Some(tls_client(plan.ca_file.as_deref(), &plan.client_cert)?)
     } else {
         None
     };
@@ -1510,34 +1538,6 @@ fn checked_token(
         ));
     }
     Ok(token)
-}
-
-/// What a token file looked like when it was read: a write in place or a
-/// rename over it changes one of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileStamp {
-    /// The modification time.
-    modified: Option<std::time::SystemTime>,
-    /// The length.
-    len: u64,
-    /// The inode, where there is one.
-    inode: u64,
-}
-
-impl FileStamp {
-    /// The stamp of `path` now; `None` when it cannot be read.
-    fn of(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
-        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-        #[cfg(not(unix))]
-        let inode = 0;
-        Some(Self {
-            modified: meta.modified().ok(),
-            len: meta.len(),
-            inode,
-        })
-    }
 }
 
 /// The member's token, and the file it is read from again when the file
@@ -1910,7 +1910,7 @@ fn deliver_spool(
                         "fleet member: sealed layer: {name}: {why}; it is moved to {FAILED_DIR}/ \
                          and not sent"
                     );
-                    let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(&name));
+                    set_aside(spool, &name);
                     cap_failed(spool);
                     continue;
                 }
@@ -1970,13 +1970,12 @@ fn send_batch(
         }
         Step::Refused => {
             for (name, body) in &batch.files {
-                let path = spool.join(name);
                 tracing::warn!(
                     "fleet member: the center refused the {} {name} for good (HTTP \
                      {status}): {text}; it is moved to {FAILED_DIR}/",
                     kind_of(name, body)
                 );
-                let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(name));
+                set_aside(spool, name);
             }
             cap_failed(spool);
             None
@@ -2045,6 +2044,15 @@ fn warn_duplicates(text: &str, records: usize) {
     }
 }
 
+/// Move the spool file `name`, which is not sent again, to `failed/`.
+fn set_aside(spool: &Path, name: &str) {
+    if let Err(e) =
+        super::spool::move_private(&spool.join(name), &spool.join(FAILED_DIR).join(name))
+    {
+        tracing::warn!("fleet member: {name} was not moved to {FAILED_DIR}/: {e}");
+    }
+}
+
 /// The most files `failed/` keeps: past it the oldest go, logged.
 pub const MAX_FAILED_FILES: usize = 1000;
 
@@ -2102,7 +2110,7 @@ fn ingest_path(target: &str) -> String {
 #[cfg(test)]
 fn post(
     url: &super::https_client::Endpoint,
-    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+    tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
     token: &str,
     body: &[u8],
 ) -> Result<Reply, String> {
@@ -2116,6 +2124,8 @@ fn post(
 struct Link {
     /// The open connection, when there is one.
     open: Option<std::io::BufReader<Box<dyn super::https_client::Duplex>>>,
+    /// The client certificate renewals taken into use when it was opened.
+    renewals: u64,
 }
 
 /// Why an exchange got no answer, and whether it was the time running out.
@@ -2130,16 +2140,19 @@ impl Link {
     /// `POST /v1/fleet/ingest` with `body`: the status, the start of the
     /// answer's body and the wait its `Retry-After` asks for. A connection
     /// kept from an earlier delivery that the center has closed since is
-    /// replaced by a new one, once.
+    /// replaced by a new one, once; so is one opened with a client
+    /// certificate that was renewed since.
     fn post(
         &mut self,
         url: &super::https_client::Endpoint,
-        tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+        tls: Option<&std::sync::Arc<super::https_client::TlsClient>>,
         token: &str,
         body: &[u8],
     ) -> Result<Reply, String> {
         let request = request(url, token, body);
-        if let Some(mut conn) = self.open.take() {
+        let renewals = tls.map_or(0, |client| client.renewals());
+        let kept = self.open.take().filter(|_| self.renewals == renewals);
+        if let Some(mut conn) = kept {
             match exchange_on(&mut conn, &request) {
                 Ok((reply, keep)) => {
                     if keep {
@@ -2157,6 +2170,7 @@ impl Link {
         let (reply, keep) = exchange_on(&mut conn, &request).map_err(|no| no.why)?;
         if keep {
             self.open = Some(conn);
+            self.renewals = renewals;
         }
         Ok(reply)
     }
@@ -2442,6 +2456,8 @@ mod tests {
             };
         // Every flag overrides its key.
         keyed.fleet.report_ca_file = Some(dir.path().join("key-ca.pem"));
+        keyed.fleet.report_client_cert_file = Some("key-client.pem".into());
+        keyed.fleet.report_client_key_file = Some("key-client.key".into());
         let flag_token = dir.path().join("flag.token");
         let flag_spool = dir.path().join("flag.spool");
         let flag_ca = dir.path().join("flag-ca.pem");
@@ -2453,6 +2469,10 @@ mod tests {
                 flag_spool.to_str().ok_or("utf-8")?,
                 "--fleet-report-ca-file",
                 flag_ca.to_str().ok_or("utf-8")?,
+                "--fleet-report-client-cert-file",
+                "flag-client.pem",
+                "--fleet-report-client-key-file",
+                "flag-client.key",
             ])?,
             &keyed,
         )?
@@ -2460,11 +2480,24 @@ mod tests {
         assert_eq!(plan.token_file, flag_token, "{plan:?}");
         assert_eq!(plan.spool, flag_spool, "{plan:?}");
         assert_eq!(plan.ca_file, Some(flag_ca), "{plan:?}");
+        assert_eq!(
+            plan.client_cert,
+            (
+                Some("flag-client.pem".into()),
+                Some("flag-client.key".into())
+            ),
+            "{plan:?}"
+        );
         let plan = MemberPlan::resolve(&cli(&[])?, &keyed)?.ok_or("a plan")?;
         assert_eq!(plan.token_file, token, "the keys alone: {plan:?}");
         assert_eq!(
             plan.ca_file,
             Some(dir.path().join("key-ca.pem")),
+            "the keys alone: {plan:?}"
+        );
+        assert_eq!(
+            plan.client_cert,
+            (Some("key-client.pem".into()), Some("key-client.key".into())),
             "the keys alone: {plan:?}"
         );
 

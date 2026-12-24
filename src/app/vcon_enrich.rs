@@ -104,7 +104,7 @@ pub struct Service {
     /// The header that authenticates to a URL service.
     auth: Option<crate::app::vcon_forward::AuthHeader>,
     /// The TLS configuration for an `https://` URL.
-    tls: Option<Arc<rustls::ClientConfig>>,
+    tls: Option<Arc<super::https_client::TlsClient>>,
     /// How long the answer is waited for.
     timeout: Duration,
     /// Whether the call's audio is sent.

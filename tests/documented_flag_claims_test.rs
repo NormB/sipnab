@@ -140,6 +140,10 @@ fn flags_in(text: &str) -> BTreeSet<String> {
             } else {
                 ""
             };
+            // `sipnab fleet serve: ...` is what the program said, not a command.
+            if tokens.clone().next().is_some_and(|t| t.ends_with(':')) {
+                continue;
+            }
             for tok in tokens {
                 let tok = tok.trim_end_matches([',', '.', ';', ':', ')', ']', '\'', '"']);
                 let Some(rest) = tok.strip_prefix("--") else {
@@ -161,7 +165,8 @@ fn flags_in(text: &str) -> BTreeSet<String> {
     out
 }
 
-/// Every code span in a document: fenced blocks AND inline spans.
+/// Every code span in a document: each command of a fenced block, and each
+/// inline span.
 ///
 /// Fenced blocks are where worked examples live — `docs/real-world-captures.md`
 /// is 32 of them and zero inline command spans, so an extractor that read only
@@ -173,15 +178,22 @@ fn code_spans(text: &str) -> Vec<String> {
     let mut fenced = String::new();
     for line in text.lines() {
         if line.trim_start().starts_with("```") {
-            if in_fence {
+            if !fenced.is_empty() {
                 out.push(std::mem::take(&mut fenced));
             }
             in_fence = !in_fence;
             continue;
         }
         if in_fence {
-            fenced.push_str(line);
-            fenced.push('\n');
+            // One command a chunk: the next line is another program's, unless
+            // a `\` carries this one on.
+            if let Some(more) = line.trim_end().strip_suffix('\\') {
+                fenced.push_str(more);
+                fenced.push(' ');
+            } else {
+                fenced.push_str(line);
+                out.push(std::mem::take(&mut fenced));
+            }
         } else {
             for span in line.split('`').skip(1).step_by(2) {
                 out.push(span.to_string());

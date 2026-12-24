@@ -292,6 +292,8 @@ impl Rig {
             timeout: Duration::from_secs(5),
             ca: None,
             extra_ca: None,
+            client_cert: None,
+            client_key: None,
             kind: StoreKind::Generic,
             backoff: BackoffPolicy::default(),
             limits: ReadLimits::default(),
