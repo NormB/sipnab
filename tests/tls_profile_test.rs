@@ -12,7 +12,7 @@
 //! overrides the key, and that a refusal reaches the operator with the
 //! requirement named.
 //!
-//! Counts: success 6, failure 17, edge 3.
+//! Counts: success 6, failure 18, edge 3.
 
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 #[path = "support/tls_pki.rs"]
@@ -318,6 +318,43 @@ mod hep_listener {
                 && line.contains("inbound")
                 && line.contains("X25519"),
             "{line}"
+        );
+        Ok(())
+    }
+
+    /// F18. With `[tls] allow_classical_tls = false` or `--no-classical-tls` a
+    /// listener refuses a client with classical groups alone, its log says
+    /// what it requires, and it serves a client with X25519MLKEM768.
+    /// `--allow-classical-tls` overrides the key.
+    #[test]
+    fn f_a_listener_without_classical_tls_refuses_and_says_why() -> Result<(), TestError> {
+        let pki = tls_pki::test_pki("hep-no-classical")?;
+        let cfg = config_file(pki.dir.path(), "[tls]\nallow_classical_tls = false\n")?;
+        let connect = |addr: &str, provider| {
+            tls_pki::handshake_only(addr, provider, &pki.ca, test_timeout(10))
+        };
+        for extra in [&["--config", cfg.as_str()][..], &["--no-classical-tls"]] {
+            let (mut run, addr) = listener(&pki, extra)?;
+            let refused = connect(&addr, tls_pki::classical_provider());
+            assert!(refused.is_err(), "{extra:?}: classical: {refused:?}");
+            run.line_with(
+                "--no-classical-tls ([tls] allow_classical_tls = false) requires TLS 1.3",
+                test_timeout(10),
+            )?;
+            let agreed = connect(&addr, tls_pki::provider())?;
+            assert_eq!(
+                agreed.group,
+                Some(rustls::NamedGroup::X25519MLKEM768),
+                "{extra:?}: {agreed:?}"
+            );
+        }
+        let (_run, addr) = listener(&pki, &["--config", &cfg, "--allow-classical-tls"])?;
+        let agreed = connect(&addr, tls_pki::classical_provider())?;
+        assert!(
+            agreed
+                .group
+                .is_some_and(|g| g != rustls::NamedGroup::X25519MLKEM768),
+            "the flag overrides the key: {agreed:?}"
         );
         Ok(())
     }

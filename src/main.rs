@@ -399,15 +399,24 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
 
     // 3a'. The TLS profile of every TLS client and listener this run builds:
     //      --tls-profile, else [tls] profile of the file read in 3a, else
-    //      hybrid. Here, before step 4b: --vcon-forward, --vcon-fetch and
+    //      hybrid; and whether a classical key exchange will do. Here, before step 4b: --vcon-forward, --vcon-fetch and
     //      --vcon-audio-fetch build their HTTPS clients and exit before step
     //      5, and one built before the profile is installed would use
     //      hybrid under --tls-profile cnsa2. A file that could not be read
     //      gives no key; such a run stops at step 5 or in its own command.
-    bootstrap::install_tls_profile(read.as_ref().map_or_else(
-        |_| cli.tls_profile(&sipnab::config::Config::default()),
-        |loaded| cli.tls_profile(&loaded.config),
-    ));
+    let (profile, allow_classical) = read.as_ref().map_or_else(
+        |_| {
+            let none = sipnab::config::Config::default();
+            (cli.tls_profile(&none), cli.allow_classical_tls(&none))
+        },
+        |loaded| {
+            (
+                cli.tls_profile(&loaded.config),
+                cli.allow_classical_tls(&loaded.config),
+            )
+        },
+    );
+    bootstrap::install_tls_rules(profile, allow_classical);
 
     // 3a''. The signature algorithms that count, for the reason 3a' gives:
     //       --vcon-forward, --vcon-fetch and --vcon-resign sign and verify

@@ -203,7 +203,7 @@ pub fn start_metrics_server(
     if tls.is_some() {
         tracing::info!(
             "Prometheus metrics server serves HTTPS only ({})",
-            crate::tls_files::served_versions(crate::tls_files::active_profile())
+            crate::tls_files::served_versions(crate::tls_files::active_rules())
         );
     }
     tracing::info!("Prometheus metrics server listening on {actual_addr}");

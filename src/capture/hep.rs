@@ -2592,16 +2592,18 @@ fn hep_tls_server_config(
     )
 }
 
-/// [`crate::tls_files::pem_private_key`] with the HEP listener named in its
+/// [`crate::tls_files::pem_private_keys`] with the HEP listener named in its
 /// errors: the key-label tests below drive it under the name they were
 /// written against.
 ///
 /// # Errors
 ///
-/// As [`crate::tls_files::pem_private_key`].
+/// As [`crate::tls_files::pem_private_keys`].
 #[cfg(test)]
-fn pem_private_key(path: &std::path::Path) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
-    crate::tls_files::pem_private_key(path, "HEP TLS")
+fn pem_private_keys(
+    path: &std::path::Path,
+) -> Result<Vec<rustls::pki_types::PrivateKeyDer<'static>>> {
+    crate::tls_files::pem_private_keys(path, "HEP TLS")
 }
 
 /// The state every stream connection of one listener shares.
@@ -10318,7 +10320,7 @@ mod tests {
         Ok(())
     }
 
-    /// The three PEM labels `pem_private_key` accepts, spelled exactly.
+    /// The three PEM labels `pem_private_keys` accepts, spelled exactly.
     ///
     /// # The defect this exists for
     ///
@@ -10335,7 +10337,7 @@ mod tests {
     #[test]
     fn every_pem_private_key_label_is_accepted() -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
-        // A body that base64-decodes; `pem_private_key` returns at the first
+        // A body that base64-decodes; `pem_private_keys` reads the first
         // block whose LABEL matches, and does not parse the DER.
         let body = "AAECAwQFBgcICQoLDA0ODw==";
         for label in ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"] {
@@ -10352,7 +10354,7 @@ mod tests {
                     .map_err(|e| format!("chmod 600: {e:?}"))?;
             }
             assert!(
-                pem_private_key(&path).is_ok(),
+                pem_private_keys(&path).is_ok(),
                 "{label} must load; a rename that lands inside this string \
                  stops every TLS key in the tree from loading"
             );
@@ -10382,7 +10384,7 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
                 .map_err(|e| format!("chmod 600: {e:?}"))?;
         }
-        let err = pem_private_key(&path)
+        let err = pem_private_keys(&path)
             .err()
             .map(|e| format!("{e:#}"))
             .unwrap_or_default();
@@ -13693,8 +13695,9 @@ mod tests {
             use crate::tls_files::post_quantum::{BOTH, peer_provider};
             let chain = crate::tls_files::pem_certificates(cert)
                 .map_err(|e| format!("collector chain: {e:#}"))?;
-            let key = crate::tls_files::pem_private_key(key, "collector TLS")
-                .map_err(|e| format!("collector key: {e:#}"))?;
+            let key = crate::tls_files::pem_private_keys(key, "collector TLS")
+                .map_err(|e| format!("collector key: {e:#}"))?
+                .remove(0);
             Ok(std::sync::Arc::new(
                 rustls::ServerConfig::builder_with_provider(peer_provider(groups))
                     .with_protocol_versions(BOTH)

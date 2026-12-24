@@ -703,7 +703,7 @@ mod http {
         if tls.is_some() {
             tracing::info!(
                 "MCP HTTP serves HTTPS only ({}, ALPN http/1.1)",
-                crate::tls_files::served_versions(crate::tls_files::active_profile())
+                crate::tls_files::served_versions(crate::tls_files::active_rules())
             );
         }
         tracing::info!("MCP HTTP server listening on {actual}");

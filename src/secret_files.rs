@@ -584,14 +584,14 @@ mod tests {
             "/tests/fixtures/tls_rsa/key.pem"
         ))?;
         let private = installed_then_removed(dir.path(), "private.pem", &pem, 0o600)?;
-        let loaded = crate::tls_files::pem_private_key(&private, "API TLS");
+        let loaded = crate::tls_files::pem_private_keys(&private, "API TLS");
         assert!(
             loaded.is_ok(),
             "a 0600 key read before the drop loads: {:?}",
             loaded.err()
         );
         let open = installed_then_removed(dir.path(), "open.pem", &pem, 0o644)?;
-        let err = crate::tls_files::pem_private_key(&open, "API TLS")
+        let err = crate::tls_files::pem_private_keys(&open, "API TLS")
             .err()
             .ok_or("a world-readable key must be refused")?;
         assert!(
@@ -599,7 +599,7 @@ mod tests {
             "{err:#}"
         );
         let writable = installed_then_removed(dir.path(), "writable.pem", &pem, 0o602)?;
-        let err = crate::tls_files::pem_private_key(&writable, "API TLS")
+        let err = crate::tls_files::pem_private_keys(&writable, "API TLS")
             .err()
             .ok_or("a key every user can write must be refused")?;
         assert!(
@@ -610,7 +610,7 @@ mod tests {
         let me = sipnab_common::private_file::current_uid();
         let other = if me == 0 { 1 } else { 0 };
         let mount = install_as_found(dir.path(), "mount.pem", &pem, other, 0o644);
-        let loaded = crate::tls_files::pem_private_key(&mount, "API TLS");
+        let loaded = crate::tls_files::pem_private_keys(&mount, "API TLS");
         assert!(
             loaded.is_ok(),
             "a 0644 key another user owns loads: {:?}",

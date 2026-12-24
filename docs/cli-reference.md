@@ -524,7 +524,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 - `openssl x509 -in signer.pem -noout -fingerprint -sha256` — print the fingerprint `--vcon-signer-sha256` takes, from the signing certificate. It prints a line such as `sha256 Fingerprint=4A:27:CF:DC:D8:87:A5:E5:A9:B5:DE:7E:27:37:C2:48:28:2B:86:44:8A:B3:60:6F:42:99:B2:E2:26:FC:0F:19` (an illustrative value, the one the next example passes); pass the part after `=`. `sha256sum signer.pem` hashes the PEM text and gives a different value
 - `sipnab -N -I signed.vcon.json --vcon-signer-sha256 4A:27:CF:DC:D8:87:A5:E5:A9:B5:DE:7E:27:37:C2:48:28:2B:86:44:8A:B3:60:6F:42:99:B2:E2:26:FC:0F:19 --json-dialogs` — analyze a signed vCon only when one known certificate signed it
 - `sipnab -N -I sealed.vcon.json --vcon-key recipient.key --vcon-signer-ca signing-ca.pem --vcon-signer-sha256 4a27cfdcd887a5e5a9b5de7e2737c248282b86448ab3606f4299b2e226fc0f19 --report` — require both: the signing certificate chains to `signing-ca.pem` and has this fingerprint
-- `sipnab -N -I signed.vcon.json --signature-algorithms ML-DSA-65,ML-DSA-87 --json-dialogs` — analyze a signed vCon only when its signature is post-quantum: one signed `RS256` or `ES256` is refused
+- `sipnab -N -I signed.vcon.json --signature-algorithms ML-DSA-65,ML-DSA-87 --json-dialogs` — analyze a signed vCon only when its signature is post-quantum: sipnab refuses one signed `RS256` or `ES256`
 - `sipnab --vcon-resign signed.vcon.json --vcon-resign-key archive-ml-dsa.key --vcon-resign-cert archive-ml-dsa.crt --vcon-resign-out archived.vcon.json --signature-algorithms RS256,ML-DSA-65` — sign an old `RS256` vCon again with an ML-DSA-65 key
 - `sipnab -N -I signed.vcon.json --vcon-x5u-ca system --json-dialogs` — analyze a signed vCon whose signature names its certificate chain only by an `x5u` URL: fetch the chain over HTTPS from a server the host's CA bundle trusts
 - `sipnab -N -I signed.vcon.json --vcon-x5u-ca pki-ca.pem --vcon-signer-ca signing-ca.pem --report` — fetch the `x5u` chain from a server the CA in `pki-ca.pem` issued, and read the vCon only when its signer chains to `signing-ca.pem`
@@ -2598,6 +2598,8 @@ This applies to root runs and to unprivileged runs set up with
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `--tls-profile` | `<hybrid\|approved\|cnsa2>` | `hybrid` | 0.5.284 | The TLS profile of every TLS listener and client of the run: HEP over TLS, the REST API, MCP over HTTP, the metrics endpoint, the HEP sender, the vCon forwarder and every other HTTPS client. `hybrid` offers TLS 1.3 and 1.2 with X25519MLKEM768 first and classical groups after it. `approved`, from 0.6.0 on, is `hybrid` without X25519 alone and ChaCha20-Poly1305, and becomes the default in a later release ([The coming default](post-quantum-tls.md#the-coming-default)). `cnsa2` allows only TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, refuses a peer that does not agree them and names the requirement it failed; a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. A build with none of the `hep`, `api`, `metrics`, `vcon` and `g729` features has no TLS endpoint, and the flag changes nothing there. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Config: `[tls] profile` |
+| `--no-classical-tls` | -- | off | Unreleased | From 0.6.0 on: refuse every TLS peer, client or server, that has no post-quantum key exchange (ML-KEM, FIPS 203). Leaves TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. Under `--tls-profile cnsa2`, which has no classical group, it changes nothing. The last of `--no-classical-tls` and `--allow-classical-tls` typed wins. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange). Config: `[tls] allow_classical_tls` |
+| `--allow-classical-tls` | -- | on | Unreleased | From 0.6.0 on: let TLS peers in that have no post-quantum key exchange, and TLS 1.2, even when `[tls] allow_classical_tls = false` says not to. Whoever records such a connection now can read it once a quantum computer breaks elliptic curves. Config: `[tls] allow_classical_tls` |
 | `--allow-http` | -- | off | Unreleased | Take `http://` in the URLs this run sends to (`--vcon-forward-url`, `--vcon-fetch-url`, `--fleet-report-url` and the `[[vcon.enrich]]` services), to this machine only: every address of the host must be loopback, and sipnab connects to the address it checked. Without it, `https://` only. Config: `allow_http` beside each URL, in `[vcon_forward]`, `[vcon_fetch]`, `[fleet]` and `[[vcon.enrich]]` |
 | `--metrics` | `<ADDR>` | -- | 0.3.0 | Prometheus metrics endpoint (e.g., `127.0.0.1:9090`). Serves in BOTH TUI and headless (`-N`) runs — headless is where a container or systemd unit uses it. sipnab **refuses** to start without `--metrics-tls-cert`/`--metrics-tls-key`, and on a non-loopback bind (e.g. `0.0.0.0:9090`) also without `--metrics-auth`/`--metrics-auth-file`, and the run then exits non-zero rather than carrying on without an endpoint — so in `sipnab -N -d eth0 --metrics 0.0.0.0:9090 && echo serving` the `echo` never runs, matching `--api`. Note a file run (`-I`) exits as soon as it finishes the capture, so there is little to scrape; the endpoint is for long-lived runs — a live device, `--hep-listen`, or a served API/MCP. Not served on the `--cores N` parallel offline path, which finishes and exits before a scrape could land; sipnab warns when you combine them. Feature: `metrics` |
 | `--metrics-auth` | `<USER:PASS>` | -- | 0.3.0 | HTTP Basic auth credentials (`user:pass`) required by the metrics endpoint; requests must send `Authorization: Basic <base64>`. Prefer `--metrics-auth-file`. Feature: `metrics` |
@@ -2661,6 +2663,10 @@ This applies to root runs and to unprivileged runs set up with
 | `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory`, `full` or, from 0.5.303, `admin` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
+- `sipnab -N -d eth0 --api 127.0.0.1:8443 --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem --no-classical-tls` — serve the REST API only to clients with a post-quantum key exchange
+- `sipnab --vcon-forward spool --vcon-forward-url https://vcon.example.com/v1/vcons --vcon-forward-auth-file vcon.auth --no-classical-tls` — send vCons only to a store that has a post-quantum key exchange
+- `sipnab -N -d eth0 --config /etc/sipnab/pq.toml --metrics 127.0.0.1:9090 --metrics-tls-cert tls/cert.pem --metrics-tls-key tls/key.pem --allow-classical-tls` — serve a scraper without ML-KEM for this run, though the file has `[tls] allow_classical_tls = false`
+- `sipnab --vcon-forward spool --config /etc/sipnab/pq.toml --allow-classical-tls` — send once to a store without ML-KEM, against the same file
 - `sipnab -N -I capture.pcap --no-hep-parse --report` — read HEP datagrams as plain UDP when your config file sets `[capture] hep_parse = true`
 - `sipnab -N -I capture.pcap -E --no-hep-parse --report` — the last of the pair wins, so HEP is not unwrapped
 
@@ -3335,7 +3341,7 @@ describes. It reads one file and writes one, and captures nothing.
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `--vcon-resign` | `<FILE>` | -- | 0.5.219 | Re-sign the signed vCon in this file. sipnab verifies every signed layer, requires the outermost signing certificate to be within its validity period now, and signs the file whole, byte for byte, as the payload of a new JWS with the new signer's `x5c` and the vCon's uuid. `--vcon-signer-ca` and `--vcon-signer-sha256` check the input's signer too. Exit `0` when written, `1` when sipnab refuses the input or the output exists, `2` when a key, certificate or signer check does not load. Needs `--vcon-resign-key`, `--vcon-resign-cert` and `--vcon-resign-out`. See [Re-sign for a long-term archive](vcon.md#re-sign-for-a-long-term-archive) |
-| `--vcon-resign-key` | `<FILE>` | -- | 0.5.219 | The new signer's PEM private key: RSA, which signs `RS256`, EC P-256, which signs `ES256`, or, from 0.6.0 on, ML-DSA, which signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` ([Sign with ML-DSA](vcon.md#sign-with-ml-dsa)). Readable by its owner only |
+| `--vcon-resign-key` | `<FILE>` | -- | 0.5.219 | The new signer's PEM private key: RSA, which signs `RS256`, EC P-256, which signs `ES256`, or, from 0.6.0 on, ML-DSA, which signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` ([Use a post-quantum signature](vcon.md#use-a-post-quantum-signature)). Readable by its owner only |
 | `--vcon-resign-cert` | `<FILE>` | -- | 0.5.219 | The PEM certificate chain of `--vcon-resign-key`, leaf first, carried in the new signature's `x5c` |
 | `--vcon-resign-out` | `<FILE>` | -- | 0.5.219 | Where sipnab writes the re-signed vCon, mode `0600`. sipnab never replaces a file that exists, and exits `1` instead |
 
@@ -3405,6 +3411,7 @@ A capture run with `--fleet-report-url` is a fleet member: it reports a heartbea
 - `--json`: print the report as JSON instead of a table.
 - `--timeout <SECS>`: seconds to wait for each instance to connect and answer, 1 to 300. Default `10`.
 - `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the connections to the instances. Default `hybrid`. `approved`, from 0.6.0 on, leaves out X25519 alone and ChaCha20-Poly1305. `cnsa2` offers only TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, and refuses an instance that does not agree them. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Since 0.5.284.
+- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
 - `--user <USER>`: started as root, read the hosts file and the token files, then ask the instances as this user. Default `nobody`. Since 0.5.256.
 - `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
 
@@ -3429,6 +3436,7 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--tls-client-ca <FILE>`: require each member to present a TLS client certificate from a CA in this PEM file, as well as its token (mutual TLS). Needs `--tls-cert` and `--tls-key`. Alone it means `--tls-client-auth required`. The rules are those of `--api-tls-client-ca`. How-to: [Require client certificates](mtls.md#require-member-certificates-on-a-fleet-center).
 - `--tls-client-auth <off|optional|required>`: when the center asks for a client certificate. Default `required` with `--tls-client-ca`, else `off`. sipnab refuses `optional` or `required` without `--tls-client-ca`. `off` wins over `--tls-client-ca`.
 - `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the listener. Default `hybrid`. `approved`, from 0.6.0 on, leaves out X25519 alone and ChaCha20-Poly1305. Under `cnsa2` the certificate and key must be ML-DSA-87, or the center does not start, and the center refuses a member that does not offer TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Since 0.5.284.
+- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
 - `--retention-hours <HOURS>`: hours call records wait in the intake for a filing, 1 to 87600. Default `72`. A build with the history store keeps heartbeats that long too, by whole UTC days.
 - `--forget-after-days <DAYS>`: days a member stays listed after its last heartbeat, silent, with `member_silent` firing, 1 to 3650. Default `30`. Then the center forgets it, logs its id, and `member_expired` fires for 15 minutes.
 - `--silent-after-missed <N>`: a member is silent once more than this many of its heartbeat intervals pass without one, 1 to 1000. Default `3`. A center counts that time from its own start, and from the end of a time it could not write its store, when those are later than the member's last heartbeat.
@@ -3479,6 +3487,7 @@ It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` 
 - `--json`: print the center's answer as it came instead of a table.
 - `--timeout <SECS>`: seconds to wait for the center to connect and answer, 1 to 300. Default `30`.
 - `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the connection to the center, as for `sipnab fleet inventory`. Default `hybrid`.
+- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
 - `--user <USER>`: started as root, read the center file and its token file, then ask the center as this user. Default `nobody`.
 - `--no-priv-drop`: started as root, stay root. One warning line says so.
 
@@ -3528,12 +3537,14 @@ It exits `0` when every member asked answered whole or aged out, `1` when the an
 - `--dir <DIR>`: the directory for `cert.pem`, `key.pem` (mode 0600) and `ca.pem`, the file clients trust, created when absent. Required. The command overwrites nothing: it exits `2` when one of the files exists.
 - `--name <NAME>`: a host name or IP address that clients connect to (repeatable). Default: `localhost`, `127.0.0.1` and `::1`.
 - `--days <N>`: days until the certificate expires, 1 to 3650. Default `365`. The command prints the date.
+- `--algorithm <both|ml-dsa-65|es256>`: which certificates to make. Default `both`: a post-quantum one with ML-DSA-65 (FIPS 204), and a classical one with ECDSA and P-256 for clients that have no ML-DSA in TLS. `cert.pem` and `key.pem` then hold both, and a listener gives each client the one it can check ([A post-quantum certificate](post-quantum-tls.md#a-post-quantum-certificate)).
 
 It exits `0` when it made the three files, and `2` when it made none. Since 0.6.0.
 
 **Examples**
 - `sipnab cert create --dir tls` — a certificate for clients on this machine
 - `sipnab cert create --name capture01.example.net --name 192.0.2.10 --days 90 --dir tls` — one for clients that connect by that name or address
+- `sipnab cert create --algorithm ml-dsa-65 --dir tls-pq` — a post-quantum certificate alone, for clients that all have ML-DSA
 
 ## G.729 tables (`sipnab g729`)
 

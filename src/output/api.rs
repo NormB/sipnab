@@ -1741,7 +1741,7 @@ fn log_listening(listener: &tokio::net::TcpListener, serves_tls: bool) {
     if serves_tls {
         tracing::info!(
             "REST API serves HTTPS only ({}, ALPN http/1.1)",
-            crate::tls_files::served_versions(crate::tls_files::active_profile())
+            crate::tls_files::served_versions(crate::tls_files::active_rules())
         );
     }
     // Log the *actual* bound address: with port 0 the OS assigns an ephemeral

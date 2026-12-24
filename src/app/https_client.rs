@@ -495,7 +495,7 @@ impl TlsClient {
     }
 
     /// The rustls configuration, for a test that drives a handshake.
-    #[cfg(test)]
+    #[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
     pub(crate) fn config(&self) -> Arc<rustls::ClientConfig> {
         Arc::clone(&self.config)
     }
@@ -587,22 +587,22 @@ pub(crate) fn client_config(
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
 ) -> Result<Arc<TlsClient>, String> {
-    client_config_for(crate::tls_files::active_profile(), ca, extra, names)
+    client_config_for(crate::tls_files::active_rules(), ca, extra, names)
 }
 
-/// [`client_config`] under `profile` rather than this run's.
+/// [`client_config`] under `rules` rather than this run's.
 ///
 /// # Errors
 ///
 /// As [`client_config`].
 pub(crate) fn client_config_for(
-    profile: crate::tls_files::TlsProfile,
+    rules: impl Into<crate::tls_files::TlsRules>,
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
 ) -> Result<Arc<TlsClient>, String> {
     Ok(Arc::new(TlsClient {
-        config: Arc::new(trusting(profile, ca, extra, names)?.with_no_client_auth()),
+        config: Arc::new(trusting(rules.into(), ca, extra, names)?.with_no_client_auth()),
         #[cfg(any(feature = "vcon", feature = "api"))]
         identity: None,
         #[cfg(any(feature = "vcon", feature = "api"))]
@@ -623,9 +623,9 @@ pub(crate) fn client_config_with_cert(
     names: &crate::tls_files::TrustNames<'_>,
     files: crate::tls_files::identity::CertFiles<'_>,
 ) -> Result<Arc<TlsClient>, String> {
-    let profile = crate::tls_files::active_profile();
-    let builder = trusting(profile, ca, extra, names)?;
-    let identity = crate::tls_files::identity::Identity::load(profile, files)?.map(Arc::new);
+    let rules = crate::tls_files::active_rules();
+    let builder = trusting(rules, ca, extra, names)?;
+    let identity = crate::tls_files::identity::Identity::load(rules, files)?.map(Arc::new);
     let config = match &identity {
         Some(identity) => {
             let mut config = builder.with_client_cert_resolver(Arc::clone(identity) as _);
@@ -643,10 +643,10 @@ pub(crate) fn client_config_with_cert(
     }))
 }
 
-/// A rustls client configuration under `profile` that trusts what `ca`,
+/// A rustls client configuration under `rules` that trusts what `ca`,
 /// `extra` and `names` say, before it is told what certificate to present.
 fn trusting(
-    profile: crate::tls_files::TlsProfile,
+    rules: crate::tls_files::TlsRules,
     ca: Option<&Path>,
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
@@ -659,7 +659,7 @@ fn trusting(
     )
     .map_err(|e| format!("{e:#}"))?;
     Ok(
-        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(profile))
+        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(rules))
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
             .with_root_certificates(roots),

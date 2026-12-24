@@ -130,6 +130,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("alert-json", Link::Key("security", "alert", Merge::Either)),
     ("allow-action", Link::Key("actions", "tfps", Merge::Union)),
+    (
+        "allow-classical-tls",
+        Link::Key("tls", "allow_classical_tls", Merge::Override),
+    ),
     ("allow-coredump", Link::Pending),
     // One run's intent for every destination; each destination has its own
     // `allow_http` key.
@@ -631,6 +635,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("multi-device", Link::Pending),
     ("names", Link::Key("names", "hosts_file", Merge::Union)),
     ("nat-issues", Link::PerRun),
+    (
+        "no-classical-tls",
+        Link::Key("tls", "allow_classical_tls", Merge::Off),
+    ),
     ("no-cli-print", Link::PerRun),
     ("no-config", Link::PerRun),
     (
@@ -2035,6 +2043,7 @@ mod tests {
         for (off, key) in [
             ("no-hep-parse", ("capture", "hep_parse")),
             ("rtp", ("capture", "no_rtp")),
+            ("no-classical-tls", ("tls", "allow_classical_tls")),
             ("no-delta-time", ("display", "delta_time")),
             ("no-sngrep-mode", ("display", "sngrep_mode")),
             ("priv-drop", ("privilege", "no_priv_drop")),
@@ -2060,6 +2069,7 @@ mod tests {
         let keys = [
             "capture.hep_parse",
             "capture.no_rtp",
+            "tls.allow_classical_tls",
             "display.delta_time",
             "privilege.no_priv_drop",
             "security.fraud_detect",

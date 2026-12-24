@@ -75,7 +75,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     m.insert("signatures", ["algorithms"].as_slice());
     // [tls] chooses the TLS profile of every TLS client and listener.
     // docs/tls-cnsa2.md.
-    m.insert("tls", ["profile"].as_slice());
+    m.insert("tls", ["profile", "allow_classical_tls"].as_slice());
     // [fleet] makes this run a fleet member that reports its heartbeat to a
     // fleet center (`sipnab fleet serve`). docs/fleet.md.
     m.insert(
@@ -1046,6 +1046,20 @@ pub struct MetricsConfig {
 pub struct TlsConfig {
     /// `hybrid` (the default), `approved` or `cnsa2`; see [`TlsProfile`].
     pub profile: Option<TlsProfile>,
+    /// Whether a TLS peer without a post-quantum key exchange (ML-KEM, FIPS
+    /// 203) will do, and TLS 1.2; unset is true. False leaves TLS 1.3 with
+    /// X25519MLKEM768 and SecP256r1MLKEM768.
+    /// `--allow-classical-tls` and `--no-classical-tls` replace it.
+    pub allow_classical_tls: Option<bool>,
+}
+
+impl TlsConfig {
+    /// Whether the file allows a classical key exchange, for a command
+    /// without the flags.
+    #[must_use]
+    pub fn allows_classical(&self) -> bool {
+        self.allow_classical_tls.unwrap_or(true)
+    }
 }
 
 /// `[signatures]`: the signature algorithms that count, for what sipnab

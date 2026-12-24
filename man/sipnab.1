@@ -708,6 +708,12 @@ Pass this variable of sipnab's environment to the hook commands (repeatable, or 
 TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, X25519MLKEM768 first with classical fallback), approved (the same without X25519 alone and ChaCha20\-Poly1305; the coming default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML\-KEM\-1024 and ML\-DSA\-87 only; anything else is refused). Overrides \fB[tls] profile\fR.
 Values: \fBhybrid\fR, \fBapproved\fR, \fBcnsa2\fR.
 .TP
+\fB\-\-allow\-classical\-tls\fR
+Let TLS peers in that have no post\-quantum key exchange (ML\-KEM, FIPS 203), and TLS 1.2, even when \fB[tls] allow_classical_tls = false\fR says not to. This is the default. Whoever records such a connection now can read it once a quantum computer can break elliptic curves. The last of \fB\-\-allow\-classical\-tls\fR / \fB\-\-no\-classical\-tls\fR typed wins.
+.TP
+\fB\-\-no\-classical\-tls\fR
+Refuse every TLS peer, client or server, that has no post\-quantum key exchange: only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. Sets \fB[tls] allow_classical_tls\fR to false.
+.TP
 \fB\-\-allow\-http\fR
 Take \fBhttp://\fR in the URLs this run sends to, to this machine only: every address the URL's host resolves to must be loopback. For \-\-vcon\-forward\-url, \-\-vcon\-fetch\-url, \-\-fleet\-report\-url and the \fB[[vcon.enrich]]\fR services. Each has its own \fBallow_http\fR key.
 .TP

@@ -53,6 +53,10 @@ pub enum FleetCommand {
         /// only).
         #[arg(long, value_name = "PROFILE")]
         tls_profile: Option<crate::config::TlsProfile>,
+        /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+        /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+        #[arg(long)]
+        no_classical_tls: bool,
         /// The user to run as when started as root.
         #[command(flatten)]
         run_as: RunAs,
@@ -263,6 +267,10 @@ pub struct CenterFlags {
     /// approved or cnsa2.
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
+    /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+    /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    #[arg(long)]
+    pub no_classical_tls: bool,
     /// The user to run as when started as root.
     #[command(flatten)]
     pub run_as: RunAs,
@@ -461,6 +469,10 @@ pub struct ServeFlags {
     /// certificate and key must be ML-DSA-87).
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
+    /// Refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203):
+    /// only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    #[arg(long)]
+    pub no_classical_tls: bool,
     /// Hours call records wait in the intake for a filing, and
     /// heartbeats are kept in the history store.
     #[arg(long, value_name = "HOURS", default_value_t = 72,

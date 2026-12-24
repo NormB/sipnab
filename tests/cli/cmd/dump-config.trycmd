@@ -76,4 +76,6 @@ mcp_tools = false
 
 [tls]
 
+[signatures]
+
 ```

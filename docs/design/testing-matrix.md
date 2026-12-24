@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 444 | 372 | 26 | 46 | 0 |
+| CLI flags | 446 | 374 | 26 | 46 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -290,6 +290,8 @@ behind them.
 | `--exec-queue-depth` |  | `N` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0 |
 | `--exec-pass-env` |  | `NAME` | Event execution | referenced | `src/app/batch.rs`, `tests/bootstrap_test.rs` | **behavior** | exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it |
 | `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/fleet_member_cert_test.rs`, `tests/tls_profile_test.rs` |  |  |
+| `--allow-classical-tls` |  |  | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
+| `--no-classical-tls` |  |  | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
 | `--allow-http` |  |  | Network listeners | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +4 |  |  |
 | `--metrics` |  | `ADDR` | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/config_cli_flag_values_test.rs` +7 |  |  |
 | `--metrics-auth` |  |  | Network listeners | e2e | `tests/http_early_answer_test.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind |

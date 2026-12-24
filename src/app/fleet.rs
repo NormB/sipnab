@@ -713,12 +713,13 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             json,
             timeout,
             tls_profile,
+            no_classical_tls,
             run_as,
         } => {
-            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-                tls_profile,
-                None,
-            ));
+            crate::app::bootstrap::install_tls_rules(
+                crate::config::TlsProfile::effective(tls_profile, None),
+                !no_classical_tls,
+            );
             (hosts, json, timeout, run_as)
         }
         crate::cli::fleet_args::FleetCommand::Keygen { out } => {
@@ -751,6 +752,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_client_auth,
                 tls_bind_token_to_cert,
                 tls_profile,
+                no_classical_tls,
                 plain_http,
                 insecure_plain_http_on_network,
                 allow_http,
@@ -776,10 +778,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 run_as,
             } = *flags;
             crate::app::bootstrap::init_logging_at("info");
-            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-                tls_profile,
-                None,
-            ));
+            crate::app::bootstrap::install_tls_rules(
+                crate::config::TlsProfile::effective(tls_profile, None),
+                !no_classical_tls,
+            );
             return super::fleet_center::serve(super::fleet_center::ServeArgs {
                 listen,
                 store,

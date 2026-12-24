@@ -153,7 +153,7 @@
     <header class="section-head">
       <h2>Post-quantum TLS</h2>
     </header>
-    <p class="pq-text">Under the default TLS profile, every TLS connection sipnab makes offers the hybrid key exchange <code>X25519MLKEM768</code> (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client that lists it first. A peer that lacks it gets a classical group. The hybrid group protects a connection that agrees on it against decryption later by a quantum computer, while certificates stay classical. The opt-in CNSA 2.0 profile, <code>--tls-profile cnsa2</code>, uses ML-KEM-1024 alone for key exchange and refuses a peer without it.</p>
+    <p class="pq-text">Under the default TLS profile, every TLS connection sipnab makes offers the hybrid key exchange <code>X25519MLKEM768</code> (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client that lists it first. A peer that lacks it gets a classical group. The hybrid group protects a connection that agrees on it against decryption later by a quantum computer. <code>--no-classical-tls</code> refuses a peer without it. <code>sipnab cert create</code> makes a certificate with ML-DSA (FIPS 204) beside a classical one, and a listener serves both. The opt-in CNSA 2.0 profile, <code>--tls-profile cnsa2</code>, uses ML-KEM-1024 alone for key exchange and refuses a peer without it.</p>
     <p class="pq-links"><a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum TLS</a> lists each connection and how to check the agreed group. <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">Use the CNSA 2.0 TLS profile</a> turns that profile on.</p>
   </div>
 </section>

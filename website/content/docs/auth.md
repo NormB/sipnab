@@ -488,6 +488,7 @@ sipnab cert create --dir tls
 certificate  tls/cert.pem
 private key  tls/key.pem (mode 0600; keep it on this machine)
 for clients  tls/ca.pem
+algorithm    ML-DSA-65 (post-quantum, FIPS 204), and ECDSA P-256 for clients without ML-DSA
 names        localhost, 127.0.0.1, ::1
 expires      2027-12-23 00:00 UTC
 
@@ -501,9 +502,18 @@ renew:  delete the three files, run this command again, restart sipnab, and give
   `sipnab cert create --name capture01.example.net --name 192.0.2.10 --dir tls`.
 - `--days N` sets the lifetime, 1 to 3650 days. The default is 365.
 - The command overwrites nothing. It exits with status 2 when a file exists.
-- The keys are ECDSA on P-256. The key that signed `cert.pem` is not kept, so
-  a client that trusts `ca.pem` trusts this one certificate. Whoever gets hold
-  of `key.pem` can stand in for its names, and for no other host.
+- There are two certificates in `cert.pem`, and two keys in `key.pem`: one for
+  ML-DSA-65, which is post-quantum
+  ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)), and one for ECDSA
+  on P-256. The listener gives each client the one it can check
+  ([A post-quantum certificate](@/docs/post-quantum-tls.md#a-post-quantum-certificate)).
+  `--algorithm ml-dsa-65` or `--algorithm es256` makes one of them alone. A
+  client without ML-DSA cannot connect to a listener that has only the first.
+- Another program that reads `cert.pem` may take one certificate alone. It
+  takes the first, which is the ECDSA one, and so does it with `key.pem`.
+- The keys that signed `cert.pem` are not kept, so a client that trusts
+  `ca.pem` trusts these certificates alone. Whoever gets hold of `key.pem` can
+  stand in for their names, and for no other host.
 - A listener logs a warning at its start when its certificate has expired, or
   expires within 14 days.
 

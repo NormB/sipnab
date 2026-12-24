@@ -7205,16 +7205,19 @@ pub fn install_signature_algorithms(algorithms: Option<Vec<crate::config::Signat
 }
 
 /// Make `profile` the TLS profile every TLS client and listener of this
-/// process is built from (`--tls-profile`, `[tls] profile`).
+/// process is built from (`--tls-profile`, `[tls] profile`), with a classical
+/// key exchange only when `allow_classical` is set
+/// (`--allow-classical-tls` / `--no-classical-tls`, `[tls]
+/// allow_classical_tls`).
 ///
 /// Called once, by `main` and by the subcommands that build TLS endpoints,
-/// before any is built. A second call with another profile is a defect
-/// and is logged; the first profile stays.
+/// before any is built. A second call with other rules is a defect and is
+/// logged; the first ones stay.
 ///
 /// # Side effects
 ///
 /// Sets a process-wide value.
-pub fn install_tls_profile(profile: crate::config::TlsProfile) {
+pub fn install_tls_rules(profile: crate::config::TlsProfile, allow_classical: bool) {
     #[cfg(any(
         feature = "hep",
         feature = "api",
@@ -7222,7 +7225,10 @@ pub fn install_tls_profile(profile: crate::config::TlsProfile) {
         feature = "vcon",
         feature = "g729"
     ))]
-    if let Err(e) = crate::tls_files::install_profile(profile) {
+    if let Err(e) = crate::tls_files::install_rules(crate::tls_files::TlsRules {
+        profile,
+        allow_classical,
+    }) {
         tracing::error!("{e:#}");
     }
     #[cfg(not(any(
@@ -7232,7 +7238,7 @@ pub fn install_tls_profile(profile: crate::config::TlsProfile) {
         feature = "vcon",
         feature = "g729"
     )))]
-    let _ = profile;
+    let _ = (profile, allow_classical);
 }
 
 /// Load the configuration file and apply the `[limits]` section's parser /

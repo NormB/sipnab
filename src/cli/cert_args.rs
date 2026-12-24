@@ -33,8 +33,11 @@ pub enum CertCommand {
     ///
     /// Writes cert.pem, key.pem (mode 0600) and ca.pem into --dir. A listener
     /// takes the first two (--api-tls-cert, --api-tls-key); a client trusts
-    /// ca.pem, its CA file. The key that signed cert.pem is not kept, so
-    /// ca.pem vouches for this one certificate. Exits 2 when one of the files
+    /// ca.pem, its CA file. There are two certificates in cert.pem: a
+    /// post-quantum one, with ML-DSA-65 of FIPS 204, and a classical one, with
+    /// ECDSA and P-256, for clients without ML-DSA. A listener gives each
+    /// client the one it can check. The keys that signed them are not kept, so
+    /// ca.pem vouches for these certificates alone. Exits 2 when one of the files
     /// exists: nothing is overwritten.
     /// Where your organization runs a CA, use its certificates instead.
     Create {
@@ -49,5 +52,21 @@ pub enum CertCommand {
         #[arg(long, value_name = "N", default_value_t = 365,
               value_parser = clap::value_parser!(u32).range(1..=3650))]
         days: u32,
+        /// Which certificates to make. A client without ML-DSA cannot connect
+        /// to a listener that has only the one with it.
+        #[arg(long, value_name = "ALGORITHM", default_value = "both")]
+        algorithm: CertAlgorithm,
     },
+}
+
+/// Which certificates `sipnab cert create` makes.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertAlgorithm {
+    /// One of each.
+    Both,
+    /// Post-quantum: ML-DSA-65 of FIPS 204.
+    #[value(name = "ml-dsa-65")]
+    MlDsa65,
+    /// Classical: ECDSA with P-256.
+    Es256,
 }

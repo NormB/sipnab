@@ -63,11 +63,11 @@ pub(super) struct Pki {
     /// The CA certificate (PEM file).
     ca_file: PathBuf,
     /// The server chain (PEM file): the leaf, then the CA.
-    cert: PathBuf,
+    pub(super) cert: PathBuf,
     /// The server key (PEM file, mode 0600).
-    key: PathBuf,
+    pub(super) key: PathBuf,
     /// The server chain (DER), the leaf first.
-    chain: Vec<CertificateDer<'static>>,
+    pub(super) chain: Vec<CertificateDer<'static>>,
     /// The server key (PKCS#8 DER).
     key_der: Vec<u8>,
     /// The client chain (DER), the leaf first.
@@ -193,9 +193,12 @@ fn good() -> Result<Pki, TestError> {
 // ---- Configurations ----
 
 /// sipnab's server configuration under `profile`, from `pki`'s files.
-pub(super) fn sipnab_server(profile: TlsProfile, pki: &Pki) -> anyhow::Result<Arc<ServerConfig>> {
+pub(super) fn sipnab_server(
+    rules: impl Into<super::TlsRules>,
+    pki: &Pki,
+) -> anyhow::Result<Arc<ServerConfig>> {
     super::server_config_for(
-        profile,
+        rules,
         &pki.cert,
         &pki.key,
         "test TLS",
@@ -252,11 +255,11 @@ fn sipnab_client(profile: TlsProfile, pki: &Pki) -> Result<Arc<ClientConfig>, Te
 /// sipnab's client configuration under `profile`, built the way every
 /// sipnab client builds it, trusting only `pki`'s CA.
 pub(super) fn profile_client(
-    profile: TlsProfile,
+    rules: impl Into<super::TlsRules>,
     pki: &Pki,
 ) -> Result<Arc<ClientConfig>, TestError> {
     Ok(Arc::new(
-        ClientConfig::builder_with_provider(super::provider_for(profile))
+        ClientConfig::builder_with_provider(super::provider_for(rules))
             .with_safe_default_protocol_versions()?
             .with_root_certificates(pki.roots()?)
             .with_no_client_auth(),
@@ -1377,7 +1380,7 @@ fn e_the_hybrid_verify_schemes_are_unchanged() {
 fn e_no_install_means_hybrid() {
     // No lib test installs cnsa2 (see `e_install_is_once`), so the run's
     // profile here is the default.
-    assert_eq!(super::active_profile(), TlsProfile::Hybrid, "default");
+    assert_eq!(super::active_rules(), TlsProfile::Hybrid.into(), "default");
     let groups: Vec<NamedGroup> = super::provider()
         .kx_groups
         .iter()
@@ -1394,12 +1397,15 @@ fn e_no_install_means_hybrid() {
 /// refused and the first stays.
 #[test]
 fn e_install_is_once() {
-    assert!(super::install_profile(TlsProfile::Hybrid).is_ok(), "first");
     assert!(
-        super::install_profile(TlsProfile::Hybrid).is_ok(),
+        super::install_rules(TlsProfile::Hybrid.into()).is_ok(),
+        "first"
+    );
+    assert!(
+        super::install_rules(TlsProfile::Hybrid.into()).is_ok(),
         "same again"
     );
-    let err = super::install_profile(TlsProfile::Cnsa2)
+    let err = super::install_rules(TlsProfile::Cnsa2.into())
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();
@@ -1408,8 +1414,8 @@ fn e_install_is_once() {
         "a change is refused: {err:?}"
     );
     assert_eq!(
-        super::active_profile(),
-        TlsProfile::Hybrid,
+        super::active_rules(),
+        TlsProfile::Hybrid.into(),
         "the first stays"
     );
 }
@@ -1719,12 +1725,12 @@ fn e_the_pki_files_match_the_chain() -> Result<(), TestError> {
 #[test]
 fn e_the_startup_line_names_each_profiles_versions() {
     assert_eq!(
-        super::served_versions(TlsProfile::Hybrid),
+        super::served_versions(TlsProfile::Hybrid.into()),
         "TLS 1.2/1.3",
         "hybrid"
     );
     assert_eq!(
-        super::served_versions(TlsProfile::Cnsa2),
+        super::served_versions(TlsProfile::Cnsa2.into()),
         "TLS 1.3, CNSA 2.0 profile",
         "cnsa2 serves TLS 1.3 only"
     );

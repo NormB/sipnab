@@ -40,20 +40,21 @@ fn text(path: &Path) -> Result<&str, TestError> {
 }
 
 /// `GET /health` at `addr` as the client that connects to `name` and trusts
-/// `ca` alone: the status line, and the TLS version and group agreed.
+/// `ca` alone and has the algorithms of `provider`.
 fn health(
     addr: &str,
     name: &str,
     ca: &Path,
-) -> Result<(String, rustls::ProtocolVersion, rustls::NamedGroup), TestError> {
+    provider: rustls::crypto::CryptoProvider,
+) -> Result<Answer, TestError> {
     let mut roots = rustls::RootCertStore::empty();
-    roots.add(CertificateDer::from_pem_file(ca)?)?;
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    for authority in CertificateDer::pem_file_iter(ca)? {
+        roots.add(authority?)?;
+    }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let conn =
         rustls::ClientConnection::new(Arc::new(config), ServerName::try_from(name.to_string())?)?;
     let mut tls = rustls::StreamOwned::new(conn, std::net::TcpStream::connect(addr)?);
@@ -63,14 +64,68 @@ fn health(
     )?;
     let mut answer = String::new();
     tls.read_to_string(&mut answer)?;
-    Ok((
-        answer.lines().next().unwrap_or_default().to_string(),
-        tls.conn.protocol_version().ok_or("a TLS version")?,
-        tls.conn
+    let cert = tls
+        .conn
+        .peer_certificates()
+        .and_then(<[_]>::first)
+        .ok_or("a certificate")?;
+    Ok(Answer {
+        status: answer.lines().next().unwrap_or_default().to_string(),
+        version: tls.conn.protocol_version().ok_or("a TLS version")?,
+        group: tls
+            .conn
             .negotiated_key_exchange_group()
             .ok_or("a key exchange group")?
             .name(),
-    ))
+        cert: cert.clone().into_owned(),
+    })
+}
+
+/// What [`health`] got.
+struct Answer {
+    /// The status line.
+    status: String,
+    /// The TLS version agreed.
+    version: rustls::ProtocolVersion,
+    /// The key-exchange group agreed.
+    group: rustls::NamedGroup,
+    /// The server's certificate.
+    cert: CertificateDer<'static>,
+}
+
+/// A client that checks ML-DSA signatures.
+fn with_ml_dsa() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// A client that has no ML-DSA in TLS, as most have none today.
+fn without_ml_dsa() -> rustls::crypto::CryptoProvider {
+    // rustls takes a `'static` list; a test may leak one.
+    let mut algorithms = with_ml_dsa().signature_verification_algorithms;
+    algorithms.mapping = Box::leak(
+        algorithms
+            .mapping
+            .iter()
+            .filter(|(scheme, _)| {
+                use rustls::SignatureScheme as S;
+                ![S::ML_DSA_44, S::ML_DSA_65, S::ML_DSA_87].contains(scheme)
+            })
+            .copied()
+            .collect::<Box<[_]>>(),
+    );
+    rustls::crypto::CryptoProvider {
+        signature_verification_algorithms: algorithms,
+        ..with_ml_dsa()
+    }
+}
+
+/// Whether the key in `cert` is for ML-DSA-65: its object identifier,
+/// 2.16.840.1.101.3.4.3.18, is in it ([RFC 9881 section 2](https://www.rfc-editor.org/rfc/rfc9881.html#section-2)).
+fn is_ml_dsa_65(cert: &CertificateDer<'_>) -> bool {
+    const OID: &[u8] = &[
+        0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12,
+    ];
+    cert.windows(OID.len()).any(|w| w == OID)
 }
 
 /// The pair serves the API, a client that trusts `ca.pem` alone takes it
@@ -95,12 +150,19 @@ fn the_certificate_serves_and_a_client_trusts_it() -> Result<(), TestError> {
         text(&key)?,
     ])?;
     for name in ["localhost", "127.0.0.1", "::1"] {
-        let (status, version, group) = health(&srv.addr, name, &ca)?;
-        assert!(status.contains(" 200 "), "{name}: {status}");
-        assert_eq!(version, rustls::ProtocolVersion::TLSv1_3, "{name}");
-        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768, "{name}");
+        for (client, ml_dsa) in [(with_ml_dsa(), true), (without_ml_dsa(), false)] {
+            let got = health(&srv.addr, name, &ca, client)?;
+            assert!(got.status.contains(" 200 "), "{name}: {}", got.status);
+            assert_eq!(got.version, rustls::ProtocolVersion::TLSv1_3, "{name}");
+            assert_eq!(got.group, rustls::NamedGroup::X25519MLKEM768, "{name}");
+            assert_eq!(
+                is_ml_dsa_65(&got.cert),
+                ml_dsa,
+                "{name}: the certificate that the client can check"
+            );
+        }
     }
-    let other = health(&srv.addr, "capture.example.net", &ca);
+    let other = health(&srv.addr, "capture.example.net", &ca, with_ml_dsa());
     assert!(other.is_err(), "a name that is not in the certificate");
     Ok(())
 }
@@ -114,14 +176,20 @@ fn the_written_key_signs_nothing_a_client_takes() -> Result<(), TestError> {
     let made = create(dir.path(), &[])?;
     assert!(made.status.success(), "{made:?}");
     let file = |name: &str| dir.path().join(name);
-    let ca = CertificateDer::from_pem_file(file("ca.pem"))?;
-    let server = CertificateDer::from_pem_file(file("cert.pem"))?;
+    let all = |name: &str| -> Result<Vec<CertificateDer<'static>>, TestError> {
+        Ok(CertificateDer::pem_file_iter(file(name))?.collect::<Result<_, _>>()?)
+    };
+    let (authorities, servers) = (all("ca.pem")?, all("cert.pem")?);
+    assert_eq!(servers.len(), 2, "one certificate of each kind");
     let verify = |leaf: &CertificateDer<'_>, between: &[CertificateDer<'_>]| {
-        let anchor = webpki::anchor_from_trusted_cert(&ca)?;
+        let anchors = authorities
+            .iter()
+            .map(webpki::anchor_from_trusted_cert)
+            .collect::<Result<Vec<_>, _>>()?;
         webpki::EndEntityCert::try_from(leaf)?
             .verify_for_usage(
                 webpki::ALL_VERIFICATION_ALGS,
-                &[anchor],
+                &anchors,
                 between,
                 rustls::pki_types::UnixTime::now(),
                 webpki::KeyUsage::server_auth(),
@@ -130,36 +198,46 @@ fn the_written_key_signs_nothing_a_client_takes() -> Result<(), TestError> {
             )
             .map(|_| ())
     };
-    assert_eq!(verify(&server, &[]), Ok(()), "the server's certificate");
+    for server in &servers {
+        assert_eq!(verify(server, &[]), Ok(()), "a server certificate");
+    }
 
     let key = std::fs::read_to_string(file("key.pem"))?;
-    assert_eq!(key.matches("PRIVATE KEY-----").count(), 2, "one key");
+    let keys: Vec<rcgen::KeyPair> = key
+        .split_inclusive("-----END PRIVATE KEY-----\n")
+        .map(rcgen::KeyPair::from_pem)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(keys.len(), 2, "one key for each certificate");
     for name in ["ca.pem", "cert.pem"] {
         let text = std::fs::read_to_string(file(name))?;
         assert!(!text.contains("PRIVATE KEY"), "{name} holds a key");
     }
     // The issuer as the server's certificate names itself, then as the
     // authority does.
-    for (organization, common_name) in [
-        ("sipnab cert create", "localhost"),
-        ("sipnab cert create", "sipnab cert create authority"),
-    ] {
-        let mut issuer = rcgen::CertificateParams::default();
-        issuer.distinguished_name = rcgen::DistinguishedName::new();
-        issuer
-            .distinguished_name
-            .push(rcgen::DnType::OrganizationName, organization);
-        issuer
-            .distinguished_name
-            .push(rcgen::DnType::CommonName, common_name);
-        let issuer = rcgen::Issuer::new(issuer, rcgen::KeyPair::from_pem(&key)?);
-        let forged = rcgen::CertificateParams::new(["localhost".to_string()])?
-            .signed_by(&rcgen::KeyPair::generate()?, &issuer)?;
-        for between in [&[][..], std::slice::from_ref(&server)] {
-            assert!(
-                verify(forged.der(), between).is_err(),
-                "{common_name} signed a certificate the client takes"
-            );
+    for (key, server) in keys.iter().zip(&servers) {
+        for common_name in [
+            "localhost",
+            "sipnab cert create authority",
+            "sipnab cert create authority, ML-DSA-65",
+        ] {
+            let mut issuer = rcgen::CertificateParams::default();
+            issuer.distinguished_name = rcgen::DistinguishedName::new();
+            issuer
+                .distinguished_name
+                .push(rcgen::DnType::OrganizationName, "sipnab cert create");
+            issuer
+                .distinguished_name
+                .push(rcgen::DnType::CommonName, common_name);
+            let forged = rcgen::CertificateParams::new(["localhost".to_string()])?.signed_by(
+                &rcgen::KeyPair::generate()?,
+                &rcgen::Issuer::new(issuer, key),
+            )?;
+            for between in [&[][..], std::slice::from_ref(server)] {
+                assert!(
+                    verify(forged.der(), between).is_err(),
+                    "{common_name} signed a certificate the client takes"
+                );
+            }
         }
     }
     Ok(())
@@ -206,6 +284,41 @@ fn the_names_and_the_expiry_are_the_ones_asked_for() -> Result<(), TestError> {
             .verify_is_valid_for_subject_name(&ServerName::try_from(name)?)
             .is_ok();
         assert_eq!(name_ok, valid, "{name}");
+    }
+    Ok(())
+}
+
+/// `--algorithm` makes one certificate alone. With ML-DSA alone, a client
+/// without it cannot connect, and one with it can.
+#[test]
+fn one_algorithm_makes_one_certificate() -> Result<(), TestError> {
+    for (algorithm, ml_dsa) in [("ml-dsa-65", true), ("es256", false)] {
+        let dir = tempfile::tempdir()?;
+        let made = create(dir.path(), &["--algorithm", algorithm])?;
+        assert!(made.status.success(), "{made:?}");
+        let [ca, cert, key] = ["ca.pem", "cert.pem", "key.pem"].map(|name| dir.path().join(name));
+        for path in [&ca, &cert] {
+            let found = CertificateDer::pem_file_iter(path)?.collect::<Result<Vec<_>, _>>()?;
+            assert_eq!(found.len(), 1, "{algorithm}: {}", path.display());
+            assert!(
+                found.iter().all(|c| is_ml_dsa_65(c) == ml_dsa),
+                "{algorithm}: {}",
+                path.display()
+            );
+        }
+        let srv = ApiServer::spawn_unsettled(&[
+            "--api-tls-cert",
+            text(&cert)?,
+            "--api-tls-key",
+            text(&key)?,
+        ])?;
+        let got = health(&srv.addr, "localhost", &ca, with_ml_dsa())?;
+        assert!(got.status.contains(" 200 "), "{algorithm}: {}", got.status);
+        assert_eq!(
+            health(&srv.addr, "localhost", &ca, without_ml_dsa()).is_err(),
+            ml_dsa,
+            "{algorithm}: a client without ML-DSA"
+        );
     }
     Ok(())
 }

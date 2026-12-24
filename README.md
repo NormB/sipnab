@@ -288,7 +288,9 @@ Next:
   (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it
   with a client that lists it first. A peer that lacks it gets a classical
   group. The hybrid group protects a connection that agrees on it against
-  decryption later by a quantum computer, while certificates stay classical.
+  decryption later by a quantum computer. `--no-classical-tls` refuses a peer
+  without it. `sipnab cert create` makes a certificate with ML-DSA (FIPS 204)
+  beside a classical one, and a listener serves both.
   The opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, uses ML-KEM-1024 alone
   for key exchange and refuses a peer without it. `--tls-profile approved`,
   the default of a later release, leaves out X25519 alone and

@@ -90,11 +90,11 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             return e.exit_code;
         }
     };
-    // The download is an HTTPS client: it uses the [tls] profile.
-    crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
-        None,
-        config.tls.profile,
-    ));
+    // The download is an HTTPS client: it keeps to [tls].
+    crate::app::bootstrap::install_tls_rules(
+        crate::config::TlsProfile::effective(None, config.tls.profile),
+        config.tls.allows_classical(),
+    );
     let location = TableLocation {
         flag: cli.g729_tables.clone(),
         key: config.g729.tables.clone(),

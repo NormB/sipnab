@@ -18,7 +18,7 @@ use chrono::{DateTime, Utc};
 use rustls::AlertDescription;
 use rustls::sign::CertifiedKey;
 
-use super::TlsProfile;
+use super::TlsRules;
 use crate::secret_files::FileStamp;
 
 /// How long before a certificate expires its client starts to warn, once a
@@ -53,8 +53,8 @@ pub(crate) struct Identity {
     key: PathBuf,
     /// The settings that named them.
     names: CertNames,
-    /// The TLS profile the pair must meet.
-    profile: TlsProfile,
+    /// The TLS rules the pair must meet.
+    rules: TlsRules,
     /// What is in use, and what was said about it.
     state: parking_lot::Mutex<State>,
 }
@@ -106,13 +106,17 @@ impl Identity {
     ///
     /// Only one of the two is named, a file cannot be read, holds no
     /// certificate or key, the key file is one other users can read, the two
-    /// do not go together, or `profile` does not allow them. The message
+    /// do not go together, or `rules` do not allow them. The message
     /// names the setting and the file.
     ///
     /// A certificate that has expired is no error: it is warned about, and
     /// the server's refusal says it again. A run must not stop capturing
     /// because a certificate ran out.
-    pub(crate) fn load(profile: TlsProfile, files: CertFiles<'_>) -> Result<Option<Self>, String> {
+    pub(crate) fn load(
+        rules: impl Into<TlsRules>,
+        files: CertFiles<'_>,
+    ) -> Result<Option<Self>, String> {
+        let rules = rules.into();
         let CertFiles { cert, key, names } = files;
         let (cert, key) = match (cert, key) {
             (None, None) => return Ok(None),
@@ -132,7 +136,7 @@ impl Identity {
         };
         let stamps = stamps(cert, key);
         let (pair, validity) = certified(
-            profile,
+            rules,
             (cert, crate::secret_files::read(cert)),
             (key, crate::secret_files::read_private(key)),
             names,
@@ -141,7 +145,7 @@ impl Identity {
             cert: cert.to_path_buf(),
             key: key.to_path_buf(),
             names,
-            profile,
+            rules,
             state: parking_lot::Mutex::new(State {
                 pair: Arc::new(pair),
                 validity,
@@ -183,7 +187,7 @@ impl Identity {
             return None;
         }
         let read = certified(
-            self.profile,
+            self.rules,
             (&self.cert, std::fs::read(&self.cert)),
             (&self.key, crate::secret_files::read_private_now(&self.key)),
             self.names,
@@ -346,23 +350,26 @@ type FileRead<'a> = (&'a Path, std::io::Result<Vec<u8>>);
 /// A certificate with its key, and its `notBefore` and `notAfter`.
 type Certified = (CertifiedKey, (DateTime<Utc>, DateTime<Utc>));
 
-/// The pair in the files `cert` and `key`, checked against `profile` and
+/// The pair in the files `cert` and `key`, checked against `rules` and
 /// against each other, with the certificate's validity period.
 ///
 /// # Errors
 ///
 /// As [`Identity::load`].
 fn certified(
-    profile: TlsProfile,
+    rules: TlsRules,
     cert: FileRead<'_>,
     key: FileRead<'_>,
     names: CertNames,
 ) -> Result<Certified, String> {
     let cert_error = |e: &anyhow::Error| super::named_by(names.cert, e).to_string();
     let chain = super::certificates_in(cert.0, cert.1).map_err(|e| cert_error(&e))?;
-    let private = super::private_key_in(key.0, "client certificate", key.1)
-        .map_err(|e| super::named_by(names.key, &e).to_string())?;
-    super::check_own_chain(profile, &chain)
+    let private = super::private_keys_in(key.0, "client certificate", key.1)
+        .map_err(|e| super::named_by(names.key, &e).to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("{}: {}: no private key", names.key, key.0.display()))?;
+    super::check_own_chain(rules.profile, &chain)
         .map_err(|e| cert_error(&e.context(cert.0.display().to_string())))?;
     let validity = chain
         .first()
@@ -370,7 +377,7 @@ fn certified(
         .and_then(|leaf| super::certificate_validity(leaf))
         .and_then(|(from, until)| Ok((moment(from)?, moment(until)?)))
         .map_err(|e| format!("{}: {}: {e}", names.cert, cert.0.display()))?;
-    let pair = CertifiedKey::from_der(chain, private, &super::provider_for(profile)).map_err(
+    let pair = CertifiedKey::from_der(chain, private, &super::provider_for(rules)).map_err(
         |e| match e {
             rustls::Error::InconsistentKeys(_) => format!(
                 "{} '{}' does not go with {} '{}': the key is not the certificate's",
@@ -408,6 +415,7 @@ fn moment(secs: u64) -> Result<DateTime<Utc>, String> {
 #[cfg(all(test, unix, feature = "api"))]
 mod tests {
     use super::*;
+    use crate::tls_files::TlsProfile;
     use crate::tls_files::tls_pki::{ClientCert, Validity, client_ca, client_ca_with};
     use std::os::unix::fs::PermissionsExt as _;
 

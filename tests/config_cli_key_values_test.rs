@@ -1810,6 +1810,25 @@ static KEY_SPECS: &[KeySpec] = &[
         },
     ),
     (
+        "signatures",
+        "algorithms",
+        KeyKind::Literal {
+            accept: &[
+                "[\"RS256\"]",
+                "[\"ES256\", \"ML-DSA-44\", \"ML-DSA-65\", \"ML-DSA-87\"]",
+            ],
+            reject: &[
+                "[]",
+                "[\"\"]",
+                "[\"x\"]",
+                "[\"ml-dsa-65\"]",
+                "\"RS256\"",
+                "5",
+            ],
+            ctx: "",
+        },
+    ),
+    (
         "sip",
         "active_idle_window_secs",
         KeyKind::Int {
@@ -2092,11 +2111,12 @@ static KEY_SPECS: &[KeySpec] = &[
             ctx: "",
         },
     ),
+    ("tls", "allow_classical_tls", KeyKind::Bool),
     (
         "tls",
         "profile",
         KeyKind::Literal {
-            accept: &["\"hybrid\"", "\"cnsa2\""],
+            accept: &["\"hybrid\"", "\"approved\"", "\"cnsa2\""],
             reject: &[
                 "\"x\"",
                 "\"\"",

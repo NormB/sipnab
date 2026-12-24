@@ -20,11 +20,26 @@ entry that carries them.
 
 ### Added
 
+- **`--no-classical-tls` refuses every TLS peer without a post-quantum key exchange.**
+  - Effect: Listeners and sipnab's own connections take TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768 only (ML-KEM, FIPS 203).
+  - Effect: `[tls] allow_classical_tls = false` sets it for every run; `--allow-classical-tls` overrides that; the refusal names the setting.
+  - Limit: The default still lets classical peers in.
+  - Docs: [Refuse a classical key exchange](docs/post-quantum-tls.md#refuse-a-classical-key-exchange)
+- **A TLS listener serves an ML-DSA certificate (FIPS 204) beside a classical one.**
+  - Effect: The certificate and key files can hold both pairs; each client gets the certificate it can check.
+  - Limit: A key file with two keys of one kind now stops the listener; before, the first was used.
+  - Docs: [A post-quantum certificate](docs/post-quantum-tls.md#a-post-quantum-certificate)
+- **`sipnab cert create` makes a certificate for a first try or a private network.**
+  - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
+  - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
+  - Effect: `--algorithm` picks ML-DSA-65 (post-quantum, FIPS 204), ECDSA P-256 or, by default, one of each in the same files.
+  - Effect: a client that trusts `ca.pem` trusts these certificates alone; the keys that signed them are not kept.
+  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
 - **sipnab signs and verifies vCons and SCITT statements with ML-DSA, a post-quantum signature.**
   - Effect: An ML-DSA key in `sign_key`, `--vcon-resign-key` or `--vcon-forward-scitt-sign-key` signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` (FIPS 204, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)).
   - Effect: scitt-server 0.2.0 registers the `ML-DSA-65` statements under its default policy.
   - Limit: Encryption stays RSA or P-256: no final standard says how JOSE uses ML-KEM.
-  - Docs: [Sign with ML-DSA](docs/vcon.md#sign-with-ml-dsa)
+  - Docs: [Use a post-quantum signature](docs/vcon.md#use-a-post-quantum-signature)
 - **`--signature-algorithms` and `[signatures] algorithms` say which signatures count.**
   - Effect: A vCon signed with another algorithm is refused, and so is a signing key of another one; without the setting all count.
   - Effect: Logs, answers (`signature_algorithm`) and the SCITT record name the algorithm of each signature.
@@ -35,11 +50,6 @@ entry that carries them.
   - Effect: for a vCon store: `--vcon-forward-client-cert`, `--vcon-forward-client-key`, `--vcon-fetch-client-cert`, `--vcon-fetch-client-key`; a renewed pair needs no restart.
   - Limit: `[[vcon.enrich]]`, SCITT, a center's drill-downs and HEP over TLS present none.
   - Docs: [Give sipnab's own clients a certificate](docs/mtls.md#give-sipnabs-own-clients-a-certificate)
-- **`sipnab cert create` makes a certificate for a first try or a private network.**
-  - Effect: it writes `cert.pem`, `key.pem` (mode 0600) and `ca.pem` for the clients, prints the names and the expiry, and overwrites nothing.
-  - Effect: `--name` sets the names clients connect to, by default `localhost`, `127.0.0.1` and `::1`; `--days` the lifetime, by default 365.
-  - Effect: a client that trusts `ca.pem` trusts this one certificate; the key that signed it is not kept.
-  - Docs: [Make a certificate](docs/auth.md#make-a-certificate)
 - **A TLS listener warns when its certificate has expired or soon expires.**
   - Effect: at the start, from 14 days before the end; the log line names the listener, the file and the date.
   - Docs: [Make a certificate](docs/auth.md#make-a-certificate)

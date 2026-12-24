@@ -46,6 +46,7 @@ fn stores() -> (
 
 /// `--api-plain-http`, `--mcp-plain-http` and `--metrics-plain-http`, for the
 /// tests that start a listener without a certificate.
+#[cfg(any(feature = "api", feature = "metrics", feature = "mcp-http"))]
 fn plain_http_on_loopback() -> sipnab::plain_http::PlainHttpListeners {
     let allowed = sipnab::plain_http::PlainHttp {
         on_loopback: true,

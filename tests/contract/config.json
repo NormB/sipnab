@@ -901,6 +901,10 @@
       "default": "`\"yellow\"`",
       "type": "string"
     },
+    "tls.allow_classical_tls": {
+      "default": "`true`",
+      "type": "boolean"
+    },
     "tls.profile": {
       "default": "`\"hybrid\"`",
       "type": "string"

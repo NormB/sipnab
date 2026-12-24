@@ -3436,6 +3436,28 @@ pub struct ListenerArgs {
     #[arg(help_heading = "Network listeners", long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
 
+    /// Let TLS peers in that have no post-quantum key exchange (ML-KEM, FIPS
+    /// 203), and TLS 1.2, even when `[tls] allow_classical_tls = false` says
+    /// not to. This is the default. Whoever records such a connection now can
+    /// read it once a quantum computer can break elliptic curves. The last of
+    /// `--allow-classical-tls` / `--no-classical-tls` typed wins.
+    #[arg(
+        help_heading = "Network listeners",
+        long,
+        overrides_with = "no_classical_tls"
+    )]
+    pub allow_classical_tls: bool,
+
+    /// Refuse every TLS peer, client or server, that has no post-quantum key
+    /// exchange: only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768.
+    /// Sets `[tls] allow_classical_tls` to false.
+    #[arg(
+        help_heading = "Network listeners",
+        long,
+        overrides_with = "allow_classical_tls"
+    )]
+    pub no_classical_tls: bool,
+
     /// Take `http://` in the URLs this run sends to, to this machine only:
     /// every address the URL's host resolves to must be loopback. For
     /// --vcon-forward-url, --vcon-fetch-url, --fleet-report-url and the
@@ -7999,6 +8021,19 @@ impl Cli {
     #[must_use]
     pub const fn tls_profile(&self, config: &crate::config::Config) -> crate::config::TlsProfile {
         crate::config::TlsProfile::effective(self.listener_args.tls_profile, config.tls.profile)
+    }
+
+    /// Whether a TLS peer without a post-quantum key exchange will do:
+    /// `--allow-classical-tls` / `--no-classical-tls` (the last typed), else
+    /// `[tls] allow_classical_tls`, else yes.
+    #[must_use]
+    pub fn allow_classical_tls(&self, config: &crate::config::Config) -> bool {
+        switch(
+            self.listener_args.allow_classical_tls,
+            self.listener_args.no_classical_tls,
+            config.tls.allow_classical_tls,
+            true,
+        )
     }
 
     /// The signature algorithms that count in this run:
@@ -16750,6 +16785,33 @@ mod tests {
             assert!(read(&parse(&[]), &cfg), "{on}: the key decides");
         }
         Ok(())
+    }
+
+    /// A classical key exchange is allowed by default, unlike what the other
+    /// switches turn on. The key decides without a flag, and the last flag
+    /// typed over the key.
+    #[test]
+    fn classical_tls_is_on_unless_the_key_or_the_last_flag_says_no() {
+        const YES: &str = "--allow-classical-tls";
+        const NO: &str = "--no-classical-tls";
+        for (key, args, want) in [
+            (None, &[][..], true),
+            (Some(true), &[], true),
+            (Some(false), &[], false),
+            (None, &[NO], false),
+            (Some(true), &[NO], false),
+            (Some(false), &[YES], true),
+            (None, &[YES, NO], false),
+            (Some(false), &[NO, YES], true),
+        ] {
+            let mut cfg = crate::config::Config::default();
+            cfg.tls.allow_classical_tls = key;
+            assert_eq!(
+                parse(args).allow_classical_tls(&cfg),
+                want,
+                "key {key:?}, flags {args:?}"
+            );
+        }
     }
 
     /// `--no-resolve` wins over every other way names get turned on.

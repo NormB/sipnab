@@ -76,6 +76,15 @@
           "value": "<TARGET:SURFACE[,SURFACE]>",
           "values": null
         },
+        "--allow-classical-tls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--allow-coredump": {
           "default": null,
           "env": null,
@@ -2231,6 +2240,15 @@
           "values": null
         },
         "--nat-issues": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-classical-tls": {
           "default": null,
           "env": null,
           "repeated": false,

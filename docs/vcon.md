@@ -1717,14 +1717,13 @@ certificate.
 - sipnab reads both, whichever key it signs with: `RS256` and `ES256`
   signatures, and `RSA-OAEP`, `ECDH-ES+A256KW` and `ECDH-ES` recipients.
 - From 0.6.0 on, choose an ML-DSA key for `sign_key` when a signature has to
-  hold against a quantum computer, such as in an archive that is kept for
-  many years. See [Sign with ML-DSA](#sign-with-ml-dsa).
+  hold against a quantum computer, such as in an archive you keep for
+  many years. See [Use a post-quantum signature](#use-a-post-quantum-signature).
 
-#### Sign with ML-DSA
+#### Use a post-quantum signature
 
-RSA and ECDSA signatures can be forged by whoever has a large quantum
-computer. ML-DSA ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) is
-made to resist one. From 0.6.0 on, sipnab signs with it wherever it signs a
+Whoever has a large quantum computer can forge RSA and ECDSA signatures. ML-DSA
+([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)) resists one. From 0.6.0 on, sipnab signs with it wherever it signs a
 vCon or a statement: `sign_key` of a rule, `--vcon-resign-key` and
 `--vcon-forward-scitt-sign-key`. It verifies it wherever it reads a signature.
 
@@ -1737,7 +1736,7 @@ openssl req -x509 -newkey ML-DSA-65 -noenc -days 365 -subj "/CN=sipnab signer" -
 - The key decides the algorithm: `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, the
   JOSE names of [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html). The
   certificate is as [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html)
-  describes. A key file with the seed, the expanded key or both is read.
+  describes. sipnab reads a key file with the seed, the expanded key or both.
 - `ML-DSA-65` is a good first choice. `ML-DSA-87` is stronger and larger.
 - The signature is larger: 3309 bytes for `ML-DSA-65`, against 256 bytes for
   RSA with 2048 bits. The certificate in `x5c` grows too.
@@ -1763,16 +1762,16 @@ signature that a quantum computer can forge:
 algorithms = ["ML-DSA-65", "ML-DSA-87"]
 ```
 
-- **A signed vCon** whose signature uses another algorithm is refused, and the
-  message names the algorithm and the setting. It is never read as if it had
-  no signature.
-  - Where a vCon has several signatures, one that is allowed and verifies is
+- **sipnab refuses a signed vCon** whose signature uses another algorithm, and
+  the message names the algorithm and the setting. sipnab never reads it as if
+  it had no signature.
+  - Where a vCon has several signatures, one allowed signature that verifies is
     enough. The others count for nothing.
-  - The list judges the outermost signed layer. An old `RS256` vCon inside a
-    layer that ML-DSA signed is read, because the outer signature covers all
-    of its bytes.
-  - With `--vcon-signer-ca` or `--vcon-fetch-signer-ca`, the certificates of
-    the signer's chain have to be signed with an allowed algorithm too: `RS256`
+  - The list judges the outermost signed layer. sipnab reads an old
+    `RS256` vCon inside a layer that ML-DSA signed, because the outer signature
+    covers all of its bytes.
+  - With `--vcon-signer-ca` or `--vcon-fetch-signer-ca`, an allowed
+    algorithm must have signed the certificates of the signer's chain too: `RS256`
     stands for RSA signatures and `ES256` for ECDSA.
 - **A signing key** of another algorithm stops the run before anything is
   signed: `sign_key`, `--vcon-resign-key`, `--vcon-forward-scitt-sign-key`.
@@ -1971,7 +1970,7 @@ INFO sipnab::app::bootstrap: --vcon-resign: wrote 'archived.vcon.json'
 - **Sign an archive again with ML-DSA** and its old signatures hold against a
   quantum computer that comes later: the new signature covers the old
   container whole. Do it before that computer exists. See
-  [Sign with ML-DSA](#sign-with-ml-dsa).
+  [Use a post-quantum signature](#use-a-post-quantum-signature).
 - sipnab writes the result mode `0600`, and never replaces a file that exists.
 - It refuses an unsigned or encrypted input: section 6.2.3 re-signs the signed
   form.

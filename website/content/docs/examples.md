@@ -91,16 +91,21 @@ Each page's example is the program's code, unchanged.
 | `metrics` | The Prometheus exposition | [main.go](https://github.com/NormB/sipnab/blob/main/clients/go/metrics/main.go) | [metrics.mjs](https://github.com/NormB/sipnab/blob/main/clients/javascript/metrics.mjs) | [metrics.py](https://github.com/NormB/sipnab/blob/main/clients/python/metrics.py) |
 
 - Each REST program reads:
-  - the base URL from `SIPNAB_URL` (default `http://127.0.0.1:8080`),
+  - the base URL from `SIPNAB_URL` (default `https://127.0.0.1:8080`),
   - the token from `SIPNAB_API_KEY`.
 - `get-dialog`, `dialog-report` and `get-stream` take the Call-ID or SSRC as
   their first argument.
 
-Run one against a sipnab started with `--api 127.0.0.1:8080`:
+Run one against a sipnab started with `--api 127.0.0.1:8080` and the
+certificate that `sipnab cert create --dir tls` makes. The two variables make
+the programs trust it: `SSL_CERT_FILE` for Python and Go, `NODE_EXTRA_CA_CERTS`
+for Node.js ([Trust the certificate in a
+client](@/docs/auth.md#trust-the-certificate-in-a-client)):
 
 ```bash
 # Run all of these, in order.
 export SIPNAB_API_KEY=my-secret-token
+export SSL_CERT_FILE="$PWD/tls/ca.pem" NODE_EXTRA_CA_CERTS="$PWD/tls/ca.pem"
 python3 clients/python/list_dialogs.py
 (cd clients/go && go run ./list-dialogs)
 node clients/javascript/list-dialogs.mjs
@@ -185,16 +190,22 @@ is the proxy's view and
 the relay's. Each server runs until you stop it, so start each in its own
 terminal, with the same `SIPNAB_API_KEY` exported in each.
 
+The server here presents the certificate that `sipnab cert create --dir tls`
+makes, and its clients trust `tls/ca.pem`. Make it once:
+[Make a certificate](@/docs/auth.md#make-a-certificate).
+
 Start the proxy's sipnab:
 
 ```bash
-sipnab -N --node-name proxy -I tests/fixtures/opensips-proxy-signaling.pcap --api 127.0.0.1:8083
+sipnab -N --node-name proxy -I tests/fixtures/opensips-proxy-signaling.pcap --api 127.0.0.1:8083 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 Start the relay's sipnab:
 
 ```bash
-sipnab -N --node-name relay -I tests/fixtures/rtpengine-opensips-ng.pcap --api 127.0.0.1:8084
+sipnab -N --node-name relay -I tests/fixtures/rtpengine-opensips-ng.pcap --api 127.0.0.1:8084 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 Then write the key to a file and join the two:
@@ -202,13 +213,13 @@ Then write the key to a file and join the two:
 ```bash
 # Run all of these, in order.
 printf '%s\n' "$SIPNAB_API_KEY" > api.key
-python3 clients/python/leg_correlate.py --key-file api.key --proxy http://127.0.0.1:8083 --relay http://127.0.0.1:8084
+SSL_CERT_FILE=tls/ca.pem python3 clients/python/leg_correlate.py --key-file api.key --proxy https://127.0.0.1:8083 --relay https://127.0.0.1:8084
 ```
 
 ```text
-proxy  proxy            http://127.0.0.1:8083
+proxy  proxy            https://127.0.0.1:8083
        dialogs=1     streams=0
-relay  relay            http://127.0.0.1:8084
+relay  relay            https://127.0.0.1:8084
        dialogs=0     streams=2
 
 Call-ID                  State       Code  Strm  Pkts    Codec      MOS   2-way
@@ -344,7 +355,8 @@ Start the collector in its own terminal, with `SIPNAB_API_KEY` exported. It
 runs until you stop it:
 
 ```bash
-sipnab -N --node-name collector --hep-listen 127.0.0.1:9061 --api 127.0.0.1:8085
+sipnab -N --node-name collector --hep-listen 127.0.0.1:9061 --api 127.0.0.1:8085 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 Replay the first capture as capture ID 101:
@@ -362,7 +374,7 @@ sipnab -N -I tests/fixtures/sip_call.pcap --hep-send 127.0.0.1:9061 --hep-id 102
 Read the roster:
 
 ```bash
-SIPNAB_URL=http://127.0.0.1:8085 python3 clients/python/hep_senders.py
+SSL_CERT_FILE=tls/ca.pem SIPNAB_URL=https://127.0.0.1:8085 python3 clients/python/hep_senders.py
 ```
 
 ```text
@@ -535,13 +547,14 @@ whose answer waited 31.5 seconds. `--ack-timeout 5` makes that call count.
 Start the server in its own terminal, with `SIPNAB_API_KEY` exported:
 
 ```bash
-sipnab -N --ack-timeout 5 -I tests/pcap-samples/sip-problem-call.pcap -I tests/fixtures/sip-answered-never-acked.pcap --api 127.0.0.1:8086
+sipnab -N --ack-timeout 5 -I tests/pcap-samples/sip-problem-call.pcap -I tests/fixtures/sip-answered-never-acked.pcap --api 127.0.0.1:8086 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem
 ```
 
 Then run the program:
 
 ```bash
-SIPNAB_URL=http://127.0.0.1:8086 python3 clients/python/failed_calls.py
+SSL_CERT_FILE=tls/ca.pem SIPNAB_URL=https://127.0.0.1:8086 python3 clients/python/failed_calls.py
 ```
 
 ```text
@@ -690,7 +703,9 @@ It answers as `tfps_ctl --json` does and keeps its block list in the file
 `SIPNAB_API_KEY` exported and a signing key in `signing.key`:
 
 ```bash
-FAKE_TFPS_STATE=tfps-block-list.json sipnab -N -I tests/fixtures/sip-scanner-and-register-flood.pcap --api 127.0.0.1:8087 --api-signing-key-file signing.key --allow-action tfps:rest --journal-dir journal --tfps-ctl clients/python/tests/fake_tfps_ctl.py
+FAKE_TFPS_STATE=tfps-block-list.json sipnab -N -I tests/fixtures/sip-scanner-and-register-flood.pcap --api 127.0.0.1:8087 \
+  --api-tls-cert tls/cert.pem --api-tls-key tls/key.pem \
+  --api-signing-key-file signing.key --allow-action tfps:rest --journal-dir journal --tfps-ctl clients/python/tests/fake_tfps_ctl.py
 ```
 
 Mint the actions token from the same key and run the program:
@@ -698,7 +713,7 @@ Mint the actions token from the same key and run the program:
 ```bash
 # Run all of these, in order.
 export SIPNAB_ACTION_TOKEN=$(sipnab --mint-token --token-scope actions --token-id scanner-ban --api-signing-key-file signing.key)
-SIPNAB_URL=http://127.0.0.1:8087 python3 clients/python/scanner_ban.py tests/fixtures/sip-scanner-and-register-flood.pcap --ttl 600 --reg-flood-threshold 10
+SSL_CERT_FILE=tls/ca.pem SIPNAB_URL=https://127.0.0.1:8087 python3 clients/python/scanner_ban.py tests/fixtures/sip-scanner-and-register-flood.pcap --ttl 600 --reg-flood-threshold 10
 ```
 
 It prints the same four lines as above, and the stand-in's block list holds
@@ -892,7 +907,7 @@ async def call(name: str, arguments: dict):
 ```bash
 # Run all of these, in order.
 sipnab --mint-token --token-scope read --token-id agent-a --mcp-signing-key-file /etc/sipnab/mcp.key --mcp-token-ttl 900 >agent.token
-python3 clients/python/agent_triage.py --url http://127.0.0.1:8731 --token-file agent.token
+SSL_CERT_FILE=tls/ca.pem python3 clients/python/agent_triage.py --url https://127.0.0.1:8731 --token-file agent.token
 ```
 
 - Over HTTP the program prints the same lines as over stdio.
@@ -910,7 +925,7 @@ calls the findings name. It then asks:
 - `build_evidence_package` for one directory holding them,
 - `generate_repro` for a SIPp scenario per call, pinning the Request-URI.
 
-sipnab writes both under `--mcp-file-root`, and never over a name already
+sipnab writes both under `--mcp-file-root`, with `--mcp-allow-export`, and never over a name already
 taken. The program reads the files back rather than trusting either answer:
 
 <!-- snippet: clients/python/evidence_handoff.py#package-check -->

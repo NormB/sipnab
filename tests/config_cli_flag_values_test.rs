@@ -2477,6 +2477,8 @@ static SPECS: &[Spec] = &[
         ],
     ),
     ("tls-profile", Kind::Choice, &[]),
+    ("allow-classical-tls", Kind::Switch, &[]),
+    ("no-classical-tls", Kind::Switch, &[]),
     ("signature-algorithms", Kind::Choice, &[]),
     (
         "hep-id",
@@ -4335,6 +4337,7 @@ fn fingerprint(cli: &sipnab::cli::Cli, config: &sipnab::config::Config) -> Strin
         format!("{:?}", cli.plain_http(config)),
         format!("{:?}", cli.tls_settings_problem(config)),
         format!("{:?}", cli.tls_profile(config)),
+        format!("{:?}", cli.allow_classical_tls(config)),
         format!("{:?}", cli.signature_algorithms(config)),
         format!("{:?}", cli.api_peer_rate_limit(config)),
         format!("{:?}", cli.tracked_peer_capacity(config)),
@@ -4460,6 +4463,12 @@ fn fingerprint(cli: &sipnab::cli::Cli, config: &sipnab::config::Config) -> Strin
 /// fails until its resolver is added there (or it is listed here with the
 /// test that proves it).
 const PRECEDENCE_ELSEWHERE: &[(&str, &str)] = &[
+    // On is the default, so the key written as `true` changes nothing; the
+    // resolver's test turns it off and on again.
+    (
+        "allow-classical-tls",
+        "src/cli.rs classical_tls_is_on_unless_the_key_or_the_last_flag_says_no",
+    ),
     // The fleet member's settings resolve into the member's plan, which no
     // startup output shows; `a_member_plan_is_resolved_and_checked` in
     // src/app/fleet_member.rs proves each flag overrides its key.

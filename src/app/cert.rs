@@ -10,11 +10,14 @@
 //! `ca.pem` trusts this one server certificate, and whoever gets hold of
 //! `key.pem` can sign nothing with it.
 //!
-//! The keys are ECDSA on P-256 and the signatures ECDSA with SHA-256.
+//! It does so twice: once with ML-DSA-65 ([FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)),
+//! and once with ECDSA on P-256 for the clients that have no ML-DSA in TLS.
+//! Each file then holds both, the classical one first, because a program that
+//! reads one certificate and one key from a file reads the first.
 
 use std::path::{Path, PathBuf};
 
-use crate::cli::cert_args::{CertCli, CertCommand, DEFAULT_NAMES};
+use crate::cli::cert_args::{CertAlgorithm, CertCli, CertCommand, DEFAULT_NAMES};
 
 /// The file in `--dir` that clients trust: the authority's certificate.
 const CA_FILE: &str = "ca.pem";
@@ -38,6 +41,8 @@ struct Created {
     names: Vec<String>,
     /// The day it expires, at 00:00 UTC.
     expires: chrono::NaiveDate,
+    /// Which certificates are in the files.
+    algorithm: CertAlgorithm,
 }
 
 /// `sipnab cert ...`, with `args` as its whole command line, the first being
@@ -49,9 +54,14 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         Ok(cli) => cli,
         Err(e) => return crate::output::stdout::clap_exit_code(&e),
     };
-    let CertCommand::Create { name, dir, days } = cli.command;
+    let CertCommand::Create {
+        name,
+        dir,
+        days,
+        algorithm,
+    } = cli.command;
     let today = chrono::Utc::now().date_naive();
-    match create(&name, &dir, days, today) {
+    match create(&name, &dir, days, algorithm, today) {
         Ok(made) => i32::from(!super::batch::write_stdout(&report(&made))),
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "sipnab cert create: {e}");
@@ -68,10 +78,20 @@ fn report(made: &Created) -> String {
         .names
         .first()
         .map_or_else(String::new, |n| bracketed(n));
+    let algorithm = match made.algorithm {
+        CertAlgorithm::Both => {
+            "ML-DSA-65 (post-quantum, FIPS 204), and ECDSA P-256 for clients without ML-DSA"
+        }
+        CertAlgorithm::MlDsa65 => {
+            "ML-DSA-65 (post-quantum, FIPS 204); a client without ML-DSA cannot connect"
+        }
+        CertAlgorithm::Es256 => "ECDSA P-256 (classical)",
+    };
     format!(
         "certificate  {cert}\n\
          private key  {key} (mode 0600; keep it on this machine)\n\
          for clients  {ca}\n\
+         algorithm    {algorithm}\n\
          names        {names}\n\
          expires      {expires} 00:00 UTC\n\
          \n\
@@ -105,6 +125,7 @@ fn create(
     names: &[String],
     dir: &Path,
     days: u32,
+    algorithm: CertAlgorithm,
     today: chrono::NaiveDate,
 ) -> Result<Created, String> {
     let mut wanted: Vec<String> = Vec::new();
@@ -137,8 +158,19 @@ fn create(
             return Err(exists(path));
         }
     }
-    let pem = signed(&wanted, today, expires)
-        .map_err(|e| format!("could not make the certificate: {e}"))?;
+    let keys: &[&'static rcgen::SignatureAlgorithm] = match algorithm {
+        CertAlgorithm::Both => &[&rcgen::PKCS_ECDSA_P256_SHA256, &rcgen::PKCS_ML_DSA_65],
+        CertAlgorithm::MlDsa65 => &[&rcgen::PKCS_ML_DSA_65],
+        CertAlgorithm::Es256 => &[&rcgen::PKCS_ECDSA_P256_SHA256],
+    };
+    let mut pem = Pem::default();
+    for &key in keys {
+        let one = signed(&wanted, key, today, expires)
+            .map_err(|e| format!("could not make the certificate: {e}"))?;
+        pem.ca.push_str(&one.ca);
+        pem.cert.push_str(&one.cert);
+        pem.key.push_str(&one.key);
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("--dir '{}': {e}", dir.display()))?;
     // The certificate last: where it is, the other two are.
     let mut written: Vec<&Path> = Vec::new();
@@ -161,6 +193,7 @@ fn create(
         key,
         names: wanted,
         expires,
+        algorithm,
     })
 }
 
@@ -174,20 +207,23 @@ fn exists(path: &Path) -> String {
 }
 
 /// The three files' contents.
+#[derive(Default)]
 struct Pem {
-    /// The authority's certificate.
+    /// The certificate of each authority.
     ca: String,
-    /// The server certificate.
+    /// Each server certificate.
     cert: String,
-    /// The server certificate's private key.
+    /// The private key of each server certificate.
     key: String,
 }
 
-/// An authority, and the certificate for `names` it signs. Both are valid
+/// An authority, and the certificate for `names` it signs, each with a key
+/// for `algorithm`. Both are valid
 /// from the day before `today`, so a client whose clock is behind takes them
 /// at once.
 fn signed(
     names: &[String],
+    algorithm: &'static rcgen::SignatureAlgorithm,
     today: chrono::NaiveDate,
     expires: chrono::NaiveDate,
 ) -> Result<Pem, rcgen::Error> {
@@ -215,13 +251,20 @@ fn signed(
         Ok(params)
     };
 
-    let mut authority = params(&[], "sipnab cert create authority")?;
+    // The two authorities of one run have two names, so that a client that
+    // looks an issuer up by its name finds one.
+    let mut authority = params(
+        &[],
+        if algorithm == &rcgen::PKCS_ML_DSA_65 {
+            "sipnab cert create authority, ML-DSA-65"
+        } else {
+            "sipnab cert create authority"
+        },
+    )?;
     authority.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     authority.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-    let authority = rcgen::CertifiedIssuer::self_signed(
-        authority,
-        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
-    )?;
+    let authority =
+        rcgen::CertifiedIssuer::self_signed(authority, KeyPair::generate_for(algorithm)?)?;
 
     let mut server = params(names, names.first().map_or("", String::as_str))?;
     server.is_ca = IsCa::ExplicitNoCa;
@@ -229,7 +272,7 @@ fn signed(
     server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     // Tells apart the authorities of two runs, which have one name.
     server.use_authority_key_identifier_extension = true;
-    let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let key = KeyPair::generate_for(algorithm)?;
     let cert = server.signed_by(&key, &authority)?;
     Ok(Pem {
         ca: authority.pem(),
@@ -274,7 +317,7 @@ mod tests {
         let dir = root.path().join("tls");
         let today = chrono::Utc::now().date_naive();
         for bad in ["https://capture.example.net", "host:8443", "a b", ""] {
-            let got = create(&[bad.to_string()], &dir, 1, today);
+            let got = create(&[bad.to_string()], &dir, 1, CertAlgorithm::Both, today);
             assert!(got.is_err_and(|e| e.contains("--name")), "{bad:?}");
             assert!(!dir.exists(), "{bad:?} wrote something");
         }
@@ -288,7 +331,7 @@ mod tests {
         for there in [CERT_FILE, SERVER_KEY_FILE, CA_FILE] {
             let dir = tempfile::tempdir()?;
             std::fs::write(dir.path().join(there), "mine")?;
-            let got = create(&[], dir.path(), 1, today);
+            let got = create(&[], dir.path(), 1, CertAlgorithm::Both, today);
             assert!(got.is_err_and(|e| e.contains("exists")), "{there}");
             assert_eq!(std::fs::read(dir.path().join(there))?, b"mine", "{there}");
             assert_eq!(std::fs::read_dir(dir.path())?.count(), 1, "{there}");

@@ -140,6 +140,12 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
   group.
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
+- **`--no-classical-tls`**, or `[tls] allow_classical_tls = false`, refuses
+  every peer without a post-quantum key exchange, on listeners and on sipnab's
+  own connections. It leaves TLS 1.3 with X25519MLKEM768 or
+  SecP256r1MLKEM768, and no fallback. The tests are in
+  `src/tls_files/post_quantum_tests.rs` and `tests/tls_profile_test.rs`
+  ([Refuse a classical key exchange](docs/post-quantum-tls.md#refuse-a-classical-key-exchange)).
 
 The cipher suites under `hybrid` are AES-GCM and ChaCha20-Poly1305.
 `--tls-profile approved` leaves out X25519 alone and ChaCha20-Poly1305, which
@@ -173,7 +179,7 @@ These parts stay classical under the `hybrid` profile:
 
 | Item | Why it stays classical |
 |---|---|
-| Server and client certificates (RSA, ECDSA, Ed25519) | Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026), and aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
+| Server and client certificates (RSA, ECDSA, Ed25519) | With an ML-DSA key (FIPS 204) a certificate is post-quantum: `sipnab cert create` makes one, a listener serves it beside a classical one, and sipnab takes one from a peer ([A post-quantum certificate](docs/post-quantum-tls.md#a-post-quantum-certificate)). The classical ones stay for peers without ML-DSA. Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026), and aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
 | Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
 | TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |

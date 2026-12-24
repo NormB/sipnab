@@ -1050,6 +1050,7 @@ forwarder, `sipnab g729 install` and every other HTTPS client
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `profile` | string | `"hybrid"` | `"hybrid"`: TLS 1.3 and 1.2, X25519MLKEM768 first with classical groups after it. `"approved"`, from 0.6.0 on: the same without X25519 alone and ChaCha20-Poly1305; [a later release makes it the default](post-quantum-tls.md#the-coming-default). `"cnsa2"`: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; sipnab refuses a peer that does not agree them, and a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. Another value stops sipnab at startup with an error that names it. Flag: `--tls-profile` |
+| `allow_classical_tls` | boolean | `true` | From 0.6.0 on. `false`: refuse every TLS peer, client or server, that has no post-quantum key exchange (ML-KEM, FIPS 203). Leaves TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768, under `hybrid` and `approved`; `cnsa2` has no classical group whatever this says. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange). Flags: `--no-classical-tls`, `--allow-classical-tls` |
 
 ```toml
 [tls]
