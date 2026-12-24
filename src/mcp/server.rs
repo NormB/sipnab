@@ -10990,7 +10990,7 @@ impl ServerHandler for SipnabMcp {
     ///
     /// A resource read and a completion are not tool calls and do not pass
     /// through here. They take the same rate limit, concurrency permit and
-    /// audit line in [`Self::limited_request`]. Neither needs a scope: both
+    /// audit line in `limited_request`. Neither needs a scope: both
     /// only read.
     ///
     /// One line per call, emitted AFTER dispatch so it can carry the outcome:
