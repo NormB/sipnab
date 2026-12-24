@@ -1125,8 +1125,9 @@ fn the_advertisement_exemption_requires_the_site_to_name_the_newest_tag() -> Res
         is_advertisement(&ads, tag, tag),
         "the exemption must fire for the release flow's own second phase"
     );
-    // Same files, but the site is a release behind: ordinary work.
-    let behind = (tag.0, tag.1, tag.2.saturating_sub(1));
+    // Same files, but the site names an older release: ordinary work. No tag is
+    // 0.0.0, so this is older than every tag, one that ends in `.0` included.
+    let behind = (0, 0, 0);
     assert!(
         !is_advertisement(&ads, behind, tag),
         "a commit touching the advertisement files while the site still names \
