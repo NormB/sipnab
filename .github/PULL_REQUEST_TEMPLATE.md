@@ -25,6 +25,7 @@
 - [ ] `CHANGELOG.md` has an entry under `## [Unreleased]` for a user-visible change
 - [ ] Security impact considered against the trust boundaries in [threat-model.md](../docs/threat-model.md)
 - [ ] No secrets, private hostnames, addresses or home paths in the diff
+- [ ] The change follows the [AI policy](https://github.com/NormB/sipnab/blob/main/AI_POLICY.md)
 - [ ] Any new analysis claim is honest and backed by the implementation (cite the RFC/ITU standard where relevant)
 - [ ] **Who reads this, and is that where it's written?** If the change adds a
       caveat, a limit or a disclosure, check it lands where its consumer looks —

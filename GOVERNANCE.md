@@ -14,7 +14,9 @@ state instead of copying them, so each rule lives in one place.
 | Contributor | Anyone whose pull request merges | Propose changes through pull requests and issues |
 
 `.github/CODEOWNERS` names the maintainer as the owner of every path, so
-GitHub requests a review from the maintainer on every pull request.
+GitHub requests a review from the maintainer on every pull request. That
+request does not block a merge, and the maintainer does not read every change:
+[AI_POLICY.md](AI_POLICY.md) says who reviews.
 
 ## Becoming a committer
 
@@ -86,5 +88,5 @@ reporting channels, the response timeline and the scope.
 ## Changing this document
 
 A change to this page is a pull request like any other, and the maintainer
-reviews it. A change to a role, or to who holds one, updates this page and
+decides on it. A change to a role, or to who holds one, updates this page and
 [MAINTAINERS.md](MAINTAINERS.md) in the same pull request.

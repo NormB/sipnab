@@ -379,6 +379,11 @@ output.
 
 The minimum supported Rust version is 1.99.
 
+## AI policy
+
+[AI_POLICY.md](https://github.com/NormB/sipnab/blob/main/AI_POLICY.md) says how
+AI coding agents take part in the project this crate belongs to.
+
 ## License
 
 You may use the code in this crate under either of

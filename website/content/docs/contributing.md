@@ -30,6 +30,9 @@ By participating in this project you agree to abide by the
 [GOVERNANCE.md](https://github.com/NormB/sipnab/blob/main/GOVERNANCE.md) says who holds which role, how someone becomes
 a committer and how the project makes decisions.
 
+[AI_POLICY.md](https://github.com/NormB/sipnab/blob/main/AI_POLICY.md) says how AI coding agents take part in the project
+and who is responsible for their work.
+
 ## Your first change
 
 - The
@@ -1362,7 +1365,8 @@ tests/openssf_badge_test.rs holds the quote to this line, so its wording stays. 
 
 ## Code review
 
-A reviewer reads every change to `main` before it merges. This section says:
+A change to `main` goes through a review and the required checks before it
+merges. The reviewer can be an AI coding agent. This section says:
 
 - who reviews it,
 - how,
@@ -1374,19 +1378,22 @@ it.
 
 ### Who reviews
 
-The maintainer listed in [MAINTAINERS.md](https://github.com/NormB/sipnab/blob/main/MAINTAINERS.md) reviews every pull
-request. [`.github/CODEOWNERS`](https://github.com/NormB/sipnab/blob/main/.github/CODEOWNERS) assigns the whole tree
-(`*  @NormB`). So GitHub requests that review automatically when a pull request
-opens.
+- **AI coding agents** review each other's work, as
+  [AI_POLICY.md](https://github.com/NormB/sipnab/blob/main/AI_POLICY.md) says.
+- **The maintainer** listed in [MAINTAINERS.md](https://github.com/NormB/sipnab/blob/main/MAINTAINERS.md) does not read
+  every change before it reaches `main`. The maintainer sets the rules and the
+  quality standards, decides what the project builds, and takes full
+  responsibility for everything merged.
 
-sipnab has one maintainer today. So nobody else can review changes the
-maintainer writes.
+Every change goes through the same pull request, the same checklist and the
+same required checks, whoever wrote it.
 
-- Those changes go through the same pull request, the same checklist and the
-  same required checks as a contribution from anyone.
-- The maintainer reviews the diff before merging.
-- Branch protection on `main` therefore requires zero approving reviews.
-  Requiring one would block every change the only maintainer makes.
+- [`.github/CODEOWNERS`](https://github.com/NormB/sipnab/blob/main/.github/CODEOWNERS) assigns the whole tree
+  (`*  @NormB`). So GitHub requests a review from the maintainer when a pull
+  request opens. That request does not block the merge.
+- Branch protection on `main` requires zero approving reviews. sipnab has one
+  maintainer today, and requiring one would block every change the only
+  maintainer makes.
 - When a second maintainer joins (see
   [Getting commit access](https://github.com/NormB/sipnab/blob/main/MAINTAINERS.md#getting-commit-access)), the
   requirement becomes one approving review from someone other than the author.

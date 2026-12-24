@@ -6,7 +6,8 @@
 
 One maintainer, owning the whole tree. `.github/CODEOWNERS` says the same thing
 in the form GitHub reads: `*  @NormB`, so every pull request requests that
-review automatically.
+review automatically. The maintainer does not read every change before it
+merges: [AI_POLICY.md](AI_POLICY.md) says who reviews and who is responsible.
 
 ## What that means for you
 

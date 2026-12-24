@@ -22,8 +22,9 @@
 //!   where a vulnerability is reported. It links the rules `MAINTAINERS.md`
 //!   and `SECURITY.md` already state instead of copying them, and the pages a
 //!   contributor reads first link it.
-//! - AI policy: `README.md` links `AI_POLICY.md`, which links the No AI Slop
-//!   manifesto and names no AI product or company.
+//! - AI policy: every page a reader or a contributor starts from links
+//!   `AI_POLICY.md`, which links the No AI Slop manifesto and names no AI
+//!   product or company.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -450,11 +451,89 @@ fn ai_product_words(text: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// The policy's address for a page read outside the repository's own tree.
+const AI_POLICY_URL: &str = "https://github.com/NormB/sipnab/blob/main/AI_POLICY.md";
+
+/// The pages that link the policy, each with the target that works where the
+/// page is read: crates.io shows a crate's README alone, and GitHub copies the
+/// template into a pull request, so a relative link there leads nowhere.
+const AI_POLICY_LINKS: &[(&str, &str)] = &[
+    ("README.md", "AI_POLICY.md"),
+    ("CONTRIBUTING.md", "AI_POLICY.md"),
+    (".github/PULL_REQUEST_TEMPLATE.md", AI_POLICY_URL),
+    ("crates/g729/README.md", AI_POLICY_URL),
+    ("crates/sipnab-bpf-types/README.md", AI_POLICY_URL),
+];
+
 #[test]
-fn s18_readme_links_ai_policy_md() -> Result<(), TestError> {
+fn s18_every_starting_page_links_ai_policy_md() -> Result<(), TestError> {
+    for (page, target) in AI_POLICY_LINKS {
+        assert!(
+            gov::links_to(&read(page)?, target),
+            "{page} must link {target}"
+        );
+    }
+    Ok(())
+}
+
+/// Sentences that say a person reads each change before it merges. The policy
+/// says the maintainer does not, so no page beside it may say so.
+const EVERY_CHANGE_READ: &[&str] = &[
+    "maintainer reviews every",
+    "reviews every pull request",
+    "that the maintainer reviews",
+    "maintainer reviews the diff",
+    "reviewer reads every change",
+];
+
+#[test]
+fn s21_no_page_says_the_maintainer_reads_every_change() -> Result<(), TestError> {
+    let flat = |page: &str| -> Result<String, TestError> {
+        Ok(read(page)?.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
     assert!(
-        gov::links_to(&read("README.md")?, "AI_POLICY.md"),
-        "README.md must link AI_POLICY.md"
+        flat("AI_POLICY.md")?
+            .contains("The maintainer does not read every change before it reaches `main`."),
+        "AI_POLICY.md must say how far the maintainer reads changes"
+    );
+    for page in [
+        "AI_POLICY.md",
+        "README.md",
+        "CONTRIBUTING.md",
+        "GOVERNANCE.md",
+        "MAINTAINERS.md",
+        "SECURITY.md",
+        "SUPPORT.md",
+        "ROADMAP.md",
+        "docs/assurance-case.md",
+        "docs/internals/build-ci-release.md",
+    ] {
+        let text = flat(page)?;
+        for claim in EVERY_CHANGE_READ {
+            assert!(
+                !text.contains(claim),
+                "{page} says {claim:?}, and AI_POLICY.md says the maintainer does not read \
+                 every change"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Every page of the site carries the footer of `base.html`, so the link
+/// there reaches a reader who never opens the repository.
+#[test]
+fn s18_the_site_footer_links_ai_policy_md() -> Result<(), TestError> {
+    let base = read("website/templates/base.html")?;
+    let (_, footer) = base
+        .split_once("{% block footer %}")
+        .ok_or("base.html has a footer block")?;
+    let (footer, _) = footer
+        .split_once("{% endblock footer %}")
+        .ok_or("the footer block ends")?;
+    assert!(
+        footer.contains("href=\"{{ config.extra.github_url }}/blob/main/AI_POLICY.md\""),
+        "the site footer must link AI_POLICY.md"
     );
     Ok(())
 }
