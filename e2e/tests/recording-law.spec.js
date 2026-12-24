@@ -70,9 +70,14 @@ for (const viewport of VIEWPORTS) {
       expect(box.y).toBeGreaterThanOrEqual(nav.y + nav.height - 1);
       expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
       expect(box.y + box.height).toBeLessThanOrEqual(hero.y + 1);
-      // Full width: the band runs edge to edge.
-      expect(box.x).toBeLessThanOrEqual(1);
-      expect(box.width).toBeGreaterThanOrEqual(viewport.width - 1);
+      // As wide as the page's content: its edges are the bar's.
+      const bar = await page.locator('.nav-inner').evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        const s = getComputedStyle(e);
+        return { left: r.left + parseFloat(s.paddingLeft), right: r.right - parseFloat(s.paddingRight) };
+      });
+      expect(box.x).toBeLessThanOrEqual(bar.left + 1);
+      expect(box.x + box.width).toBeGreaterThanOrEqual(bar.right - 1);
     });
 
     for (const url of PAGES) {

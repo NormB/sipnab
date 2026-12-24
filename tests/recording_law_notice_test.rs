@@ -465,13 +465,13 @@ fn base_findings(base: &str) -> Vec<String> {
     if raw.contains("<script") || raw.contains("<button") {
         found.push("the strip carries a script or a button".to_owned());
     }
-    // The link in the bar itself: among the bar's own links, before the Docs
-    // menu opens, and so not an entry of that menu.
+    // The link in the bar itself: among the bar's own links, after the Docs
+    // menu's last entry, and so not an entry of that menu.
     let nav = nav_end.map_or("", |end| &base[..end]);
     let bar = nav
         .split_once("id=\"nav-links\">")
-        .and_then(|(_, links)| links.split_once("<div class=\"nav-drop\""))
-        .map_or("", |(bar, _)| bar);
+        .and_then(|(_, links)| links.split_once("class=\"nav-drop-all\""))
+        .map_or("", |(_, bar)| bar);
     if !bar.contains(NAV_LINK) || !bar.contains(NAV_PAGE) {
         found.push(
             "the navigation bar has no \"Recording law\" link beside the Docs menu".to_owned(),
@@ -749,12 +749,12 @@ const HOME: &str = concat!(
 /// A base template with the strip and the navigation link in place.
 const BASE_PAGE: &str = concat!(
     "{% block nav %}\n<nav>\n<div class=\"nav-links\" id=\"nav-links\">\n",
+    "<div class=\"nav-drop\" id=\"nav-drop\">\n",
+    "<a class=\"nav-drop-all\" href=\"x\">All docs &rarr;</a>\n</div>\n",
     "{% set law = get_page(path=\"docs/recording-law.md\") %}\n",
     "<a href=\"{{ law.permalink }}\" {% if current_path is defined and ",
     "current_path == law.path %}class=\"active\" aria-current=\"page\"{% endif %}>",
     "Recording law</a>\n",
-    "<div class=\"nav-drop\" id=\"nav-drop\">\n",
-    "<a class=\"nav-drop-all\" href=\"x\">All docs &rarr;</a>\n</div>\n",
     "</div>\n</nav>\n{% endblock nav %}\n",
     "<main id=\"main\">\n",
     "<aside class=\"law-strip\" role=\"note\" aria-label=\"Recording law notice\">\n",
@@ -928,11 +928,11 @@ fn a_strip_that_says_something_else_is_found() {
 
 #[test]
 fn a_navigation_bar_whose_only_link_is_in_the_docs_menu_is_found() {
-    let (head, tail) = BASE_PAGE.split_once("{% set law").unwrap_or_default();
-    let (link, rest) = tail
-        .split_once("<div class=\"nav-drop\" id=\"nav-drop\">\n")
-        .unwrap_or_default();
-    let base = format!("{head}<div class=\"nav-drop\" id=\"nav-drop\">\n{{% set law{link}{rest}");
+    let all = "<a class=\"nav-drop-all\"";
+    let (head, tail) = BASE_PAGE.split_once(all).unwrap_or_default();
+    let (menu_end, tail) = tail.split_once("{% set law").unwrap_or_default();
+    let (link, rest) = tail.split_once("</div>").unwrap_or_default();
+    let base = format!("{head}{{% set law{link}{all}{menu_end}</div>{rest}");
     assert_eq!(
         base_findings(&base),
         ["the navigation bar has no \"Recording law\" link beside the Docs menu"],

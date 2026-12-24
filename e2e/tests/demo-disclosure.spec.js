@@ -19,9 +19,9 @@ const { test, expect } = require('@playwright/test');
 
 test('the hero offers the zero-install analyzer above the fold', async ({ page }) => {
   await page.goto('/');
-  const cta = page.locator('.hero-actions a[href$="/analyze/"]');
+  const cta = page.locator('.hero-try a[href$="/analyze/"]');
   await expect(cta).toBeVisible();
-  await expect(page.locator('.hero-actions-note')).toContainText(/in your browser/i);
+  await expect(page.locator('.hero-try-note')).toContainText(/in your browser/i);
 });
 
 test('the disclosure hides the collapsed tabs and roving respects it', async ({ page }) => {

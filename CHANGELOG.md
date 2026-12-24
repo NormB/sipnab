@@ -40,6 +40,10 @@ entry that carries them.
 - **`--analyze` lists a declined call as a request failure, not a server failure.**
   - Effect: `600`, `603`, `607` and `608` count under `request_failure`; `5xx` and the other `6xx` stay `server_failure`.
   - Docs: [Examples](docs/examples.md)
+- **sipnab.com has the same frame as vcon-server.com and scitt-server.com.**
+  - Effect: The bar starts with Get started and Docs and ends with GitHub and the search.
+  - Effect: The home page opens with the headline, three buttons and the install command.
+  - Effect: The footer groups its links as Project, Source and Related projects, and its version links the release notes.
 
 ### Security
 

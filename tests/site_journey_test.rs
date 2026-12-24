@@ -598,7 +598,7 @@ fn homepage_offers_a_zero_install_path() -> Result<(), TestError> {
     );
 
     // A CTA, not a word buried in a sentence: it carries the button styling
-    // the other two hero actions use.
+    // the hero's three actions use.
     let cta_tag_at = hero.find("@/analyze/").ok_or("checked above")?;
     let tag_start = hero[..cta_tag_at]
         .rfind("<a ")
@@ -4532,13 +4532,13 @@ fn download_page_has_left_toc_sidebar_like_docs() -> Result<(), TestError> {
 // with no footer at all (no nav links, no license, no credits).
 // ---------------------------------------------------------------------------
 
-/// base.html renders .site-footer and no child template blanks the footer block away.
+/// base.html renders .foot and no child template blanks the footer block away.
 #[test]
 fn every_page_template_keeps_the_site_footer() -> Result<(), TestError> {
     let base = read("website/templates/base.html")?;
     assert!(
-        base.contains("class=\"site-footer\""),
-        "base.html no longer renders .site-footer"
+        base.contains("<footer class=\"foot\">"),
+        "base.html no longer renders .foot"
     );
 
     // A body of only whitespace OR Tera comments is still an empty footer: an
@@ -4575,11 +4575,9 @@ fn every_page_template_keeps_the_site_footer() -> Result<(), TestError> {
 }
 
 // ---------------------------------------------------------------------------
-// Sponsor/GitHub placement journey: the GitHub Sponsors heart and the GitHub
-// link belong ONLY in the footer — the top nav carries navigation and search,
-// nothing else. In the footer they render as icon links (svg + aria-label),
-// not as text, and the whole footer is ONE non-wrapping row: no
-// footer-top/footer-bottom tiers, no "Built with Rust" credit.
+// The frame sipnab.com shares with vcon-server.com and scitt-server.com: the
+// same first links and GitHub in the bar, a hero that opens the same way, and
+// a footer with the same three groups of links.
 // ---------------------------------------------------------------------------
 
 /// Slice a named `{% block X %}...{% endblock %}` region out of base.html.
@@ -4595,88 +4593,134 @@ fn base_block(name: &str) -> Result<String, TestError> {
     Ok(base[start..start + end].to_string())
 }
 
-/// GitHub Sponsors and GitHub links appear only in the footer block, never in the top nav.
-#[test]
-fn sponsor_heart_and_github_live_only_in_the_footer() -> Result<(), TestError> {
-    let nav = base_block("nav")?;
-    for banned in ["github_sponsors_url", "config.extra.github_url"] {
-        assert!(
-            !nav.contains(banned),
-            "top nav still links `{banned}` — sponsor/heart/GitHub links \
-             belong only in the footer"
-        );
-    }
+/// The texts of the links in `html`, in order.
+fn link_texts(html: &str) -> Result<Vec<String>, TestError> {
+    Ok(regex::Regex::new(r"(?s)<a\s[^>]*>([^<]*)</a>")?
+        .captures_iter(html)
+        .map(|c| c[1].trim().to_string())
+        .collect())
+}
 
-    let footer = base_block("footer")?;
-    for required in ["github_sponsors_url", "config.extra.github_url"] {
-        assert!(
-            footer.contains(required),
-            "footer lost its `{required}` link — moving it out of the nav \
-             must not drop it from the site"
-        );
-    }
+/// The bar reads Get started, Docs, this site's own pages, GitHub, search.
+#[test]
+fn the_navigation_bar_follows_the_shared_order() -> Result<(), TestError> {
+    let nav = base_block("nav")?;
+    let (head, menu) = nav
+        .split_once("<div class=\"nav-drop\"")
+        .ok_or("the bar has no Docs menu")?;
+    let (_, tail) = menu
+        .split_once("nav-drop-all")
+        .and_then(|(_, rest)| rest.split_once("</a>"))
+        .ok_or("the Docs menu does not end with \"All docs\"")?;
+    assert_eq!(link_texts(head)?, ["Get started"], "before the Docs menu");
+    assert_eq!(
+        link_texts(tail)?,
+        ["Download", "Analyze", "Notes", "Recording law", "GitHub"],
+        "after the Docs menu"
+    );
+    let github = tail.find(">GitHub</a>").ok_or("no GitHub link")?;
+    assert!(
+        tail.find("id=\"search-trigger\"")
+            .is_some_and(|at| at > github),
+        "the search is not the last thing in the bar"
+    );
+    assert!(
+        !nav.contains("github_sponsors_url"),
+        "the bar links GitHub Sponsors, which belongs in the footer"
+    );
     Ok(())
 }
 
-/// The footer is a single non-wrapping .footer-row with svg icon sponsor
-/// links: no two-tier layout, no text links, no "Built with" credit.
+/// The hero offers the three buttons all three sites have, and one command.
 #[test]
-fn footer_is_one_non_wrapping_row_with_icon_sponsor_links() -> Result<(), TestError> {
+fn the_hero_has_the_three_shared_buttons_and_one_command() -> Result<(), TestError> {
+    let page = read("website/templates/index.html")?;
+    let span = element_span(&page, "<section class=\"hero\">", "section")?;
+    let hero = &page[span.start..span.end];
+    let row = element_span(hero, "<div class=\"hero-actions\">", "div")?;
+    let buttons = anchors(&hero[row.start..row.end])?;
+    let starts = ["Get started", "Read the docs", "View on GitHub"];
+    assert!(
+        buttons.len() == starts.len()
+            && buttons
+                .iter()
+                .zip(starts)
+                .all(|((_, text), start)| text.starts_with(start)),
+        "the hero's buttons are {buttons:?}, not {starts:?}"
+    );
+    assert_eq!(
+        hero.matches("<pre").count(),
+        1,
+        "the hero shows one command"
+    );
+    Ok(())
+}
+
+/// The footer has the parts all three sites have, in the same order: the
+/// name with its release, the license, then the groups Project, Source and
+/// Related projects.
+#[test]
+fn the_footer_has_the_three_shared_groups() -> Result<(), TestError> {
     let footer = base_block("footer")?;
-
-    // One row, not two tiers.
-    for tier in ["footer-top", "footer-bottom"] {
+    let mut groups = Vec::new();
+    for part in footer
+        .split("<nav class=\"foot-group\" aria-label=\"")
+        .skip(1)
+    {
+        let (name, rest) = part.split_once('"').ok_or("an unclosed aria-label")?;
+        let (body, _) = rest.split_once("</nav>").ok_or("an unclosed group")?;
         assert!(
-            !footer.contains(tier),
-            "footer still has the two-tier `{tier}` layout — it must be a \
-             single `footer-row`"
+            body.contains(&format!("<h2>{name}</h2>")),
+            "the group {name:?} does not show its name"
         );
+        groups.push((name, link_texts(body)?));
     }
-    assert!(
-        footer.contains("class=\"footer-row\""),
-        "footer has no .footer-row container"
+    let names: Vec<&str> = groups.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        ["Project", "Source", "Related projects"],
+        "the footer's groups differ from the other sites'"
     );
-
-    // "Built with Rust" is gone.
-    assert!(
-        !footer.contains("Built with"),
-        "footer still carries the `Built with Rust` credit"
+    assert_eq!(
+        groups[0].1,
+        [
+            "Get started",
+            "Docs",
+            "Download",
+            "Features",
+            "Deployments",
+            "Analyze",
+            "Changelog",
+            "llms.txt"
+        ],
+        "the links under Project"
     );
-
-    // GitHub Sponsors and GitHub are icons, not text links.
-    for text in [">GitHub Sponsors<", ">GitHub<"] {
-        assert!(
-            !footer.contains(text),
-            "footer still renders `{text}` as a text link — use an icon"
-        );
-    }
-    for (url, what) in [
-        ("github_sponsors_url", "GitHub Sponsors"),
-        (
-            "config.extra.github_url }}\" class=\"footer-icon\"",
+    assert_eq!(
+        groups[1].1,
+        [
             "GitHub",
-        ),
-    ] {
-        let at = footer
-            .find(url)
-            .ok_or_else(|| format!("footer has no `{url}` link"))?;
-        let anchor_end = footer[at..]
-            .find("</a>")
-            .ok_or_else(|| format!("`{url}` anchor is unterminated"))?;
-        let anchor = &footer[at..at + anchor_end];
-        assert!(
-            anchor.contains("<svg") && anchor.contains("aria-label"),
-            "the {what} footer link must be an svg icon with an aria-label"
-        );
-    }
-
-    // The stylesheet must actually forbid wrapping on the row.
-    let scss = read("website/sass/style.scss")?;
-    let rule = scss_own_declarations(&scss, ".footer-row")?;
+            "Issues",
+            "Releases",
+            "Security policy",
+            "AI policy",
+            "License",
+            "Sponsor"
+        ],
+        "the links under Source"
+    );
+    assert_eq!(
+        groups[2].1,
+        ["vcon-server", "scitt-server", "consent-server"],
+        "the links under Related projects"
+    );
+    // The advertised release beside the name, linked to its release notes.
+    // site_advertises_only_a_released_version holds the value to the tags.
+    let version = "v{{ config.extra.published_version }}";
     assert!(
-        rule.contains("flex-wrap: nowrap"),
-        ".footer-row must declare `flex-wrap: nowrap` so the footer never \
-         breaks into a second line; its own declarations are:\n{rule}"
+        footer.contains(&format!(
+            "href=\"{{{{ config.extra.github_url }}}}/releases/tag/{version}\">{version}</a>"
+        )),
+        "the footer does not link the advertised release to its notes"
     );
     Ok(())
 }
@@ -4998,8 +5042,9 @@ fn releases_are_attested_and_site_content_is_licensed() -> Result<(), TestError>
         "footer must carry a copyright notice"
     );
     assert!(
-        footer.contains("#license\">MIT / Apache-2.0</a>"),
-        "footer must link the README's license section as MIT / Apache-2.0"
+        footer.contains("Open source under MIT or Apache 2.0, at your option.")
+            && footer.contains("#license\">License</a>"),
+        "footer must name the two licenses and link the README's license section"
     );
     assert!(
         !footer.contains("creativecommons.org"),
@@ -5524,7 +5569,12 @@ fn both_docs_navs_render_the_one_list() -> Result<(), TestError> {
     let menu_at = base
         .find("class=\"nav-drop-menu\"")
         .ok_or("base.html has no dropdown menu")?;
-    let menu_end = menu_at + base[menu_at..].find("</nav>").ok_or("menu inside <nav>")?;
+    // To its last entry: the bar's own links follow the menu.
+    let last = "All docs &rarr;</a>";
+    let menu_end = base[menu_at..]
+        .find(last)
+        .map(|at| menu_at + at + last.len())
+        .ok_or("the Docs dropdown does not end with a link to all of the pages")?;
     let menu = &base[menu_at..menu_end];
     assert!(
         menu.contains("config.extra.docs_nav")
@@ -5547,11 +5597,6 @@ fn both_docs_navs_render_the_one_list() -> Result<(), TestError> {
         "the Docs dropdown hand-writes links besides the overview, \"All \
          docs\" and the developer index; every other entry belongs in \
          [[extra.docs_nav]]"
-    );
-    assert!(
-        menu.contains("All docs"),
-        "the Docs dropdown shows a subset of the pages and does not end with \
-         a link to all of them"
     );
     assert!(
         menu.contains("entry.menu"),
