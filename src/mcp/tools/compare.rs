@@ -461,6 +461,7 @@ impl SipnabMcp {
         // WRITES into the root: the same guard `export_capture` uses. It
         // refuses a path, a symlink out of the root, a capture this run is
         // reading, and any name already taken — including by a directory.
+        self.require_export("build_evidence_package")?;
         let dir = self.resolve_in_root_for_write(&params.filename)?;
 
         // Every Call-ID checked, and the messages collected, BEFORE anything
@@ -777,7 +778,7 @@ mod tests {
     #[tokio::test]
     async fn compare_captures_refuses_a_path_traversal() -> Result<(), TestError> {
         let root = root_with("traversal", &["sip-rtp-g711.pcap"])?;
-        let server = empty_server().with_file_root(&root);
+        let server = empty_server().with_file_root(&root).with_export();
         for (a, b) in [
             ("../escape.pcap", "sip-rtp-g711.pcap"),
             ("sip-rtp-g711.pcap", "../escape.pcap"),
@@ -811,6 +812,7 @@ mod tests {
         let root = root_with("dimension", &[])?;
         let err = empty_server()
             .with_file_root(&root)
+            .with_export()
             .compare_captures(Parameters(CompareCapturesParams {
                 a: "absent-a.pcap".into(),
                 b: "absent-b.pcap".into(),
@@ -835,6 +837,7 @@ mod tests {
         let root = root_with("selfdiff", &["sip-rtp-g711.pcap"])?;
         let err = empty_server()
             .with_file_root(&root)
+            .with_export()
             .compare_captures(Parameters(CompareCapturesParams {
                 a: "sip-rtp-g711.pcap".into(),
                 b: "sip-rtp-g711.pcap".into(),
@@ -867,6 +870,7 @@ mod tests {
 
         let result = empty_server()
             .with_file_root(&root)
+            .with_export()
             .compare_captures(Parameters(CompareCapturesParams {
                 a: "sip-rtp-g711.pcap".into(),
                 b: "sip-auth-failure.pcapng".into(),
@@ -937,6 +941,7 @@ mod tests {
         let compare_with = |hep_parse: bool| {
             let server = empty_server()
                 .with_file_root(root.path())
+                .with_export()
                 .with_pipeline_options(crate::pipeline::PipelineOptions {
                     hep_parse,
                     ..Default::default()
@@ -979,7 +984,9 @@ mod tests {
             "untouched",
             &["sip-rtp-g711.pcap", "sip-auth-failure.pcapng"],
         )?;
-        let server = server_from_fixture("sip-problem-call.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-problem-call.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let before: Vec<String> = server
             .dialog_store
             .read()
@@ -1021,6 +1028,7 @@ mod tests {
             .map_err(|e| format!("stage a non-capture: {e:?}"))?;
         let err = empty_server()
             .with_file_root(&root)
+            .with_export()
             .compare_captures(Parameters(CompareCapturesParams {
                 a: "sip-rtp-g711.pcap".into(),
                 b: "notes.pcap".into(),
@@ -1082,7 +1090,9 @@ mod tests {
         std::fs::create_dir_all(&root).map_err(|e| format!("create the file root: {e:?}"))?;
         let outside = parent.join("sipnab-cmp-escape-package");
         let absolute = outside.to_string_lossy().into_owned();
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let call_id = server
             .dialog_store
             .read()
@@ -1138,7 +1148,9 @@ mod tests {
         std::os::unix::fs::symlink(&outside, root.join("evidence"))
             .map_err(|e| format!("stage the symlink: {e:?}"))?;
 
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let call_id = server
             .dialog_store
             .read()
@@ -1177,7 +1189,9 @@ mod tests {
         let root = root_with("pkg-taken", &[])?;
         std::fs::create_dir(root.join("evidence"))
             .map_err(|e| format!("stage the collision: {e:?}"))?;
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let call_id = server
             .dialog_store
             .read()
@@ -1208,6 +1222,7 @@ mod tests {
         let root = root_with("pkg-empty", &[])?;
         let err = empty_server()
             .with_file_root(&root)
+            .with_export()
             .build_evidence_package(Parameters(BuildEvidencePackageParams {
                 call_ids: Vec::new(),
                 filename: "evidence".into(),
@@ -1228,7 +1243,9 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_call_id_leaves_no_directory_behind() -> Result<(), TestError> {
         let root = root_with("pkg-unknown", &[])?;
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let known = server
             .dialog_store
             .read()
@@ -1263,7 +1280,9 @@ mod tests {
     #[tokio::test]
     async fn a_package_carries_the_artifacts_and_the_disclaimer() -> Result<(), TestError> {
         let root = root_with("pkg-contents", &[])?;
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let call_id = server
             .dialog_store
             .read()
@@ -1343,7 +1362,9 @@ mod tests {
     async fn a_call_id_shaped_like_a_path_never_becomes_a_filename() -> Result<(), TestError> {
         let root = root_with("pkg-evilid", &[])?;
         let evil = "../../escaped/a b c.md";
-        let server = server_with_call_id(evil)?.with_file_root(&root);
+        let server = server_with_call_id(evil)?
+            .with_file_root(&root)
+            .with_export();
         server
             .build_evidence_package(Parameters(BuildEvidencePackageParams {
                 call_ids: vec![evil.to_string()],
@@ -1388,7 +1409,9 @@ mod tests {
     #[tokio::test]
     async fn a_repeated_call_id_is_packaged_once() -> Result<(), TestError> {
         let root = root_with("pkg-dedupe", &[])?;
-        let server = server_from_fixture("sip-rtp-g711.pcap")?.with_file_root(&root);
+        let server = server_from_fixture("sip-rtp-g711.pcap")?
+            .with_file_root(&root)
+            .with_export();
         let call_id = server
             .dialog_store
             .read()

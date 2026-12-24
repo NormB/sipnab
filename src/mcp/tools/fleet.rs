@@ -205,10 +205,18 @@ impl SipnabMcp {
                 detail,
             }) => Err(crate::mcp::errors::refuse(
                 crate::mcp::errors::Reason::InvalidValue,
-                format!("the fleet center answered 400: {detail}"),
+                format!(
+                    "the fleet center answered 400: {}. {}",
+                    fence_field(&detail),
+                    untrusted_note()
+                ),
             )),
             Ok(CenterAnswer::Refused { status, detail }) => Err(rmcp::ErrorData::internal_error(
-                format!("the fleet center answered {status}: {detail}"),
+                format!(
+                    "the fleet center answered {status}: {}. {}",
+                    fence_field(&detail),
+                    untrusted_note()
+                ),
                 None,
             )),
             Err(e) => Err(rmcp::ErrorData::internal_error(

@@ -1434,6 +1434,13 @@ pub(crate) fn first_packet_time(path: &Path) -> Result<Option<f64>> {
     first_packet_time_of(super::file::Member::by_path(path))
 }
 
+/// [`first_packet_time`] of `file`, which the caller opened for `path`;
+/// `path` names it and is not opened again.
+#[cfg(feature = "mcp")]
+pub(crate) fn first_packet_time_opened(path: &Path, file: &std::fs::File) -> Result<Option<f64>> {
+    first_packet_time_of(super::file::Member::opened(path, file))
+}
+
 /// [`first_packet_time`] of a member read by its path or, when it was opened
 /// up front, through its descriptor and never by its path.
 fn first_packet_time_of(member: super::file::Member<'_>) -> Result<Option<f64>> {

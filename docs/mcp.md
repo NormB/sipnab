@@ -70,7 +70,7 @@ printf '%s\n' \
   "final_status_code": 486,
   "signaling": {
     "hints": [
-      "Call failed: 486 Busy Here."
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
     ],
     "problem": true
   }
@@ -106,7 +106,7 @@ demos/mcp-stdio.sh tests/pcap-samples/sip-problem-call.pcap \
   "schema_version": 1,
   "signaling": {
     "hints": [
-      "Call failed: 486 Busy Here."
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
     ],
     "problem": true
   },
@@ -400,17 +400,18 @@ the second column:
 
 ## Tools that write or act
 
-Most tools only read what sipnab holds. Thirteen write a file or act on the
-host or on TFPS. None of them can do either until you start the server
+Most tools only read what sipnab holds. Fourteen write a file, stop a job or
+act on the host or on TFPS. None of them can do either until you start the server
 with the flag that allows it:
 
 | Tool | What it does | Allowed by |
 |---|---|---|
-| `export_capture` | Writes the held SIP messages to a pcap file | `--mcp-file-root` |
-| `export_audio` | Writes a call's audio to a WAV file | `--mcp-file-root` |
+| `export_capture` | Writes the held SIP messages to a pcap file | `--mcp-allow-export` and `--mcp-file-root` |
+| `export_audio` | Writes a call's audio to a WAV file | `--mcp-allow-export` and `--mcp-file-root` |
 | `compare_captures` | Reads two capture files and compares them | `--mcp-file-root` |
-| `build_evidence_package` | Writes a directory of evidence for the calls it names | `--mcp-file-root` |
-| `generate_repro` | Returns a SIPp scenario; writes it to a file only when given a `filename` | `--mcp-file-root`, for the file |
+| `build_evidence_package` | Writes a directory of evidence for the calls it names | `--mcp-allow-export` and `--mcp-file-root` |
+| `generate_repro` | Returns a SIPp scenario; writes it to a file only when given a `filename` | `--mcp-allow-export` and `--mcp-file-root`, for the file |
+| `cancel_find_in_captures` | Stops a `find_in_captures` job by its random id | `--mcp-file-root` |
 | `open_capture` | Replaces the capture the server is reading with a file from the file root | `--mcp-allow-open-capture` and `--mcp-file-root` |
 | `save_findings` | Writes findings to the log | `--mcp-allow-save-findings` |
 | `shutdown_server` | Stops the capture and the servers | `--mcp-allow-shutdown` |
@@ -420,7 +421,8 @@ with the flag that allows it:
 | `tfps_unban` | Asks TFPS to lift a ban sipnab placed | `--allow-action tfps:mcp` |
 | `actions_revert` | Backs out bans sipnab placed | `--allow-action tfps:mcp` |
 
-Over HTTP, the three TFPS tools also need a token with the actions scope.
+Over HTTP, the three TFPS tools and `start_tls_capture` also need a token with
+the actions scope.
 
 ## Explore the tools with MCP Inspector
 

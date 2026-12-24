@@ -147,10 +147,10 @@
         "type": "object"
       },
       "hints": {
-        "destructive": true,
+        "destructive": false,
         "idempotent": true,
         "open_world": false,
-        "read_only": true
+        "read_only": false
       }
     },
     "capture_health": {
@@ -1293,7 +1293,7 @@
       },
       "hints": {
         "destructive": true,
-        "idempotent": true,
+        "idempotent": false,
         "open_world": false,
         "read_only": false
       }
@@ -1736,7 +1736,7 @@
       "hints": {
         "destructive": false,
         "idempotent": false,
-        "open_world": false,
+        "open_world": true,
         "read_only": false
       }
     },

@@ -1298,12 +1298,12 @@ You have a Call-ID from a complaint or a billing record. Start with the split:
     "nat_mismatch": false,
     "no_media": false,
     "stream_count": 1,
-    "hints": ["RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."]
+    "hints": ["⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"]
   },
   "termination": {
     "protocol": "Q.850",
     "cause_code": 16,
-    "cause_text": "NORMAL_CLEARING",
+    "cause_text": "⟦untrusted-capture-data⟧NORMAL_CLEARING⟦/untrusted-capture-data⟧",
     "source_header": "Reason",
     "frame_ref": 4
   },
@@ -1517,7 +1517,7 @@ When `triage_call` returns `verdict: media`, go to the streams:
   "call_id": "1-1966@10.0.2.20",
   "streams": [{
     "ssrc": "0x343da99b",
-    "codec": "PCMU",
+    "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
     "payload_type": 0,
     "src": "10.0.2.15:27942",
     "dst": "10.0.2.20:6000",
@@ -1535,7 +1535,7 @@ When `triage_call` returns `verdict: media`, go to the streams:
     "private_media_address": false,
     "sdp_media": "10.0.2.20",
     "actual_media": null,
-    "hints": ["RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."]
+    "hints": ["⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"]
   },
   "dialog_seen": true,
   "source_exhausted": true,
@@ -1629,6 +1629,7 @@ Then confirm the build can do what you are about to ask of it:
     "mcp_allow_actions": [],
     "mcp_file_root": null,
     "mcp_allow_shutdown": false,
+    "mcp_allow_export": false,
     "mcp_allow_open_capture": false,
     "mcp_allow_tls_capture": false,
     "mcp_allow_save_findings": false,
@@ -1675,7 +1676,8 @@ wrote to disk survives. Write it out first:
 {"name": "export_capture", "arguments": {"filename": "incident-4471.pcap"}}
 ```
 
-The argument is `filename`.
+The server needs `--mcp-allow-export` and `--mcp-file-root`. The argument is
+`filename`.
 
 - It is a **bare name** inside `--mcp-file-root`, never a path.
 - Sending `path` instead fails the call outright with a missing-field error.
@@ -1769,8 +1771,9 @@ What the design already gives you (details in
       `[fleet] center_file` names.
   - The tools that reach past the query surface stay off until you enable
     them, each behind its own flag.
-    - `export_capture` and `export_audio` write files, and only under the
-      directory `--mcp-file-root` names. Name no root and they refuse.
+    - `export_capture`, `export_audio`, `build_evidence_package` and
+      `generate_repro` write files only under `--mcp-allow-export`, and only
+      in the directory `--mcp-file-root` names.
     - `shutdown_server` ends the run only under `--mcp-allow-shutdown`.
     - `open_capture` replaces the loaded capture only under
       `--mcp-allow-open-capture`.

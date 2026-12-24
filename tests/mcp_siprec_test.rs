@@ -15,6 +15,7 @@
 
 #![cfg(feature = "mcp")]
 
+use sipnab::mcp::shape::fence_field;
 use support::TestError;
 
 #[path = "support/mcp.rs"]
@@ -138,10 +139,15 @@ fn a_participants_identity_reaches_the_agent() -> Result<(), TestError> {
     let ps = v["siprec"]["participants"]
         .as_array()
         .ok_or("participants")?;
-    assert_eq!(ps[0]["aor"], "sip:alice@example.invalid");
-    assert_eq!(ps[0]["name"], "Alice");
     assert_eq!(
-        ps[1]["aor"], "sip:bob@example.invalid",
+        ps[0]["aor"],
+        fence_field("sip:alice@example.invalid"),
+        "the recorder wrote it"
+    );
+    assert_eq!(ps[0]["name"], fence_field("Alice"), "{}", ps[0]);
+    assert_eq!(
+        ps[1]["aor"],
+        fence_field("sip:bob@example.invalid"),
         "the second nameID is self-closing, which is what an SRC writes when \
          it has no display name: {ps:?}"
     );

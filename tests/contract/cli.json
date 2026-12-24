@@ -1704,6 +1704,15 @@
           "value": null,
           "values": null
         },
+        "--mcp-allow-export": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
         "--mcp-allow-open-capture": {
           "default": null,
           "env": null,

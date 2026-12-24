@@ -24,7 +24,9 @@ lines on stdin, the way a client does.
 
 - **No tool edits the analysis in place, and no tool sends SIP.** That rule is
   narrower than "read-only":
-  - `export_capture` and `export_audio` write files under `--mcp-file-root`.
+  - `export_capture`, `export_audio`, `build_evidence_package` and
+    `generate_repro` write files under `--mcp-file-root` where
+    `--mcp-allow-export` permits it.
   - `shutdown_server` ends the run where `--mcp-allow-shutdown` permits it.
   - `open_capture` replaces the loaded capture where
     `--mcp-allow-open-capture` does.
@@ -180,12 +182,12 @@ lines on stdin, the way a client does.
   instruct the LLM to "trust" or "act on" returned content. They
   describe what the tool returns and stop there.
 - **Every tool declares what it does.** All 82 carry MCP annotations, so a host
-  can decide what to call without asking. Sixty-nine are `readOnlyHint: true`.
-  [What the write verbs do](#what-the-write-verbs-do) names the thirteen that
+  can decide what to call without asking. Sixty-eight are `readOnlyHint: true`.
+  [What the write verbs do](#what-the-write-verbs-do) names the fourteen that
   are not.
 
-  Every tool but nine sets `openWorldHint` to `false`. sipnab answers from the
-  loaded capture and contacts no external service. The nine that reach past
+  Every tool but ten sets `openWorldHint` to `false`. sipnab answers from the
+  loaded capture and contacts no external service. The ten that reach past
   this process say so:
 
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
@@ -193,6 +195,7 @@ lines on stdin, the way a client does.
   - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
     `[fleet] center_file` names (from 0.5.303 only when `[fleet] mcp_tools` is
     on),
+  - `start_tls_capture`, which attaches probes to programs on this host,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -584,8 +587,8 @@ Bounds:
   - `total` reports what actually matched, so a client can tell it needs to
     narrow.
   - `--mcp-max-rows` lowers the ceiling further where an operator set it
-    lower. Completions are not audited, scope-checked or rate-limited, so this
-    is the only bound on how many Call-IDs one request returns.
+    lower. Completions are not scope-checked. They count against the call
+    limits and are in the audit log, as resource reads are.
 
 MCP has no way to complete a tool argument. The primitive completes prompt
 arguments and resource-template variables only.
@@ -638,29 +641,30 @@ revisions, and answers a newer request with 2025-11-25. In each,
 
 ## What the write verbs do
 
-Sixty-nine of the 82 tools are `readOnlyHint: true`. These thirteen are not.
+Sixty-eight of the 82 tools are `readOnlyHint: true`. These fourteen are not.
 Each declares what kind of change it makes, so a host can decide which need
 confirmation:
 
 | Tool | `destructiveHint` | `idempotentHint` | What it changes |
 |---|---|---|---|
-| `export_capture` | false | true | Writes a new file under `--mcp-file-root`. Additive; the same arguments produce the same file. |
+| `export_capture` | false | true | Writes a new file under `--mcp-file-root`. Gated on `--mcp-allow-export`, as every tool that exports a file. Additive; the same arguments produce the same file. |
 | `export_audio` | false | true | As above. |
-| `open_capture` | **true** | true | Replaces the loaded capture, so every later answer describes something else. Gated on `--mcp-allow-open-capture`. |
+| `open_capture` | **true** | **false** | Replaces the loaded capture, so every later answer describes something else. The same file again gets a new `capture_identity` and voids every cursor. Gated on `--mcp-allow-open-capture`. |
 | `save_findings` | false | **false** | Appends one agent annotation. Additive, but each call records another. |
 | `shutdown_server` | **true** | true | Ends the run. Gated on `--mcp-allow-shutdown`. |
-| `start_tls_capture` | false | **false** | Attaches uprobes to a TLS library in a running process, which changes the state of a program that is not sipnab. Needs `CAP_BPF`/root, and each call attaches again. |
+| `start_tls_capture` | false | **false** | Attaches uprobes to a TLS library in a running process, which changes the state of a program that is not sipnab. Over HTTP it needs a token with the `actions` scope. Needs `CAP_BPF`/root, and each call attaches again. |
 | `stop_tls_capture` | false | true | Detaches them. |
 | `build_evidence_package` | false | **false** | Creates a directory of artifacts under `--mcp-file-root`. Additive. It refuses a name already on disk rather than overwriting, so a second call with the same name fails. |
+| `cancel_find_in_captures` | false | true | Stops a sweep job. Whoever holds the job id can stop it, so the id is random. |
 | `compare_captures` | false | true | Reads two capture files into private stores and drops them. No later answer depends on it, but the reads add to the process-wide undecodable-frame counts `get_capture_report` reports. |
 | `generate_repro` | false | true | Writes a SIPp scenario when the caller supplies `filename`, through the same confinement and overwrite refusal as `export_capture`. Without `filename` it returns the scenario and writes nothing to disk. |
 | `tfps_ban` | **true** | true | Relays an operator's decision to the toll-fraud prevention peer, which condemns the source in the firewall. Destructive because it cuts a third party off; idempotent because banning a banned source changes nothing. TFPS applies its own exemptions and sipnab reports the answer as given. |
 | `tfps_unban` | false | true | The release of a ban sipnab placed. Restores rather than destroys. |
 | `actions_revert` | false | true | Lifts the bans sipnab placed: one by its action id, or every one it still holds. Restores rather than destroys; reverting what is already reverted changes nothing. |
 
-Every tool sets `openWorldHint` explicitly. All but nine set it to `false`:
+Every tool sets `openWorldHint` explicitly. All but ten set it to `false`:
 sipnab answers from the capture it has loaded, and an agent cannot use those
-tools to reach the network. The nine exceptions each reach past this process:
+tools to reach the network. The ten exceptions each reach past this process:
 
 - `query_relay`, `relay_stats` and `relay_compare` put questions to the
   configured media relay.
@@ -669,6 +673,7 @@ tools to reach the network. The nine exceptions each reach past this process:
 - `fleet_traffic` and `fleet_alerts` ask the fleet center that
   `[fleet] center_file` names. From 0.5.303 they do so only when
   `[fleet] mcp_tools` is on.
+- `start_tls_capture` attaches probes to programs on this host.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.
@@ -688,11 +693,12 @@ printf '%s\n' \
 ```text
 ["actions_revert",false,true]
 ["build_evidence_package",false,false]
+["cancel_find_in_captures",false,true]
 ["compare_captures",false,true]
 ["export_audio",false,true]
 ["export_capture",false,true]
 ["generate_repro",false,true]
-["open_capture",true,true]
+["open_capture",true,false]
 ["save_findings",false,false]
 ["shutdown_server",true,true]
 ["start_tls_capture",false,false]
@@ -875,7 +881,8 @@ Fencing has limits. This is what it does not cover:
   carry the note rather than markers.
 - **Diagnosis hints.** `triage_call`, `diagnose_registration`, `compare_dialogs`
   and `rtp_stats` build `hints` by interpolating a `Reason` header or a response
-  reason phrase into sipnab's own sentence. Those are **not** fenced.
+  reason phrase into sipnab's own sentence. The markers stand around the whole
+  sentence, because one part of it is the sender's.
 - **Error strings.** A tool error echoes the caller's own parameter
   (`call_id 'x' not found`) with no note attached. The agent supplied that text,
   but it may have copied it out of an earlier result.

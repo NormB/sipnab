@@ -219,7 +219,15 @@ fn live_frame(server: &SipnabMcp, parsed: &crate::capture::packet::FrameRef) -> 
                      could confirm."
                 ),
             );
-            view.insert("hexdump".to_string(), json!(crate::output::hexdump(&bytes)));
+            let shown = &bytes[..bytes.len().min(MAX_DUMPED_BYTES)];
+            view.insert(
+                "hexdump".to_string(),
+                json!(crate::mcp::shape::fence(&crate::output::hexdump(shown))),
+            );
+            view.insert(
+                "hexdump_truncated".to_string(),
+                json!(shown.len() < bytes.len()),
+            );
             Value::Object(view)
         }
         Lookup::Evicted { oldest } => unresolvable(
@@ -247,6 +255,10 @@ fn live_frame(server: &SipnabMcp, parsed: &crate::capture::packet::FrameRef) -> 
         Lookup::NotRetained => return None,
     })
 }
+
+/// The most bytes of a retained frame a hexdump shows: an Ethernet frame of
+/// the usual size whole, and the first part of a reassembled one.
+const MAX_DUMPED_BYTES: usize = 2048;
 
 /// Follow one pointer, confine it, resolve it and decode what comes back.
 ///

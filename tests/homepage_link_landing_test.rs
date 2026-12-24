@@ -421,7 +421,7 @@ const LANDINGS: &[Landing] = &[
     ("@/docs/mcp.md", "MCP server", &["MCP", "stdio", "HTTP"]),
     (
         "@/docs/mcp.md#tools-that-write-or-act",
-        "the thirteen that write files or act on the host",
+        "the fourteen that write files or act on the host",
         &["--mcp-file-root", "--allow-action", "--mcp-allow-shutdown"],
     ),
     (

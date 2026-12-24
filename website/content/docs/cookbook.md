@@ -4916,8 +4916,8 @@ sipnab -N --mcp -I capture.pcap --quiet
 {
   "applicable": true,
   "streams": [
-    { "ssrc": "0x343da99b", "codec": "PCMU", "packets": 425,
-      "qos": { "marking_observed": true, "dscp": 0, "expedited": false, "name": "CS0 / default (best effort)" },
+    { "ssrc": "0x343da99b", "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧", "packets": 425,
+      "qos": { "marking_observed": true, "dscp": 0, "expedited": false, "name": "⟦untrusted-capture-data⟧CS0 / default (best effort)⟦/untrusted-capture-data⟧" },
       "jitter": { "grounded": true, "clock_basis": "rfc3551", "clock_rate_hz": 8000,
                   "measured_ms": 0.0054046519599899685 },
       "delay": { "source": "assumed", "assumed": true, "one_way_ms": 100.0 },

@@ -716,7 +716,7 @@ fn no_tool_answers_with_a_top_level_array() -> Result<(), TestError> {
     let fake = fake_tfps_ctl()?;
     let actions = tfps_action_args(&fake)?;
     let mut args: Vec<&str> = actions.iter().map(String::as_str).collect();
-    args.extend(["--mcp-file-root", &root]);
+    args.extend(["--mcp-file-root", &root, "--mcp-allow-export"]);
     // The spool the schema probe reads, for the same reason as the file root.
     let spool = vcon_spool_args(&fake)?;
     args.extend(spool.iter().map(String::as_str));
@@ -1666,7 +1666,8 @@ fn a_bounded_listing_resumes_where_it_stopped() -> Result<(), TestError> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pcap-samples");
     let root = root.display().to_string();
     let many = format!("{root}/sipp-branch-scenario.pcapng");
-    let mut wire = Wire::start_with(&["-I", &many, "--mcp-file-root", &root])?;
+    let mut wire =
+        Wire::start_with(&["-I", &many, "--mcp-file-root", &root, "--mcp-allow-export"])?;
     for (tool, rows_key, id, total, args) in [
         (
             "timeline",

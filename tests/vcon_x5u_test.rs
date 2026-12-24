@@ -215,6 +215,54 @@ fn an_x5u_chain_is_fetched_over_https_only_when_asked() -> Result<(), TestError>
     Ok(())
 }
 
+/// A container handed to an MCP tool makes sipnab connect nowhere, though the
+/// operator allows the fetch for the files of `-I`.
+#[cfg(feature = "mcp")]
+#[test]
+fn an_mcp_tool_fetches_no_x5u_chain() -> Result<(), TestError> {
+    let home = tempfile::tempdir()?;
+    let pki = tls_pki::test_pki("x5u-mcp")?;
+    let server = PemServer::start(&pki, chain_pem()?.into_bytes())?;
+    let file = signed_by_url(home.path(), &server.url("/signer-chain.pem"))?;
+    let container: serde_json::Value = serde_json::from_slice(&std::fs::read(&file)?)?;
+    let mut lines = vec![
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "0"}}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    ];
+    for (id, tool) in [(2, "analyze_vcon"), (3, "validate_vcon")] {
+        lines.push(
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": tool, "arguments": {"container": container}}}),
+        );
+    }
+    let requests = home.path().join("requests");
+    let text: Vec<String> = lines.iter().map(ToString::to_string).collect();
+    std::fs::write(&requests, text.join("\n") + "\n")?;
+    let out = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["-N", "--mcp", "--quiet", "--no-config", "-I", CAPTURE])
+        .args(["--vcon-x5u-ca", &pki.ca_file])
+        .env("HOME", home.path())
+        .stdin(std::fs::File::open(&requests)?)
+        .output()?;
+    let said = String::from_utf8(out.stdout)?;
+    for id in [2, 3] {
+        assert!(
+            said.contains(&format!("\"id\":{id}")),
+            "no answer {id}: {said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(
+        server.hits.load(Ordering::SeqCst),
+        0,
+        "a tool connected: {said}"
+    );
+    Ok(())
+}
+
 /// A chain that is not the signer's does not verify; a server the CA did
 /// not issue is not trusted; an answer over the cap is refused; an `x5u`
 /// that is not `https://` is refused before anything is fetched.

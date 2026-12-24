@@ -4679,6 +4679,18 @@ pub struct McpArgs {
     #[arg(help_heading = "MCP (Model Context Protocol)", long = "retain-audio")]
     pub retain_audio: bool,
 
+    /// Allow the MCP tools `export_capture`, `export_audio`,
+    /// `build_evidence_package` and `generate_repro` to write files into
+    /// `--mcp-file-root`.
+    ///
+    /// Off by default: the directory alone lets a client list and read its
+    /// files. A write takes a new name and never replaces a file.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-allow-export"
+    )]
+    pub mcp_allow_export: bool,
+
     /// Allow the `open_capture` MCP tool to load a different capture.
     ///
     /// Off by default, so a stock server holds the capture it was started on.

@@ -264,6 +264,8 @@ impl SweepJob {
             self.stop_reason()
         };
         let examined = |n: usize| self.files_examined.store(n, Ordering::Relaxed);
+        #[cfg(feature = "vcon")]
+        let _offline = crate::capture::vcon_input::offline();
         crate::capture::sweep::sweep_files_no_links(
             &crate::capture::sweep::SweepInput {
                 candidates: &plan.candidates,
@@ -299,7 +301,7 @@ pub struct SweepJobs {
     /// The bounds on running sweeps and held results, from the operator's
     /// settings.
     limits: crate::cli::McpSweepJobLimits,
-    /// The jobs, running and finished, and the next id.
+    /// The jobs, running and finished.
     table: Mutex<JobTable>,
     /// A pause the next sweep's reader stops at, for a test that needs a sweep
     /// held mid-read without racing it.
@@ -307,12 +309,10 @@ pub struct SweepJobs {
     hold: Mutex<Option<Arc<TestHold>>>,
 }
 
-/// The jobs and the id counter, under one lock so a bound is checked and a
-/// job admitted in one step.
+/// The jobs, under one lock so a bound is checked and a job admitted in one
+/// step.
 #[derive(Debug, Default)]
 struct JobTable {
-    /// The number the next job's id carries.
-    next: u64,
     /// Running jobs and finished results not yet collected, oldest first.
     jobs: Vec<Arc<SweepJob>>,
 }
@@ -406,10 +406,12 @@ impl SweepJobs {
                      or stop one with cancel_find_in_captures, then start this one"
                 ));
             }
-            table.next += 1;
+            // Not a number the next caller could guess: whoever knows an id
+            // can stop the job and take its result.
+            let id = u64::from_be_bytes(crate::crypto::random().map_err(|e| e.to_string())?);
             let (done, _) = tokio::sync::watch::channel(false);
             let job = Arc::new(SweepJob {
-                id: format!("sweep-{}", table.next),
+                id: format!("sweep-{id:016x}"),
                 limits: plan.limits.into(),
                 files_total: plan.candidates.len(),
                 started: now,

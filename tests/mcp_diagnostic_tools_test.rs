@@ -444,7 +444,11 @@ fn export_capture_writes_a_real_pcap() -> Result<(), TestError> {
     let root = tmp_root("export")?;
     let msg = call_tool_with_args(
         G711,
-        &["--mcp-file-root", root.to_str().ok_or("root is not UTF-8")?],
+        &[
+            "--mcp-file-root",
+            root.to_str().ok_or("root is not UTF-8")?,
+            "--mcp-allow-export",
+        ],
         "export_capture",
         serde_json::json!({"filename": "out.pcap"}),
     )?;
@@ -498,7 +502,11 @@ fn file_tools_refuse_anything_that_is_not_a_bare_filename() -> Result<(), TestEr
     ] {
         let msg = call_tool_with_args(
             G711,
-            &["--mcp-file-root", root.to_str().ok_or("root is not UTF-8")?],
+            &[
+                "--mcp-file-root",
+                root.to_str().ok_or("root is not UTF-8")?,
+                "--mcp-allow-export",
+            ],
             "export_capture",
             serde_json::json!({"filename": bad}),
         )?;
@@ -541,7 +549,11 @@ fn export_capture_refuses_to_overwrite_the_capture_being_read() -> Result<(), Te
 
     let msg = call_tool_with_args(
         input.to_str().ok_or("utf8 path")?,
-        &["--mcp-file-root", root.to_str().ok_or("root is not UTF-8")?],
+        &[
+            "--mcp-file-root",
+            root.to_str().ok_or("root is not UTF-8")?,
+            "--mcp-allow-export",
+        ],
         "export_capture",
         serde_json::json!({"filename": "incident.pcap"}),
     )?;
@@ -618,7 +630,11 @@ fn list_captures_lists_only_captures() -> Result<(), TestError> {
 
     let v = ok_payload(&call_tool_with_args(
         G711,
-        &["--mcp-file-root", root.to_str().ok_or("root is not UTF-8")?],
+        &[
+            "--mcp-file-root",
+            root.to_str().ok_or("root is not UTF-8")?,
+            "--mcp-allow-export",
+        ],
         "list_captures",
         serde_json::json!({}),
     )?)?;
@@ -1206,7 +1222,7 @@ fn rtp_stats_capture_wide_excludes_ungrounded_streams_from_a_mos_threshold() -> 
             s["mos_grounded"], true,
             "a MOS bound must return only grounded rows: {s}"
         );
-        assert_eq!(s["codec"], "PCMU", "{s}");
+        assert_eq!(s["codec"], sipnab::mcp::shape::fence_field("PCMU"), "{s}");
         assert!(
             s["mos"].as_f64().unwrap_or(9.9) < 4.5,
             "the bound must actually apply: {s}"
@@ -1243,7 +1259,7 @@ fn rtp_stats_capture_wide_excludes_nothing_without_a_mos_bound() -> Result<(), T
         .filter_map(|s| s["codec"].as_str())
         .collect();
     assert!(
-        codecs.contains(&"G722"),
+        codecs.iter().any(|c| c.contains("G722")),
         "the ungrounded streams are still listed when nothing thresholds \
          them; got {codecs:?}"
     );

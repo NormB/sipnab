@@ -1911,8 +1911,9 @@ HTTPS URL in `x5u`.
   - sipnab reads at most 256 KiB of the answer and waits at most 10 seconds,
     and fetches each URL once per run.
   - Without the flag sipnab fetches nothing, and refuses the container naming
-    the flag. A container someone hands to the MCP or REST reader never makes
-    the server connect anywhere unless its operator gave the flag.
+    the flag. A container someone hands to the REST reader never makes the
+    server connect anywhere unless its operator gave the flag, and one an MCP
+    tool reads never does.
   - sipnab refuses an `x5u` that is not `https://` before any fetch.
   - The signature must verify against the first certificate the URL serves.
     `--vcon-signer-ca` and `--vcon-signer-sha256` then check that chain, as

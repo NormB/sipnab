@@ -229,7 +229,7 @@ configuration**. Enumerated from the code, everything below runs after
 | REST API listener bind | [`src/app/servers.rs:858`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L858)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:610`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L610)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
 | MCP over stdio | [`src/mcp/transport.rs:75-84`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L75-L84)<!-- "pub async fn serve_stdio(server:" --> | read/write on fds 0 and 1 |
-| MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1080-1085`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1080-L1085)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
+| MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1085-1090`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1085-L1090)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
 | Syslog, eight lines after the drop | [`src/app/bootstrap.rs:4219-4222`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4219-L4222)<!-- "// 16b. Initialize syslog if --syslog is set" --> → [`src/security/alerting.rs:1106-1117`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L1106-L1117)<!-- "pub fn init_syslog() {" --> | `AF_UNIX` connect to `/dev/log` |
 | Signing keys read from files | [`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442) | file open, after the drop *and* after any chroot |
 | `--keylog-watch` re-reads the keylog repeatedly | [`src/capture/decrypt.rs:1130`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1130)<!-- "/// Poll the keylog" --> | file open + stat, for the life of the run |
@@ -612,7 +612,7 @@ Reporting means three things:
    implemented".
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
-   ([`src/mcp/server.rs:3706-3716`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3706-L3716)<!-- "// That machine's traffic is confidential" -->).
+   ([`src/mcp/server.rs:3916-3926`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3916-L3926)<!-- "// That machine's traffic is confidential" -->).
 3. **`--require-sandbox`**, which turns degradation into a refusal. Opt-in,
    never the default, for the operator who would rather not capture than capture
    unsandboxed. Without this flag there is no way to express that preference; with

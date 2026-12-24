@@ -59,7 +59,8 @@ async fn export(call_id: &str, retain: bool, pick: Pick<'_>) -> Result<Outcome, 
         Arc::new(RwLock::new(DialogStore::new(16, false))),
         Arc::new(RwLock::new(fixture::store(retain)?)),
     )
-    .with_file_root(dir.path());
+    .with_file_root(dir.path())
+    .with_export();
     let r = srv
         .export_audio(Parameters(ExportAudioParams {
             call_id: call_id.to_string(),

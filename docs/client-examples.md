@@ -920,7 +920,7 @@ calls the findings name. It then asks:
 - `build_evidence_package` for one directory holding them,
 - `generate_repro` for a SIPp scenario per call, pinning the Request-URI.
 
-sipnab writes both under `--mcp-file-root`, and never over a name already
+sipnab writes both under `--mcp-file-root`, with `--mcp-allow-export`, and never over a name already
 taken. The program reads the files back rather than trusting either answer:
 
 <!-- snippet: clients/python/evidence_handoff.py#package-check -->

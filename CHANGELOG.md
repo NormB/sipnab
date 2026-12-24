@@ -53,6 +53,22 @@ entry that carries them.
 
 ### Changed
 
+- **Breaking: the MCP tools write a file only with `--mcp-allow-export`.**
+  - Was: `--mcp-file-root` alone let `export_capture`, `export_audio`, `build_evidence_package` and `generate_repro` write into the directory.
+  - Do: add `--mcp-allow-export` to a server whose clients save files.
+  - Docs: [Tools that write or act](docs/mcp.md#tools-that-write-or-act)
+- **Breaking: `start_tls_capture` over HTTP needs a token with the `actions` scope.**
+  - Was: a `full` token was enough, and the tool declared that it stays inside sipnab.
+  - Effect: `open_capture` no longer declares itself idempotent, and `cancel_find_in_captures` no longer read-only.
+  - Do: mint a token with `--token-scope actions` for a client that starts a TLS capture.
+  - Docs: [What the write verbs do](docs/mcp-protocol.md#what-the-write-verbs-do)
+- **An MCP answer over `--mcp-max-response-bytes` that has no pages is refused.**
+  - Was: a report, a ladder or a lint result had no size limit.
+  - Effect: resource reads and completions count against the call limits and are in the audit log.
+  - Docs: [Limits](docs/mcp-tools.md#response-bounding)
+- **An MCP "not found" says how far sipnab looked.**
+  - Effect: the error data has `dialogs_searched`, `source_exhausted` and `source_stopped_early`; `list_dialogs` and `search_messages` have `dialogs_examined`.
+  - Docs: [MCP tools](docs/mcp-tools.md)
 - **A SCITT statement holds the hash of what it says, not the text (breaking).**
   - Was: the payload was the JSON object itself, which a log for hashes alone, such as scitt-server, refuses.
   - Effect: The payload is the SHA-512 of the JSON object ([RFC 9995](https://www.rfc-editor.org/rfc/rfc9995.html)); `<name>.scitt` keeps the statement and the JSON.
@@ -85,6 +101,22 @@ entry that carries them.
   - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
   - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.
   - Effect: No command, setting or stored file changes.
+
+### Security
+
+- **MCP answers mark more of the text a caller wrote.**
+  - Was: SIPREC names, codec names, diagnosis hints, release causes and retained frames came unmarked, some without a limit.
+  - Docs: [Security model](docs/mcp-protocol.md#security-model)
+- **No MCP tool fetches a certificate from a URL inside a vCon.**
+  - Was: with `--vcon-x5u-ca`, a container given to `analyze_vcon` or `validate_vcon` could make sipnab connect to a server it names.
+  - Docs: [vCon tools](docs/mcp-tools-vcon.md)
+- **The MCP lint tools read a `.sipnablint` only beside the capture.**
+  - Was: they climbed to the project root, followed links and answered with the file's words.
+  - Effect: `pattern_count` replaces `patterns`.
+  - Docs: [Suppression](docs/mcp-tools-signaling.md#suppression-and-what-it-must-tell-you)
+- **The id of a `find_in_captures` job is random.**
+  - Was: ids counted up, so one client could stop another's sweep or take its result.
+  - Docs: [Find in captures](docs/mcp-tools-captures.md#find_in_captures)
 
 ### Fixed
 

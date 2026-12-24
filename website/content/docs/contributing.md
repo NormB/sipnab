@@ -265,7 +265,7 @@ starts:
 - Source gates: `python3 scripts/pin-gates.py --source-gates`, the tests that
   count tracked files and every test binary that reads the tree without
   running sipnab.
-- sipnab-bpf-types tests and doctests.
+- sipnab-bpf-types and sipnab-common tests and doctests.
 - sipnab-message-check tests.
 - Generated files staged with their inputs.
 - Features declare their modules' imports.
@@ -426,7 +426,7 @@ ran the hook again: 40.4 minutes in all.
 
 | Hook | Steps with a stamp | What the key covers |
 |---|---|---|
-| `pre-commit` | the whole hook; clippy; the source gates; the `sipnab-bpf-types` tests; the `sipnab-message-check` tests | The whole hook, the source gates and the `sipnab-message-check` tests: every file. The other two: the build inputs only. |
+| `pre-commit` | the whole hook; clippy; the source gates; the `sipnab-bpf-types` and `sipnab-common` tests; the `sipnab-message-check` tests | The whole hook, the source gates and the `sipnab-message-check` tests: every file. The other two: the build inputs only. |
 | `pre-push` | none | |
 
 Every key also covers:
@@ -459,7 +459,7 @@ The build inputs are the paths that can change what cargo compiles:
   every tracked file: `tests/repo_hygiene_test.rs`,
   `tests/private_identity_test.rs` and `tests/source_file_headers_test.rs`.
 - What a documentation change skips is clippy and the `sipnab-bpf-types`
-  tests at commit time. Codespell still runs.
+  and `sipnab-common` tests at commit time. Codespell still runs.
 - To see how the rule classifies paths, run `python3 scripts/gate-cache.py
   classify`, followed by the paths. Without paths, it classifies the staged
   paths.
@@ -483,7 +483,7 @@ suite in CI on the same tree, and that run is the one the tag gate accepts.
   `## [<version>] - YYYY-MM-DD`.
 
 On such a commit the pre-commit hook prints one line naming both versions and
-skips clippy, the source gates and the `sipnab-bpf-types` tests. It runs the release test targets in their place:
+skips clippy, the source gates and the `sipnab-bpf-types` and `sipnab-common` tests. It runs the release test targets in their place:
 `python3 scripts/release-only.py tests` prints them. Every other step runs.
 The pre-push hook skips its tree gate (formatting) for a push whose every
 new commit is release-only, and still runs the signature, message and test-count gates and

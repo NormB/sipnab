@@ -91,12 +91,12 @@ The example runs against
     "mode": "complete",
     "participants": [
       {
-        "aor": "sip:alice@example.invalid",
-        "name": "Alice",
+        "aor": "⟦untrusted-capture-data⟧sip:alice@example.invalid⟦/untrusted-capture-data⟧",
+        "name": "⟦untrusted-capture-data⟧Alice⟦/untrusted-capture-data⟧",
         "participant_id": "9b2d1f00"
       },
       {
-        "aor": "sip:bob@example.invalid",
+        "aor": "⟦untrusted-capture-data⟧sip:bob@example.invalid⟦/untrusted-capture-data⟧",
         "participant_id": "c7e40a13"
       }
     ],

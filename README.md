@@ -427,9 +427,9 @@ Next:
   - It can confine itself with a Landlock sandbox (`--sandbox`) and a seccomp
     allowlist (`--seccomp`).
 - **MCP server.** 82 tools over stdio or HTTP.
-  - 69 only read.
-  - The 13 that write each say what they change.
-  - File writes stay inside `--mcp-file-root`.
+  - 68 only read.
+  - The 14 that write or act each say what they change.
+  - File writes need `--mcp-allow-export` and stay inside `--mcp-file-root`.
   - These stay off until you enable them:
     - swapping the capture (`--mcp-allow-open-capture`),
     - shutting the server down (`--mcp-allow-shutdown`),

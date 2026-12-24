@@ -503,6 +503,7 @@ pub const FLAGS: &[(&str, Link)] = &[
         Link::Key("limits", "max_tcp_buffer", Merge::Override),
     ),
     ("mcp", Link::PerRun),
+    ("mcp-allow-export", Link::PerRun),
     ("mcp-allow-open-capture", Link::Pending),
     ("mcp-allow-relay-query", Link::Pending),
     ("mcp-allow-vcon-fetch", Link::PerRun),

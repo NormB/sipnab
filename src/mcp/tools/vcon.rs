@@ -463,6 +463,7 @@ impl SipnabMcp {
         Parameters(params): Parameters<AnalyzeVconParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let limit = resolve_limit_with_cap(params.limit, self.row_cap);
+        let _offline = crate::capture::vcon_input::offline();
         let analysis = match (params.container, params.container_base64) {
             (Some(_), Some(_)) => {
                 return Err(errors::refuse(
@@ -546,6 +547,7 @@ impl SipnabMcp {
             ));
         }
         let report = tokio::task::spawn_blocking(move || {
+            let _offline = crate::capture::vcon_input::offline();
             crate::output::vcon_analysis::report_directory(&dir)
         })
         .await
@@ -856,6 +858,7 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<ValidateVconParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let _offline = crate::capture::vcon_input::offline();
         let response = match (params.call_id, params.container) {
             (Some(_), Some(_)) => {
                 return Err(errors::refuse(

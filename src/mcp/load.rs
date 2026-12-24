@@ -191,6 +191,8 @@ pub fn spawn(
     std::thread::Builder::new()
         .name("mcp-pcap-load".to_string())
         .spawn(move || {
+            #[cfg(feature = "vcon")]
+            let _offline = crate::capture::vcon_input::offline();
             let LoadSource {
                 path,
                 options,

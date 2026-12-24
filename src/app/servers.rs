@@ -1003,6 +1003,11 @@ pub fn start_servers(
             } else {
                 s
             };
+            let s = if cli.mcp_args.mcp_allow_export {
+                s.with_export()
+            } else {
+                s
+            };
             let s = if cli.mcp_args.mcp_allow_open_capture {
                 s.with_open_capture()
             } else {

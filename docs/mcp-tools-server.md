@@ -634,6 +634,7 @@ opt-in flags:
   "runtime": {
     "mcp_file_root": null,         // the --mcp-file-root directory when set
     "mcp_allow_shutdown": false,
+    "mcp_allow_export": false,
     "mcp_allow_open_capture": false,
     "mcp_allow_tls_capture": false,
     "mcp_allow_save_findings": false,

@@ -225,10 +225,45 @@ fn serialized_len(v: &Value) -> Result<usize, String> {
         .map_err(|e| format!("page does not serialize: {e}"))
 }
 
+/// The size of `result` when it is over `ceiling` and no page of its own kept
+/// it under: such an answer has no `truncated_by`.
+///
+/// The size is that of its text blocks. A page is under the ceiling already
+/// ([`fit`]), but for one row that is over it alone.
+#[must_use]
+pub fn over_ceiling(result: &rmcp::model::CallToolResult, ceiling: usize) -> Option<usize> {
+    let texts = || {
+        result.content.iter().filter_map(|block| match block {
+            rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+    };
+    let size = texts().map(str::len).sum();
+    let paged = || texts().any(|text| text.contains("\"truncated_by\":"));
+    (size > ceiling && !paged()).then_some(size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     type TestError = Box<dyn std::error::Error>;
+
+    /// An answer without pages is over at one byte past the ceiling; a page
+    /// holds one row that alone is over it.
+    #[test]
+    fn an_answer_without_pages_has_the_ceiling_too() {
+        let answer = |text: &str| {
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)])
+        };
+        assert_eq!(over_ceiling(&answer("12345678"), 8), None, "at the ceiling");
+        assert_eq!(
+            over_ceiling(&answer("123456789"), 8),
+            Some(9),
+            "one byte over"
+        );
+        let page = answer(r#"{"truncated_by":"max_response_bytes"}"#);
+        assert_eq!(over_ceiling(&page, 8), None, "a page of one large row");
+    }
 
     /// A page of `n` rows, each `{"id":"<i>","pad":"<width x's>"}`.
     fn page(n: usize, width: usize) -> (Value, Vec<String>) {

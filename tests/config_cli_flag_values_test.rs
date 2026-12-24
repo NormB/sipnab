@@ -2341,6 +2341,7 @@ static SPECS: &[Spec] = &[
     ),
     ("mcp-allow-shutdown", Kind::Switch, &[]),
     ("retain-audio", Kind::Switch, &[]),
+    ("mcp-allow-export", Kind::Switch, &[]),
     ("mcp-allow-open-capture", Kind::Switch, &[]),
     ("mcp-allow-relay-query", Kind::Switch, &[]),
     ("mcp-allow-vcon-fetch", Kind::Switch, &[]),

@@ -248,8 +248,17 @@ fn read_record(path: &Path) -> Result<FailureRecord, String> {
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let size = match std::fs::metadata(path) {
-        Ok(meta) => meta.len(),
+    // Through no link: the record is read from the spool and nowhere else.
+    let opened = path
+        .parent()
+        .map_or_else(|| Ok(std::path::PathBuf::new()), Path::canonicalize)
+        .and_then(|dir| {
+            let name = path.file_name().unwrap_or_default();
+            crate::no_links::open(&dir.join(name), crate::no_links::Access::Read)
+        })
+        .and_then(|file| Ok((file.metadata()?.len(), file)));
+    let (size, file) = match opened {
+        Ok(opened) => opened,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(format!("{shown} is missing beside the container"));
         }
@@ -262,8 +271,8 @@ fn read_record(path: &Path) -> Result<FailureRecord, String> {
         ));
     }
     let mut text = String::new();
-    std::fs::File::open(path)
-        .and_then(|f| f.take(MAX_RECORD_READ).read_to_string(&mut text))
+    file.take(MAX_RECORD_READ)
+        .read_to_string(&mut text)
         .map_err(|e| format!("{shown} cannot be read: {e}"))?;
     serde_json::from_str(&text)
         .map_err(|e| format!("{shown} is not a forwarder failure record: {e}"))

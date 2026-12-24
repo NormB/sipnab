@@ -8,7 +8,7 @@
                         [--pin ASPECT ...] [--sipnab PATH]
 
 What an agent hands a carrier or a ticket. Over MCP stdio, with sipnab's
-file tools confined to --file-root (`--mcp-file-root`), the program:
+file tools confined to --file-root (`--mcp-file-root`, `--mcp-allow-export`), the program:
 
     get_capture_report      the calls the findings name, with their final codes
     build_evidence_package  one directory, NAME, holding those calls
@@ -132,7 +132,7 @@ async def hand_off(call, root: pathlib.Path, name: str, pins: list[str]) -> tupl
 async def run(args) -> tuple[int, list[str]]:
     root = pathlib.Path(args.file_root).resolve()
     sipnab = mcp_calls.find_sipnab(args.sipnab)
-    async with mcp_calls.stdio(sipnab, args.captures, ["--mcp-file-root", str(root)]) as call:
+    async with mcp_calls.stdio(sipnab, args.captures, ["--mcp-file-root", str(root), "--mcp-allow-export"]) as call:
         return await hand_off(call, root, args.name, args.pin or ["request_uri"])
 
 

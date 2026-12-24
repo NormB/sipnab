@@ -122,7 +122,7 @@ AssertWithoutMessage	src/mcp/progress.rs	2
 AssertWithoutMessage	src/mcp/prompts.rs	3
 AssertWithoutMessage	src/mcp/sampling_tests.rs	1
 AssertWithoutMessage	src/mcp/schema.rs	24
-AssertWithoutMessage	src/mcp/server.rs	305
+AssertWithoutMessage	src/mcp/server.rs	300
 AssertWithoutMessage	src/mcp/shape.rs	31
 AssertWithoutMessage	src/mcp/since.rs	13
 AssertWithoutMessage	src/mcp/stop.rs	5
@@ -444,7 +444,7 @@ AssertWithoutMessage	tests/mcp_output_injection_test.rs	1
 AssertWithoutMessage	tests/mcp_protocol_features_test.rs	1
 AssertWithoutMessage	tests/mcp_row_cap_test.rs	7
 AssertWithoutMessage	tests/mcp_save_findings_test.rs	2
-AssertWithoutMessage	tests/mcp_siprec_test.rs	4
+AssertWithoutMessage	tests/mcp_siprec_test.rs	2
 AssertWithoutMessage	tests/mcp_stdio_test.rs	7
 AssertWithoutMessage	tests/mcp_subscription_test.rs	1
 AssertWithoutMessage	tests/mcp_tls_capture_test.rs	1

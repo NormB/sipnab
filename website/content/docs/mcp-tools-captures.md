@@ -226,7 +226,7 @@ sipnab --mcp -N -I tests/pcap-samples/sip-rtp-g711.pcap --mcp-file-root /var/spo
 // find_in_captures { "filter": "call_id == \"1-1966@10.0.2.20\"" }
 {
   "schema_version": 2,
-  "job_id": "sweep-1",
+  "job_id": "sweep-5f2c9a41e07b3d68",
   "status": "done",
   "limits": { "max_files": 20, "deadline_ms": 30000 },
   "progress": { "files_examined": 3, "files_total": 3, "elapsed_ms": 8,
@@ -264,7 +264,7 @@ sweep finishes in that time, the same call returns `status: "done"` and the
 // find_in_captures { "filter": "call_id == \"1-1966@10.0.2.20\"", "wait_seconds": 0 }
 {
   "schema_version": 2,
-  "job_id": "sweep-1",
+  "job_id": "sweep-5f2c9a41e07b3d68",
   "status": "running",
   "limits": { "max_files": 20, "deadline_ms": 30000 },
   "progress": { "files_examined": 0, "files_total": 3, "elapsed_ms": 1,
@@ -329,7 +329,7 @@ and a Call-ID that is in none of them:
 // find_in_captures { "filter": "call_id == \"zzz\"" }
 {
   "schema_version": 2,
-  "job_id": "sweep-1",
+  "job_id": "sweep-5f2c9a41e07b3d68",
   "status": "done",
   "limits": { "max_files": 20, "deadline_ms": 30000 },
   "progress": { "files_examined": 3, "files_total": 4, "elapsed_ms": 35,
@@ -375,7 +375,7 @@ of the same session:
 // find_in_captures { "filter": "call_id == \"zzz\"", "max_files": 1 }
 {
   "schema_version": 2,
-  "job_id": "sweep-2",
+  "job_id": "sweep-b8d4067e12fa95c3",
   "status": "done",
   "limits": { "max_files": 1, "deadline_ms": 30000 },
   "progress": { "files_examined": 1, "files_total": 4, "elapsed_ms": 45,
@@ -424,10 +424,10 @@ requests while it lasts.
 Polling the job that the `"wait_seconds": 0` call above started:
 
 ```jsonc
-// find_in_captures_status { "job_id": "sweep-1" }
+// find_in_captures_status { "job_id": "sweep-5f2c9a41e07b3d68" }
 {
   "schema_version": 2,
-  "job_id": "sweep-1",
+  "job_id": "sweep-5f2c9a41e07b3d68",
   "status": "done",
   "limits": { "max_files": 20, "deadline_ms": 30000 },
   "progress": { "files_examined": 3, "files_total": 3, "elapsed_ms": 3,
@@ -451,7 +451,7 @@ A second poll of the same id fails, because the first poll took the result:
 
 ```jsonc
 { "code": -32602,
-  "message": "unknown sweep job 'sweep-1': it was never started, its result was already handed over, it finished more than 600 seconds ago (--mcp-sweep-result-retention-secs), or 16 newer results were waiting (--mcp-sweep-max-held-results)",
+  "message": "unknown sweep job 'sweep-5f2c9a41e07b3d68': it was never started, its result was already handed over, it finished more than 600 seconds ago (--mcp-sweep-result-retention-secs), or 16 newer results were waiting (--mcp-sweep-max-held-results)",
   "data": { "param": "job_id", "reason": "not_found" } }
 ```
 
@@ -474,10 +474,10 @@ read when the cancel landed depends on timing, so the counts change from run
 to run:
 
 ```jsonc
-// cancel_find_in_captures { "job_id": "sweep-1" }
+// cancel_find_in_captures { "job_id": "sweep-5f2c9a41e07b3d68" }
 {
   "schema_version": 2,
-  "job_id": "sweep-1",
+  "job_id": "sweep-5f2c9a41e07b3d68",
   "status": "running",
   "limits": { "max_files": 100, "deadline_ms": 30000 },
   "progress": { "files_examined": 13, "files_total": 63, "elapsed_ms": 303,
@@ -723,6 +723,10 @@ that header sits. Use it to quote the exact header a finding is about.
 It takes one pointer per call, unlike `show_evidence`. Pass `field` to return
 only the header you need.
 
+For a frame of a live source that the evidence ring holds, the answer has a
+`hexdump` between the untrusted markers, of at most 2048 bytes
+(`MAX_DUMPED_BYTES`). `hexdump_truncated` says whether the frame was longer.
+
 The example follows the pointer
 [`list_dialogs`](@/docs/mcp-tools-core.md#list-dialogs) returns for the first call in
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
@@ -818,6 +822,8 @@ the same pointer. A frame carrying two SIP messages in one TCP segment decodes
 as the first one, because a pointer names a frame, not a message.
 
 ### `build_evidence_package`
+
+Needs `--mcp-allow-export`.
 
 One directory holding everything an escalation needs for a set of calls.
 
@@ -969,6 +975,8 @@ Two bounds apply, and the response reports both:
 Getting the result out of sipnab and into the next tool, the next team, or a bug report someone else can reproduce.
 
 ### `export_capture`
+
+Needs `--mcp-allow-export`.
 
 Writes the SIP signaling sipnab is holding to a pcap. Use it to preserve
 signaling **before** stopping a live capture — otherwise the messages end with

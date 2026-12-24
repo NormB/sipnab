@@ -560,6 +560,21 @@ fn is_instance_document(map: &Map<String, Value>) -> bool {
     !map.is_empty() && map.keys().all(|k| k.contains(':'))
 }
 
+/// Add `dialogs_examined`, how many dialogs the store held, to a page of
+/// dialogs or messages: an empty page then says how far it looked.
+pub fn stamp_examined(result: &mut CallToolResult, dialogs: usize) {
+    let Some(ContentBlock::Text(block)) = result.content.first() else {
+        return;
+    };
+    let Ok(Value::Object(mut map)) = serde_json::from_str::<Value>(&block.text) else {
+        return;
+    };
+    map.insert("dialogs_examined".into(), dialogs.into());
+    if let Ok(text) = serde_json::to_string(&Value::Object(map)) {
+        result.content[0] = ContentBlock::text(text);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -398,7 +398,7 @@ mcp_requests() {
 # The server, its answers kept for mcp_send and mcp_check. It ends when
 # mcp_requests closes its input.
 mcp_server() {
-	timeout 600 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log > "$MCP_OUT"
+	timeout 600 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-export --mcp-allow-open-capture --quiet --seccomp log > "$MCP_OUT"
 }
 # Every request answered with a result, none an error, and the evidence
 # package made: otherwise the file tools' calls are missing from the set.

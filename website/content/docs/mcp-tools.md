@@ -133,15 +133,15 @@ resource.
 |---|---|---|---|
 | core | 9 | 12,439 | 62,735 |
 | signaling | 22 | 24,361 | 81,391 |
-| captures | 11 | 12,986 | 30,678 |
+| captures | 11 | 12,996 | 30,688 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
-| server | 8 | 5,992 | 40,229 |
+| server | 8 | 5,992 | 40,432 |
 | vcon | 7 | 10,624 | 35,888 |
-| tls | 3 | 2,283 | 4,389 |
-| full | 82 | 93,604 | 348,051 |
+| tls | 3 | 2,282 | 4,388 |
+| full | 82 | 93,613 | 348,263 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -563,7 +563,9 @@ The rules:
 
 ### File tools — the shared rule
 
-These tools all require `--mcp-file-root <DIR>` and refuse to run without it:
+These tools all require `--mcp-file-root <DIR>` and refuse to run without it.
+The ones that write a file, `export_capture`, `export_audio`,
+`build_evidence_package` and `generate_repro`, also need `--mcp-allow-export`:
 
 - `list_captures`, `export_capture`, `export_audio`,
 - [`compare_captures`](@/docs/mcp-tools-captures.md#compare-captures),
@@ -741,7 +743,7 @@ parse error as the message:
 | Ceiling on `limit` (clamps higher requests) | 1000 | `--mcp-max-rows` |
 | SIP body / snippet bytes | 4096 | `--mcp-max-body-bytes` |
 | Messages per `get_dialog` page | 100 | the per-call `max_messages`, up to `--mcp-max-rows` |
-| Bytes of one whole paged response | 1048576 | the per-call `max_response_bytes`, up to `--mcp-max-response-bytes` |
+| Bytes of one whole response; sipnab refuses a larger answer that has no pages | 1048576 | the per-call `max_response_bytes`, up to `--mcp-max-response-bytes` |
 
 Set the ceilings for the client that reads the answers: lower for an agent
 with a small context window, higher for a batch client that writes answers to

@@ -411,7 +411,7 @@ wrapped:
 
 ```jsonc
 // find_in_captures { "filter": "call_id == 'busy-3a2b1c@192.0.2.30'" }
-{"job_id":"sweep-1","limits":{"deadline_ms":30000,"max_files":40},
+{"job_id":"sweep-5f2c9a41e07b3d68","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":false,"elapsed_ms":301,"files_examined":34,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"done",
  "sweep":{"complete":false,"files_examined":34,"files_total":36,
@@ -424,11 +424,11 @@ A search started without waiting, then stopped, wrapped the same way:
 
 ```jsonc
 // find_in_captures { "filter": "state == 'Failed'", "wait_seconds": 0 }
-{"job_id":"sweep-2","limits":{"deadline_ms":30000,"max_files":40},
+{"job_id":"sweep-b8d4067e12fa95c3","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":false,"elapsed_ms":1,"files_examined":0,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"running"}
-// cancel_find_in_captures { "job_id": "sweep-2" }
-{"job_id":"sweep-2","limits":{"deadline_ms":30000,"max_files":40},
+// cancel_find_in_captures { "job_id": "sweep-b8d4067e12fa95c3" }
+{"job_id":"sweep-b8d4067e12fa95c3","limits":{"deadline_ms":30000,"max_files":40},
  "progress":{"cancel_requested":true,"elapsed_ms":4,"files_examined":0,"files_total":36},
  "schema_version":2,"source_exhausted":true,"source_stopped_early":false,"status":"canceled",
  "sweep":{"complete":false,"files_examined":0,"files_total":36,"matches":[],

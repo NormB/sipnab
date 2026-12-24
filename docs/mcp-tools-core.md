@@ -821,11 +821,11 @@ returned by [`list_dialogs`](#list_dialogs). An unknown one fails with
     "nat_mismatch": false,
     "no_media": false,
     "stream_count": 1,
-    "hints": ["RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."]
+    "hints": ["⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"]
   },
   "termination": {                 // absent when nothing said why the call ended
     "cause_code": 16,
-    "cause_text": "NORMAL_CLEARING",
+    "cause_text": "⟦untrusted-capture-data⟧NORMAL_CLEARING⟦/untrusted-capture-data⟧",
     "frame_ref": 4,
     "protocol": "Q.850",
     "source_header": "Reason"
@@ -1095,7 +1095,7 @@ control messages, mirrored over HEP, and no SIP.
   "streams": [
     {
       "associated_dialog": "km-670bd208@sipnab",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "dialog_assertion": "media-relay",
       "dscp": 0,
       "dst": "192.0.2.40:38156",
@@ -1121,7 +1121,7 @@ control messages, mirrored over HEP, and no SIP.
     },
     {
       "associated_dialog": "km-670bd208@sipnab",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "dialog_assertion": "media-relay",
       "dscp": 0,
       "dst": "192.0.2.40:38664",
@@ -1147,7 +1147,7 @@ control messages, mirrored over HEP, and no SIP.
     },
     {
       "associated_dialog": "km-670bd208@sipnab",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "dialog_assertion": "media-relay",
       "dscp": 46,
       "dst": "192.0.2.60:40002",
@@ -1173,7 +1173,7 @@ control messages, mirrored over HEP, and no SIP.
     },
     {
       "associated_dialog": "km-670bd208@sipnab",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "dialog_assertion": "media-relay",
       "dscp": 46,
       "dst": "192.0.2.60:40001",
@@ -1215,7 +1215,7 @@ means the call never crossed this relay, not that the lookup failed.
     {
       "associated_dialog": "1-1966@10.0.2.20",
       "dialog_assertion": "signaled",
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "src": "10.0.2.15:27942",
       "dst": "10.0.2.20:6000",
       "ssrc": "0x343da99b",
@@ -1253,7 +1253,7 @@ means the call never crossed this relay, not that the lookup failed.
   "diagnosis": {
     "actual_media": null,
     "hints": [
-      "RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected."
+      "⟦untrusted-capture-data⟧RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.⟦/untrusted-capture-data⟧"
     ],
     "nat_mismatch": false,
     "no_media": false,
@@ -1389,7 +1389,7 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
   "schema_version": 1,
   "streams": [
     {
-      "codec": "PCMU",
+      "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
       "dscp": 0,
       "dst": "127.0.0.1:5084",
       "first_seen": "2026-07-08T18:35:27.407583+00:00",

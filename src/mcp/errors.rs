@@ -197,6 +197,29 @@ pub fn refuse_param(
     ErrorData::invalid_params(message, Some(data(reason, Some(param), None, None)))
 }
 
+/// Add to a "call not found" refusal what was searched: how many dialogs the
+/// store held, whether the source had been read to its end, and whether that
+/// read stopped early. Any other error stays as it is.
+pub fn add_search_extent(
+    error: &mut ErrorData,
+    dialogs_searched: usize,
+    source_exhausted: bool,
+    source_stopped_early: bool,
+) {
+    let Some(Value::Object(map)) = error.data.as_mut() else {
+        return;
+    };
+    let names_a_call = map
+        .get("param")
+        .and_then(Value::as_str)
+        .is_some_and(|p| p.starts_with("call_id"));
+    if names_a_call && map.get("reason") == Some(&Value::from(Reason::NotFound.code())) {
+        map.insert("dialogs_searched".into(), dialogs_searched.into());
+        map.insert("source_exhausted".into(), source_exhausted.into());
+        map.insert("source_stopped_early".into(), source_stopped_early.into());
+    }
+}
+
 /// An `invalid_params` (-32602) error for a value outside an allowed set,
 /// carrying the set as `valid_values`.
 #[must_use]
@@ -309,6 +332,28 @@ mod tests {
     use super::*;
 
     type TestError = Box<dyn std::error::Error>;
+
+    /// A call that was not found carries what was searched; another refusal
+    /// carries nothing new.
+    #[test]
+    fn only_a_missing_call_gets_the_search_extent() {
+        let extent = |param: &str, reason: Reason| {
+            let mut e = refuse_param(reason, param, "no");
+            add_search_extent(&mut e, 7, false, true);
+            e.data.unwrap_or_default()
+        };
+        let found = extent("call_id_b", Reason::NotFound);
+        assert_eq!(found["dialogs_searched"], 7, "{found}");
+        assert_eq!(found["source_exhausted"], false, "{found}");
+        assert_eq!(found["source_stopped_early"], true, "{found}");
+        for (param, reason) in [
+            ("job_id", Reason::NotFound),
+            ("call_id", Reason::InvalidValue),
+        ] {
+            let other = extent(param, reason);
+            assert!(other.get("dialogs_searched").is_none(), "{param}: {other}");
+        }
+    }
 
     /// The `data` member of `e`, or an error naming what was missing.
     fn data_of(e: &ErrorData) -> Result<&Value, TestError> {

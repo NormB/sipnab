@@ -40,7 +40,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 65 Prometheus metrics, and the listener that serves them is off by
+exports 66 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -642,6 +642,7 @@ opt-in flags:
   "runtime": {
     "mcp_file_root": null,         // the --mcp-file-root directory when set
     "mcp_allow_shutdown": false,
+    "mcp_allow_export": false,
     "mcp_allow_open_capture": false,
     "mcp_allow_tls_capture": false,
     "mcp_allow_save_findings": false,
