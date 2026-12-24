@@ -154,7 +154,9 @@ walkdir = "3"
 tempfile = { version = "3", optional = true }
 # 0.21.1 fixes RUSTSEC-2026-0596 (out-of-bounds read iterating the IPv6
 # extension headers of a laxly parsed packet).
-etherparse = "0.21.1"
+# 0.21.2 fixes RUSTSEC-2026-0720 and RUSTSEC-2026-0721 (uninitialized bytes from
+# `ArpPacket::read` and from IP reassembly, neither of which sipnab calls).
+etherparse = "0.21.2"
 clap = { version = "4", features = ["derive", "env", "string"], optional = true }
 clap_complete = { version = "4", optional = true }
 regex = "1"
