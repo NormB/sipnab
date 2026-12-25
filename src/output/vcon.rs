@@ -1868,8 +1868,8 @@ impl crate::output::redact::Redact for Session {
 impl crate::output::redact::Redact for SessionIdPair {
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
         let Self { local, remote } = self;
-        *local = r.session_id(local);
-        *remote = r.session_id(remote);
+        *local = r.redact_session_id(local);
+        *remote = r.redact_session_id(remote);
     }
 }
 

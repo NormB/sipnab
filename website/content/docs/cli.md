@@ -3577,7 +3577,7 @@ Both commands take these options:
 |------|-------|---------|-------|-------------|
 | `-f`, `--config` | `<FILE>` | -- | 0.3.0 | Path to configuration file (must exist) |
 | `-F`, `--no-config` | -- | off | 0.3.0 | Skip loading any configuration file |
-| `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown, and credentials inside a URL are printed as `[redacted]` |
+| `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown, and sipnab prints `[redacted]` for credentials inside a URL |
 | `--completions` | `<SHELL>` | -- | 0.5.3 | Print a shell completion script (bash, zsh, fish, elvish, powershell) to stdout and exit |
 
 **Examples**

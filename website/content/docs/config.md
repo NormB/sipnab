@@ -153,7 +153,7 @@ variable's value itself contains `${HOME}`, those seven characters stay as they
 are.
 
 `--dump-config` prints values after expansion. That is what sipnab is actually
-using. A user name, a password or a key inside a URL is printed as `[redacted]`.
+using. For a user name, a password or a key inside a URL it prints `[redacted]`.
 
 ## Format
 

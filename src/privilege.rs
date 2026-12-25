@@ -849,23 +849,23 @@ fn account_with_buffer(
             buf_len *= 2; // buffer too small — retry larger
             continue;
         }
-        // "Not found" arrives two ways, both POSIX-sanctioned: glibc's files
-        // backend returns 0 with a null result, while NSS modules such as
-        // sss/systemd surface ENOENT (or ESRCH) as the return value.
-        if result.is_null() && (ret == 0 || ret == libc::ENOENT || ret == libc::ESRCH) {
-            return Ok(None);
+        if ret != 0 || result.is_null() {
+            // "Not found" arrives two ways, both POSIX-sanctioned: glibc's
+            // files backend returns 0 with a null result, while NSS modules
+            // such as sss/systemd surface ENOENT (or ESRCH) as the return
+            // value.
+            let not_found = result.is_null() && matches!(ret, 0 | libc::ENOENT | libc::ESRCH);
+            return if not_found { Ok(None) } else { Err(ret) };
         }
-        if ret != 0 {
-            return Err(ret);
-        }
-        // SAFETY: the lookup succeeded, so `result` points at `pwd`, which it
-        // filled in, and `pw_name` is a NUL-terminated string in `buf`. Both
-        // are alive here, and the name is copied out.
+        // SAFETY: the lookup succeeded, so it filled in `pwd`, and `pw_name`
+        // is a NUL-terminated string in `buf`. Both are alive here, and the
+        // name is copied out.
         return Ok(Some(unsafe {
+            let entry = pwd.assume_init();
             Account {
-                uid: (*result).pw_uid,
-                gid: (*result).pw_gid,
-                name: std::ffi::CStr::from_ptr((*result).pw_name)
+                uid: entry.pw_uid,
+                gid: entry.pw_gid,
+                name: std::ffi::CStr::from_ptr(entry.pw_name)
                     .to_string_lossy()
                     .into_owned(),
             }

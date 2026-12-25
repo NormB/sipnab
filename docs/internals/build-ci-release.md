@@ -90,7 +90,7 @@ That is exactly why CI has a feature matrix.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on a release pull request and on no other, nightly, where they are the only jobs but on Sundays, on a manual run, and on a push to `main` that [no pull request proved](#a-push-to-main-that-is-proven). See [The macOS jobs](#the-macos-jobs). |
+| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on a release pull request and on no other, nightly, where they are the only jobs but on Sundays, on a manual run, and on a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved). See [The macOS jobs](#the-macos-jobs). |
 | `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), weekly cron (Sundays 01:37 UTC), manual | Tier 2 of CI: the feature matrix and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
 | `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
 | `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](testing.md#kani-proofs) and [Miri](testing.md#miri). |
@@ -137,15 +137,15 @@ Until 0.6.1 a merge started every workflow again on the tree the pull request ha
 - Start a heavy check by hand with `gh workflow run <file> --ref <branch>`.
 - Only a run on `main` saves the cargo caches that pull requests restore. `check`, `test` and `features` do that on Sundays; between two Sundays a pull request restores the newest cache and builds what changed.
 
-#### A push to main that is proven
+#### A push to main that its pull request proved
 
 The first job of each of the five workflows above is `main-proof`.
 It runs [`scripts/main-push-proof.py`](../../scripts/main-push-proof.py) on a push to `main` and has read permissions only.
-The push is proven for one workflow when all of these hold:
+The pull request proves the push for one workflow when all of these hold:
 
 - The commit is the merge or squash commit of a merged pull request.
 - The head of that pull request has the same tree, as GitHub reports it.
-- That head was not behind `main` when it was merged. Its checks ran on the merge of the head and `main`, so only then did they run on this tree.
+- That head was not behind `main` at the merge. Its checks ran on the merge of the head and `main`, so only then did they run on this tree.
 - Every check that `main` requires concluded `success` on that head.
 - The newest run of that workflow for the pull request on that head concluded `success`, and no newer run of it there failed or is still going.
 
@@ -159,10 +159,10 @@ Everything else runs the whole workflow:
 
 - a direct push, or a merge with another tree;
 - a missing, skipped, canceled, failed or unfinished run on the head;
-- an answer from GitHub that is an error or cannot be read;
+- an answer from GitHub that is an error, or that the script cannot read;
 - a `main-proof` job that fails or gets no runner, because each job asks whether the answer is `true`.
 
-A workflow is judged by its own run on the head.
+The run of a workflow on the head speaks for that workflow alone.
 So `ci-full.yml` runs on `main` after a pull request whose branch is not `release/<version>`, which skipped it, and the others need not.
 
 A release pull request runs all but line coverage. Any other also leaves out macOS, the benchmarks and tier 3.
@@ -236,7 +236,7 @@ It also runs on a pull request, and on a push to `main`, that changes a file tho
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 76 `unsafe` blocks are calls into C: libc, libpcap, the unwinder and the audio plugin.
+- Most of this crate's 76 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
 - They concentrate in the uprobe ring ([`perf.rs`](../../src/capture/uprobe/perf.rs)),
   the crash report ([`frames.rs`](../../src/crash/frames.rs)) and the audio plugin
   ([`playback.rs`](../../src/rtp/playback.rs)).
@@ -507,7 +507,7 @@ Which workflows and which runs:
 - A scheduled workflow with a job that an ordinary pull request does not run also has its push runs on `main` read, the newest 100, in one more read.
   The script finds such a workflow by a job-level `if:` that lets in no pull request, or a release's alone, beside the condition of `main-proof`.
   They are `ci.yml` and `ci-full.yml`, for [the macOS jobs](#the-macos-jobs), and `quality.yml`, for line coverage.
-  - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-is-proven) skips those jobs and is green, so it must not hide a red night.
+  - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-its-pull-request-proved) skips those jobs and is green, so it must not hide a red night.
   - A later green scheduled or manual run clears it.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
@@ -662,9 +662,9 @@ From 2026-12-14 to 0.6.0 none did.
   - `CI success` did not wait for the macOS jobs, but until 2026-12-14 each push to each pull request still started four of them.
     They filled the queue that pushes to `main` and release builds wait in.
 - The three macOS jobs have one condition, after that of `main-proof`. They run on four events:
-  - a release pull request. Its merge is proven by its head and runs nothing again, so its head has to show macOS.
+  - a release pull request. Its head proves the merge, which runs nothing again, so its head has to show macOS.
     `CI success` does not wait for `check-macos` and `test-macos`, but a failed one fails the CI run, and then the head proves neither the merge nor the tag;
-  - a push to `main` that [no pull request proved](#a-push-to-main-that-is-proven);
+  - a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved);
   - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone, and on Sundays `check` and `test` too, to fill the caches.
     `CI success` skips the schedule;
   - a manual run, `gh workflow run ci.yml --ref main`, which starts every job.
@@ -2201,8 +2201,8 @@ the GitHub release exists.**
 - So the job `needs: build`, and a tag whose build fails never reaches crates.io.
 - It starts beside the release job, so that it queues for a runner once. On 0.6.0 it waited hours for one after the release job had ended.
 - Its step "Wait for the GitHub release" ([`scripts/wait-for-release.sh`](../../scripts/wait-for-release.sh)) stands before the token and the upload.
-  A release that a check of the release job refused is never published, so the wait ends after 90 minutes and nothing is uploaded.
-  A release published before the run was created belongs to an earlier run of a tag that was moved since, and the step refuses it at once.
+  When a check of the release job refuses a release, no release appears. The wait then ends after 90 minutes and the job uploads nothing.
+  A release older than the workflow run belongs to an earlier run, from before somebody moved the tag, and the step refuses it at once.
 - The preflight job refuses a tag that is not `vX.Y.Z`, so a pre-release tag stops before the builds.
 - It runs [`scripts/publish-crates.py`](../../scripts/publish-crates.py).
 
@@ -2342,7 +2342,7 @@ A hook enforces this rather than merely advising it.
   - A release pull request runs [the macOS jobs](#the-macos-jobs), so a macOS failure is a failed run on its head.
     The head of any other says nothing of macOS: there a failure on the commit itself fails its CI run, which refuses the tag.
     [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses the tag while a night's or an earlier push's CI run on `main` has failed and none has passed since.
-  - A commit whose jobs were skipped because [its pull request proved the tree](#a-push-to-main-that-is-proven) passes the same way, through the head.
+  - A commit whose jobs GitHub skipped because [its pull request proved the tree](#a-push-to-main-that-its-pull-request-proved) passes the same way, through the head.
   - A workflow that the head skipped has to be green on the commit itself. `ci-full.yml` is the case: no pull request runs it but a release's.
   - Two skipped runs do not count, on the head or on the commit itself: the `pull_request` run
     of [`pr-closed.yml`](../../.github/workflows/pr-closed.yml), which skips its only job on a
@@ -2423,10 +2423,10 @@ RELEASE-FAST C removes that pull request.
 
 **`release.yml` advertises the release once its assets exist.**
 
-- The release job, once the release is published, records the binary size and then dispatches `pages.yml` on `main` with `expect` set to the tag's
+- The release job publishes the release, records the binary size and then dispatches `pages.yml` on `main` with `expect` set to the tag's
   version and waits for that run ([`scripts/advertise-site.sh`](../../scripts/advertise-site.sh)).
   - A step of the two that fails leaves the release job green: the release exists, and running that job again would sign and upload every file again.
-  - The job of the same name, `advertise` or `records`, then tries it once more, and is red when it fails again. It starts only in that case.
+  - The job of the same name, `advertise` or `records`, then tries it once more, and fails the run when that fails too. It starts only in that case.
   - To run one again alone, re-run that job. After a green release, `gh workflow run pages.yml --ref main -f expect=<version>` deploys the site.
   With `expect`, the deploy fails unless the resolved release is that one.
   So an incomplete release fails the release run instead of leaving the site on the previous version.
@@ -2912,7 +2912,7 @@ The tag goes on the tip of `main` when that tip contains the release's merge com
 So a pull request that repairs the release after its merge is in the tag.
 
 - When the tip has another version, the tag goes on the release's merge commit.
-- When the tip does not contain the merge commit, or cannot be read, the train stops.
+- When the tip does not contain the merge commit, or the train cannot read it, the train stops.
 - When the tip is not green, the train stops at the second step below. It does not tag the older commit.
 - On 0.6.0 a second pull request repaired a release test, and the train tagged the commit before it.
 

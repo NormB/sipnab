@@ -65,7 +65,7 @@ impl Redactor<'_> {
             Keep::Operator => return self.operator(text),
             Keep::Tag => return self.tag(text),
             Keep::Branch => return self.branch(text),
-            Keep::SessionId => return self.session_id(text),
+            Keep::SessionId => return self.redact_session_id(text),
         };
         kept.unwrap_or_else(|| self.token(text))
     }
@@ -90,7 +90,7 @@ impl Redactor<'_> {
     /// One half of an RFC 7989 `Session-ID`. The nil UUID says "no UUID here"
     /// and stays.
     #[must_use]
-    pub fn session_id(&self, half: &str) -> String {
+    pub fn redact_session_id(&self, half: &str) -> String {
         if half.len() == 32 && half.bytes().all(|b| b == b'0') {
             return half.to_owned();
         }
@@ -181,7 +181,7 @@ impl Redactor<'_> {
         match scheme.to_ascii_lowercase().as_str() {
             "sip" => format!("sip:{}", self.sip_uri(rest)),
             "sips" => format!("sips:{}", self.sip_uri(rest)),
-            "tel" => format!("tel:{}", self.telephone(rest)),
+            "tel" => format!("tel:{}", self.redact_telephone(rest)),
             _ => match allow::word(URI_SCHEMES, scheme) {
                 Some(scheme) => format!("{scheme}:{}", self.token(rest)),
                 None => self.token(uri),
@@ -205,7 +205,7 @@ impl Redactor<'_> {
         let mut out = String::with_capacity(rest.len());
         if let Some(user) = user {
             let user = user.split_once(':').map_or(user, |(user, _)| user);
-            out.push_str(&self.telephone(user));
+            out.push_str(&self.redact_telephone(user));
             out.push('@');
         }
         // A URI with no `@` names a host, or is a number somebody wrote
@@ -242,7 +242,7 @@ impl Redactor<'_> {
     }
 
     /// A number or a user name, and the parameters RFC 3966 puts after it.
-    fn telephone(&self, text: &str) -> String {
+    fn redact_telephone(&self, text: &str) -> String {
         let (number, params) = text.split_at(text.find(';').unwrap_or(text.len()));
         format!(
             "{}{}",
