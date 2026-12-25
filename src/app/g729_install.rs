@@ -66,7 +66,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
     use clap::Parser;
     let cli = match G729Cli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(e) => return crate::output::stdout::clap_exit_code(&e),
+        Err(e) => {
+            let e = crate::cli::given::without_value(e);
+            return crate::output::stdout::clap_exit_code(&e);
+        }
     };
     let work_root = std::env::temp_dir();
     if let G729Command::InternalFetch {
@@ -899,7 +902,7 @@ fn download_from(url: &str, allow_http: bool) -> Result<Vec<u8>, String> {
     // Quoted with its userinfo redacted, as `Endpoint::parse` quotes it:
     // credentials in the URL are refused precisely so they never reach the
     // log.
-    let shown = crate::app::run_provenance::redact_url_userinfo(url);
+    let shown = crate::app::run_provenance::shown_url(url);
     let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD, allow_http)
         .map_err(|e| format!("{shown}: {e}"))?;
     let config = client_config(None, None, &TRUST)?;
@@ -931,7 +934,10 @@ fn download_from(url: &str, allow_http: bool) -> Result<Vec<u8>, String> {
     );
     match fetched {
         Ok(body) => Ok(body),
-        Err(e) => Err(format!("Downloading {url} failed: {e}")),
+        Err(e) => {
+            let url = shown;
+            Err(format!("Downloading {url} failed: {e}"))
+        }
     }
 }
 

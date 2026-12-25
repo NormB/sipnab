@@ -5777,6 +5777,19 @@ fn spawn_kill_worker(
     }
 }
 
+/// Keep the key pipe given to `--keylog-fd` out of the programs this run
+/// starts, from before the first one. A number that is no descriptor is
+/// reported when the pipe is adopted.
+pub fn withhold_keylog_fd(cli: &Cli) {
+    #[cfg(all(feature = "tls", unix))]
+    if let Some(fd) = cli.tls_args.keylog_fd {
+        let _ = crate::capture::keylog_source::close_on_exec(fd);
+    }
+    // Without the `tls` feature `--keylog-fd` is refused at 13a.
+    #[cfg(not(all(feature = "tls", unix)))]
+    let _ = cli;
+}
+
 /// Gather the run's archive passwords from every configured source and
 /// install them for `-I` to use.
 ///
@@ -5799,6 +5812,7 @@ pub fn install_archive_passwords(cli: &Cli) -> Result<(), String> {
             file: args.archive_password_file.clone(),
             command: args.archive_password_command.clone(),
             stdin: args.archive_password_stdin,
+            keys_on_stdin: cli.tls_args.keylog_fd == Some(0),
             credentials_directory: std::env::var_os("CREDENTIALS_DIRECTORY")
                 .map(std::path::PathBuf::from),
             environment: std::env::var_os(password::ENV_VAR),
@@ -7638,8 +7652,50 @@ pub fn apply_config(cli: &Cli, mut loaded: LoadedConfig) -> Result<LoadedConfig,
     Ok(loaded)
 }
 
+/// The TOML text `config` with each URL in it as
+/// [`shown_url`](super::run_provenance::shown_url) writes it, and every other
+/// character as it was.
+///
+/// # Errors
+///
+/// `config` is not valid TOML.
+fn shown_config(config: &str) -> Result<String, crate::Error> {
+    use toml_edit::{Item, Value};
+    fn value(at: &mut Value) {
+        match at {
+            Value::String(text) if text.value().contains("://") => {
+                let shown = super::run_provenance::shown_url(text.value());
+                if shown != *text.value() {
+                    let decor = text.decor().clone();
+                    *at = Value::from(shown);
+                    *at.decor_mut() = decor;
+                }
+            }
+            Value::Array(values) => values.iter_mut().for_each(value),
+            Value::InlineTable(table) => table.iter_mut().for_each(|(_, v)| value(v)),
+            _ => {}
+        }
+    }
+    fn item(at: &mut Item) {
+        match at {
+            Item::Value(v) => value(v),
+            Item::Table(table) => table.iter_mut().for_each(|(_, i)| item(i)),
+            Item::ArrayOfTables(tables) => tables
+                .iter_mut()
+                .for_each(|table| table.iter_mut().for_each(|(_, i)| item(i))),
+            Item::None => {}
+        }
+    }
+    let mut document: toml_edit::DocumentMut = config
+        .parse()
+        .map_err(|e: toml_edit::TomlError| crate::Error::ConfigSerialize(e.message().into()))?;
+    document.iter_mut().for_each(|(_, i)| item(i));
+    Ok(document.to_string())
+}
+
 /// Handle `--dump-config`: print the version, the file read, and the keys
-/// that file sets as TOML to stdout. Defaults and flags are not shown.
+/// that file sets as TOML to stdout. Defaults and flags are not shown, and a
+/// URL is shown without its credentials.
 /// Returns the process exit code (0 on success, 1 when the config fails to
 /// serialize).
 pub fn dump_config(loaded: &LoadedConfig) -> i32 {
@@ -7653,7 +7709,7 @@ pub fn dump_config(loaded: &LoadedConfig) -> i32 {
     } else {
         outln!("# No config file loaded (defaults only)");
     }
-    match loaded.config.dump() {
+    match loaded.config.dump().and_then(|text| shown_config(&text)) {
         Ok(toml_str) => {
             outln!("{toml_str}");
             0
@@ -7953,6 +8009,7 @@ pub(crate) fn vcon_rules(
                 )));
             }
             (RuleAudio::Url, Some(base)) if !base.starts_with("https://") => {
+                let base = super::run_provenance::shown_url(base);
                 return Err(refuse(format!(
                     "[[vcon.rule]] '{name}' has audio_url_base '{base}': a vCon names \
                      external media over https (draft-ietf-vcon-vcon-core-05 section 2.4.1)"
@@ -9919,6 +9976,25 @@ mod tests {
         let (_, why) =
             first_unaskable(&[RelayQuestion::Poll], Some("relay"), true).ok_or("not an address")?;
         assert!(matches!(why, RelayAskBlocked::BadAddress { .. }), "{why:?}");
+        Ok(())
+    }
+
+    /// `--dump-config` shows a URL by the one rule for URLs, in a table, a
+    /// list and a table of a list, and leaves every other character alone.
+    #[test]
+    fn a_dumped_configuration_shows_urls_by_one_rule() -> Result<(), TestError> {
+        let config = "[capture]\ndevice = \"eth0\" # why\n\n[vcon_forward]\n\
+                      url = \"https://a.example.com/v1?list=x&key=k1\"\n\n[[vcon.enrich]]\n\
+                      name = 'b'\nurl = \"https://b.example.com/\"\nsend = [\"https://u:p@c/\", \
+                      \"audio\"]\n";
+        let wanted = config
+            .replace("key=k1", "key=[redacted]")
+            .replace("u:p@c", "[redacted]@c");
+        assert_eq!(
+            shown_config(config)?,
+            wanted,
+            "all but the credentials is kept"
+        );
         Ok(())
     }
 

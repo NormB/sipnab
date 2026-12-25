@@ -442,6 +442,11 @@ pub mod host_allowlist;
     feature = "g729"
 ))]
 pub(crate) mod tls_files;
+// Errors about a JSON text: read by the `native` surfaces and by the
+// STIR/SHAKEN tokens of `tls`.
+#[cfg(any(feature = "native", feature = "tls"))]
+pub(crate) mod json_error;
+pub(crate) mod own_text;
 // Secret and credential files read before the chroot and the privilege drop,
 // and the readers that answer from that read (OPS-11). Its readers are
 // called from `native` builds (the CLI, the servers, the TLS listeners) and

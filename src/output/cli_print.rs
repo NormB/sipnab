@@ -261,8 +261,9 @@ fn should_use_color(mode: ColorMode) -> bool {
 ///
 /// Reads `isatty(STDOUT_FILENO)` and the `NO_COLOR` environment variable.
 fn stdout_color_probe() -> (bool, bool) {
+    use rustix::stdio::stdout;
     (
-        rustix::termios::isatty(rustix::stdio::stdout()),
+        rustix::termios::isatty(stdout()),
         no_color_requested(std::env::var_os("NO_COLOR").as_deref()),
     )
 }

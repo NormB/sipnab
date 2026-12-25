@@ -335,7 +335,7 @@ recognize as an option is the filter. sipnab refuses an option that comes
 after it, with exit `2`:
 
 ```text
-error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
+error: `--config` comes after the capture filter, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
 ```
 
 A SIP word as the filter, as `sngrep` and `sipgrep` take, does not compile

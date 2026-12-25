@@ -284,9 +284,10 @@ pub const REDACTED: &str = "[redacted]";
 
 /// `argv` with the value of every [`crate::cli::SECRET_FLAGS`] flag replaced
 /// by [`REDACTED`], in both the `--flag value` and the `--flag=value` form.
-/// Arguments after `--` are positionals and are kept as given, except that
-/// the userinfo of any argument holding a URL (`scheme://user:pass@host`) is
-/// replaced by [`redact_url_userinfo`], before or after `--`, in either form.
+/// Arguments after `--` are positionals and are kept as given. In every
+/// argument, before or after `--`, a URL loses what [`shown_url`] takes out of
+/// it, and one that holds a key, a certificate or a token is replaced, such as
+/// the command of a hook that was given one.
 #[must_use]
 pub fn redact_argv(argv: Vec<String>) -> Vec<String> {
     let is_secret = |name: &str| crate::cli::SECRET_FLAGS.contains(&name);
@@ -295,7 +296,17 @@ pub fn redact_argv(argv: Vec<String>) -> Vec<String> {
     let mut redact_next = false;
     for arg in argv {
         let arg = if arg.contains("://") {
-            redact_url_userinfo(&arg)
+            shown_url(&arg)
+        } else {
+            arg
+        };
+        let holds_a_secret = crate::own_text::holds_pem(arg.as_bytes())
+            || crate::own_text::holds_token(arg.as_bytes());
+        let arg = if holds_a_secret {
+            match arg.split_once('=') {
+                Some((name, _)) if name.starts_with("--") => format!("{name}={REDACTED}"),
+                _ => REDACTED.to_string(),
+            }
         } else {
             arg
         };
@@ -335,9 +346,8 @@ pub fn redact_argv(argv: Vec<String>) -> Vec<String> {
 /// replaced, at the cost of also replacing an `@` in a query that follows no
 /// path. A password with an unescaped `/` leaves an authority with no `@` and
 /// no port after its last `:`; everything up to the last `@` of `text` is then
-/// the userinfo. Any other text is returned as given. Every
-/// message or record that quotes a URL a person typed goes through this one
-/// function.
+/// the userinfo. Any other text is returned as given. A message or a record
+/// that quotes a URL goes through [`shown_url`], which applies this rule.
 #[must_use]
 pub fn redact_url_userinfo(text: &str) -> String {
     let start = text.find("://").map_or(0, |i| i + 3);
@@ -355,6 +365,46 @@ pub fn redact_url_userinfo(text: &str) -> String {
         Some(at) => format!("{}{REDACTED}{}", &text[..start], &text[start + at..]),
         None => text.to_string(),
     }
+}
+
+/// `text`, a URL or a text that holds one, as a message or a record shows it:
+/// without its userinfo ([`redact_url_userinfo`]), and with [`REDACTED`] for
+/// the value of each query parameter whose name says that it is a credential
+/// (`?key=`, `&access_token=`). The other parameters are kept: they say what
+/// was asked for. Every message or record that quotes a URL goes through this
+/// one function.
+#[must_use]
+pub fn shown_url(text: &str) -> String {
+    const CREDENTIALS: [&str; 7] = ["key", "token", "secret", "pass", "pwd", "auth", "sig"];
+    let is_credential = |name: &str| {
+        let name = name.to_ascii_lowercase();
+        CREDENTIALS.iter().any(|word| name.contains(word))
+    };
+    let text = redact_url_userinfo(text);
+    let url = text.find("://").map_or(0, |at| at + 3);
+    let Some(query) = text[url..].find('?').map(|at| url + at + 1) else {
+        return text;
+    };
+    let mut out = text[..query].to_string();
+    let mut rest = &text[query..];
+    while !rest.is_empty() {
+        // A space or a quote ends the URL in a command that holds it.
+        let ends = |c: char| matches!(c, '&' | '#' | '"' | '\'') || c.is_whitespace();
+        let end = rest.find(ends).unwrap_or(rest.len());
+        let (parameter, after) = rest.split_at(end);
+        match parameter.split_once('=') {
+            Some((name, value)) if !value.is_empty() && is_credential(name) => {
+                out.push_str(name);
+                out.push('=');
+                out.push_str(REDACTED);
+            }
+            _ => out.push_str(parameter),
+        }
+        let mark = after.chars().next().map_or(0, char::len_utf8);
+        out.push_str(&after[..mark]);
+        rest = &after[mark..];
+    }
+    out
 }
 
 #[cfg(test)]
@@ -466,6 +516,42 @@ mod tests {
             ("calls.pcap", "calls.pcap"),
         ] {
             assert_eq!(redact_url_userinfo(given), wanted, "{given}");
+        }
+    }
+
+    /// A parameter named as a credential loses its value, wherever it stands
+    /// in the query, and every other part of the text is kept.
+    #[test]
+    fn a_shown_url_keeps_what_was_asked_for() {
+        for (given, wanted) in [
+            (
+                "https://a.example.com/v1?list=x&key=k1&page=2#part",
+                "https://a.example.com/v1?list=x&key=[redacted]&page=2#part",
+            ),
+            (
+                "https://a.example.com?Access_Token=k1",
+                "https://a.example.com?Access_Token=[redacted]",
+            ),
+            (
+                "https://u:p@a.example.com/{uuid}?api_key=k1",
+                "https://[redacted]@a.example.com/{uuid}?api_key=[redacted]",
+            ),
+            (
+                "curl 'https://a.example.com/?sig=k1' -o out",
+                "curl 'https://a.example.com/?sig=[redacted]' -o out",
+            ),
+            (
+                "https://a.example.com/v1?key=&list=x",
+                "https://a.example.com/v1?key=&list=x",
+            ),
+            (
+                "https://a.example.com/key=k1",
+                "https://a.example.com/key=k1",
+            ),
+            ("calls.pcap", "calls.pcap"),
+        ] {
+            assert_eq!(shown_url(given), wanted, "{given}");
+            assert_eq!(shown_url(wanted), wanted, "a second time: {given}");
         }
     }
 

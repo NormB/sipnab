@@ -258,6 +258,7 @@ pub fn parse_batch(body: &[u8]) -> Result<Vec<Record>, String> {
         // `from_slice`, like every reader of these types: `from_str` would
         // compile a second copy of each record's deserializer.
         let record: WireRecord = serde_json::from_slice(raw.as_bytes())
+            .map_err(|e| crate::json_error::problem(&e))
             .map_err(|e| format!("line {n}: not a record: {e}"))?;
         out.push(self::record(record).map_err(|e| format!("line {n}: {e}"))?);
     }
@@ -1462,6 +1463,7 @@ fn sealed_records(records: &[Vec<u8>]) -> Result<Vec<MemberRecord>, String> {
         .enumerate()
         .map(|(index, bytes)| {
             serde_json::from_slice::<MemberRecord>(bytes)
+                .map_err(|e| crate::json_error::problem(&e))
                 .map_err(|e| format!("record {} is not a member record: {e}", index + 1))
         })
         .collect()
@@ -1488,6 +1490,7 @@ fn plaintext_records(bytes: &[u8]) -> Result<Vec<MemberRecord>, String> {
                 );
             }
             Err(e) => {
+                let e = crate::json_error::problem(&e);
                 return Err(format!("line {} is not a member record: {e}", index + 1));
             }
         }
@@ -4077,6 +4080,7 @@ async fn answers(
             .await
             .map_err(|refusal| refusal.problem(MAX_INGEST_BYTES))?;
     let got: Answer = serde_json::from_slice(&body).map_err(|e| {
+        let e = crate::json_error::problem(&e);
         Problem::detailed(
             StatusCode::BAD_REQUEST,
             format!("the body is not an answer: {e}"),

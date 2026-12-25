@@ -179,7 +179,7 @@ pub fn route_with(
 /// An option name as typed, without its dashes' meaning lost: `-x` or
 /// `--long`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Name {
+pub(super) enum Name {
     /// `-x`.
     Short(char),
     /// `--long`.
@@ -197,7 +197,7 @@ impl std::fmt::Display for Name {
 
 /// How many words an option reads after its name, as clap reads them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Arity {
+pub(super) enum Arity {
     /// No value.
     Flag,
     /// Exactly this many values.
@@ -220,7 +220,7 @@ struct LeadingOption {
 }
 
 /// The arity of `arg`, read from the built command.
-fn arity_of(arg: &clap::Arg) -> Arity {
+pub(super) fn arity_of(arg: &clap::Arg) -> Arity {
     if !arg.get_action().takes_values() {
         return Arity::Flag;
     }
@@ -238,7 +238,7 @@ fn arity_of(arg: &clap::Arg) -> Arity {
 }
 
 /// The argument of `cmd` that `name` names, aliases included.
-fn find_arg<'c>(cmd: &'c clap::Command, name: &Name) -> Option<&'c clap::Arg> {
+pub(super) fn find_arg<'c>(cmd: &'c clap::Command, name: &Name) -> Option<&'c clap::Arg> {
     cmd.get_arguments().find(|a| match name {
         Name::Short(c) => {
             a.get_short() == Some(*c)
@@ -371,7 +371,10 @@ pub fn misplaced_filter_word(filter: &[String]) -> Option<String> {
         ));
     }
     let at = filter.iter().position(|w| looks_like_option(w))?;
+    // The option's name alone, as `given::without_value` leaves it in clap's
+    // own errors.
     let word = &filter[at];
+    let word = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
     Some(if at == 0 {
         format!(
             "`{word}` is in the capture filter: put options before the filter, or quote the \
@@ -379,10 +382,9 @@ pub fn misplaced_filter_word(filter: &[String]) -> Option<String> {
         )
     } else {
         format!(
-            "`{word}` comes after the capture filter `{before}`, and sipnab reads every word \
-             from the filter on as filter text: put options before the filter, or quote the \
-             filter if `{word}` is part of it",
-            before = filter[..at].join(" "),
+            "`{word}` comes after the capture filter, and sipnab reads every word from the \
+             filter on as filter text: put options before the filter, or quote the filter if \
+             `{word}` is part of it"
         )
     })
 }

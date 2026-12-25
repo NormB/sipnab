@@ -226,7 +226,7 @@ fn bad_input_exits_2_and_says_why() -> Result<(), TestError> {
     assert_eq!(run.code, Some(2), "stderr:\n{}", run.stderr);
     assert!(
         run.stderr
-            .contains("cannot rank by 'bogus'; one of: ip, ua, prefix"),
+            .contains("cannot rank by '...'; one of: ip, ua, prefix"),
         "stderr:\n{}",
         run.stderr
     );

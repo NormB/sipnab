@@ -2386,7 +2386,7 @@ fn replace_endpoint(template: &str, uuid: &str, allow_http: bool) -> Result<Endp
     if !template.contains("{uuid}") {
         return Err(format!(
             "'{}' has no {{uuid}} to fill in",
-            crate::app::run_provenance::redact_url_userinfo(template)
+            crate::app::run_provenance::shown_url(template)
         ));
     }
     Endpoint::parse(

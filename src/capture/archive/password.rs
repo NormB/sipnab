@@ -398,7 +398,7 @@ pub const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
 /// Run without a shell (restic's `--password-command`, borg's
 /// `BORG_PASSCOMMAND`). Its stderr passes through, so a secret manager can
 /// prompt; its stdin is the terminal's unless `stdin_taken`, when stdin is
-/// already carrying `--archive-password-stdin`.
+/// already carrying `--archive-password-stdin` or the keys of `--keylog-fd 0`.
 ///
 /// # Errors
 ///
@@ -557,6 +557,9 @@ pub struct SourceConfig {
     pub command: Option<String>,
     /// `--archive-password-stdin`.
     pub stdin: bool,
+    /// `--keylog-fd 0`: standard input carries TLS secrets, which the command
+    /// must not read.
+    pub keys_on_stdin: bool,
     /// `$CREDENTIALS_DIRECTORY`, which systemd sets for a unit that loads
     /// credentials.
     pub credentials_directory: Option<PathBuf>,
@@ -623,7 +626,7 @@ pub fn collect(cfg: &SourceConfig, stdin: &mut dyn Read) -> Result<Vec<Candidate
     if let Some(cmd) = &cfg.command {
         let timeout = cfg.command_timeout.unwrap_or(COMMAND_TIMEOUT);
         push(
-            run_password_command(cmd, timeout, cfg.stdin)?,
+            run_password_command(cmd, timeout, cfg.stdin || cfg.keys_on_stdin)?,
             Source::Command,
         );
     }
@@ -1453,6 +1456,7 @@ mod tests {
                 crate::test_material::key_str("s-cmd")
             )),
             stdin: true,
+            keys_on_stdin: false,
             credentials_directory: Some(creds),
             environment: Some(crate::test_material::key_str("s-env").into()),
             inline: Some(crate::test_material::key_str("s-inline").into()),

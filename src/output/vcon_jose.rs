@@ -1210,7 +1210,7 @@ fn check_x5u(url: &str) -> Result<(), String> {
     if lower.starts_with("https://") && url.len() > "https://".len() {
         Ok(())
     } else {
-        let url = crate::app::run_provenance::redact_url_userinfo(url);
+        let url = crate::app::run_provenance::shown_url(url);
         Err(format!(
             "x5u {url:?} is not an https URL, which draft-ietf-vcon-vcon-core-05 section \
              6.2.2 requires"
@@ -1553,6 +1553,7 @@ pub(crate) fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermos
     let mut current = unsigned;
     for _ in 0..=MAX_SIGNED_LAYERS {
         let vcon: Named<'_> = serde_json::from_slice(current)
+            .map_err(|e| crate::json_error::problem(&e))
             .map_err(|e| format!("the payload is not a vCon whose uuid can be read: {e}"))?;
         let (Some(payload), Some(_)) = (vcon.payload, vcon.signatures) else {
             let text = |member: &Option<serde_json::Value>| {

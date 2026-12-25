@@ -275,6 +275,7 @@ fn read_record(path: &Path) -> Result<FailureRecord, String> {
         .read_to_string(&mut text)
         .map_err(|e| format!("{shown} cannot be read: {e}"))?;
     serde_json::from_str(&text)
+        .map_err(|e| crate::json_error::problem(&e))
         .map_err(|e| format!("{shown} is not a forwarder failure record: {e}"))
 }
 

@@ -136,8 +136,8 @@ impl Endpoint {
     ///
     /// As [`Self::parse`], but for a name.
     pub fn parse_text(url: &str, user: UrlUse, allow_http: bool) -> Result<Self, String> {
-        // Every refusal below quotes the URL; none may quote its userinfo.
-        let shown = crate::app::run_provenance::redact_url_userinfo(url);
+        // Every refusal below quotes the URL; none may quote a credential.
+        let shown = crate::app::run_provenance::shown_url(url);
         let (tls, rest) = if let Some(rest) = url.strip_prefix("https://") {
             (true, rest)
         } else if let Some(rest) = url.strip_prefix("http://") {
@@ -168,7 +168,7 @@ impl Endpoint {
         // Userinfo by the redaction rule, not by `authority`: a password
         // typed with an unescaped `?` ends `authority` early, and its tail
         // would otherwise be read, and quoted, as the port.
-        if shown != url {
+        if crate::app::run_provenance::redact_url_userinfo(url) != url {
             let client = user.client;
             return match user.credentials {
                 Some(setting) => Err(format!(
@@ -228,10 +228,14 @@ impl Endpoint {
     }
 }
 
+/// The URL as a message or a record shows it
+/// ([`shown_url`](crate::app::run_provenance::shown_url)). A request is made
+/// from the fields.
 impl std::fmt::Display for Endpoint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let scheme = if self.tls { "https" } else { "http" };
-        write!(f, "{scheme}://{}{}", self.host_header(), self.target)
+        let url = format!("{scheme}://{}{}", self.host_header(), self.target);
+        f.write_str(&crate::app::run_provenance::shown_url(&url))
     }
 }
 

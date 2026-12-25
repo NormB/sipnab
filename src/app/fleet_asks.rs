@@ -692,7 +692,11 @@ pub fn drill_asks(body: &[u8]) -> Result<Vec<Ask>, String> {
     };
     asks.into_iter()
         .filter(|ask| ask["kind"].as_str() == Some(KIND_DRILL))
-        .map(|ask| serde_json::from_value(ask).map_err(|e| format!("a drill ask: {e}")))
+        .map(|ask| {
+            serde_json::from_value(ask)
+                .map_err(|e| crate::json_error::problem(&e))
+                .map_err(|e| format!("a drill ask: {e}"))
+        })
         .collect()
 }
 

@@ -315,8 +315,8 @@ impl FetchPlan {
                 from_stdin = true;
             } else if !is_path_uuid(value) {
                 return Err(flag(format!(
-                    "{MODE_FLAG}: {value:?} is not a uuid (1 to 64 characters, each a letter, \
-                     a digit or '-')"
+                    "{MODE_FLAG}: a value is not a uuid (1 to 64 characters, each a letter, a \
+                     digit or '-')"
                 )));
             } else if !uuids.contains(value) {
                 uuids.push(value.clone());
@@ -670,8 +670,7 @@ pub fn uuids_from_text(text: &str) -> Result<Vec<String>, String> {
         }
         if !is_path_uuid(line) {
             return Err(format!(
-                "line {}: {line:?} is not a uuid (1 to 64 characters, each a letter, a digit \
-                 or '-')",
+                "line {} is not a uuid (1 to 64 characters, each a letter, a digit or '-')",
                 n + 1
             ));
         }
@@ -1881,10 +1880,7 @@ mod tests {
         let e = FetchPlan::resolve(&args, &keys("")?)
             .err()
             .ok_or("a path was accepted as a uuid")?;
-        assert!(
-            e.contains("../etc/passwd") && e.contains("--vcon-fetch"),
-            "{e}"
-        );
+        assert!(e.starts_with("--vcon-fetch: a value is not a uuid"), "{e}");
         Ok(())
     }
 
@@ -1916,10 +1912,11 @@ mod tests {
     fn a_uuid_list_is_read_line_by_line() -> TestResult {
         let text = "# fetched for case 12\n\naaaa-1\n  bbbb-2  \naaaa-1\n";
         assert_eq!(uuids_from_text(text)?, ["aaaa-1", "bbbb-2"]);
-        let e = uuids_from_text("aaaa-1\nnot a uuid\n")
+        let e = uuids_from_text("aaaa-1\nwrong word\n")
             .err()
             .ok_or("a bad line was accepted")?;
-        assert!(e.contains("line 2"), "{e}");
+        assert!(e.starts_with("line 2 is not a uuid"), "{e}");
+        assert!(!e.contains("wrong word"), "{e}");
         let e = uuids_from_text("# nothing\n")
             .err()
             .ok_or("an empty list was accepted")?;

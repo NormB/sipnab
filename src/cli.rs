@@ -18,6 +18,7 @@ mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
 mod gate_args;
+pub mod given;
 pub mod one_shot;
 
 pub use aggregate_args::AggregateArgs;
@@ -9384,14 +9385,16 @@ impl Cli {
     /// filter holds an option or starts with a subcommand
     /// ([`argv_order::misplaced_filter_word`]), and without clap's tip to
     /// pass an unknown option after `--`, which would put it in the filter
-    /// ([`argv_order::without_trailing_value_tip`]). The one check every
+    /// ([`argv_order::without_trailing_value_tip`]), and without the value it
+    /// is about ([`given::without_value`]). The one check every
     /// parse of the capture command line passes, before any capture opens.
     ///
     /// # Errors
     /// clap's error, or the refusal as a `clap::Error` that exits 2.
     fn checked(parsed: Result<Self, clap::Error>) -> Result<Self, clap::Error> {
         use clap::CommandFactory as _;
-        let cli = parsed.map_err(argv_order::without_trailing_value_tip)?;
+        let cli =
+            parsed.map_err(|e| given::without_value(argv_order::without_trailing_value_tip(e)))?;
         match argv_order::misplaced_filter_word(&cli.bpf_filter) {
             None => Ok(cli),
             Some(msg) => Err(Cli::command().error(clap::error::ErrorKind::ArgumentConflict, msg)),

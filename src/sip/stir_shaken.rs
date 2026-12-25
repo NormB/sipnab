@@ -193,6 +193,7 @@ pub fn parse_identity_header(header_value: &str, now_unix: i64) -> Result<StirSh
         .map_err(|e| anyhow::anyhow!("Failed to base64url-decode JWT payload: {e}"))?;
 
     let claims: ShakenPayload = serde_json::from_slice(&payload_bytes)
+        .map_err(|e| crate::json_error::problem(&e))
         .map_err(|e| anyhow::anyhow!("Failed to parse JWT payload JSON: {e}"))?;
 
     let attestation = match claims.attest.as_deref() {

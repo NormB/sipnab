@@ -16,6 +16,25 @@ entry that carries them.
   - Effect: fewer than half of the `unsafe` blocks outside tests remain, and what sipnab does is the same.
   - Docs: [Fault model](docs/fault-model.md)
 
+### Security
+
+- **The pipe that carries TLS secrets stays out of the programs sipnab starts.**
+  - Was: a hook such as `--alert-exec` or `--on-dialog-exec` held the `--keylog-fd` pipe or the `--keylog` FIFO, and `--archive-password-command` the first; each could read the secrets.
+  - Effect: with `--keylog-fd 0`, such a program gets a standard input that has ended.
+  - Docs: [Decrypt without writing the keys to disk](docs/examples.md#decrypt-without-writing-the-keys-to-disk)
+- **An option or a key that takes a file's name refuses the file's text.**
+  - Effect: This holds for the command line, the configuration file and a fleet hosts file.
+  - Effect: A message about a wrong argument names the option, and shows the value when it is a number or the name of a file.
+  - Docs: [Error messages](docs/errors.md)
+- **An error about a JSON text names the line and the column of the fault.**
+  - Effect: This holds for fleet records, vCon containers, the `tfps` answers and STIR/SHAKEN tokens.
+  - Effect: `--vcon-fetch -` gives the number of a line that is not a uuid.
+  - Docs: [Error messages](docs/errors.md)
+- **sipnab shows the URLs of stores, services and fleet instances by one rule, `--dump-config` included.**
+  - Effect: `[redacted]` stands for the user name, the password and a query parameter named as a credential, such as `key` or `token`.
+  - Effect: The rest of the URL is shown.
+  - Docs: [Environment variables in values](docs/config-reference.md)
+
 ## [0.6.0] - 2026-12-24
 
 ### Deprecated

@@ -167,7 +167,10 @@ fn refusals() -> Result<(), TestError> {
     let out = run(&["--compare-captures", A, B, "--compare-dimensions", "bogus"])?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
-    assert!(stderr.contains("bogus"), "stderr:\n{stderr}");
+    assert!(
+        stderr.contains("--compare-dimensions") && stderr.contains("one of: state, "),
+        "stderr:\n{stderr}"
+    );
 
     let out = run(&["--compare-captures", A, "nope.pcap"])?;
     let stderr = String::from_utf8_lossy(&out.stderr);

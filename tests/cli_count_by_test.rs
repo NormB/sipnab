@@ -209,7 +209,7 @@ fn an_unknown_dimension_exits_2_and_lists_the_real_ones() -> Result<(), TestErro
     assert_eq!(run.code, Some(2), "stderr:\n{}", run.stderr);
     assert!(
         run.stderr
-            .contains("cannot group by 'bogus'; one of: state, response_code"),
+            .contains("cannot group by '...'; one of: state, response_code"),
         "stderr:\n{}",
         run.stderr
     );

@@ -284,7 +284,7 @@ reads characters such as `;` or `&` in a Call-ID as its own.
 These two end with exit status 2, before sipnab reads a file or opens a
 network interface:
 
-**``error: `-q` comes after the capture filter `udp`, and sipnab reads every word from the filter on as filter text``.**
+**``error: `-q` comes after the capture filter, and sipnab reads every word from the filter on as filter text``.**
 sipnab reads every word after its options as a capture (BPF) filter, so an
 option typed after the filter would be filter text. Move the options before
 the filter: `sipnab -I sample-call.pcap -N -q udp`, not

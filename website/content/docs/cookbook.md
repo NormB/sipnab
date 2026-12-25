@@ -1041,6 +1041,8 @@ sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch
   - A path under `/run` is unreachable once sipnab has dropped to an unprivileged user or entered a `--chroot`.
 - An inherited descriptor needs no privilege at all.
   - So `--keylog-fd` works whatever sipnab drops to afterwards.
+- A program sipnab starts, such as an `--alert-exec` hook, does not hold the pipe.
+  - With `--keylog-fd 0` its standard input has already ended.
 - Core dumps are still disabled, exactly as for a keylog file.
   - The secrets arrive over a pipe, but land in the same process memory.
 

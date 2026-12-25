@@ -189,7 +189,7 @@ Both dialog policies keep memory bounded.
 ## Memory-safety boundary
 
 sipnab is a Rust program. Rust marks code that the compiler cannot check for
-memory safety as `unsafe`. The tree holds 60 blocks outside `#[cfg(test)]`, across 24 files, the
+memory safety as `unsafe`. The tree holds 61 blocks outside `#[cfg(test)]`, across 24 files, the
 largest groups in [`src/capture/uprobe/perf.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/uprobe/perf.rs) (9), [`src/crash/frames.rs`](https://github.com/NormB/sipnab/blob/main/src/crash/frames.rs) (8) and
 [`src/rtp/playback.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs) (8).
 

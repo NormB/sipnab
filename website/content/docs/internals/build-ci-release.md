@@ -172,7 +172,7 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 75 `unsafe` blocks are calls into C: libc, libpcap, the unwinder and the audio plugin.
+- Most of this crate's 76 `unsafe` blocks are calls into C: libc, libpcap, the unwinder and the audio plugin.
 - They concentrate in the uprobe ring ([`perf.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/uprobe/perf.rs)),
   the crash report ([`frames.rs`](https://github.com/NormB/sipnab/blob/main/src/crash/frames.rs)) and the audio plugin
   ([`playback.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs)).

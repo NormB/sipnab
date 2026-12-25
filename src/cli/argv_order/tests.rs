@@ -763,7 +763,19 @@ fn a_long_flag_after_the_filter_is_refused() -> Result<(), TestError> {
 fn no_tui_after_the_filter_is_refused() -> Result<(), TestError> {
     let msg = refused("udp -N")?;
     assert!(msg.contains("`-N`"), "{msg}");
-    assert!(msg.contains("`udp`"), "names the filter before it: {msg}");
+    Ok(())
+}
+
+/// The refusal names the option, and repeats neither its value nor the words
+/// before it.
+#[test]
+fn the_refusal_names_the_option_alone() -> Result<(), TestError> {
+    let msg = refused("wrongword --quiet=otherword")?;
+    assert!(msg.contains("`--quiet`"), "{msg}");
+    assert!(
+        !msg.contains("wrongword") && !msg.contains("otherword"),
+        "{msg}"
+    );
     Ok(())
 }
 
@@ -795,7 +807,6 @@ fn fleet_alone_as_the_filter_is_refused() -> Result<(), TestError> {
 fn a_match_expression_after_the_filter_is_refused() -> Result<(), TestError> {
     let msg = refused("udp port 5060 -e INVITE")?;
     assert!(msg.contains("`-e`"), "{msg}");
-    assert!(msg.contains("`udp port 5060`"), "{msg}");
     Ok(())
 }
 
@@ -823,7 +834,7 @@ fn a_long_no_tui_after_the_filter_is_refused() -> Result<(), TestError> {
 #[test]
 fn an_equals_value_after_the_filter_is_refused() -> Result<(), TestError> {
     let msg = refused("udp --config=x.toml")?;
-    assert!(msg.contains("`--config=x.toml`"), "{msg}");
+    assert!(msg.contains("`--config`"), "{msg}");
     Ok(())
 }
 

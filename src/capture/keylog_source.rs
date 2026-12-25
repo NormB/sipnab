@@ -46,6 +46,27 @@ struct FileId {
     ino: u64,
 }
 
+/// Keep the inherited descriptor `fd` out of every program this process starts
+/// from here on.
+///
+/// [`KeylogSource::from_fd`] does this too, but a run adopts its key pipe late,
+/// after `--archive-password-command` has run, so it calls this first.
+///
+/// # Errors
+///
+/// `EBADF`: `fd` is no open descriptor.
+#[cfg(unix)]
+pub fn close_on_exec(fd: std::os::fd::RawFd) -> std::io::Result<()> {
+    // SAFETY: `F_SETFD` takes two integers and touches no memory of this
+    // process; a number that is no open descriptor is EBADF. On libc: the safe
+    // forms take a descriptor known to be open, and this is a number from the
+    // command line.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// How this source reads, chosen once at open time.
 enum Mode {
     /// A regular file, resumed by identity and offset rather than by size.
@@ -195,16 +216,17 @@ impl KeylogSource {
         Self::open_file(path)
     }
 
-    /// `O_RDONLY | O_NONBLOCK`.
+    /// `O_RDONLY | O_NONBLOCK | O_CLOEXEC`.
     ///
     /// The non-blocking flag is the whole fix: on a FIFO it makes `open` return
     /// immediately with no writer present, where a plain `O_RDONLY` open blocks
     /// until one appears — inside the sweep loop that also drives dialog expiry
-    /// and output flushing.
+    /// and output flushing. Close-on-exec keeps the key pipe out of the
+    /// programs sipnab starts.
     #[cfg(unix)]
     fn open_fifo(path: &Path) -> Result<Self> {
         use rustix::fs::{CWD, OFlags, openat};
-        let flags = OFlags::RDONLY | OFlags::NONBLOCK;
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
         // `openat`, as the C library's `open` does, so that a filter on system
         // calls set from outside sees the call it saw before.
         let fd =
@@ -221,7 +243,18 @@ impl KeylogSource {
     /// Take an already-open descriptor, as inherited from a supervisor that
     /// started the privileged producer.
     ///
-    /// # The caller's descriptor is left exactly as it was
+    /// # A started program does not hold the keys
+    ///
+    /// sipnab starts programs of the operator's choice (`--alert-exec`,
+    /// `--on-dialog-exec`), and a program holds every descriptor that is not
+    /// close-on-exec: it could read the TLS secrets, or take them from sipnab.
+    /// So the duplicate and `fd` itself both become close-on-exec. That flag
+    /// belongs to the descriptor number in this process, so a supervisor's own
+    /// copy does not change. Standard input cannot simply close, because a
+    /// program expects to have one: with `fd` 0, sipnab's standard input
+    /// becomes a pipe that has ended.
+    ///
+    /// # The caller's status flags are left exactly as they were
     ///
     /// It is duplicated, and **the duplicate's status flags are not touched**.
     /// An earlier version set `O_NONBLOCK` on the duplicate and claimed that
@@ -239,20 +272,27 @@ impl KeylogSource {
     /// waits for them is the intended behavior rather than a busy loop.
     #[cfg(unix)]
     pub fn from_fd(fd: std::os::fd::RawFd) -> Result<Self> {
-        // SAFETY: `dup` takes any number and answers EBADF for one that is no
-        // open descriptor. What it returns otherwise is a new descriptor that
-        // nothing else owns. On libc: the safe forms take a descriptor known
-        // to be open, and this is a number from the command line.
+        close_on_exec(fd)?;
+        // SAFETY: `fcntl` takes any number and answers EBADF for one that is
+        // no open descriptor. What `F_DUPFD_CLOEXEC` returns otherwise is a
+        // new descriptor that nothing else owns. On libc: the safe forms take
+        // a descriptor known to be open, and this is a number from the command
+        // line.
         //
         // Deliberately no `F_SETFL` after it. See the contract above: the flag
         // would land on the caller's descriptor too.
         let owned = unsafe {
-            let dup = libc::dup(fd);
+            let dup = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0);
             if dup < 0 {
                 return Err(std::io::Error::last_os_error().into());
             }
             <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(dup)
         };
+        if fd == libc::STDIN_FILENO {
+            let (ended, writer) = std::io::pipe()?;
+            drop(writer);
+            rustix::stdio::dup2_stdin(&ended).map_err(std::io::Error::from)?;
+        }
         Ok(Self {
             mode: Mode::Stream {
                 fd: owned,

@@ -765,7 +765,7 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
                 .get(..8)
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://") && url.len() > 8)
         {
-            let url = crate::app::run_provenance::redact_url_userinfo(url);
+            let url = crate::app::run_provenance::shown_url(url);
             out.push(SchemaFinding {
                 instance_path: format!("{path}/url"),
                 keyword: "2.4.1-https",

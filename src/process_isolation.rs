@@ -1863,6 +1863,7 @@ pub mod wire {
         // caller no way to distinguish a corrupt frame from a dead pipe.
         serde_json::from_slice(&body)
             .map(Some)
+            .map_err(|e| crate::json_error::problem(&e))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 

@@ -907,7 +907,9 @@ fn drain_in_background<R: Read + Send + 'static>(mut pipe: R) -> Drained {
 ///
 /// A message naming what was wrong, for [`TfpsError::Unparseable`].
 fn parse_object<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, String> {
-    serde_json::from_str(text.trim()).map_err(|e| format!("not the agreed JSON object: {e}"))
+    serde_json::from_str(text.trim())
+        .map_err(|e| crate::json_error::problem(&e))
+        .map_err(|e| format!("not the agreed JSON object: {e}"))
 }
 
 /// Parse JSON Lines: one object per line, blank lines skipped.
@@ -925,7 +927,9 @@ fn parse_lines<T: for<'de> Deserialize<'de>>(text: &str) -> Result<Vec<T>, Strin
         if line.trim().is_empty() {
             continue;
         }
-        let row = serde_json::from_str(line).map_err(|e| format!("line {}: {e}", i + 1))?;
+        let row = serde_json::from_str(line)
+            .map_err(|e| crate::json_error::problem(&e))
+            .map_err(|e| format!("line {}: {e}", i + 1))?;
         out.push(row);
     }
     Ok(out)
