@@ -695,6 +695,12 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
     warn_degraded_run_shape(cli, config);
     warn_settings_with_no_effect(cli, config);
     warn_vcon_rules(&vcon_rules);
+    if let Some(real) = unredacted_outputs(cli) {
+        stderr_line!(
+            "--redact changes only the vCon files this run writes. These options still give the \
+             real numbers, names and addresses: {real}"
+        );
+    }
 
     let mode = select_run_mode(cli);
     #[cfg(feature = "vcon")]
@@ -8244,6 +8250,34 @@ fn warn_settings_with_no_effect(cli: &Cli, config: &Config) {
     {
         tracing::warn!("{msg}");
     }
+}
+
+/// The options of a `--redact` run whose output is not redacted, or `None`.
+fn unredacted_outputs(cli: &Cli) -> Option<String> {
+    let o = &cli.output_args;
+    let given = [
+        ("--api", cli.listener_args.api.is_some()),
+        ("--mcp", cli.mcp_args.mcp),
+        ("--output", cli.capture_args.output.is_some()),
+        ("--json", o.json || o.json_pretty),
+        ("--json-dialogs", o.json_dialogs),
+        ("--json-stun", o.json_stun),
+        ("--json-analyze", o.json_analyze),
+        ("--report", o.report),
+        ("--call-report", o.call_report.is_some()),
+        ("--evidence-out", cli.security_args.evidence_out.is_some()),
+        ("--hep-send", cli.hep_args.hep_send.is_some()),
+        (
+            "--fleet-report-url",
+            cli.listener_args.fleet_report_url.is_some(),
+        ),
+    ];
+    let names: Vec<&str> = given
+        .iter()
+        .filter(|(_, on)| *on)
+        .map(|(n, _)| *n)
+        .collect();
+    (cli.redacting() && !names.is_empty()).then(|| names.join(", "))
 }
 
 /// Log, once at startup, each warning a resolved export rule calls for.

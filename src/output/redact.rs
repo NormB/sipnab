@@ -13,13 +13,22 @@
 //! them survives a *keyed, structure-preserving* pseudonym.
 //!
 //! So nothing here masks. Identities become tokens that are stable within a run
-//! and equal exactly when the originals were equal; addresses go through a
+//! and equal when the originals were equal (two numbers of fewer than seven
+//! digits can share a token); addresses go through a
 //! prefix-preserving map, so two pseudonyms share a prefix exactly when the
 //! real addresses did and subnet reasoning still works on the output.
 //!
-//! Two things are deleted rather than tokenized, because no pseudonym of them
-//! carries diagnostic value: digest credentials (see [`Redactor::header`]) and
-//! inline media.
+//! Some things are deleted rather than tokenized, because no pseudonym of them
+//! carries diagnostic value: digest credentials (see [`Redactor::header`]),
+//! the keys of an SDP body, message bodies and inline media.
+//!
+//! # What stays is a list
+//!
+//! A value stays as it was only when the `allow` module names it: a method, a
+//! status, a codec, a parameter from a known vocabulary. Everything else is
+//! replaced, so a header, a parameter or an attribute that sipnab has never
+//! seen is replaced too. [`header_table`] is that list as the documentation
+//! shows it.
 //!
 //! # String redaction in a 0.5.0 vCon
 //!
@@ -64,11 +73,17 @@
 //! or RFC 3966 admits a letter, so the marker cannot be mistaken for a real
 //! number and cannot collide with one.
 
-use std::cell::RefCell;
+pub(crate) mod allow;
+mod message;
+pub(crate) mod sdp;
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::LazyLock;
 
 use serde::{Serialize, Serializer};
+
+pub use allow::{UNKNOWN_HEADER, header_names, header_table};
 
 use crate::crypto::{Sha256, hmac_sha256};
 
@@ -96,6 +111,16 @@ const DOMAIN_IPV6: u8 = 5;
 const DOMAIN_OPERATOR: u8 = 6;
 /// Key derivation from an operator-supplied secret.
 const DOMAIN_KEY: u8 = 7;
+/// Text of no other class: free text, tags, branches, unknown headers.
+const DOMAIN_TOKEN: u8 = 8;
+/// Container uuids.
+#[cfg(feature = "vcon")]
+const DOMAIN_UUID: u8 = 9;
+/// Sequence numbers.
+const DOMAIN_SEQUENCE: u8 = 10;
+/// The first sequence number that is replaced: seven digits can be a telephone
+/// number.
+const LONG_SEQUENCE: u32 = 1_000_000;
 
 /// The marker separating a retained prefix from replaced digits.
 ///
@@ -188,8 +213,8 @@ pub enum RedactedType {
     /// `LOC_INFO`: an IP address or a host name.
     LocInfo,
     /// `UNSPECIFIED`: a correlation identifier (`Call-ID`, `icid-value`, a
-    /// Session-ID half) or an operator identifier, which no other value
-    /// describes.
+    /// Session-ID half), an operator identifier, or any text that no other
+    /// value describes.
     Unspecified,
 }
 
@@ -236,6 +261,8 @@ struct Referenced {
     /// Each substring, its entry, in the order given, which is the order of
     /// the refs.
     entries: Vec<(String, RedactedString)>,
+    /// The ref of each substring.
+    refs: HashMap<String, u32>,
     /// The highest ref given so far.
     given: u32,
 }
@@ -417,11 +444,15 @@ impl RedactionPolicy {
     /// A redactor bound to this policy.
     #[must_use]
     pub fn redactor(&self) -> Redactor<'_> {
-        Redactor {
+        let redactor = Redactor {
             policy: self,
-            mappings: RefCell::new(Vec::new()),
+            mappings: RefCell::new(Mappings::default()),
+            versions: RefCell::new(HashMap::new()),
+            call: Cell::new(0),
             referenced: RefCell::new(None),
-        }
+        };
+        redactor.begin_call("");
+        redactor
     }
 
     /// What to report to a caller asking whether redaction is on.
@@ -448,6 +479,9 @@ pub const REDACTED_CLASSES: &[&str] = &[
     "correlation-id",
     "charging",
     "media",
+    "location",
+    "device",
+    "free-text",
 ];
 
 /// Whether redaction is on, what it covers, and how reversible it is.
@@ -485,18 +519,6 @@ impl RedactionReport {
     }
 }
 
-/// What [`Redactor::header`] decided about one header field.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HeaderAction {
-    /// Nothing in this header identifies anybody. Emit it unchanged.
-    Keep,
-    /// Emit this value in place of the original.
-    Replace(String),
-    /// Emit nothing. The header does not survive anonymization with any
-    /// diagnostic value intact.
-    Delete,
-}
-
 /// Rewrites capture-derived values under one policy.
 ///
 /// Holds the reverse table for the run, so `--redact-map` can be written from
@@ -505,42 +527,33 @@ pub enum HeaderAction {
 pub struct Redactor<'a> {
     /// The policy in force.
     policy: &'a RedactionPolicy,
-    /// Pseudonym, then the original it stands for, in first-seen order.
-    mappings: RefCell<Vec<(String, String)>>,
+    /// Each pseudonym and the original it stands for.
+    mappings: RefCell<Mappings>,
+    /// The first `sess-version` seen of each SDP origin.
+    versions: RefCell<HashMap<String, u64>>,
+    /// The keyed distance the long sequence numbers of the current call move by.
+    call: Cell<u32>,
     /// While a vCon of 0.5.0 is redacted: its redacted substrings. Every
     /// value is then replaced by a reference instead of a pseudonym
     /// ([`Self::begin_references`]).
     referenced: RefCell<Option<Referenced>>,
 }
 
-/// Split a header value at COMMAs that separate values, not at commas inside a
-/// quoted string or inside a `<...>` addr-spec.
-///
-/// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1): `qdtext` includes `,` (%x2C), and `quoted-pair` lets a
-/// backslash escape the closing DQUOTE. A URI inside angle brackets may also
-/// carry a comma in a header parameter. Both are commas that must not split.
-fn split_top_level_commas(value: &str) -> Vec<&str> {
-    split_top_level(value, b',')
-}
-
-/// Split a parameter list at SEMICOLONs that separate parameters, not at ones
-/// inside a quoted value or inside a `<...>` addr-spec.
-///
-/// `;` is as legal inside `quoted-string` as `,` is — [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) puts both
-/// in `qdtext` — and a `+sip.instance` or `icid-value` that carries one was
-/// torn in half by a bare `split(';')`, with the tail emitted verbatim.
-fn split_top_level_semicolons(value: &str) -> Vec<&str> {
-    split_top_level(value, b';')
+/// The reverse table of a run.
+#[derive(Debug, Default)]
+struct Mappings {
+    /// Pseudonym, then original, in first-seen order.
+    rows: Vec<(String, String)>,
+    /// The pseudonyms in `rows`.
+    seen: HashSet<String>,
 }
 
 /// Split at `delim`, skipping any that falls inside a quoted string or inside
 /// angle brackets.
 ///
-/// The single scanner behind [`split_top_level_commas`],
-/// [`split_top_level_semicolons`] and [`quoted_string_end`]. It used to exist
-/// three times over: this one, a `find('"')` in `name_addr_one` that did not
-/// honor `quoted-pair`, and a `split(';')` in each of `header_params` and
-/// `uri_params`. Two of the three were wrong, and the sender picks the input.
+/// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1): `qdtext` includes `,` and `;`, `quoted-pair` lets a
+/// backslash escape the closing DQUOTE, and a URI inside angle brackets has
+/// parameters of its own. None of those separates two values.
 fn split_top_level(value: &str, delim: u8) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0usize;
@@ -605,16 +618,17 @@ impl<'a> Redactor<'a> {
     /// exactly as sensitive as the capture it came from.
     #[must_use]
     pub fn mappings(&self) -> Vec<(String, String)> {
-        self.mappings.borrow().clone()
+        self.mappings.borrow().rows.clone()
     }
 
     /// Record a pseudonym and what it stands for, once.
-    fn remember(&self, pseudonym: &str, original: &str) {
+    pub(crate) fn remember(&self, pseudonym: &str, original: &str) {
         let mut table = self.mappings.borrow_mut();
-        if table.iter().any(|(p, _)| p == pseudonym) {
+        if table.seen.contains(pseudonym) {
             return;
         }
-        table.push((pseudonym.to_string(), original.to_string()));
+        table.seen.insert(pseudonym.to_owned());
+        table.rows.push((pseudonym.to_owned(), original.to_owned()));
     }
 
     /// From here until [`Self::end_references`], replace each value with a
@@ -660,11 +674,6 @@ impl<'a> Redactor<'a> {
         kept
     }
 
-    /// Whether references are being written ([`Self::begin_references`]).
-    fn referencing(&self) -> bool {
-        self.referenced.borrow().is_some()
-    }
-
     /// The reference that replaces `substring`, while references are being
     /// written; `None` otherwise, and the caller writes a pseudonym.
     ///
@@ -677,8 +686,8 @@ impl<'a> Redactor<'a> {
         if substring.is_empty() {
             return Some(String::new());
         }
-        let entry = match referenced.entries.iter().find(|(s, _)| s == substring) {
-            Some((_, entry)) => *entry,
+        let reference = match referenced.refs.get(substring) {
+            Some(reference) => *reference,
             None => {
                 let free = (referenced.given + 1..=MAX_REDACTED_REF)
                     .find(|n| !referenced.literal.contains(n));
@@ -686,12 +695,14 @@ impl<'a> Redactor<'a> {
                     return Some(String::new());
                 };
                 referenced.given = reference;
-                let entry = RedactedString { reference, kind };
-                referenced.entries.push((substring.to_owned(), entry));
-                entry
+                referenced
+                    .entries
+                    .push((substring.to_owned(), RedactedString { reference, kind }));
+                referenced.refs.insert(substring.to_owned(), reference);
+                reference
             }
         };
-        Some(format!("{REDACTED_REF_PREFIX}{}", entry.reference))
+        Some(format!("{REDACTED_REF_PREFIX}{reference}"))
     }
 
     /// The keyed pseudorandom function every token derives from.
@@ -707,6 +718,76 @@ impl<'a> Redactor<'a> {
             .take(width)
             .map(|nibble| char::from_digit(u32::from(nibble), 16).unwrap_or('0'))
             .collect()
+    }
+
+    /// What replaces a value sipnab lets nothing stay of. Equal values get
+    /// equal tokens.
+    #[must_use]
+    pub fn token(&self, value: &str) -> String {
+        if value.is_empty() {
+            return String::new();
+        }
+        if let Some(reference) = self.reference(value, RedactedType::Unspecified) {
+            return reference;
+        }
+        let token = self.hex(DOMAIN_TOKEN, value, 20);
+        self.remember(&token, value);
+        token
+    }
+
+    /// Keyed bits for the uuid of a redacted container.
+    #[cfg(feature = "vcon")]
+    pub(crate) fn uuid_bits(&self, input: &[u8]) -> [u8; 32] {
+        self.prf(DOMAIN_UUID, input)
+    }
+
+    /// How far `version` is from the first `sess-version` of the SDP origin
+    /// `origin` in this run.
+    fn version_step(&self, origin: String, version: u64) -> i128 {
+        let first = *self.versions.borrow_mut().entry(origin).or_insert(version);
+        i128::from(version) - i128::from(first)
+    }
+
+    /// Starts the call `call_id`, whose long sequence numbers
+    /// [`Self::sequence`] moves by one keyed distance.
+    pub(crate) fn begin_call(&self, call_id: &str) {
+        self.call.set(self.distance(call_id));
+    }
+
+    /// The keyed distance of the call `call_id`.
+    fn distance(&self, call_id: &str) -> u32 {
+        let [a, b, c, d, ..] = self.prf(DOMAIN_SEQUENCE, call_id.as_bytes());
+        u32::from_be_bytes([a, b, c, d])
+    }
+
+    /// A sequence number: itself up to six digits. A longer one can be a
+    /// telephone number, so all of a call move by one keyed distance and the
+    /// steps between them stay. They wrap below 2^31, the limit of RFC 3261
+    /// section 8.1.1.5; that a call meets the wrap is one chance in 2^31 for
+    /// each number it advances.
+    #[must_use]
+    pub fn sequence(&self, number: u32) -> u32 {
+        if number < LONG_SEQUENCE {
+            return number;
+        }
+        let range = (1 << 31) - LONG_SEQUENCE;
+        let shown = LONG_SEQUENCE + (number % range + self.call.get() % range) % range;
+        self.remember(&shown.to_string(), &number.to_string());
+        shown
+    }
+
+    /// The SSRC of an RTP stream, as a decimal or hexadecimal number: equal
+    /// where the number was.
+    #[must_use]
+    pub fn ssrc(&self, text: &str) -> String {
+        let number = match text.strip_prefix("0x") {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => text.parse(),
+        };
+        match number {
+            Ok(number) => self.token(&format!("0x{number:08x}")),
+            Err(_) => self.token(text),
+        }
     }
 
     /// A pseudonym for an opaque correlation identifier.
@@ -851,8 +932,11 @@ impl<'a> Redactor<'a> {
         let (bare, port) = match host.rsplit_once(':') {
             // Any remaining colon is a port separator: an address that was not
             // one has already returned above.
+            // A longer number is no port, and can be somebody's.
             Some((left, right))
-                if right.chars().all(|c| c.is_ascii_digit()) && !right.is_empty() =>
+                if right.len() <= 5
+                    && right.bytes().all(|b| b.is_ascii_digit())
+                    && right.parse::<u16>().is_ok() =>
             {
                 (left, Some(right))
             }
@@ -966,563 +1050,6 @@ impl<'a> Redactor<'a> {
         }
         out
     }
-
-    /// A pseudonym for a SIP or tel URI, keeping its scheme and parameters.
-    ///
-    /// Parameters travel because they are routing, not identity — `transport`,
-    /// `lr`, `user=phone` all stay answerable — with the exception of `maddr`,
-    /// which is an address and goes through [`Self::ip`] like any other.
-    #[must_use]
-    pub fn uri(&self, uri: &str) -> String {
-        let (scheme, rest) = match uri.split_once(':') {
-            Some((s, r)) if matches!(s, "sip" | "sips" | "tel") => (s, r),
-            // Not a URI this understands. The free-text sweep is the backstop,
-            // and returning the input unchanged here would hand it the job.
-            _ => return self.text(uri),
-        };
-        let (core, params) = match rest.find(';') {
-            Some(at) => (&rest[..at], &rest[at..]),
-            None => (rest, ""),
-        };
-        let core = match core.split_once('@') {
-            Some((user, host)) => format!("{}@{}", self.identity(user), self.host(host)),
-            // `tel:+15551234567` and a hostless `sip:` both land here.
-            None => self.identity(core),
-        };
-        format!("{scheme}:{core}{}", self.uri_params(params))
-    }
-
-    /// Rewrite the address-bearing URI parameters and leave the rest alone.
-    fn uri_params(&self, params: &str) -> String {
-        split_top_level_semicolons(params)
-            .into_iter()
-            .map(|param| match param.split_once('=') {
-                Some((name, value)) if name.eq_ignore_ascii_case("maddr") => {
-                    format!("{name}={}", self.host(value))
-                }
-                _ => param.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(";")
-    }
-
-    /// A pseudonym for a header value that carries a URI and a display name.
-    ///
-    /// `From`, `To`, `Contact`, `P-Asserted-Identity`, `Diversion` and the rest
-    /// of the identity family share one grammar, so they share one rewriter.
-    /// The display name goes through [`Self::identity`] rather than being
-    /// dropped: it is frequently the *only* identity in the header when the
-    /// user part is an anonymous extension, and keeping it as a stable token
-    /// preserves "the same person appears on these forty calls".
-    /// Rewrite every value of a header whose grammar is a COMMA-separated
-    /// list of `name-addr`.
-    ///
-    /// # The defect this exists for
-    ///
-    /// [`Self::name_addr`] parses exactly ONE value and returns whatever
-    /// follows it untouched. Every header in the identity and routing families
-    /// is `value *(COMMA value)` — [RFC 3325 section 9.1](https://www.rfc-editor.org/rfc/rfc3325.html#section-9.1) for `P-Asserted-Identity`,
-    /// where two values, one `sip:` and one `tel:`, is the ordinary IMS shape;
-    /// [RFC 3327 section 4](https://www.rfc-editor.org/rfc/rfc3327.html#section-4) for `Path`; [RFC 7044 section 5](https://www.rfc-editor.org/rfc/rfc7044.html#section-5) for `History-Info`;
-    /// [RFC 3261 section 20.10](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.10) and
-    /// [section 20.30](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.30) for `Contact` and `Record-Route`. So a two-value header
-    /// came out of `--redact` with its first value pseudonymized and its
-    /// second **verbatim**: a real E.164 subscriber number, a display name, or
-    /// an operator's core hostname, sitting in a container the tool calls
-    /// redacted.
-    ///
-    /// # Why splitting is not simply `split(',')`
-    ///
-    /// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) puts `,` (%x2C) inside `qdtext`, so `"Doe, John"` is one
-    /// display name rather than two header values, and a URI header parameter
-    /// inside `<...>` may carry one too. The scan tracks the quoted string —
-    /// honoring `quoted-pair` so a `\` does not let the DQUOTE close — and the
-    /// angle brackets, and splits only outside both.
-    ///
-    /// # Arguments
-    ///
-    /// * `value` — the whole header value, one or more `name-addr`s.
-    ///
-    /// # Returns
-    ///
-    /// The values rewritten and rejoined with `", "`. A single-value header
-    /// comes back exactly as [`Self::name_addr`] would return it.
-    #[must_use]
-    pub fn name_addr(&self, value: &str) -> String {
-        let parts = split_top_level_commas(value);
-        let mut out = String::with_capacity(value.len());
-        for (i, part) in parts.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            out.push_str(&self.name_addr_one(part.trim()));
-        }
-        out
-    }
-
-    /// Rewrite exactly ONE `name-addr`.
-    ///
-    /// Split out from [`Self::name_addr`] so the list handling lives in one
-    /// place. It is deliberately private: the leak this fixes happened because
-    /// a single-value rewriter was reachable as the public entry point and
-    /// every caller handed it a whole header value.
-    fn name_addr_one(&self, value: &str) -> String {
-        let mut out = String::with_capacity(value.len());
-        let mut rest = value;
-
-        // A quoted display name, if there is one.
-        if let Some(after) = rest.strip_prefix('"')
-            && let Some(end) = quoted_string_end(after)
-        {
-            out.push('"');
-            out.push_str(&self.identity(&after[..end]));
-            out.push('"');
-            rest = &after[end + 1..];
-        }
-
-        match rest.find('<') {
-            Some(open) => {
-                let bare_display = rest[..open].trim();
-                if !bare_display.is_empty() {
-                    if !out.is_empty() {
-                        out.push(' ');
-                    }
-                    out.push_str(&self.identity(bare_display));
-                }
-                let Some(close) = rest[open..].find('>') else {
-                    // An unterminated `<` is not a name-addr. Sweep the tail as
-                    // free text rather than emitting it untouched.
-                    out.push_str(&self.text(&rest[open..]));
-                    return out;
-                };
-                if !out.is_empty() {
-                    out.push(' ');
-                }
-                out.push('<');
-                out.push_str(&self.uri(&rest[open + 1..open + close]));
-                out.push('>');
-                out.push_str(&self.header_params(&rest[open + close + 1..]));
-            }
-            None => {
-                // An addr-spec with header parameters hanging off it.
-                let (uri, params) = match rest.find(';') {
-                    Some(at) => (&rest[..at], &rest[at..]),
-                    None => (rest, ""),
-                };
-                if !out.is_empty() && !uri.trim().is_empty() {
-                    out.push(' ');
-                }
-                out.push_str(&self.uri(uri.trim()));
-                out.push_str(&self.header_params(params));
-            }
-        }
-        out
-    }
-
-    /// Keep the header parameters, pseudonymizing the ones that identify.
-    ///
-    /// `tag` is a dialog identifier and stays: it correlates messages within
-    /// one capture and says nothing about a person. `+sip.instance` does not —
-    /// it is a device UUID that follows a subscriber across registrations,
-    /// which is an identity by any useful definition.
-    fn header_params(&self, params: &str) -> String {
-        split_top_level_semicolons(params)
-            .into_iter()
-            .map(|param| match param.split_once('=') {
-                Some((name, value)) if name.trim().eq_ignore_ascii_case("+sip.instance") => {
-                    format!("{name}=\"{}\"", self.opaque(value.trim_matches('"')))
-                }
-                _ => param.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(";")
-    }
-
-    /// Rewrite every parameter of a `P-Charging-Vector`.
-    ///
-    /// [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) makes this five leaks
-    /// rather than one, and redacting `Call-ID` and the SDP origin while
-    /// leaving it intact would remove the two lesser sources of the same leak
-    /// and not the greater. `icid-generated-at` and `related-icid-generated-at`
-    /// are [RFC 7315 section 5.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-5.6)'s hostname or IP of the generating proxy; `orig-ioi`,
-    /// `term-ioi` and `transit-ioi` name the operators; and `icid-value` is
-    /// opaque only in theory, since [RFC 7315 section 4.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6)'s own suggested
-    /// construction ends in a proxy's hostname.
-    #[must_use]
-    pub fn charging_vector(&self, value: &str) -> String {
-        // The quote-aware walker from `sip::charging_vector`, not a second
-        // `split(';')`. `gen-value` may be a `quoted-string` and RFC 3261
-        // §25.1 puts `;` inside `qdtext`, so a naive split tore
-        // `icid-value="aaa;SECRET"` in half and emitted the tail in clear —
-        // out of the redactor, which is the one place that must not leak.
-        // Two parsers for one RFC production is what let the fix reach only
-        // one of them.
-        crate::sip::charging_vector::params(value)
-            .map(|param| {
-                let Some((name, raw)) = param.split_once('=') else {
-                    return param.to_string();
-                };
-                let key = name.trim().to_ascii_lowercase();
-                // Trim BEFORE testing for quotes: `EQUAL = SWS "=" SWS`, so
-                // `transit-ioi = "a.1, b.2"` is conformant and the untrimmed
-                // test read it as unquoted — dropping the DQUOTEs that
-                // RFC 7315 §5.6 makes mandatory for `transit-ioi-list` and
-                // leaving its embedded COMMAs to read as value separators.
-                let raw_trimmed = raw.trim();
-                let quoted = raw_trimmed.starts_with('"');
-                let inner = raw_trimmed.trim_matches('"');
-                let mapped = match key.as_str() {
-                    "icid-value" => self.opaque(inner),
-                    "icid-generated-at" | "related-icid-generated-at" => self.host(inner),
-                    "orig-ioi" | "term-ioi" => self.operator(inner),
-                    "transit-ioi" => inner
-                        .split(',')
-                        .map(|hop| {
-                            // A transit entry is `<operator>.<sequence>`; the
-                            // sequence is ordering, not identity, so only the
-                            // operator half is rewritten.
-                            match hop.rsplit_once('.') {
-                                Some((op, seq)) if seq.chars().all(|c| c.is_ascii_digit()) => {
-                                    format!("{}.{seq}", self.operator(op))
-                                }
-                                _ => self.operator(hop),
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
-                    _ => return param.to_string(),
-                };
-                if quoted {
-                    format!("{name}=\"{mapped}\"")
-                } else {
-                    format!("{name}={mapped}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(";")
-    }
-
-    /// What to do with one header field.
-    ///
-    /// # Why the digest fields are deleted and not tokenized
-    ///
-    /// An `Authorization` header carries `username`, `realm`, `nonce`,
-    /// `cnonce`, `nc` and `response`. The last four together are an offline
-    /// dictionary attack against HA1: an attacker holding them grinds
-    /// candidate passwords locally at whatever rate their hardware allows,
-    /// with no traffic to the registrar and nothing to rate-limit. That is a
-    /// credential disclosure, not a privacy nit, and no pseudonym of a
-    /// challenge response carries diagnostic value — "the digest response was
-    /// wrong" is answered by the `401` that follows it, not by the digest.
-    #[must_use]
-    pub fn header(&self, name: &str, value: &str) -> HeaderAction {
-        let lower = name.trim().to_ascii_lowercase();
-        match lower.as_str() {
-            "authorization" | "proxy-authorization" | "www-authenticate" | "proxy-authenticate" => {
-                HeaderAction::Delete
-            }
-            "from"
-            | "to"
-            | "contact"
-            | "p-asserted-identity"
-            | "p-preferred-identity"
-            | "remote-party-id"
-            | "p-called-party-id"
-            | "diversion"
-            | "history-info"
-            | "referred-by"
-            | "refer-to"
-            | "reply-to" => HeaderAction::Replace(self.name_addr(value)),
-            "call-id" | "in-reply-to" | "replaces" => HeaderAction::Replace(self.opaque(value)),
-            "p-charging-vector" => HeaderAction::Replace(self.charging_vector(value)),
-            // A visited-network identifier is an operator name by another
-            // route, and `Path`/`Route`/`Record-Route`/`Service-Route` carry
-            // proxy hostnames in a name-addr.
-            "p-visited-network-id" => HeaderAction::Replace(self.operator(value)),
-            "path" | "route" | "record-route" | "service-route" => {
-                HeaderAction::Replace(self.name_addr(value))
-            }
-            // `Via` is on every message and was on none of these lists. It is
-            // NOT a name-addr — RFC 3261 §20.42 gives it `sent-protocol SP
-            // sent-by *( SEMI via-param )` — so it fell through to `Keep`, and
-            // the free-text sweep behind that finds addresses and numbers and
-            // walks straight past a hostname. A container redacted for
-            // publication carried the operator's whole proxy chain by name.
-            "via" => HeaderAction::Replace(self.via(value)),
-            _ => HeaderAction::Keep,
-        }
-    }
-
-    /// Rewrite the `sent-by` host of one `Via` header field.
-    ///
-    /// [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42): `Via = ( "Via" / "v" ) HCOLON via-parm
-    /// *(COMMA via-parm)`, where `via-parm = sent-protocol LWS sent-by
-    /// *( SEMI via-params )` and `sent-by = host [ COLON port ]`.
-    ///
-    /// The `branch` parameter is KEPT. It is the transaction identifier a
-    /// reader follows a request and its responses by, [RFC 3261 section 8.1.1.7](https://www.rfc-editor.org/rfc/rfc3261.html#section-8.1.1.7)
-    /// requires it to be globally unique and to begin `z9hG4bK`, and
-    /// tokenizing it would delete the transaction correlation from the export
-    /// to hide nothing — the value is a magic cookie and a random suffix.
-    ///
-    /// `received` and `maddr` DO carry a host, so both go through
-    /// [`Self::host`] like the `sent-by` does.
-    #[must_use]
-    pub fn via(&self, value: &str) -> String {
-        value
-            .split(',')
-            .map(|parm| {
-                let parm = parm.trim();
-                let Some((proto, rest)) = parm.split_once(char::is_whitespace) else {
-                    // No `sent-by` at all: not a via-parm this can rewrite,
-                    // and inventing a host would be worse than leaving it.
-                    return parm.to_string();
-                };
-                let rest = rest.trim_start();
-                let (sent_by, params) = match rest.find(';') {
-                    Some(i) => (&rest[..i], &rest[i..]),
-                    None => (rest, ""),
-                };
-                let params = params
-                    .split(';')
-                    .filter(|p| !p.is_empty())
-                    .map(|p| match p.split_once('=') {
-                        Some((name, v))
-                            if matches!(
-                                name.trim().to_ascii_lowercase().as_str(),
-                                "received" | "maddr"
-                            ) =>
-                        {
-                            format!("{name}={}", self.host(v.trim()))
-                        }
-                        _ => p.to_string(),
-                    })
-                    .fold(String::new(), |mut acc, p| {
-                        acc.push(';');
-                        acc.push_str(&p);
-                        acc
-                    });
-                format!("{proto} {}{params}", self.host(sent_by.trim()))
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    /// Rewrite the identifying lines of an SDP body.
-    ///
-    /// `o=` is the pair PA5 names: its username is a subscriber identity and
-    /// its unicast address is frequently an internal host. The session id and
-    /// version are counters and stay, because a re-offer is recognized by the
-    /// version incrementing and destroying that would delete the offer/answer
-    /// timeline from the export.
-    #[must_use]
-    pub fn sdp(&self, body: &str) -> String {
-        let ending = if body.contains("\r\n") { "\r\n" } else { "\n" };
-        let mut out: Vec<String> = Vec::new();
-        for line in body.lines() {
-            let rewritten = match line.split_at_checked(2) {
-                Some(("o=", rest)) => format!("o={}", self.sdp_origin(rest)),
-                Some(("c=", rest)) => format!("c={}", self.sdp_connection(rest)),
-                // `s=` is free text an endpoint chose, and endpoints put
-                // subscriber names in it — the fixture in `vcon.rs` uses the
-                // real shape, `s=Alice Kowalski calling`, because that is what
-                // phones send. Tokenized rather than swept, because the sweep
-                // only knows how to find addresses and numbers and a name is
-                // neither. RFC 4566 §5.3's own placeholder stays as itself:
-                // `-` says "no name", and replacing it would invent one.
-                Some(("s=", rest)) if rest.trim() != "-" => {
-                    format!("s={}", self.identity(rest.trim()))
-                }
-                _ => line.to_string(),
-            };
-            out.push(rewritten);
-        }
-        let mut joined = out.join(ending);
-        if body.ends_with(ending) {
-            joined.push_str(ending);
-        }
-        joined
-    }
-
-    /// `<username> <sess-id> <sess-version> <nettype> <addrtype> <address>`.
-    fn sdp_origin(&self, rest: &str) -> String {
-        let fields: Vec<&str> = rest.split_whitespace().collect();
-        if fields.len() != 6 {
-            return self.text(rest);
-        }
-        let user = if fields[0] == "-" {
-            fields[0].to_string()
-        } else {
-            self.identity(fields[0])
-        };
-        format!(
-            "{user} {} {} {} {} {}",
-            fields[1],
-            fields[2],
-            fields[3],
-            fields[4],
-            self.host(fields[5])
-        )
-    }
-
-    /// `<nettype> <addrtype> <connection-address>`.
-    fn sdp_connection(&self, rest: &str) -> String {
-        let fields: Vec<&str> = rest.split_whitespace().collect();
-        let Some((address, head)) = fields.split_last() else {
-            return rest.to_string();
-        };
-        // The multicast forms carry `/ttl` and `/ttl/count` suffixes that are
-        // not part of the address.
-        let (addr, suffix) = match address.split_once('/') {
-            Some((a, tail)) => (a, format!("/{tail}")),
-            None => (*address, String::new()),
-        };
-        format!("{} {}{suffix}", head.join(" "), self.host(addr))
-    }
-
-    /// Sweep free prose for anything that identifies.
-    ///
-    /// The bug that ships otherwise: `"RTP from 10.0.2.15 -> 10.0.2.20 only"`
-    /// publishes two addresses through an explanation string while every
-    /// structured field beside it was dutifully tokenized. Text like that is
-    /// generated all over this tree — lint explanations, diagnosis hints,
-    /// report prose — and no amount of care about the structured fields helps.
-    ///
-    /// Addresses are matched loosely and then *parsed*, so a candidate that is
-    /// not an address is left alone. That matters more than it looks:
-    /// `04:19:00` inside an RFC 3339 timestamp matches any reasonable IPv6
-    /// pattern, and rewriting it would corrupt every clock in the export.
-    #[must_use]
-    pub fn text(&self, s: &str) -> String {
-        // The capturing host's own name, which sipnab writes into its prose
-        // and no pattern can find: a hostname is not an address and not a
-        // number, so the sweeps below walk straight past it. It is the one
-        // hostname this process knows for certain, and the completeness
-        // caveat's own note ends "Produced by sipnab X on node Y" — a line
-        // that named the operator's capture host inside an otherwise
-        // fully redacted container.
-        let node = crate::provenance::node_name();
-        let swept = if node.is_empty() || !s.contains(node) {
-            std::borrow::Cow::Borrowed(s)
-        } else {
-            std::borrow::Cow::Owned(replace_hostname(s, node, &self.host(node)))
-        };
-        let swept = IPV4.replace_all(&swept, |c: &regex::Captures<'_>| self.sweep_addr(c));
-        let swept = IPV6.replace_all(&swept, |c: &regex::Captures<'_>| self.sweep_addr(c));
-        E164.replace_all(&swept, |c: &regex::Captures<'_>| {
-            let found = c.get(0).map_or("", |m| m.as_str());
-            match numeric_parts(found) {
-                Some(_) => self.identity(found),
-                None => found.to_string(),
-            }
-        })
-        .into_owned()
-    }
-
-    /// Rewrite one address candidate, or leave it alone if it is not one.
-    fn sweep_addr(&self, caps: &regex::Captures<'_>) -> String {
-        let found = caps.get(0).map_or("", |m| m.as_str());
-        match found.parse::<IpAddr>() {
-            Ok(addr) if !addr.is_unspecified() && self.referencing() => self
-                .reference(found, RedactedType::LocInfo)
-                .unwrap_or_default(),
-            Ok(addr) => {
-                let pseudo = self.ip(addr);
-                if pseudo != addr {
-                    self.remember(&pseudo.to_string(), found);
-                }
-                pseudo.to_string()
-            }
-            Err(_) => found.to_string(),
-        }
-    }
-}
-
-/// Loose IPv4 candidates, confirmed by parsing.
-static IPV4: LazyLock<regex::Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "a literal pattern that compiles at every test run; a failure here is a build \
-                  defect, not a runtime one, and the alternative is a silently disabled sweep"
-    )]
-    regex::Regex::new(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b").unwrap()
-});
-
-/// Loose IPv6 candidates, confirmed by parsing.
-static IPV6: LazyLock<regex::Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "see IPV4 — a literal pattern, checked by the module's own tests"
-    )]
-    regex::Regex::new(r"\b(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}\b").unwrap()
-});
-
-/// Runs of digits long enough to be a dialable number.
-///
-/// Seven is the shortest closed numbering-plan subscriber number, and the
-/// `(?:^|[^0-9A-Za-z_.+-])` guard keeps the sweep out of the middle of an
-/// identifier, a version string or a hash.
-static E164: LazyLock<regex::Regex> = LazyLock::new(|| {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "see IPV4 — a literal pattern, checked by the module's own tests"
-    )]
-    regex::Regex::new(r"\+?\b\d{7,15}\b").unwrap()
-});
-
-/// Replace whole occurrences of a host name, never a fragment of a longer one.
-///
-/// A plain `str::replace` is wrong here and the reason is not hypothetical: a
-/// container named `db` is a legal node name, and replacing every `db` in the
-/// caveat's prose would also rewrite `2001:db8::1`. An occurrence counts only
-/// where neither neighbor is a character a host name is made of — letters,
-/// digits, `-`, `.` and `_`.
-///
-/// **What this still cannot do**, stated rather than hidden: a node genuinely
-/// named `a` produces a needle that is also an English article, and no boundary
-/// rule separates "the host named a" from "a capture". Such a name
-/// over-redacts the surrounding prose. That is the safe direction — the
-/// alternative is publishing the operator's capture host — and it is a
-/// consequence of the node name, not of the text.
-fn replace_hostname(text: &str, needle: &str, replacement: &str) -> String {
-    /// Whether `c` continues an identifier without needing a separator.
-    fn joins(c: char) -> bool {
-        c.is_alphanumeric() || c == '-' || c == '_'
-    }
-
-    /// Whether the characters `side` yields continue the same host name.
-    ///
-    /// The dot is the whole reason this is a function. It separates labels
-    /// inside `edge-07.example.com` and ends a sentence in "on node edge-07.",
-    /// and the note this sweep exists for writes the second — so a rule that
-    /// treated every dot as a separator would leave the one occurrence that
-    /// matters untouched. A dot continues the name only when a label follows.
-    fn continues(mut side: impl Iterator<Item = char>) -> bool {
-        match side.next() {
-            Some(c) if joins(c) => true,
-            Some('.') => side.next().is_some_and(char::is_alphanumeric),
-            _ => false,
-        }
-    }
-
-    if needle.is_empty() {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(needle) {
-        let after = &rest[at + needle.len()..];
-        let whole = !continues(rest[..at].chars().rev()) && !continues(after.chars());
-        out.push_str(&rest[..at]);
-        if whole {
-            out.push_str(replacement);
-        } else {
-            out.push_str(needle);
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Split a candidate identity into its optional `+` and its digits.
@@ -1600,145 +1127,8 @@ impl<T: Serialize> Serialize for Redacted<T> {
     }
 }
 
-/// Rewrite a JSON document in place: known keys structurally, the rest as text.
-///
-/// The two halves matter equally. The structured pass is what keeps a
-/// pseudonymized `From` parseable as a `From`; the text pass is the backstop
-/// for the free prose that every report, hint and explanation is made of, and
-/// which no amount of care about structured fields protects.
-///
-/// `headers` is walked with [`Redactor::header`], so the same rule governs a
-/// header whether it arrives as a trace field or inside a header map.
-pub fn redact_json(value: &mut serde_json::Value, redactor: &Redactor<'_>) {
-    match value {
-        serde_json::Value::Object(map) => {
-            // Deleted fields go last: a map cannot be mutated while it is
-            // iterated, so the removals are collected on the way through.
-            let mut drop: Vec<String> = Vec::new();
-            for (key, nested) in map.iter_mut() {
-                match nested {
-                    serde_json::Value::String(text) => match redact_field(key, text, redactor) {
-                        Some(v) => *text = v,
-                        None => drop.push(key.clone()),
-                    },
-                    // A HEADER MAP is `{"From": ["..."], ...}` — one array per
-                    // field name, because §7.3.1 lets a name appear on several
-                    // rows. The key is the header name and the strings are its
-                    // values, so the key has to travel INTO the array. Walking
-                    // the array as anonymous strings instead was the first
-                    // implementation and it leaked every display name in the
-                    // trace: `From` reached the free-text sweep, which knows
-                    // how to find an address and a number and nothing about a
-                    // person's name.
-                    serde_json::Value::Array(items) => {
-                        let mut kept = Vec::with_capacity(items.len());
-                        for item in items.iter_mut() {
-                            match item {
-                                serde_json::Value::String(text) => {
-                                    if let Some(v) = redact_field(key, text, redactor) {
-                                        kept.push(serde_json::Value::String(v));
-                                    }
-                                }
-                                other => {
-                                    redact_json(other, redactor);
-                                    kept.push(other.clone());
-                                }
-                            }
-                        }
-                        if kept.is_empty() && !items.is_empty() {
-                            drop.push(key.clone());
-                        } else {
-                            *items = kept;
-                        }
-                    }
-                    other => redact_json(other, redactor),
-                }
-            }
-            for key in drop {
-                map.remove(&key);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for nested in items {
-                redact_json(nested, redactor);
-            }
-        }
-        serde_json::Value::String(text) => *text = redactor.text(text),
-        _ => {}
-    }
-}
-
-/// The redacted form of one string field, or `None` when it does not survive.
-fn redact_field(key: &str, value: &str, redactor: &Redactor<'_>) -> Option<String> {
-    match json_field_action(key, value, redactor) {
-        HeaderAction::Keep => Some(redactor.text(value)),
-        HeaderAction::Replace(v) => Some(v),
-        HeaderAction::Delete => None,
-    }
-}
-
-/// Keys whose values are sipnab's own machine identifiers, kept byte for byte.
-///
-/// Not a convenience. A digest, a frame pointer and a timestamp are the three
-/// things a reader uses to get back to the evidence, and the free-text sweep
-/// would corrupt all three: a base64url digest can hold a seven-digit run
-/// between two `-` separators, which is a word boundary, and an RFC 3339 clock
-/// is a colon-separated hex-looking string. Rewriting either produces a
-/// container that still validates and no longer resolves.
-const VERBATIM_KEYS: &[&str] = &[
-    "capture_id",
-    "content_hash",
-    "digest",
-    "encoding",
-    "frame",
-    "mediatype",
-    "method",
-    "schema",
-    "schema_version",
-    "sipnab_version",
-    "timestamp",
-    "transport",
-    "uuid",
-    "version",
-];
-
-/// What to do with one JSON string field.
-///
-/// The trace keys sipnab writes are checked first, then the SIP header names —
-/// so `from` in a trace and `From` in a header map take the same path, and a
-/// key that is neither falls through to the free-text sweep.
-fn json_field_action(key: &str, value: &str, redactor: &Redactor<'_>) -> HeaderAction {
-    let lower = key.to_ascii_lowercase();
-    if VERBATIM_KEYS.contains(&lower.as_str()) {
-        return HeaderAction::Replace(value.to_string());
-    }
-    // sipnab's own JSON spells a header field with an underscore where the
-    // wire spells it with a hyphen — `call_id` for `Call-ID`. Normalizing here
-    // is what makes ONE rule govern a field whether it arrives as a trace key
-    // or as a header-map key; without it `call_id` fell through to the
-    // free-text sweep and every Call-ID in the trace kept its embedded
-    // hostname.
-    let lower = lower.replace('_', "-");
-    // `sip_call_id`, `sip_contact`, `sip_display_name`: sipnab's own keys for
-    // values that ARE SIP header fields, prefixed to say where they came from.
-    // Stripping the prefix is what puts them under the same rule as the header
-    // they were copied from — `sip_call_id` kept its embedded hostname until
-    // it did, in a container whose `Call-ID` header was correctly tokenized
-    // three lines above.
-    let lower = lower.strip_prefix("sip-").unwrap_or(&lower);
-    match lower {
-        "src" | "dst" => HeaderAction::Replace(redactor.host(value)),
-        "sip" | "tel" => HeaderAction::Replace(redactor.uri(value)),
-        "sdp" => HeaderAction::Replace(redactor.sdp(value)),
-        // The capturing host names the operator's own infrastructure, which is
-        // exactly the class of leak `P-Charging-Vector` is on this list for.
-        "node" | "hostname" | "host" | "node-name" => HeaderAction::Replace(redactor.host(value)),
-        "from-user" | "to-user" | "user" | "display-name" => {
-            HeaderAction::Replace(redactor.identity(value))
-        }
-        other => redactor.header(other, value),
-    }
-}
+#[cfg(test)]
+mod leak_tests;
 
 /// Tests for the redaction engine.
 #[cfg(test)]
@@ -1902,7 +1292,7 @@ mod tests {
         ] {
             assert_eq!(
                 r.header(name, "Digest username=\"alice\", response=\"deadbeef\""),
-                HeaderAction::Delete,
+                None,
                 "{name}"
             );
         }
@@ -2044,15 +1434,10 @@ mod tests {
     ///
     /// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1): `quoted-string = DQUOTE *(qdtext / quoted-pair) DQUOTE`
     /// and `quoted-pair = "\\" (%x00-09 / %x0B-0C / %x0E-7F)`, so `\"` inside a
-    /// quoted string does not close it. `split_top_level_commas` in this file
-    /// already honors that; `name_addr_one` scanned for the first bare `"` and
-    /// did not — two scanners for one production, which is precisely the
-    /// defect the `P-Charging-Vector` comment below documents.
+    /// quoted string does not close it.
     ///
     /// The sender controls the display name, so this is remotely triggerable:
     /// close the quote early and every byte after it lands past the rewriter.
-    /// There is no backstop — `header()` returns `HeaderAction::Replace`, and
-    /// `redact_field` sweeps free text only for `Keep`.
     #[test]
     fn an_escaped_quote_in_a_display_name_does_not_expose_the_real_uri() -> Result<(), TestError> {
         let p = policy();
@@ -2107,7 +1492,7 @@ mod tests {
 
     /// The splitter separates values and nothing else.
     ///
-    /// Asserted on `split_top_level_commas` directly, because the property is
+    /// Asserted on `split_top_level` directly, because the property is
     /// the SPLIT COUNT and nothing downstream exposes it. An earlier version of
     /// these tests asserted `out.matches("sip:").count() == 1` on the redacted
     /// string, and a mutation proved it vacuous: splitting on every comma tears
@@ -2118,30 +1503,30 @@ mod tests {
     fn the_splitter_separates_values_and_nothing_else() -> Result<(), TestError> {
         // RFC 3261 25.1 puts `,` inside qdtext: one display name, one value.
         assert_eq!(
-            split_top_level_commas("\"Doe, John\" <sip:alice@example.com>").len(),
+            split_top_level("\"Doe, John\" <sip:alice@example.com>", b',').len(),
             1,
             "a comma inside a quoted display name is not a separator"
         );
         // A URI header parameter may carry one, inside the angle brackets.
         assert_eq!(
-            split_top_level_commas("<sip:alice@example.com?X-H=a,b>").len(),
+            split_top_level("<sip:alice@example.com?X-H=a,b>", b',').len(),
             1,
             "a comma inside <...> is not a separator"
         );
         // quoted-pair: the backslash escapes the DQUOTE, so the string is
         // still open and the comma after it is still inside it.
         assert_eq!(
-            split_top_level_commas("\"Quote \\\" and, comma\" <sip:a@b>").len(),
+            split_top_level("\"Quote \\\" and, comma\" <sip:a@b>", b',').len(),
             1,
             "an escaped DQUOTE does not close the quoted string"
         );
         // And the real separator does separate.
         assert_eq!(
-            split_top_level_commas("<sip:a@b>, <tel:+15551230002>").len(),
+            split_top_level("<sip:a@b>, <tel:+15551230002>", b',').len(),
             2
         );
         assert_eq!(
-            split_top_level_commas("<sip:a@b>,<sip:c@d>,<sip:e@f>").len(),
+            split_top_level("<sip:a@b>,<sip:c@d>,<sip:e@f>", b',').len(),
             3,
             "COMMA = SWS \",\" SWS, so the spaces are optional"
         );
@@ -2154,8 +1539,9 @@ mod tests {
     /// single-value and appear in every message in every capture.
     #[test]
     fn a_value_with_no_comma_is_one_part() -> Result<(), TestError> {
-        assert_eq!(split_top_level_commas("<sip:alice@example.com>").len(), 1);
-        assert_eq!(split_top_level_commas("").len(), 1, "even an empty value");
+        let one = split_top_level("<sip:alice@example.com>", b',');
+        assert_eq!(one.len(), 1, "one address is one part: {one:?}");
+        assert_eq!(split_top_level("", b',').len(), 1, "even an empty value");
         Ok(())
     }
 
@@ -2171,13 +1557,12 @@ mod tests {
         let p = policy();
         let r = p.redactor();
         for header in ["path", "route", "record-route", "service-route"] {
-            let action = r.header(
-                header,
-                "<sip:p1@edge1.secret.example.com;lr>, <sip:p2@edge2.secret.example.com;lr>",
-            );
-            let HeaderAction::Replace(out) = action else {
-                return Err(format!("{header} must be rewritten, got {action:?}").into());
-            };
+            let (_, out) = r
+                .header(
+                    header,
+                    "<sip:p1@edge1.secret.example.com;lr>, <sip:p2@edge2.secret.example.com;lr>",
+                )
+                .ok_or("the header stays")?;
             assert!(!out.contains("edge1.secret"), "{header}: {out}");
             assert!(
                 !out.contains("edge2.secret"),
@@ -2200,13 +1585,12 @@ mod tests {
             "diversion",
             "history-info",
         ] {
-            let action = r.header(
-                header,
-                "<sip:one@first.secret.example.com>, <sip:two@second.secret.example.com>",
-            );
-            let HeaderAction::Replace(out) = action else {
-                return Err(format!("{header} must be rewritten, got {action:?}").into());
-            };
+            let (_, out) = r
+                .header(
+                    header,
+                    "<sip:one@first.secret.example.com>, <sip:two@second.secret.example.com>",
+                )
+                .ok_or("the header stays")?;
             assert!(!out.contains("first.secret"), "{header}: {out}");
             assert!(
                 !out.contains("second.secret"),
@@ -2228,7 +1612,6 @@ mod tests {
             "\"Alice Smith\" <sip:+15551234567@pbx.example;transport=tcp>;tag=1928301774",
         );
         assert!(out.starts_with('"'), "{out}");
-        assert!(out.contains(";tag=1928301774"), "{out}");
         assert!(
             !out.contains(','),
             "no comma was there to begin with: {out}"
@@ -2247,27 +1630,36 @@ mod tests {
         assert!(out.contains("<sip:"), "{out}");
         assert!(out.contains(";transport=tcp"), "routing survives: {out}");
         assert!(
-            out.contains(";tag=1928301774"),
-            "the dialog tag survives: {out}"
+            out.ends_with(&format!(";tag={}", p.redactor().tag("1928301774"))),
+            "equal tags stay equal: {out}"
         );
+        assert!(!out.contains("1928301774"), "{out}");
         assert!(!out.contains("Alice Smith"), "{out}");
         assert!(!out.contains("5551234567"), "{out}");
         assert!(!out.contains("pbx.example"), "{out}");
         Ok(())
     }
 
-    /// The SDP origin loses its username and its address, and keeps its
-    /// version counter.
+    /// The SDP origin loses its username, its address and its numbers, and a
+    /// second offer still shows as the next version of the first.
     #[test]
-    fn the_sdp_origin_is_rewritten_and_the_version_survives() -> Result<(), TestError> {
+    fn the_sdp_origin_is_rewritten_and_the_version_still_counts() -> Result<(), TestError> {
         let p = policy();
-        let out = p
-            .redactor()
-            .sdp("v=0\r\no=alice 2890844526 2890844527 IN IP4 10.0.2.15\r\nc=IN IP4 10.0.2.15\r\n");
-        assert!(!out.contains("alice"), "{out}");
-        assert!(!out.contains("10.0.2.15"), "{out}");
-        assert!(out.contains("2890844526 2890844527"), "{out}");
-        assert!(out.contains("c=IN IP4 "), "{out}");
+        let r = p.redactor();
+        let offer = |version: &str| {
+            r.sdp(&format!(
+                "v=0\r\no=alice 2890844526 {version} IN IP4 10.0.2.15\r\nc=IN IP4 10.0.2.15\r\n"
+            ))
+        };
+        let (first, second) = (offer("2890844527"), offer("2890844528"));
+        for out in [&first, &second] {
+            for gone in ["alice", "10.0.2.15", "28908445"] {
+                assert!(!out.contains(gone), "{gone}: {out}");
+            }
+            assert!(out.contains("c=IN IP4 "), "{out}");
+        }
+        assert!(first.contains(" 0 IN IP4 "), "{first}");
+        assert_eq!(second, first.replace(" 0 IN IP4 ", " 1 IN IP4 "));
         Ok(())
     }
 
@@ -2280,45 +1672,41 @@ mod tests {
         Ok(())
     }
 
-    /// Free prose loses the addresses and the numbers inside it.
-    ///
-    /// This is the failure mode PA5 predicted would actually ship: every
-    /// structured field tokenized, and two addresses published through an
-    /// explanation string.
+    /// An ordinary offer keeps what a media diagnosis reads.
     #[test]
-    fn free_text_loses_addresses_and_numbers() -> Result<(), TestError> {
+    fn an_sdp_offer_keeps_its_media() -> Result<(), TestError> {
         let p = policy();
-        let out = p
-            .redactor()
-            .text("RTP from 10.0.2.15 -> 10.0.2.20 only; caller +15551234567 heard nothing");
-        assert!(!out.contains("10.0.2.15"), "{out}");
-        assert!(!out.contains("10.0.2.20"), "{out}");
-        assert!(!out.contains("5551234567"), "{out}");
-        assert!(out.contains("RTP from"), "the prose survives: {out}");
+        let media = "m=audio 40000 RTP/SAVP 0 9 101\r\nb=AS:84\r\na=rtpmap:0 PCMU/8000\r\n\
+                     a=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-16\r\na=ptime:20\r\n\
+                     a=sendrecv\r\na=rtcp-mux\r\na=rtcp:40001\r\n";
+        assert_eq!(p.redactor().sdp(media), media);
         Ok(())
     }
 
-    /// The text sweep leaves a timestamp alone.
-    ///
-    /// `04:19:00` matches any reasonable IPv6 pattern. Rewriting it would
-    /// corrupt every clock in the export, which is why candidates are parsed
-    /// before they are replaced.
+    /// A port is a port only up to 65535: a longer number after a colon can be
+    /// somebody's.
     #[test]
-    fn the_text_sweep_leaves_timestamps_alone() -> Result<(), TestError> {
+    fn a_number_in_the_place_of_a_port_is_replaced() -> Result<(), TestError> {
         let p = policy();
-        let stamp = "2026-08-28T04:19:00.123456Z";
-        assert_eq!(p.redactor().text(stamp), stamp);
+        let r = p.redactor();
+        assert!(r.host("pbx.example:5061").ends_with(":5061"));
+        assert!(!r.host("x:15551234567").contains("1234567"));
         Ok(())
     }
 
-    /// A version string is not a phone number.
+    /// A URI is redacted whatever the case of its scheme, and a header inside
+    /// it by the rule of that header.
     #[test]
-    fn the_text_sweep_leaves_short_numbers_alone() -> Result<(), TestError> {
+    fn a_uri_scheme_has_no_case_and_its_headers_are_redacted() -> Result<(), TestError> {
         let p = policy();
-        let out = p
-            .redactor()
-            .text("sipnab 0.5.129 saw 42 dialogs in 1234 ms");
-        assert_eq!(out, "sipnab 0.5.129 saw 42 dialogs in 1234 ms");
+        let r = p.redactor();
+        assert_eq!(r.uri("SIP:alice@a.example"), r.uri("sip:alice@a.example"));
+        let out = r.uri("sip:bob@b.example?Replaces=call-7%40b.example%3Bto-tag%3Dalice");
+        for gone in ["bob", "b.example", "call-7", "alice"] {
+            assert!(!out.contains(gone), "{gone}: {out}");
+        }
+        assert!(out.contains("?Replaces="), "{out}");
+        assert!(out.contains("%3Bto-tag%3D"), "{out}");
         Ok(())
     }
 
@@ -2376,50 +1764,6 @@ mod tests {
         Ok(())
     }
 
-    /// A host name is replaced whole, never as a fragment of a longer word.
-    ///
-    /// `db` is a legal container name, and a plain `str::replace` on it would
-    /// also rewrite the `db8` inside every `2001:db8::` in the same document —
-    /// destroying the export by a different route than leaking it, and just as
-    /// finally.
-    #[test]
-    fn a_hostname_sweep_never_matches_a_fragment() -> Result<(), TestError> {
-        assert_eq!(
-            replace_hostname("host db, not 2001:db8::1 or dbx", "db", "N"),
-            "host N, not 2001:db8::1 or dbx",
-            "only the standalone occurrence is the host"
-        );
-        assert_eq!(
-            replace_hostname("edge-07x and edge-07.", "edge-07", "N"),
-            "edge-07x and N.",
-            "a full stop ends the name; an alphanumeric continues it"
-        );
-        assert_eq!(
-            replace_hostname("edge-07.example.com is longer", "edge-07", "N"),
-            "edge-07.example.com is longer",
-            "a dot followed by a label is a separator, not the end of the name"
-        );
-        assert_eq!(replace_hostname("nothing here", "", "N"), "nothing here");
-        Ok(())
-    }
-
-    /// A node name that is also an ordinary word over-redacts, and that is the
-    /// safe direction.
-    ///
-    /// Pinned rather than left undiscovered. A host named `a` makes the needle
-    /// an English article, and no boundary rule separates "the host named a"
-    /// from "a capture" — so the prose loses both. The alternative is
-    /// publishing the operator's capture host in a container that says it is
-    /// redacted, which is the failure this whole sweep exists to prevent.
-    #[test]
-    fn a_hostname_that_is_also_a_word_over_redacts_rather_than_leaking() -> Result<(), TestError> {
-        assert_eq!(
-            replace_hostname("a capture on node a, done", "a", "NODE"),
-            "NODE capture on node NODE, done"
-        );
-        Ok(())
-    }
-
     /// The reverse table maps a token back to what it replaced.
     #[test]
     fn the_reverse_table_records_what_it_replaced() -> Result<(), TestError> {
@@ -2433,35 +1777,6 @@ mod tests {
                 .any(|(k, v)| *k == token && v == "+15551234567"),
             "{table:?}"
         );
-        Ok(())
-    }
-
-    /// A JSON document is rewritten by key and swept as text.
-    #[test]
-    fn redact_json_covers_structure_and_prose() -> Result<(), TestError> {
-        let p = policy();
-        let r = p.redactor();
-        let mut value = serde_json::json!({
-            "src": "10.0.2.15",
-            "from": "<sip:+15551234567@pbx.example>;tag=1",
-            "headers": {
-                "Authorization": "Digest username=\"alice\", response=\"deadbeef\"",
-                "Max-Forwards": "70"
-            },
-            "hint": "RTP from 10.0.2.15 -> 10.0.2.20 only"
-        });
-        redact_json(&mut value, &r);
-        let text = value.to_string();
-        for leak in [
-            "10.0.2.15",
-            "10.0.2.20",
-            "5551234567",
-            "pbx.example",
-            "deadbeef",
-        ] {
-            assert!(!text.contains(leak), "{leak} survived: {text}");
-        }
-        assert!(text.contains("70"), "Max-Forwards survives: {text}");
         Ok(())
     }
 
@@ -2506,94 +1821,11 @@ mod tests {
         Ok(())
     }
 
-    // ── The header the redactor did not know was host-bearing ───────────
-    //
-    // Two tests owed for `Via`. `Path`, `Route`, `Record-Route` and
-    // `Service-Route` were all on the host-bearing list and `Via` — the one
-    // header every SIP message carries — was not, so a container redacted for
-    // publication carried the operator's whole proxy chain by name.
-
-    /// Every header name `Redactor::header` matches is really rewritten.
-    ///
-    /// **Third of ten tests owed for the five defects 0.5.159 uncovered**, and
-    /// the generalization of the `Via` fix: the defect was not a bad rule, it
-    /// was a header missing from a list nothing enumerated. This reads the
-    /// match arms out of the source and drives every name through the rule, so
-    /// a name that is listed but falls through to `Keep` fails here rather
-    /// than in a published container.
-    ///
-    /// Both directions. A name in the source that does not rewrite is a
-    /// decorative arm; and `via` must be among the names, which is the
-    /// specific omission that shipped.
-    #[test]
-    fn every_header_name_the_redactor_matches_is_really_rewritten() -> Result<(), TestError> {
-        let src = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/output/redact.rs"),
-        )
-        .map_err(|e| format!("read this file: {e:?}"))?;
-        let body = {
-            let start = src
-                .find("pub fn header(&self, name: &str, value: &str) -> HeaderAction {")
-                .ok_or("`Redactor::header` is declared here")?;
-            let rest = &src[start..];
-            let end = rest.find("\n    }\n").ok_or("the function closes")?;
-            &rest[..end]
-        };
-
-        // The quoted names in the match arms, in source order.
-        let quoted =
-            regex::Regex::new(r#""([a-z0-9-]+)""#).map_err(|e| format!("pattern: {e:?}"))?;
-        let names: Vec<String> = quoted
-            .captures_iter(body)
-            .map(|c| c[1].to_string())
-            .collect();
-        assert!(
-            names.len() >= 20,
-            "only {} header name(s) parsed out of `Redactor::header`; the scan \
-             has stopped matching and this census covers nothing",
-            names.len()
-        );
-        assert!(
-            names.iter().any(|n| n == "via"),
-            "`via` is not among the names `Redactor::header` matches. It is on \
-             every SIP message, it carries the proxy chain, and its absence is \
-             the defect this test was written for: {names:?}"
-        );
-
-        let policy = policy();
-        let r = policy.redactor();
-        for name in &names {
-            // A value carrying a host, in whichever grammar the header uses.
-            let value = match name.as_str() {
-                "via" => "SIP/2.0/UDP pbx.internal.example:5060;branch=z9hG4bK1",
-                "call-id" | "in-reply-to" | "replaces" => "abc123@pbx.internal.example",
-                "p-charging-vector" => "icid-value=\"pbx.internal.example-1\"",
-                "p-visited-network-id" => "pbx.internal.example",
-                _ => "<sip:alice@pbx.internal.example>",
-            };
-            let action = r.header(name, value);
-            assert!(
-                !matches!(action, HeaderAction::Keep),
-                "`{name}` is matched by `Redactor::header` and still resolves \
-                 to Keep, so listing it rewrites nothing"
-            );
-            if let HeaderAction::Replace(out) = action {
-                assert!(
-                    !out.contains("pbx.internal.example"),
-                    "`{name}` was rewritten and the internal host survived it"
-                );
-            }
-        }
-        Ok(())
-    }
-
     /// Rewriting `Via` keeps the route it records.
     ///
-    /// **Fourth of ten.** The host has to change and everything else has to
-    /// survive. A rewriter that dropped a hop, reordered them, or tokenized
-    /// the branch would pass a leak test — no internal name in the output —
-    /// while destroying the only record of the path the request took and the
-    /// handle a reader follows a transaction by.
+    /// The hops, their order, their protocols and ports stay, and equal
+    /// branches stay equal: that is the record of the path the request took
+    /// and the handle a reader follows a transaction by.
     #[test]
     fn rewriting_via_keeps_the_route_it_records() -> Result<(), TestError> {
         let policy = policy();
@@ -2617,9 +1849,10 @@ mod tests {
         // the route; reversing it reverses the path the request took.
         let hops: Vec<&str> = out.split(',').map(str::trim).collect();
         assert_eq!(hops.len(), 3, "three via-parms in, three out: {out}");
-        for (i, expected) in ["z9hG4bK1", "z9hG4bK2", "z9hG4bK3"].iter().enumerate() {
+        for (i, branch) in ["1", "2", "3"].iter().enumerate() {
+            let expected = format!("branch=z9hG4bK{}", r.token(branch));
             assert!(
-                hops[i].contains(expected),
+                hops[i].contains(&expected),
                 "hop {i} should carry {expected}, got {:?}",
                 hops[i]
             );

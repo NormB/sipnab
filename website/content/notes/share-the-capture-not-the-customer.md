@@ -52,7 +52,7 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 
 ```text
 Wrote 1 vCon container(s) to './out/'.
-Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
+Redaction: 9 classes, key ephemeral, 0 leading digit(s) retained.
 ```
 
 `--export-vcon-when` takes a filter expression. It writes one container per
@@ -60,8 +60,11 @@ matching call into `--export-vcon-dir`.
 
 `--redact` changes what goes into the container:
 
-- Each identity (user name, number, Call-ID, host name, IP address) becomes a
-  reference such as `__REDACTED_REF_2`.
+- sipnab keeps what it knows to be free of identity, such as methods, status
+  codes, times and codecs
+  ([What redaction keeps](@/docs/vcon.md#what-redaction-keeps)).
+- Everything else (user name, number, Call-ID, host name, IP address, free
+  text, unknown headers) becomes a reference such as `__REDACTED_REF_2`.
   - Within one container, one value keeps one reference. The caller of this
     call is `sip:__REDACTED_REF_2@__REDACTED_REF_3` wherever it appears.
   - Each container numbers its references from 1. So two containers do not
@@ -69,21 +72,23 @@ matching call into `--export-vcon-dir`.
     part of its subnet.
   - `redacted_strings` lists each reference with a type and no original:
     `CONTACT_INFO` for a user name, number or display name, `LOC_INFO` for a
-    host name or address, `UNSPECIFIED` for a Call-ID.
+    host name or address, `UNSPECIFIED` for a Call-ID and any other text.
   - This is the redaction of draft-ietf-vcon-vcon-core-05, which vCon stores
     such as vcon-server read
     ([Redact a container](@/docs/vcon.md#redact-a-container)).
 - sipnab deletes some values rather than replacing them:
   - the digest authentication headers (`Authorization`,
     `Proxy-Authorization`, `WWW-Authenticate`, `Proxy-Authenticate`),
-  - inline audio.
+  - the keys in the SDP,
+  - message bodies and audio.
 - sipnab leaves those four headers out of every vCon, with or without
   `--redact`.
   - An export of `tests/pcap-samples/sip-auth-failure.pcapng` without
     `--redact` contains none of them.
 
-The six classes in the second output line are `identity`, `network`,
-`credential`, `correlation-id`, `charging` and `media`.
+The nine classes in the second output line are `identity`, `network`,
+`credential`, `correlation-id`, `charging`, `media`, `location`, `device` and
+`free-text`.
 
 `key ephemeral` means the run drew a fresh secret key from the operating
 system. The key is for this run only. It names the container file, so the name
@@ -99,7 +104,8 @@ Redaction applies only to the written container.
 A store that needs the previous vCon syntax gets keyed tokens instead.
 
 - With `[vcon] syntax = "0.4.0"`, each identity becomes a token that is equal
-  exactly when the original values were equal, across containers too.
+  when the original values were equal, across containers too. Two numbers of
+  fewer than seven digits, such as extensions, can share a token.
 - Each IP address then goes through a prefix-preserving map, and keeps the
   subnet it shared with other addresses.
 
@@ -116,7 +122,7 @@ create a key file once, readable by its owner only:
 (umask 077; head -c 32 /dev/urandom > redact.key)
 ```
 
-This command prints nothing. Then pass the file to every export:
+This command prints nothing. sipnab refuses a file of fewer than 16 bytes. Then pass the file to every export:
 
 ```bash
 sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "state == 'Failed'" --export-vcon-dir ./out-keyed/ --redact --redact-key-file ./redact.key --no-cli-print --quiet
@@ -124,7 +130,7 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 
 ```text
 Wrote 1 vCon container(s) to './out-keyed/'.
-Redaction: 6 classes, key supplied, 0 leading digit(s) retained.
+Redaction: 9 classes, key supplied, 0 leading digit(s) retained.
 ```
 
 - Two runs of this command wrote files of the same name, whose containers
@@ -142,12 +148,12 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 
 ```text
 Wrote 1 vCon container(s) to './out-mapped/'.
-Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
-Wrote 8 token mapping(s) to './map.tsv' (mode 0600). It reverses every reference and pseudonym in these containers, so it is as sensitive as the capture.
+Redaction: 9 classes, key ephemeral, 0 leading digit(s) retained.
+Wrote 26 token mapping(s) to './map.tsv' (mode 0600). It reverses every reference and pseudonym in these containers, so it is as sensitive as the capture.
 ```
 
-The map has one tab-separated line per reference, and one for the token that
-names the file. The reference or token comes first, then the original value.
+The map has one tab-separated line per reference and one for the container's
+uuid, which is also the name of its file. The reference or token comes first, then the original value.
 The map writes a reference with the container's uuid before it, as in
 `016cd41d-a702-8639-978e-95908facbd30/__REDACTED_REF_2`, since every container
 has its own `__REDACTED_REF_2`.

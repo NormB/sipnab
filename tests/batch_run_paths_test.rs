@@ -1210,6 +1210,53 @@ fn every_refusal_after_the_capture_opened_prints_no_stopped_early_summary() -> R
     Ok(())
 }
 
+/// A `--redact-key-file` of fewer than 16 bytes is refused, and the message
+/// holds nothing of the key.
+#[cfg(unix)]
+#[test]
+fn a_short_redaction_key_file_refuses_the_export() -> Result<(), TestError> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir()?;
+    for (secret, taken) in [
+        ("", false),
+        ("fifteen-bytes-x", false),
+        ("sixteen-bytes-xy", true),
+    ] {
+        let out = dir.path().join(format!("{}.json", secret.len()));
+        let key = dir.path().join(format!("{}.key", secret.len()));
+        std::fs::write(&key, secret)?;
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))?;
+        let run = sipnab(&[
+            "-N",
+            "-I",
+            SIP_CALL,
+            "--export-vcon",
+            SIP_CALL_ID,
+            "--vcon-out",
+            s(&out)?,
+            "--redact",
+            "--redact-key-file",
+            s(&key)?,
+        ])?;
+        assert_eq!(run.code, Some(i32::from(!taken)), "{}", run.dump());
+        assert_eq!(out.exists(), taken, "{}", run.dump());
+        if !taken {
+            let named = format!(
+                "--redact-key-file '{}' holds {}",
+                key.display(),
+                secret.len()
+            );
+            assert!(run.stderr.contains(&named), "{}", run.dump());
+            assert!(
+                secret.is_empty() || !run.stderr.contains(secret),
+                "{}",
+                run.dump()
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A `--redact-key-file` that cannot be read is fatal: a fresh key would make
 /// tokens that join against nothing, silently.
 #[test]

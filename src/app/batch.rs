@@ -8241,6 +8241,10 @@ fn media_budget(cli: &Cli) -> Option<usize> {
         .map(|mib| mib.saturating_mul(1024 * 1024))
 }
 
+/// The fewest bytes a redaction secret has: 128 bits when they are random.
+#[cfg(feature = "vcon")]
+const MIN_REDACTION_SECRET: usize = 16;
+
 /// The redaction policy this run exports under, or `None`.
 ///
 /// [`Cli::validate`] has already refused `--redact` on a run that exports
@@ -8264,6 +8268,15 @@ fn redaction_policy(cli: &Cli) -> Result<Option<crate::output::redact::Redaction
             // Read before the privilege drop; see `crate::secret_files`.
             let secret = crate::secret_files::read_private(path)
                 .map_err(|e| format!("cannot read --redact-key-file '{}': {e}", path.display()))?;
+            if secret.len() < MIN_REDACTION_SECRET {
+                return Err(format!(
+                    "--redact-key-file '{}' holds {} byte(s), and a redaction key has at least \
+                     {MIN_REDACTION_SECRET}: whoever guesses the key can test which number a \
+                     token stands for. Write one with: head -c 32 /dev/urandom",
+                    path.display(),
+                    secret.len()
+                ));
+            }
             RedactionKey::from_secret(&secret)
         }
         None => RedactionKey::ephemeral().map_err(|e| {
@@ -8312,6 +8325,9 @@ fn write_mapping_table(
     crate::capture::atomic::write_atomic_new(path, |w| {
         created.set(true);
         for (token, original) in table {
+            // One row, one line: a value decoded from a URI can hold a line
+            // break, and would otherwise write rows of its own.
+            let original = original.replace('\r', "\\r").replace('\n', "\\n");
             writeln!(w, "{token}\t{original}")?;
         }
         Ok(())
@@ -9962,16 +9978,18 @@ fn write_vcon_containers(
             // withheld.
             container.redacted_from = None;
         }
-        // An encrypted container is named by its uuid: a Call-ID can carry
-        // host names and addresses, and the name is not encrypted.
-        let path = if target.sealing.is_some() {
-            dir.join(encrypted_file_name(&container.uuid))
+        // The uuid the file will hold, which redaction changes.
+        let uuid = redactor.map_or_else(
+            || container.uuid.clone(),
+            |r| crate::output::vcon::redaction::uuid(&container.uuid, r),
+        );
+        // An encrypted or redacted container is named by its uuid: a Call-ID
+        // can carry host names and addresses, the name is not encrypted, and a
+        // pseudonym of the Call-ID would join the calls of one host.
+        let path = if target.sealing.is_some() || redactor.is_some() {
+            dir.join(uuid_file_name(&uuid))
         } else {
-            spool_path(
-                dir,
-                &spool_call_id(&root.call_id, redactor),
-                &container.uuid,
-            )
+            spool_path(dir, &root.call_id, &uuid)
         };
         let path = if batch.withheld {
             let mut name = path.into_os_string();
@@ -10012,7 +10030,7 @@ fn write_vcon_containers(
                         written,
                         format!(
                             "The {what} for Call-ID '{}' would not serialize: {e}",
-                            spool_call_id(&root.call_id, redactor)
+                            shown_call_id(&root.call_id, redactor)
                         ),
                     )
                 })?;
@@ -10022,7 +10040,7 @@ fn write_vcon_containers(
                     written,
                     format!(
                         "The {what} for Call-ID '{}' could not be encrypted: {e}",
-                        spool_call_id(&root.call_id, redactor)
+                        shown_call_id(&root.call_id, redactor)
                     ),
                 )
             })?;
@@ -10535,7 +10553,7 @@ impl LegWriter<'_> {
                     format!(
                         "The audio of Call-ID '{}' could not be encoded as {}: {e}. \
                          {written} container(s) were written before this.",
-                        spool_call_id(&dialog.call_id, None),
+                        shown_call_id(&dialog.call_id, None),
                         format.label()
                     ),
                 )
@@ -11030,23 +11048,10 @@ fn stage_container(staged: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     file.sync_all()
 }
 
-/// The Call-ID a container's spool file is named after: the container's own.
-///
-/// Under `--redact` that is the pseudonym the container carries in
-/// `sip_call_id` ([`crate::output::redact::Redactor::opaque`], the rule the
-/// container's redaction applies), not the Call-ID on the wire. The raw one
-/// embeds the caller's host -- `1-1966@10.0.2.20` -- and the file name travels
-/// further than the container: into `--vcon-digest` lines, the forwarder's
-/// `delivered/` and `failed/` directories, its `error.json` records and every
-/// line it logs. A name built from the raw Call-ID published what the
-/// container hid. Naming the file after the container's token keeps a file
-/// pairable with the Call-ID inside it.
-///
-/// One redactor per run, so one Call-ID gets one token, and a key from
-/// `--redact-key-file` gives it the same token on the next run, which keeps a
-/// re-export overwriting its own file.
+/// The Call-ID as a message about its container says it: under `--redact` the
+/// pseudonym, so the line does not say what the container hides.
 #[cfg(feature = "vcon")]
-fn spool_call_id(call_id: &str, redactor: Option<&crate::output::redact::Redactor<'_>>) -> String {
+fn shown_call_id(call_id: &str, redactor: Option<&crate::output::redact::Redactor<'_>>) -> String {
     match redactor {
         Some(r) => r.opaque(call_id),
         None => call_id.to_owned(),
@@ -11089,7 +11094,7 @@ fn media_file<'a>(
     // signed container names its `content_hash`.
     match target.sealing.filter(|s| !s.recipients.is_empty()) {
         None => Ok((
-            vcon_media_name(&vcon_spool_name(call_id, None), format.extension()),
+            vcon_media_name(&vcon_file_name(call_id), format.extension()),
             recording.bytes.into(),
         )),
         Some(sealing) => {
@@ -11098,7 +11103,7 @@ fn media_file<'a>(
                 .map_err(|e| {
                     format!(
                         "The audio of Call-ID '{}' could not be encrypted: {e}",
-                        spool_call_id(call_id, None)
+                        shown_call_id(call_id, None)
                     )
                 })?;
             let name = format!(
@@ -11109,16 +11114,6 @@ fn media_file<'a>(
             Ok((name, sealed.into()))
         }
     }
-}
-
-/// The spool file name for `call_id`'s container: [`vcon_file_name`] of
-/// [`spool_call_id`].
-#[cfg(feature = "vcon")]
-fn vcon_spool_name(
-    call_id: &str,
-    redactor: Option<&crate::output::redact::Redactor<'_>>,
-) -> String {
-    vcon_file_name(&spool_call_id(call_id, redactor))
 }
 
 /// The name an audio file gets in `dir`: `name`, or, when another file has it
@@ -11175,11 +11170,11 @@ fn spool_path(dir: &std::path::Path, call_id: &str, uuid: &str) -> PathBuf {
     }
 }
 
-/// The file an encrypting rule writes a container to: `<uuid>.vcon.json`.
+/// The file an encrypted or redacted container goes to: `<uuid>.vcon.json`.
 /// A uuid sipnab generates is already safe in a path; anything else goes
 /// through [`vcon_file_name`].
 #[cfg(feature = "vcon")]
-fn encrypted_file_name(uuid: &str) -> String {
+fn uuid_file_name(uuid: &str) -> String {
     if crate::app::vcon_forward::is_path_uuid(uuid) {
         format!("{uuid}.vcon.json")
     } else {
@@ -11570,7 +11565,10 @@ fn write_single_vcon(
     )) {
         Ok(json) => json,
         Err(e) => {
-            stderr_line!("The vCon for Call-ID '{call_id}' would not serialize: {e}");
+            stderr_line!(
+                "The vCon for Call-ID '{}' would not serialize: {e}",
+                shown_call_id(call_id, redactor.as_ref())
+            );
             return false;
         }
     };
@@ -11612,8 +11610,9 @@ fn write_single_vcon(
     // already be gone.
     if let Err(e) = write_container_atomically(path, json.as_bytes()) {
         stderr_line!(
-            "Could not write the vCon for Call-ID '{call_id}' to '{}': {e}. \
+            "Could not write the vCon for Call-ID '{}' to '{}': {e}. \
              Nothing was exported.",
+            shown_call_id(call_id, redactor.as_ref()),
             path.display()
         );
         return false;
@@ -16208,86 +16207,6 @@ mod tests {
             vcon_file_name("1-1966@10.0.2.20"),
             vcon_file_name("1-1966_10.0.2.20"),
             "a realistic Call-ID and its sanitized twin must stay distinct"
-        );
-    }
-
-    /// The redactor every spool-name test below pseudonymizes under.
-    #[cfg(feature = "vcon")]
-    fn spool_name_policy() -> crate::output::redact::RedactionPolicy {
-        crate::output::redact::RedactionPolicy::new(
-            crate::output::redact::RedactionKey::from_secret(crate::test_material::key_bytes(
-                "spool-name-test",
-            )),
-        )
-    }
-
-    /// Without redaction the spool name is the Call-ID's, unchanged.
-    #[cfg(feature = "vcon")]
-    #[test]
-    fn an_unredacted_spool_name_is_the_call_id_name() {
-        for call_id in ["1-1966@10.0.2.20", "a@b", "..", ".hidden@192.0.2.1"] {
-            assert_eq!(vcon_spool_name(call_id, None), vcon_file_name(call_id));
-        }
-    }
-
-    /// Under redaction the spool name carries none of the Call-ID: not its
-    /// local part, not its host, in either spelling the sanitizer produces.
-    /// It is the name of the token the CONTAINER carries, so one rule names
-    /// both and a reader can still pair a file with the Call-ID inside it.
-    #[cfg(feature = "vcon")]
-    #[test]
-    fn a_redacted_spool_name_is_the_pseudonymized_call_id_name() {
-        let policy = spool_name_policy();
-        let r = policy.redactor();
-        let call_id = "1-1966@10.0.2.20";
-        let name = vcon_spool_name(call_id, Some(&r));
-        for raw in ["1-1966", "10.0.2.20", "10_0_2_20"] {
-            assert!(!name.contains(raw), "'{name}' carries '{raw}'");
-        }
-        assert_eq!(name, vcon_file_name(&r.opaque(call_id)));
-        // A Call-ID with no `@` takes the other branch of the pseudonym.
-        let bare = vcon_spool_name("abc123xyz", Some(&r));
-        assert!(!bare.contains("abc123xyz"), "'{bare}'");
-    }
-
-    /// The name is stable within a run and across runs under one key: a
-    /// re-export overwrites its own file rather than adding a second one,
-    /// which is what makes the directory a queue.
-    #[cfg(feature = "vcon")]
-    #[test]
-    fn a_redacted_spool_name_is_stable_under_one_key() {
-        let policy = spool_name_policy();
-        let (first, second) = (policy.redactor(), policy.redactor());
-        let call_id = "stable@192.0.2.7";
-        let name = vcon_spool_name(call_id, Some(&first));
-        assert_eq!(name, vcon_spool_name(call_id, Some(&first)));
-        assert_eq!(name, vcon_spool_name(call_id, Some(&second)));
-    }
-
-    /// Call-IDs that sanitize alike still get distinct names when redacted:
-    /// the digest-suffix collision handling holds on the redacted path too.
-    #[cfg(feature = "vcon")]
-    #[test]
-    fn redacted_call_ids_that_sanitize_alike_do_not_collide() {
-        let policy = spool_name_policy();
-        let r = policy.redactor();
-        let pairs = [
-            ("a@b", "a_b"),
-            ("1-1966@10.0.2.20", "1-1966_10.0.2.20"),
-            ("x@host.example", "x@host_example"),
-        ];
-        for (one, two) in pairs {
-            assert_ne!(
-                vcon_spool_name(one, Some(&r)),
-                vcon_spool_name(two, Some(&r)),
-                "'{one}' and '{two}' must not share a redacted spool name"
-            );
-        }
-        let long = "p".repeat(300);
-        assert_ne!(
-            vcon_spool_name(&format!("{long}1"), Some(&r)),
-            vcon_spool_name(&format!("{long}2"), Some(&r)),
-            "Call-IDs differing past the truncation must stay distinct"
         );
     }
 

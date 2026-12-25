@@ -105,6 +105,6 @@ a=sendonly
 a=ptime:20
 14:53:08.290 10.0.2.20:5060 -> 10.0.2.15:5060 ACK UDP
 Wrote 0 vCon container(s) to 'a0825ae24d/out'.
-Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
+Redaction: 9 classes, key ephemeral, 0 leading digit(s) retained.
 
 ```

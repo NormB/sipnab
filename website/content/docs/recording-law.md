@@ -461,10 +461,10 @@ any call.
   call audio unless `--retain-audio`, `--export-audio` or a vCon rule asks for
   it. The terminal UI holds the audio of the calls it shows in memory
   ([Audio retention budget](@/docs/config.md#audio-retention-budget)).
-- **Redaction.** `--redact` replaces identities, addresses and hostnames in an
-  exported vCon with references, and deletes inline audio
+- **Redaction.** `--redact` replaces identities, addresses, hostnames and free
+  text in an exported vCon with references, and deletes message bodies and audio
   ([the `--redact` flags](@/docs/cli.md#output),
-  [Redact a container](@/docs/vcon.md#redact-a-container)).
+  [What redaction keeps](@/docs/vcon.md#what-redaction-keeps)). The times of the call stay.
 - **Stopping on request.** A running capture can stop writing call content and
   start again without a restart
   ([Stop writing call content partway through a run](@/docs/vcon.md#stop-writing-call-content-partway-through-a-run)).

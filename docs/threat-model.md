@@ -315,6 +315,12 @@ Each item below is a threat the code does not fully answer today.
   - The REST API and MCP answer with the real addresses and identities.
     Neither calls the redactor
     ([`src/output/redact.rs`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs)).
+    A run with `--redact` and one of them, or a report, a JSON output or a
+    capture file, says so when it starts.
+  - Redaction keeps a list of what is free of identity and replaces the rest
+    ([What redaction keeps](vcon.md#what-redaction-keeps)). Times, durations,
+    ports and numbers up to six digits stay, so somebody with another record of
+    the call can match the two.
 - **The MCP login lockout counts client addresses.**
   - Clients behind one NAT or reverse proxy share one address. A client
     guessing tokens there locks out the others for up to 5 minutes

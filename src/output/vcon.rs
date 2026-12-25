@@ -96,6 +96,7 @@ use crate::provenance::node_name;
 use crate::rtp::audio_export::DialogAudio;
 use crate::sip::dialog::SipDialog;
 
+pub(crate) mod redaction;
 pub mod syntax_0_4_0;
 
 /// The `[vcon] syntax` of this process, when one was declared.
@@ -1702,19 +1703,13 @@ impl Vcon {
         let Self {
             // A syntax version.
             vcon: _,
-            // A UUIDv8 already derived through SHA-256 from the Call-ID and
-            // the capture identity (see `dialog_uuid`), so it is a one-way
-            // function of values that are themselves redacted below. Rewriting
-            // it would break the container's own identity for no gain.
-            uuid: _,
+            uuid,
             // When the container was written. Not a fact about anybody.
             created_at: _,
             // When it was last rewritten. Not a fact about anybody either.
             updated_at: _,
             subject,
             redacted_from,
-            // A uuid derived from this container's own uuid scheme (see
-            // `revision_uuid`), so it identifies nobody.
             amended_from,
             // A fixed list of extension names.
             extensions: _,
@@ -1728,33 +1723,18 @@ impl Vcon {
             redacted_strings: _,
         } = self;
 
-        // The subject is built from the Call-ID, and the same token has to
-        // come out here as comes out of the Dialog Object below — otherwise a
-        // consumer searching by subject cannot find the container it names.
-        // Taken BEFORE the dialog objects are redacted, so the value fed to
-        // the map is the original.
-        let call_id = dialog.first().map(|d| d.sip_call_id.clone());
-        match call_id.filter(|id| !id.is_empty() && subject.contains(id.as_str())) {
-            Some(id) => {
-                // Redact the prose AROUND the Call-ID and join with the token,
-                // so the token itself never goes through `text()`.
-                //
-                // It used to: the Call-ID was substituted and then the whole
-                // string was swept, which found the redacted host inside the
-                // token -- it looks like an ordinary address -- and tokenized
-                // it a SECOND time. The map then recorded both hops, and
-                // reversing the outer one yielded another token that read as a
-                // real IPv4 address. `redaction_map_reverses_test` holds the
-                // invariant that no value in the map is itself a key.
-                let token = r.opaque(&id);
-                let redacted_parts: Vec<String> = subject
-                    .split(id.as_str())
-                    .map(|part| r.text(part))
-                    .collect();
-                *subject = redacted_parts.join(&token);
-            }
-            None => *subject = r.text(subject),
+        *uuid = redaction::uuid(uuid, r);
+        if let Some(prior) = amended_from.as_mut() {
+            prior.uuid = redaction::uuid(&prior.uuid, r);
         }
+
+        // The subject is built from the Call-ID, and has to carry the token
+        // the Dialog Object below does: a consumer that searches by subject
+        // finds the container by it. Any other subject is replaced whole.
+        *subject = match subject.strip_prefix(SUBJECT_PREFIX) {
+            Some(call_id) => format!("{SUBJECT_PREFIX}{}", r.opaque(call_id)),
+            None => r.token(subject),
+        };
 
         // §4.1 says redaction happened, in the format's own vocabulary. A
         // withheld container keeps its own marker: nothing survived it to
@@ -1790,31 +1770,15 @@ impl Vcon {
         for object in dialog.iter_mut() {
             object.redact(r);
         }
-        // The wire attachments are refused rather than rewritten: see
-        // `add_sip_message_attachments`.
-        attachments.retain(|a| !is_wire_attachment(a));
-        for attachment in attachments.iter_mut() {
-            // Dropped before the rest is redacted, so the sweep records no
-            // token for a body the container will not hold: a redaction map
-            // entry whose original survives elsewhere (the `sdp` field keeps
-            // the `o=` session id) would claim a replacement that never
-            // happened.
-            if attachment.purpose == MESSAGE_TRACE_PURPOSE {
-                drop_trace_bodies(&mut attachment.body);
-            }
-            attachment.redact(r);
-            // The numbers come out of the PASSporT, which redaction deletes
-            // from the party for the reason given there; they go with it.
-            if attachment.purpose == STIR_REPORT_PURPOSE
-                && let Some(map) = attachment.body.as_object_mut()
-            {
-                map.remove("orig_tn");
-                map.remove("dest_tn");
-            }
-        }
-        for report in analysis.iter_mut() {
-            report.redact(r);
-        }
+        // An attachment or an analysis that `redaction` has no table for is
+        // dropped. That is what happens to the wire attachments of
+        // `add_sip_message_attachments`, to a transcript, and to any kind a
+        // later version adds before somebody decides what may stay of it.
+        attachments.retain_mut(|a| redaction::attachment(a, r));
+        analysis.retain_mut(|a| {
+            a.redact(r);
+            !a.body.is_null()
+        });
 
         // What was done, stated inside the container rather than only on the
         // operator's terminal. Without it an agent handed `+1555x123456` reads
@@ -1845,8 +1809,8 @@ impl crate::output::redact::Redact for Party {
             // Unconditionally "none", and a pseudonym does not change that:
             // sipnab never verified who this party was, before or after.
             validation: _,
-            // "observer" or absent.
-            role: _,
+            // One of sipnab's own words, or absent.
+            role,
             name,
             stir,
             sip_display_name,
@@ -1859,11 +1823,17 @@ impl crate::output::redact::Redact for Party {
         *name = name.as_deref().map(|v| r.identity(v));
         *sip_display_name = sip_display_name.as_deref().map(|v| r.identity(v));
         *sip_contact = sip_contact.as_deref().map(|v| r.name_addr(v));
-        // A product string names equipment, not a person, and it is load
-        // bearing for interop triage — "which firmware sends this" is most of
-        // a carrier ticket. Swept as free text rather than kept verbatim,
-        // because vendors put serial numbers and MAC addresses in it.
-        *sip_user_agent = sip_user_agent.as_deref().map(|v| r.text(v));
+        // The product stays when sipnab knows it, because "whose phone sends
+        // this" is most of an interop ticket. The rest goes: vendors put
+        // serial numbers and MAC addresses in it. The observer's is sipnab's
+        // own text, with the node name in it.
+        *sip_user_agent = sip_user_agent.as_deref().map(|v| {
+            if *role == Some(OBSERVER_ROLE) {
+                redaction::note(v, r)
+            } else {
+                r.product(v)
+            }
+        });
 
         // DELETED, not tokenized. An RFC 8224 PASSporT is a signed JWS whose
         // payload carries `orig` and `dest` in the clear — base64url is an
@@ -1889,22 +1859,24 @@ impl crate::output::redact::Redact for Session {
             session_id,
             dialog: _,
         } = self;
-        // The nil UUID says "no UUID here" and identifies nobody. A token in
-        // its place would read as an identifier the header never carried.
         if let Some(pair) = session_id.as_mut() {
-            for half in [&mut pair.local, &mut pair.remote] {
-                if half.as_str() != NIL_SESSION_UUID {
-                    *half = r.opaque(half.as_str());
-                }
-            }
+            pair.redact(r);
         }
+    }
+}
+
+impl crate::output::redact::Redact for SessionIdPair {
+    fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
+        let Self { local, remote } = self;
+        *local = r.session_id(local);
+        *remote = r.session_id(remote);
     }
 }
 
 impl crate::output::redact::Redact for Dialog {
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
         let Self {
-            kind,
+            kind: _,
             session_id,
             // Indices, as `parties` below.
             transferor: _,
@@ -1915,14 +1887,12 @@ impl crate::output::redact::Redact for Dialog {
             // A coarse outcome from a fixed vocabulary.
             disposition: _,
             sip_call_id,
-            // Dialog-scoped nonces. A tag correlates messages inside this one
-            // container and says nothing about a subscriber, and rewriting it
-            // would put the Dialog Object out of step with the `;tag=` in the
-            // message trace, which keeps its own.
-            sip_from_tag: _,
-            sip_to_tag: _,
-            // A sequence number. It identifies a transaction, not a person.
-            sip_cseq: _,
+            // Chosen by the sender, and some build it from the number. The
+            // `;tag=` in the message trace gets the same token.
+            sip_from_tag,
+            sip_to_tag,
+            // A long one can be a telephone number.
+            sip_cseq,
             start: _,
             duration: _,
             // Party indices into an array whose entries are themselves
@@ -1944,15 +1914,18 @@ impl crate::output::redact::Redact for Dialog {
             content_hash,
         } = self;
 
+        r.begin_call(sip_call_id);
+        *sip_cseq = sip_cseq.map(|number| r.sequence(number));
         if !sip_call_id.is_empty() {
             *sip_call_id = r.opaque(sip_call_id);
         }
-        // The contact-center labels: draft-ietf-vcon-cc-extension-02 section 6
-        // calls `campaign` a candidate for review. `interaction_id` is a
-        // join key, so it becomes a token that still joins; the two labels
-        // are swept as free text.
-        *campaign = campaign.as_deref().map(|v| r.text(v));
-        *skill = skill.as_deref().map(|v| r.text(v));
+        for tag in [sip_from_tag, sip_to_tag] {
+            *tag = tag.as_deref().map(|v| r.tag(v));
+        }
+        // The contact-center labels are header values, so free text of the
+        // sender. Each becomes a token that still joins.
+        *campaign = campaign.as_deref().map(|v| r.token(v));
+        *skill = skill.as_deref().map(|v| r.token(v));
         *interaction_id = interaction_id.as_deref().map(|v| r.opaque(v));
         // The two members a 0.4.0 Dialog Object holds that 0.5.0 keeps on
         // the Session Object and in `events`.
@@ -1974,96 +1947,26 @@ impl crate::output::redact::Redact for Dialog {
         // vCon omit; `duration` stays, so the exporter still must not hand
         // one over.
         // A text dialog is the conversation too, so its content goes the same
-        // way, and its clock and parties stay.
-        if *kind == RECORDING_TYPE || *kind == TEXT_TYPE {
-            *body = None;
-            *url = None;
-            *content_hash = None;
-            *mediatype = None;
-            *encoding = None;
-        }
-    }
-}
-
-impl crate::output::redact::Redact for Attachment {
-    fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
-        let Self {
-            // A fixed purpose name.
-            purpose: _,
-            // Indices into arrays that are redacted in their own right.
-            party: _,
-            dialog: _,
-            // The dialog's observed start.
-            start: _,
-            mediatype: _,
-            encoding: _,
-            body,
-        } = self;
-        redact_body(body, r);
+        // way, and its clock and parties stay. No other type has content.
+        *body = None;
+        *url = None;
+        *content_hash = None;
+        *mediatype = None;
+        *encoding = None;
     }
 }
 
 impl crate::output::redact::Redact for Analysis {
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
-        let Self {
-            kind: _,
-            dialog: _,
-            vendor: _,
-            product: _,
-            schema: _,
-            mediatype: _,
-            encoding: _,
-            body,
-            provenance,
-        } = self;
-        redact_body(body, r);
+        // The body becomes null for any analysis but sipnab's own report, and
+        // the container then drops the object.
+        redaction::analysis(self, r);
         // Its hashes bind the unredacted content, and its prompt may quote
         // it. Enrichment never runs with `--redact` (startup refuses the
         // pair), so a record never reaches here from sipnab's own run; one
         // that did is dropped rather than carried beside redacted content.
-        *provenance = None;
+        self.provenance = None;
     }
-}
-
-/// Remove `body` and `body_encoding` from every trace message, under
-/// redaction.
-///
-/// A message body can be the conversation itself (the text of a SIP MESSAGE)
-/// or a secret (a DTMF digit in an INFO), and no keyed transform of either
-/// keeps it useful and harmless. An SDP body is not lost: the trace keeps it
-/// in `sdp`, which redaction rewrites like any other field.
-fn drop_trace_bodies(body: &mut serde_json::Value) {
-    let Some(messages) = body["messages"].as_array_mut() else {
-        return;
-    };
-    for message in messages {
-        if let Some(map) = message.as_object_mut() {
-            map.remove("body");
-            map.remove("body_encoding");
-        }
-    }
-}
-
-/// Redact an [`Attachment::body`] or an [`Analysis::body`] in place.
-///
-/// An object or an array is walked field by field. A string is either JSON
-/// text (an enrichment service may still send its `json` body that way, and
-/// a `none` body may hold JSON) or free text: JSON text is parsed, walked and
-/// written back as text, so its shape is kept; anything else, base64url
-/// included, is swept as free text instead of being passed through, because
-/// it is still capture-derived.
-fn redact_body(body: &mut serde_json::Value, r: &crate::output::redact::Redactor<'_>) {
-    let serde_json::Value::String(text) = body else {
-        crate::output::redact::redact_json(body, r);
-        return;
-    };
-    *text = match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(mut value) if value.is_object() || value.is_array() => {
-            crate::output::redact::redact_json(&mut value, r);
-            serde_json::to_string(&value).unwrap_or_else(|_| r.text(text))
-        }
-        _ => r.text(text),
-    };
 }
 
 /// Everything an export needs that is not in the dialog itself.
@@ -4196,8 +4099,11 @@ fn text_mediatype(content_type: Option<&str>) -> String {
 /// a conversation was ABOUT, and a subject that tried would be the one field
 /// in the container asserting something nothing measured.
 fn subject_of(dialog: &SipDialog) -> String {
-    format!("SIP call {}", dialog.sip_call_id())
+    format!("{SUBJECT_PREFIX}{}", dialog.sip_call_id())
 }
+
+/// What stands before the Call-ID in a `subject`.
+const SUBJECT_PREFIX: &str = "SIP call ";
 
 /// When the dialog was first observed, RFC 3339, for `Dialog::start`.
 ///
@@ -4387,12 +4293,6 @@ const MESSAGE_SIP_MEDIATYPE: &str = "message/sip";
 /// The media type of an SDP attachment, which section 6.3 makes a MUST.
 const SDP_MEDIATYPE: &str = "application/sdp";
 
-/// Whether an attachment carries wire bytes or an SDP body, which redaction
-/// removes (see [`add_sip_message_attachments`]).
-fn is_wire_attachment(attachment: &Attachment) -> bool {
-    [SIP_INVITE_PURPOSE, SIP_RESPONSE_PURPOSE, SIP_SDP_PURPOSE].contains(&attachment.purpose)
-}
-
 /// Add the minimal producer's attachments of
 /// [draft-howe-vcon-sip-signaling-00 section 8.1](https://datatracker.ietf.org/doc/html/draft-howe-vcon-sip-signaling-00#section-8.1)
 /// to a one-leg container: the initial INVITE and its final response as
@@ -4422,9 +4322,9 @@ fn is_wire_attachment(attachment: &Attachment) -> bool {
 /// together. An attachment that does not fit is left out and named, with its
 /// size, in the completeness attachment's `sip_messages_refused`.
 ///
-/// Redaction removes all three kinds (see `is_wire_attachment`): the bytes
-/// hold every identifier the trace holds, in a form redaction cannot rewrite
-/// without changing the message they are a copy of.
+/// Redaction removes all three kinds: the bytes hold every identifier the
+/// trace holds, in a form redaction cannot rewrite without changing the
+/// message they are a copy of.
 pub fn add_sip_message_attachments(container: &mut Vcon, dialog: &SipDialog, budget: usize) {
     let observer = container.observer_index();
     let (invite, response) = minimal_exchange(dialog);
@@ -9399,12 +9299,12 @@ mod tests {
                 "`{leaked}` survived redaction of a Via header:\n{json}"
             );
         }
-        // The branch is KEPT: it is the transaction handle a reader follows,
-        // and tokenizing it would cost the correlation and hide nothing.
+        // The branch is the transaction handle a reader follows, so it stays
+        // as a reference behind its cookie. Its text goes: some stacks build
+        // it from the number or the host.
         assert!(
-            json.contains("z9hG4bK1"),
-            "the branch parameter must survive; it identifies the \
-             transaction and carries no identity:\n{json}"
+            json.contains(";branch=z9hG4bK__REDACTED_REF_"),
+            "each branch keeps its cookie and a reference:\n{json}"
         );
         Ok(())
     }
@@ -10180,13 +10080,14 @@ mod tests {
         Ok(())
     }
 
-    /// Text a party wrote that reads as a reference stays text: its number
-    /// is given to no entry, and the report notes it as literal text.
+    /// Text that stays and reads as a reference, here the name of a rule, stays
+    /// text: its number is given to no entry, and the report notes it as
+    /// literal text.
     #[test]
-    fn a_reference_a_party_wrote_is_given_to_no_entry() -> Result<(), TestError> {
+    fn a_reference_a_rule_name_spells_is_given_to_no_entry() -> Result<(), TestError> {
         let dialog = identifying_dialog()?;
         let mut container = export_with(&dialog, &clean_facts())?;
-        container.parties[0].sip_user_agent = Some("Softphone __REDACTED_REF_1".to_owned());
+        add_tags(&mut container, &[&dialog], "__REDACTED_REF_1", &[]);
         let json = redacted_json(container)?;
         let value: serde_json::Value = serde_json::from_str(&json)?;
         let entries = value["redacted_strings"].as_array().ok_or("entries")?;
@@ -10195,8 +10096,12 @@ mod tests {
             entries.iter().all(|entry| entry["ref"] != 1),
             "ref 1 stands as text in the vCon: {json}"
         );
+        let tags = value["attachments"]
+            .as_array()
+            .and_then(|all| all.iter().position(|a| a["purpose"] == TAGS_PURPOSE))
+            .ok_or("the tags stay")?;
         assert_eq!(
-            value["parties"][0]["sip_user_agent"], "Softphone __REDACTED_REF_1",
+            value["attachments"][tags]["body"][0], "rule:__REDACTED_REF_1",
             "{json}"
         );
         let report = crate::output::vcon_schema::validate(&value);
@@ -10206,7 +10111,7 @@ mod tests {
                 .iter()
                 .map(|n| n.instance_path.as_str())
                 .collect::<Vec<_>>(),
-            ["/parties/0/sip_user_agent"],
+            [format!("/attachments/{tags}/body/0")],
             "{report:?}"
         );
         Ok(())

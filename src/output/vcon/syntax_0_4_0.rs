@@ -99,11 +99,7 @@ pub(super) fn redact(
         }
     }
     if let Some(pair) = session_id.as_mut() {
-        for half in [&mut pair.local, &mut pair.remote] {
-            if half.as_str() != super::NIL_SESSION_UUID {
-                *half = r.opaque(half.as_str());
-            }
-        }
+        crate::output::redact::Redact::redact(pair, r);
     }
 }
 

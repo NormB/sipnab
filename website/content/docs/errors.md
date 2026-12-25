@@ -4533,6 +4533,22 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 **Exit code:** 1.
 
+### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
+
+The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `--redact-key-file '{}' holds {} byte(s), and a redaction key has at least {MIN_REDACTION_SECRET}: whoever guesses the key can test which number a token stands for. Write one with: head -c 32 /dev/urandom`
+
+The file `--redact-key-file` names has fewer than 16 bytes, so sipnab wrote no redacted vCon. With a key that is empty or short, somebody can try every key and every telephone number, and find the number behind a token.
+
+**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file.
+
+**Exit code:** 1.
+
 ### `cannot read the spool '{}': {e}`
 
 The forwarder could not list the files in its spool directory at the start of a pass, so that pass sends nothing. `{}` is the spool path, and `{e}` is the operating system error. The forwarder tries again after `--vcon-forward-interval`.
@@ -4596,7 +4612,7 @@ sipnab could not write the vCon file at the quoted path.
 
 **Exit code:** 1.
 
-### `Could not write the vCon for Call-ID '{call_id}' to '{}': {e}. Nothing was exported.`
+### `Could not write the vCon for Call-ID '{}' to '{}': {e}. Nothing was exported.`
 
 sipnab built the vCon container for `{call_id}` but could not write it to the `--vcon-out` path `'{}'`. `{e}` is the operating system's error. sipnab writes the file atomically (it renames a temporary file into place), so a file already at that path stays unchanged.
 
@@ -5205,7 +5221,7 @@ This sipnab binary does not include the `vcon` Cargo feature (a build-time optio
 
 **Exit code:** 2.
 
-### `The vCon for Call-ID '{call_id}' would not serialize: {e}`
+### `The vCon for Call-ID '{}' would not serialize: {e}`
 
 sipnab built the vCon container for `{call_id}` but could not convert it to JSON. `{e}` is the JSON serializer's error. sipnab writes nothing for that call.
 

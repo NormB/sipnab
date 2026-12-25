@@ -18,6 +18,29 @@ entry that carries them.
 
 ### Security
 
+- **`--redact` keeps only what sipnab knows to be free of identity.**
+  - Was: a vCon redacted by 0.5.130 to 0.6.0 could hold names, numbers, addresses and SRTP keys in headers, parameters and SDP lines without a rule.
+  - Effect: sipnab replaces or removes everything that is not on its list, unknown headers included, and makes the `uuid` with the redaction key.
+  - Do: export again every redacted vCon that you keep or have sent, and ask whoever has an old one to delete it.
+  - Limit: ports, times, durations and numbers up to six digits stay, and can match a redacted call to another record of it.
+  - Docs: [What redaction keeps](docs/vcon.md#what-redaction-keeps)
+- **A redacted vCon gave away the key of an SRTP call.**
+  - Was: the `a=crypto` and `a=ice-pwd` lines of the SDP kept their keys.
+  - Effect: `[redacted]` stands for each key.
+  - Do: treat the audio of such a call as readable by anyone who has an old file and the packets.
+  - Docs: [What redaction keeps](docs/vcon.md#what-redaction-keeps)
+- **A redacted file has its `uuid` as its name.**
+  - Was: a pseudonym of the Call-ID and its host named the file, and joined the calls of one phone.
+  - Effect: the file is `<uuid>.vcon.json`, with the redacted `uuid`.
+  - Docs: [Redact a container](docs/vcon.md#redact-a-container)
+- **A run with `--redact` names its outputs that give the real values.**
+  - Effect: one line at the start lists options such as `--api`, `--json` and `--report`.
+  - Docs: [Error messages](docs/errors.md)
+- **`--redact-key-file` refuses a key of fewer than 16 bytes.**
+  - Was: sipnab took an empty or very short file as the key, so anybody could compute it and test numbers against a token.
+  - Effect: the run stops with exit 1 and names the file and the least length.
+  - Do: make a key with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and export again what a short key redacted.
+  - Docs: [Error messages](docs/errors.md)
 - **The pipe that carries TLS secrets stays out of the programs sipnab starts.**
   - Was: a hook such as `--alert-exec` or `--on-dialog-exec` held the `--keylog-fd` pipe or the `--keylog` FIFO, and `--archive-password-command` the first; each could read the secrets.
   - Effect: with `--keylog-fd 0`, such a program gets a standard input that has ended.

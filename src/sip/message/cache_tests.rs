@@ -1094,17 +1094,7 @@ const KNOWN_OTHER_WRITES: &[(&str, &str, &str)] = &[
     ),
     (
         "src/output/vcon.rs",
-        "drop_trace_bodies(&mut attachment.body);",
-        "a vCon attachment's body (serde_json::Value)",
-    ),
-    (
-        "src/output/vcon.rs",
         "if let Some(body) = completeness.and_then(|a| a.body.as_object_mut()) {",
-        "a vCon attachment's body (serde_json::Value)",
-    ),
-    (
-        "src/output/vcon.rs",
-        "&& let Some(map) = attachment.body.as_object_mut()",
         "a vCon attachment's body (serde_json::Value)",
     ),
     (
@@ -1131,6 +1121,26 @@ const KNOWN_OTHER_WRITES: &[(&str, &str, &str)] = &[
         "src/output/vcon.rs",
         ".and_then(|a| a.body.as_object_mut())",
         "a vCon attachment's body (serde_json::Value)",
+    ),
+    (
+        "src/output/vcon/redaction.rs",
+        "let body = member.redact(std::mem::take(&mut attachment.body), r);",
+        "a vCon attachment's body (serde_json::Value)",
+    ),
+    (
+        "src/output/vcon/redaction.rs",
+        "attachment.body = body.unwrap_or_default();",
+        "a vCon attachment's body (serde_json::Value)",
+    ),
+    (
+        "src/output/vcon/redaction.rs",
+        "let body = std::mem::take(&mut analysis.body);",
+        "a vCon analysis's body (serde_json::Value)",
+    ),
+    (
+        "src/output/vcon/redaction.rs",
+        "analysis.body = Member::Object(REPORT).redact(body, r).unwrap_or_default();",
+        "a vCon analysis's body (serde_json::Value)",
     ),
     (
         "src/process_isolation/worker_process.rs",
