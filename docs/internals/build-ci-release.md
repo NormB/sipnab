@@ -2784,7 +2784,7 @@ It runs these stages, each only when the facts say it is due:
 |---|---|---|
 | `ci-wait` | Waits for the pull request's checks. The train posts no status for the retired `license/cla` check, which DCO sign-off replaced on 2026-11-20. | Closed, then open for the last 15 minutes of the longest pending check |
 | `land` | Lands the pull request through `land-queue` and `required-checks`, and prints what the two printed. | Open |
-| `tag` | Moves the checkout to the merge commit, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
+| `tag` | Picks [the commit to tag](#before-the-tag), moves the checkout to it, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
 | `release-wait` | Waits for `release.yml` on the tag. | Closed |
 | `post` | Runs `scripts/post-release.py run <version> --host <user>@<host>`. | Closed |
 
@@ -2819,6 +2819,15 @@ So it has to be open for about one hook's length before a local step, and it mus
 
 #### Before the tag
 
+The tag goes on the tip of `main` when that tip contains the release's merge commit and has the release's version in `Cargo.toml`.
+So a pull request that repairs the release after its merge is in the tag.
+
+- When the tip has another version, the tag goes on the release's merge commit.
+- When the tip does not contain the merge commit, or cannot be read, the train stops.
+- When the tip is not green, the train stops at the second step below. It does not tag the older commit.
+- On 0.6.0 a second pull request repaired a release test, and the train tagged the commit before it.
+
+In the steps below, "the merge commit" is the commit the tag goes on.
 The `tag` stage does two things before it makes or pushes the tag.
 Both come from the 0.5.243 release, where the train pushed the tag one second after the pull request merged, and the pre-push hook refused it twice.
 That cost about six minutes.

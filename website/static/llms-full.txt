@@ -99362,18 +99362,18 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 |---|---|---|---|
 | `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
 | `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
-| `sandbox::` | The Landlock system calls. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
+| `sandbox::` | The Landlock system calls. | 54 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
 | `seccomp::` | The `seccomp` call that installs the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
-| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
+| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 5 | 1: `pcap_open_offline` |
 | `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
 | `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
+| `capture::uprobe::tests::` | The volatile write that wipes key material. | 25 | 0 |
 | `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
-| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 12 | 0 |
+| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 16 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-24: the job runs 219 unit tests and skips 22. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-25: the job runs 227 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
 A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.
@@ -103050,7 +103050,7 @@ It runs these stages, each only when the facts say it is due:
 |---|---|---|
 | `ci-wait` | Waits for the pull request's checks. The train posts no status for the retired `license/cla` check, which DCO sign-off replaced on 2026-11-20. | Closed, then open for the last 15 minutes of the longest pending check |
 | `land` | Lands the pull request through `land-queue` and `required-checks`, and prints what the two printed. | Open |
-| `tag` | Moves the checkout to the merge commit, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
+| `tag` | Picks [the commit to tag](#before-the-tag), moves the checkout to it, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
 | `release-wait` | Waits for `release.yml` on the tag. | Closed |
 | `post` | Runs `scripts/post-release.py run <version> --host <user>@<host>`. | Closed |
 
@@ -103085,6 +103085,15 @@ So it has to be open for about one hook's length before a local step, and it mus
 
 #### Before the tag
 
+The tag goes on the tip of `main` when that tip contains the release's merge commit and has the release's version in `Cargo.toml`.
+So a pull request that repairs the release after its merge is in the tag.
+
+- When the tip has another version, the tag goes on the release's merge commit.
+- When the tip does not contain the merge commit, or cannot be read, the train stops.
+- When the tip is not green, the train stops at the second step below. It does not tag the older commit.
+- On 0.6.0 a second pull request repaired a release test, and the train tagged the commit before it.
+
+In the steps below, "the merge commit" is the commit the tag goes on.
 The `tag` stage does two things before it makes or pushes the tag.
 Both come from the 0.5.243 release, where the train pushed the tag one second after the pull request merged, and the pre-push hook refused it twice.
 That cost about six minutes.

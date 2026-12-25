@@ -853,18 +853,18 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 |---|---|---|---|
 | `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
 | `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
-| `sandbox::` | The Landlock system calls. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
+| `sandbox::` | The Landlock system calls. | 54 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
 | `seccomp::` | The `seccomp` call that installs the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
-| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
+| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 5 | 1: `pcap_open_offline` |
 | `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
 | `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
+| `capture::uprobe::tests::` | The volatile write that wipes key material. | 25 | 0 |
 | `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
-| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 12 | 0 |
+| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 16 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-24: the job runs 219 unit tests and skips 22. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-25: the job runs 227 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
 A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.

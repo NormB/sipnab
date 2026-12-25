@@ -33,6 +33,7 @@ VERSION = "0.5.242"
 HEAD = "a" * 40
 MERGE = "b" * 40
 PRE = "d" * 40  # main before the release: where the train's checkout starts
+REPAIR = "e" * 40  # main after a pull request that repaired the release
 MIN = 60
 T0 = 1_800_000_000
 
@@ -95,6 +96,11 @@ class World:
         # to list the pull request for the merge commit (RELEASE-TRAIN-TAG-RACE).
         self.checkout = PRE
         self.dirty = ""
+        # origin/main after the merge, whether it contains the merge commit,
+        # and the version its Cargo.toml has.
+        self.main = MERGE
+        self.main_has_merge = True
+        self.main_version = VERSION
         self.merged_at = None
         self.proof_lag = 20
         self.proof_asks = []
@@ -181,6 +187,12 @@ class World:
             return rt.Result(0, getattr(self, "land_out", ""))
         if "fetch origin" in j:
             return rt.Result(0, "")
+        if "rev-parse refs/remotes/origin/main" in j:
+            return rt.Result(0, self.main + "\n")
+        if "merge-base --is-ancestor" in j:
+            return rt.Result(0 if self.main_has_merge else 1, "")
+        if "show " in j and j.endswith(":Cargo.toml"):
+            return rt.Result(0, f'[package]\nname = "sipnab"\nversion = "{self.main_version}"\n')
         if "rev-parse HEAD" in j:
             return rt.Result(0, self.checkout + "\n")
         if "status --porcelain" in j:
@@ -198,7 +210,7 @@ class World:
             return rt.Result(0 if self.local_tag else 128, (self.local_tag or "") + "\n")
         if "tag -s" in j:
             self.event("tag")
-            self.local_tag = MERGE
+            self.local_tag = argv[-1]
             return rt.Result(0, "")
         if "verify-tag" in j:
             return rt.Result(0, "Good\n")
@@ -429,6 +441,54 @@ def test_success_the_tag_points_at_the_merge_commit_and_is_signed(cfg):
     rt.train(cfg, spy, sleep=w.sleep, clock=w.clock)
     tag = next(c for c in calls if "tag" in c and "-s" in c)
     assert MERGE in tag and f"v{VERSION}" in tag and f"sipnab {VERSION}" in tag
+
+
+# ---------------------------------------------------------------------------
+# RELEASE-TRAIN-TAGS-BEFORE-REPAIR: a pull request merged after the release
+# ---------------------------------------------------------------------------
+#
+# After 0.6.0's merge 7d4d7c3c8, #1139 repaired a release test (d093a4aa7),
+# and the train tagged 7d4d7c3c8, the commit without the repair.
+
+
+def test_success_a_repair_merged_after_the_release_is_in_the_tag(cfg, capsys):
+    w = World()
+    w.main = REPAIR
+    assert drive(cfg, w) == 0
+    assert (w.local_tag, w.pushed_from) == (REPAIR, REPAIR)
+    assert f"the tag goes on {REPAIR[:9]}" in capsys.readouterr().out
+
+
+def test_failure_a_repair_that_is_not_green_stops_the_train_before_any_tag(cfg):
+    w = World()
+    w.main = REPAIR
+    w.overrides.append((f"tag-push-proof.py --ready {REPAIR}", (1, "CI success: failure\n")))
+    assert drive(cfg, w) == 1
+    assert "tag" not in w.names() and "tag-push" not in w.names()
+
+
+def test_failure_a_main_without_the_merge_commit_stops_the_train(cfg, capsys):
+    w = World()
+    w.main, w.main_has_merge = REPAIR, False
+    assert drive(cfg, w) == 1
+    assert "tag" not in w.names()
+    assert "does not contain the release's merge commit" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("pred", ["rev-parse refs/remotes/origin/main", ":Cargo.toml"])
+def test_failure_a_main_that_cannot_be_read_stops_the_train(cfg, pred):
+    w = World()
+    w.main = REPAIR
+    w.overrides.append((pred, (128, "fatal: bad object\n")))
+    assert drive(cfg, w) == 1
+    assert "tag" not in w.names()
+
+
+def test_edge_a_main_at_the_next_version_leaves_the_tag_on_the_merge_commit(cfg):
+    w = World()
+    w.main, w.main_version = REPAIR, "0.5.243"
+    assert drive(cfg, w) == 0
+    assert (w.local_tag, w.pushed_from) == (MERGE, MERGE)
 
 
 def test_success_the_tag_push_uses_the_lane(cfg):
