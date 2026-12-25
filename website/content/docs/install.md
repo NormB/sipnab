@@ -1174,7 +1174,7 @@ The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/
 | Tag | Points at |
 |---|---|
 | `0.5.304` | That release |
-| `0.5` | The newest release in the 0.5 series |
+| `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
 | `sha-<commit>` | The image the push of that commit to `main` built |

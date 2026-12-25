@@ -23,7 +23,7 @@
       {% endif %}
     </header>
 
-    {{ section.content | safe }}
+    {{ macros::markdown(html=section.content) }}
 
     {# Two groups, how-tos then features. A note whose kind is neither renders
        in no group, so tests/notes_index_shape_test.rs holds every note to one
@@ -53,4 +53,5 @@
     {% endif %}
   </article>
 </div>
+<script src="{{ get_url(path='js/table-scroll.js', cachebust=true) }}" defer></script>
 {% endblock content %}

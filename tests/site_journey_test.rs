@@ -7540,34 +7540,12 @@ fn every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist()
              JS string quotes",
         ),
         (
-            "overview.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed .md file (the /features/, \
-             /deployments/ pages); escaping it would show the \
-             page as its own source",
-        ),
-        (
-            "page.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed .md file; escaping it would \
-             show every docs page as its own source",
-        ),
-        (
-            "section.html",
-            "{{ section.content | safe }}",
-            "HTML Zola rendered from a committed _index.md, as page.html",
-        ),
-        (
-            "notes.html",
-            "{{ section.content | safe }}",
-            "HTML Zola rendered from the committed notes/_index.md, as \
-             section.html. Notes carry no user-submitted content: every one is \
-             a file in this repository",
-        ),
-        (
-            "note.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed note .md, as page.html",
+            "macros.html",
+            r#"{{ html | replace(from="<table>", to='<div class="table-wrapper"><table>') | replace(from="</table>", to="</table></div>") | safe }}"#,
+            "HTML Zola rendered from a committed .md file, for every template \
+             that shows Markdown; escaping it would show each page as its own \
+             source. Every page and note is a file in this repository, and \
+             only literals are added to it",
         ),
     ];
 

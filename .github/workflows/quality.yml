@@ -1017,9 +1017,13 @@ jobs:
       # on the first screen of the home page at 1280x720 and at 390x844, as one
       # line under the navigation bar on every page, and as the callout at the
       # top of a docs page that turns on call audio.
+      #
+      # page-width.spec.js opens every page under /docs/ at 1440, 768 and
+      # 390px: none may scroll sideways, and a table that scrolls in its own
+      # box must be reachable from the keyboard.
       - name: Browser journeys (smoke, demo disclosure, web fonts)
         working-directory: e2e
-        run: npx playwright test ./tests/smoke.spec.js ./tests/demo-disclosure.spec.js ./tests/web-fonts.spec.js ./tests/console.spec.js ./tests/recording-law.spec.js
+        run: npx playwright test ./tests/smoke.spec.js ./tests/demo-disclosure.spec.js ./tests/web-fonts.spec.js ./tests/console.spec.js ./tests/recording-law.spec.js ./tests/page-width.spec.js
 
       # A failed accessibility run should say WHICH element on WHICH page, and
       # the trace is how that is read without reproducing the run locally.

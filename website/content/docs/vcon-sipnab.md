@@ -435,7 +435,7 @@ Run these in the demo directory, before you remove it.
 These three runs ran on 2026-10-07:
 
 - against the same vCon server as the section above,
-- with sipnab 0.5.206 built from source,
+- with sipnab built from source,
 - with that server's configuration file in place of `/opt/vcon/config.yml`.
 
 With the bare key in a file:
