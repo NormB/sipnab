@@ -827,7 +827,7 @@ The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
 
 - It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
 - It checks only what a test executes. A line no test reaches gets no verdict.
-- The `miri` job of `ci-extended.yml` runs on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
+- The `miri` job of `proofs.yml` runs every night on main, and on a pull request that changes a module it checks. It is not among the checks a merge requires. A failed night blocks the next release.
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
   - It also runs every test of the [`sipnab-bpf-types`](../../crates/sipnab-bpf-types) crate.
   - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
@@ -918,7 +918,7 @@ Kani then checks every value those inputs can take within the harness's bound, n
 - The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
   - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
   - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
-- The `kani` job of `ci-extended.yml` proves every harness on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
+- The `kani` job of `proofs.yml` proves every harness every night on main, and on a pull request that changes a file with a harness. It is not among the checks a merge requires. A failed night blocks the next release.
   - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
     `cargo kani` alone succeeds when it finds no harness.
   - It proves the library (`--lib`), so a harness belongs in a module of the library.

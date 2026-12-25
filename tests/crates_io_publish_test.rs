@@ -153,15 +153,23 @@ fn the_publishing_job() -> Result<(String, String, Vec<String>), TestError> {
 fn crates_io_gets_a_release_only_after_its_github_release_exists() -> Result<(), TestError> {
     let (_, _, lines) = the_publishing_job()?;
     let needs = job_key(&lines, "needs").unwrap_or_default();
+    assert_eq!(
+        needs.trim_matches(['[', ']']).trim(),
+        "preflight, build",
+        "the crates.io job starts once every build is green, beside the \
+         release job, so that it queues for a runner once"
+    );
+    let text = lines.join("\n");
+    let at = |what: &str| {
+        text.find(what)
+            .ok_or_else(|| format!("the crates.io job lacks `{what}`"))
+    };
+    let wait = at("bash scripts/wait-for-release.sh \"${GITHUB_REF_NAME}\"")?;
     assert!(
-        needs
-            .trim_matches(['[', ']'])
-            .split(',')
-            .any(|n| n.trim() == "release"),
-        "the crates.io job needs `release` (it has `needs: {needs}`). A tag \
-         push starts every tag workflow at once, and an upload that runs beside \
-         a build that then fails publishes a version the GitHub release never \
-         gets. crates.io cannot take it back."
+        wait < at("crates-io-auth-action@")? && wait < at("scripts/publish-crates.py")?,
+        "the crates.io job waits for the published GitHub release before it \
+         asks for a token and uploads: a version the release never gets \
+         cannot be taken back from crates.io"
     );
     let condition = job_key(&lines, "if").unwrap_or_default();
     for part in [

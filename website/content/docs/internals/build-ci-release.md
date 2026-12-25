@@ -92,26 +92,29 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-five workflows
+## The twenty-six workflows
+
+[What runs when](#what-runs-when) says which of them start for a change, for a merge and at night.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on no pull request: on a push to `main`, nightly, where they are the only jobs, and on a manual run. See [The macOS jobs](#the-macos-jobs). |
-| `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), manual | Tier 2 of CI: the feature matrix, Kani, Miri and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
+| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on a release pull request and on no other, nightly, where they are the only jobs but on Sundays, on a manual run, and on a push to `main` that [no pull request proved](#a-push-to-main-that-is-proven). See [The macOS jobs](#the-macos-jobs). |
+| `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), weekly cron (Sundays 01:37 UTC), manual | Tier 2 of CI: the feature matrix and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
 | `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
+| `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](@/docs/internals/testing.md#kani-proofs) and [Miri](@/docs/internals/testing.md#miri). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on a push to `main` that changes it or a file it reads | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
-| `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule, where it is the only job, and on a manual run, alongside the rest. Not required by `ci-success`. |
-| `codeql.yml` | push to main, PR, weekly cron (Tuesdays 02:34 UTC) | GitHub's static analysis. |
-| `fuzz.yml` | weekly cron (Mondays 05:17 UTC) + manual | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. |
+| `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule and on a manual run. Line coverage and the benchmarks run on the schedule too, because an ordinary pull request does not run them. Not required by `ci-success`. |
+| `codeql.yml` | push to main, PR, nightly cron (02:34 UTC) | GitHub's static analysis. The nightly run keeps main's list of alerts current. |
+| `fuzz.yml` | weekly cron (Mondays 05:17 UTC), manual, and a PR that changes a target or a parser it reads | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. A pull request runs one job, every target for 20 seconds. |
 | `clusterfuzzlite.yml` | daily (batch 02:23 UTC, pruning 05:23 UTC), weekly (coverage Sundays 06:23 UTC) + manual | Continuous fuzzing with a corpus that survives between runs, which `fuzz.yml` cannot do: batch fuzzing grows it, pruning keeps it minimal, and the coverage job reports which code it reaches. Builds in the OSS-Fuzz Rust builder image from `.clusterfuzzlite/`, which compiles the targets the way ClusterFuzzLite runs them. No pull-request fuzzing: without continuous builds on every push it would report pre-existing crashes as though the change introduced them. |
 | `docker.yml` | push to main, `v*` tags, pull requests that change the Dockerfile, the workflow or the files its `paths:` list names | Builds the image natively on an amd64 and an arm64 runner, smoke-tests and scans each, pushes each by digest, and joins them into one manifest list on GHCR with sigstore provenance. `latest` moves only on a release tag, and `edge` follows main. Each tag has one writing trigger: the tag push writes the version tags and `latest`, the push to main writes `edge` and `sha-<commit>`, and the `manifest` job reads its list back by the run's own tag (`sha-<commit>` on main, the full version on a tag). On a pull request it logs in nowhere and pushes nothing to GHCR: each leg hands its image to the `manifest` job, which assembles and checks the list in a registry it starts on localhost. |
 | `pages.yml` | push to main (path-filtered) | Builds and deploys the Zola website, with the homepage test count taken from CI's run of the same commit. |
 | `scorecard.yml` | push to main, weekly cron (Mondays 07:20 UTC), branch-protection change | OpenSSF Scorecard posture analysis → Security tab. Report-only. |
 | `wiki-sync.yml` | push to main (path-filtered) | Regenerates the wiki from `docs/` via [`scripts/build-wiki.py`](https://github.com/NormB/sipnab/blob/main/scripts/build-wiki.py). |
 | `release.yml` | `v*` tags | The release. See below. |
-| `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
-| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](https://github.com/NormB/sipnab/blob/main/scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
-| `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](https://github.com/NormB/sipnab/blob/main/.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](@/docs/internals/testing.md#mutation-testing). |
+| `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a PR or a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
+| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a PR or a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](https://github.com/NormB/sipnab/blob/main/scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
+| `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a PR or a push to `main` that changes its own file or [`.cargo/mutants.toml`](https://github.com/NormB/sipnab/blob/main/.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a change of its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](@/docs/internals/testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
 | `contract.yml` | PR | Advisory: compares the pull request's REST API, report schemas and `tests/contract/` snapshots with the newest release tag (`scripts/contract-diff.py --against`), and fails on a breaking change. Branch protection does not require it. See [Check what a release keeps compatible](@/docs/stability.md). |
@@ -121,6 +124,75 @@ That is exactly why CI has a feature matrix.
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
+
+### What runs when
+
+GitHub gives this account 20 jobs at a time.
+Until 0.6.1 a merge started every workflow again on the tree the pull request had just proved: 0.6.0 took 49 jobs on its pull request and 60 more on `main`, and the last jobs of its release waited hours for a runner.
+
+| When | What runs | Jobs |
+|---|---|---|
+| A pull request | `ci.yml`, `ci-extended.yml`, `quality.yml`, `codeql.yml`, `osv-scanner.yml`, `contract.yml`, `pr-text.yml` | 32, and 2 more when `src/` or the manifests change (`binary-size.yml`, `reproducible.yml`) |
+| A pull request from `release/<version>` | The same, with macOS (`ci.yml`), `ci-full.yml` and the benchmarks | 8 more |
+| A pull request that changes what a heavy check reads | `proofs.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml` or the smoke job of `fuzz.yml`, each by its own `paths:` list | 1 or 2 each |
+| A merge whose tree the pull request proved | One `main-proof` job for each of `ci.yml`, `ci-extended.yml`, `ci-full.yml`, `quality.yml` and `codeql.yml`, and what belongs to `main`: the edge image, the site, the wiki, Scorecard and OSV-Scanner | 15, before 48 |
+| Any other push to `main` | Everything, as before | 51 |
+| Every night | macOS (`ci.yml`), tier 3 (`ci-full.yml`), `codeql.yml`, `proofs.yml`, `bench.yml`, `cert-expiry.yml`, ClusterFuzzLite | 16 |
+| Once a week | `fuzz.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml`, `reproducible.yml`, `binary-size.yml`, `osv-scanner.yml`, Scorecard, coverage and benchmarks (`quality.yml`), and the Linux jobs that fill the caches (`ci.yml` and `ci-extended.yml`, Sundays) | |
+| A `v*` tag | `release.yml` and `docker.yml` | 10 and 3 |
+
+- A red scheduled run blocks the next release. See [Scheduled workflows](#scheduled-workflows).
+- Start a heavy check by hand with `gh workflow run <file> --ref <branch>`.
+- Only a run on `main` saves the cargo caches that pull requests restore. `check`, `test` and `features` do that on Sundays; between two Sundays a pull request restores the newest cache and builds what changed.
+
+#### A push to main that is proven
+
+The first job of each of the five workflows above is `main-proof`.
+It runs [`scripts/main-push-proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/main-push-proof.py) on a push to `main` and has read permissions only.
+The push is proven for one workflow when all of these hold:
+
+- The commit is the merge or squash commit of a merged pull request.
+- The head of that pull request has the same tree, as GitHub reports it.
+- That head was not behind `main` when it was merged. Its checks ran on the merge of the head and `main`, so only then did they run on this tree.
+- Every check that `main` requires concluded `success` on that head.
+- The newest run of that workflow for the pull request on that head concluded `success`, and no newer run of it there failed or is still going.
+
+Only runs that this repository started for the pull request's own branch count.
+A pull request from a fork can have the same head and runs fewer jobs, so its green run must not stand for ours. The merge of a fork's pull request therefore runs everything.
+
+Then the workflow's other jobs show as skipped, and the summary of `main-proof` says "proven by PR #N, head" with the full commit id.
+`CI success` shows as skipped too. It does not report a success for jobs that did not run.
+
+Everything else runs the whole workflow:
+
+- a direct push, or a merge with another tree;
+- a missing, skipped, canceled, failed or unfinished run on the head;
+- an answer from GitHub that is an error or cannot be read;
+- a `main-proof` job that fails or gets no runner, because each job asks whether the answer is `true`.
+
+A workflow is judged by its own run on the head.
+So `ci-full.yml` runs on `main` after a pull request whose branch is not `release/<version>`, which skipped it, and the others need not.
+
+A release pull request runs all but line coverage. Any other also leaves out macOS, the benchmarks and tier 3.
+Those run at night or once a week, and [`test_main_push_proof_workflows.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_main_push_proof_workflows.py) refuses a job that a proven push skips and nothing else runs.
+
+So some faults show later than they did when every merge ran everything:
+
+| What | Found |
+|---|---|
+| A fault only Kani or Miri sees, in a file outside the `paths:` list of `proofs.yml` | The next night |
+| A macOS fault of an ordinary pull request | The next night, or on the release pull request |
+| Line coverage below its floor | Up to a week later |
+| A benchmark that no longer runs | Up to a week later, or on the release pull request |
+
+A release made before that night or that weekly run does not wait for it.
+
+What reads the runs of `main` knows about such a push:
+
+- [`tag-push-proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/tag-push-proof.py) does not take its green runs as proof. The head of the pull request has to answer.
+  A workflow the head skipped has to be green on the commit itself, so a tag on the merge of a repair waits for tier 3 on `main` and for nothing else.
+- [`scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) does not let its green run hide a red night.
+- [`fetch-ci-suite-output.py`](https://github.com/NormB/sipnab/blob/main/scripts/fetch-ci-suite-output.py) takes the homepage's test count from the head of the pull request.
 
 ### Scorecard token
 
@@ -157,9 +229,9 @@ and reports that the token cannot read classic branch protection rules.
 `-Zsanitizer=thread`, weekly.
 It exists because nothing else in the suite can see a data race.
 
-It also runs on a push to `main` that changes a file those suites compile.
+It also runs on a pull request, and on a push to `main`, that changes a file those suites compile.
 
-- The push filter lists every file the run step's `--test` targets compile under `tests/`, through `mod`, `#[path]` and `include!` lines, beside the workflow, `ops/tsan/**` and [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs).
+- The filter of both lists every file the run step's `--test` targets compile under `tests/`, through `mod`, `#[path]` and `include!` lines, beside the workflow, `ops/tsan/**` and [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs).
 - Pull request #821 fixed [`tests/hep_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/hep_test.rs), the test this job failed on in 0.5.258, and the filter did not list it, so main's CI never ran this job on that fix.
 - [`tests/sanitizers_paths_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/sanitizers_paths_test.rs) derives the list from the run step. It fails on a file missing from the filter and on a `tests/` path no target compiles.
 - To add a suite, add its `--test` line to the run step, run `cargo test --features full --test sanitizers_paths_test`, and add the paths it names as missing.
@@ -440,12 +512,15 @@ Which workflows and which runs:
   A new scheduled workflow needs no list to edit.
 - It reads the newest 100 scheduled and the newest 100 manual runs on `main`, two `gh api` reads through [`scripts/gh-retry.py`](https://github.com/NormB/sipnab/blob/main/scripts/gh-retry.py).
   A run on another branch, manual or not, does not count.
-- A scheduled workflow with a job that no pull request runs also has its push runs on `main` read, the newest 100, in one more read.
-  The script finds such a workflow by a job-level `if: github.event_name != 'pull_request'`.
-  `ci.yml` is the one such workflow, for [its macOS jobs](#the-macos-jobs): no pull request proved them, so the newest finished CI run on `main` speaks for them, whatever started it.
+- A scheduled workflow with a job that an ordinary pull request does not run also has its push runs on `main` read, the newest 100, in one more read.
+  The script finds such a workflow by a job-level `if:` that lets in no pull request, or a release's alone, beside the condition of `main-proof`.
+  They are `ci.yml` and `ci-full.yml`, for [the macOS jobs](#the-macos-jobs), and `quality.yml`, for line coverage.
+  - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-is-proven) skips those jobs and is green, so it must not hide a red night.
+  - A later green scheduled or manual run clears it.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
-  The script skips a run still going, and the conclusions `"cancelled"`, `skipped` and `action_required`.
+  - A scheduled run that ended `"cancelled"` fails too. A job that reaches its time limit, or that no runner takes, ends its run so, and that night checked nothing.
+  - The script skips a run still going, a manual or push run that ended `"cancelled"`, and the conclusions `skipped` and `action_required`.
 - For a failed workflow the report gives its newest run and the date it began to fail.
   When no passing run falls in the window, the date reads "at or before" the oldest run it read.
 
@@ -555,18 +630,20 @@ Most of that time went to waiting for a runner, not to running.
   - The suite runs in three shards, not two.
   - The six script jobs (the installer, the deb, the Homebrew formula, the ops scripts, the bench script, the hooks' shellcheck) are one job, `scripts`.
     Each step takes under 0.3 minutes, and each job had waited 9 to 23 minutes (median) for a runner.
-- **Tier 2, `ci-extended.yml`, `CI extended success`**: `features`, `kani`, `miri` and `rpm-packaging`.
-  - It runs on every push to `main` and on a pull request from a branch of this repository.
+- **Tier 2, `ci-extended.yml`, `CI extended success`**: `features` and `rpm-packaging`.
+  - Kani and Miri were jobs of this tier until 0.6.1. They are in `proofs.yml`, which runs at night and for the code they check.
+  - It runs on a pull request from a branch of this repository, on Sundays, and on a push to `main` that no pull request proved.
     The tier decides a release, and no release comes from a fork, so each job has the job-level condition that skips a fork's pull request.
   - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
     It does not block the merge; it blocks the release.
   - Every job runs on GitHub's runners.
 - **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
-  - It runs on every push to `main`, nightly, on a manual run and on a release pull request.
+  - It runs nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved.
+    The merge of an ordinary pull request is such a push, because that pull request skipped it.
     An ordinary pull request starts the workflow and skips every job, the aggregator too.
   - None of these failed on a pull request in the window, and each checks what a release ships.
-  - `symbol-split-macos` runs on no pull request, a release one included, for the reason in [The macOS jobs](#the-macos-jobs).
-  - `quality.yml`'s `bench` job is tier 3 too: it runs on a push to `main` and on a release pull request only.
+  - `symbol-split-macos` runs on a release pull request too, and `CI full success` needs it there, for the reason in [The macOS jobs](#the-macos-jobs).
+  - `quality.yml`'s `bench` job is tier 3 too: of the pull requests, a release's alone runs it.
 - **Branch protection** requires `CI success`, `Commit messages and PR title name no private identity` and `DCO`, unchanged.
   `CI extended success` and `CI full success` are not required: each reports on the pull request.
 - **The release** requires all three tiers.
@@ -580,8 +657,9 @@ Most of that time went to waiting for a runner, not to running.
 
 #### The macOS jobs
 
-`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose, and tier 3 runs `symbol-split-macos` on no pull request.
-Since 2026-12-14 no pull request runs them either.
+`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose.
+Of the pull requests, a release's alone runs them and tier 3's `symbol-split-macos`: one from a `release/` branch of this repository.
+From 2026-12-14 to 0.6.0 none did.
 
 - GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
   - On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601
@@ -591,15 +669,17 @@ Since 2026-12-14 no pull request runs them either.
   - GitHub canceled the macOS half of the symbol split for capacity on pull request #631 (run 41725010284).
   - `CI success` did not wait for the macOS jobs, but until 2026-12-14 each push to each pull request still started four of them.
     They filled the queue that pushes to `main` and release builds wait in.
-- Each macOS job has the condition `if: github.event_name != 'pull_request'`. The jobs run on three events:
-  - every push to `main`;
-  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone: every other job has
-    `if: github.event_name != 'schedule'`, and `CI success` skips the schedule too;
+- The three macOS jobs have one condition, after that of `main-proof`. They run on four events:
+  - a release pull request. Its merge is proven by its head and runs nothing again, so its head has to show macOS.
+    `CI success` does not wait for `check-macos` and `test-macos`, but a failed one fails the CI run, and then the head proves neither the merge nor the tag;
+  - a push to `main` that [no pull request proved](#a-push-to-main-that-is-proven);
+  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone, and on Sundays `check` and `test` too, to fill the caches.
+    `CI success` skips the schedule;
   - a manual run, `gh workflow run ci.yml --ref main`, which starts every job.
     With `--ref <branch>` it tries a branch on macOS before it merges.
     There the job `Code scanning has no open alerts` fails after its 10-minute wait when CodeQL has no analysis of the branch.
-- A pull request therefore shows no macOS check.
-  A change that breaks macOS only shows on `main`, after the merge.
+- An ordinary pull request therefore shows no macOS check.
+  A change that breaks macOS shows on `main` in the night after the merge, or on the release pull request.
   The Linux `check` job still lints and documents the macOS arm of every `target_os` split
   ([`scripts/check-non-linux.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-non-linux.sh)), which catches what does not compile.
 - A nightly run and a manual run each take a concurrency group of their own, the group of a push to `main` with the event's name at its end.
@@ -607,8 +687,8 @@ Since 2026-12-14 no pull request runs them either.
 - A macOS failure on `main` blocks the next release in two ways:
   - A failed job fails its run whether or not another job needs it, so the CI run of that commit fails.
     The pre-push hook's tag gate refuses to tag a commit whose CI run failed.
-  - [`scripts/scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) refuses a `v*` tag while the newest finished CI run on `main` has failed:
-    a push's, the nightly one or a manual one. See [Scheduled workflows](#scheduled-workflows).
+  - [`scripts/scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) refuses a `v*` tag while a CI run on `main` has failed, a push's, the nightly one or a manual one,
+    and no later nightly or manual one passed. See [Scheduled workflows](#scheduled-workflows).
     This covers a tag on a later commit whose own run is still going, which the merged pull request's head would otherwise prove
     without a word about macOS.
   - To clear it, fix the cause on `main` through a pull request, or run `gh workflow run ci.yml --ref main`, and wait for a green run.
@@ -689,7 +769,7 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
-- **`kani`** (tier 2): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](@/docs/internals/testing.md#kani-proofs).
+- **`kani`** (`proofs.yml`, not a merge gate): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](@/docs/internals/testing.md#kani-proofs).
   - It runs on `ubuntu-24.04-arm`, so the proofs are of the aarch64 build.
   - Three values in the job pin the tool, and they move together:
     - `KANI_VERSION` is the `kani-verifier` crate, installed with `--locked`.
@@ -697,7 +777,7 @@ Their contents are worth spelling out.
     - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
   - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
   - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
-- **`miri`** (tier 2): Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](@/docs/internals/testing.md#miri).
+- **`miri`** (`proofs.yml`, not a merge gate): Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](@/docs/internals/testing.md#miri).
   - [`ops/miri/unit-tests.txt`](https://github.com/NormB/sipnab/blob/main/ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
   - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
   - The job fails when a listed module ran no test.
@@ -2126,8 +2206,12 @@ the GitHub release exists.**
 - A tag push starts every tag workflow at once.
 - A crates.io version is permanent.
   `cargo yank` only stops new dependency resolution from choosing it, and nothing removes it.
-- So the job `needs: release`.
-  A tag whose build fails never reaches crates.io.
+- So the job `needs: build`, and a tag whose build fails never reaches crates.io.
+- It starts beside the release job, so that it queues for a runner once. On 0.6.0 it waited hours for one after the release job had ended.
+- Its step "Wait for the GitHub release" ([`scripts/wait-for-release.sh`](https://github.com/NormB/sipnab/blob/main/scripts/wait-for-release.sh)) stands before the token and the upload.
+  A release that a check of the release job refused is never published, so the wait ends after 90 minutes and nothing is uploaded.
+  A release published before the run was created belongs to an earlier run of a tag that was moved since, and the step refuses it at once.
+- The preflight job refuses a tag that is not `vX.Y.Z`, so a pre-release tag stops before the builds.
 - It runs [`scripts/publish-crates.py`](https://github.com/NormB/sipnab/blob/main/scripts/publish-crates.py).
 
 The script:
@@ -2263,9 +2347,11 @@ A hook enforces this rather than merely advising it.
   proves the same tree: the commit is on `main`, GitHub reports the same tree for both, every
   required check concluded `success` on the head, every workflow run on the head succeeded,
   and no run on the merge commit itself concluded red.
-  - The head's runs say nothing of macOS: no pull request runs [the macOS jobs](#the-macos-jobs).
-    A macOS failure on the commit itself fails its CI run, which refuses the tag.
-    While that run is still going, [`scripts/scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) refuses the tag when the newest finished CI run on `main` has failed.
+  - A release pull request runs [the macOS jobs](#the-macos-jobs), so a macOS failure is a failed run on its head.
+    The head of any other says nothing of macOS: there a failure on the commit itself fails its CI run, which refuses the tag.
+    [`scripts/scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) refuses the tag while a night's or an earlier push's CI run on `main` has failed and none has passed since.
+  - A commit whose jobs were skipped because [its pull request proved the tree](#a-push-to-main-that-is-proven) passes the same way, through the head.
+  - A workflow that the head skipped has to be green on the commit itself. `ci-full.yml` is the case: no pull request runs it but a release's.
   - Two skipped runs do not count, on the head or on the commit itself: the `pull_request` run
     of [`pr-closed.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/pr-closed.yml), which skips its only job on a
     merge, and the `workflow_run` run of `rerun-not-acquired.yml`, which skips its only job
@@ -2345,21 +2431,24 @@ RELEASE-FAST C removes that pull request.
 
 **`release.yml` advertises the release once its assets exist.**
 
-- The `advertise` job, after `release`, dispatches `pages.yml` on `main` with `expect` set to the tag's
-  version and waits for that run.
+- The release job, once the release is published, records the binary size and then dispatches `pages.yml` on `main` with `expect` set to the tag's
+  version and waits for that run ([`scripts/advertise-site.sh`](https://github.com/NormB/sipnab/blob/main/scripts/advertise-site.sh)).
+  - A step of the two that fails leaves the release job green: the release exists, and running that job again would sign and upload every file again.
+  - The job of the same name, `advertise` or `records`, then tries it once more, and is red when it fails again. It starts only in that case.
+  - To run one again alone, re-run that job. After a green release, `gh workflow run pages.yml --ref main -f expect=<version>` deploys the site.
   With `expect`, the deploy fails unless the resolved release is that one.
   So an incomplete release fails the release run instead of leaving the site on the previous version.
 - It dispatches on `main` because the `github-pages` environment takes deployments from `main` only.
 - The `pages` concurrency group keeps one pending run.
   A push to `main` while the dispatched run waits can supersede it, and the job then fails.
-  Re-run the job; the superseding deploy advertises the release too.
+  The `advertise` job tries again, and the superseding deploy advertises the release too.
 - The homepage test count comes from the suite of the release commit itself.
   `ci.yml` uploads `suite-output` on pull requests as well as pushes, and
   [`fetch-ci-suite-output.py`](https://github.com/NormB/sipnab/blob/main/scripts/fetch-ci-suite-output.py) takes it from a merged pull
   request's head when GitHub reports the same tree for the head and the deployed commit
   (`read_pr_heads` in `tag-push-proof.py`, the tag gate's rule).
-  The run of the deployed commit still decides once it has finished:
-  finished without the artifact means its suite failed, and no head stands in for it.
+  The run of the deployed commit still decides once it has failed: no head stands in for a suite that failed.
+  A green run without the artifact skipped the suite, because the pull request had proved the tree.
   On 0.5.238 this wait was 39 minutes.
 
 **The live site judges every deploy.**
@@ -2464,7 +2553,7 @@ Troubleshoot `NOT VERIFIED`: read the two files and the page from another addres
 `sh scripts/verify-site-advertises.sh <version>` reads the page, and the line gives the HTTP status of each file.
 
 - A `workflow_dispatch` run enforces the verdict (`--enforce`). A release advertises itself through such a run, and a withdrawal redeploys through one.
-  The `advertise` job of `release.yml` waits for that run, so a stale site makes the release run red.
+  `release.yml` waits for that run and tries it a second time, so a site that stays stale makes the release run red.
 - A push run prints the same annotations and passes.
   The pre-push tag gate refuses a release tag while a run on its merge commit has failed, and a push deploys a commit GitHub has not seen.
 
@@ -2481,7 +2570,7 @@ Troubleshooting:
 
 **The records are artifacts, and the next release pull request commits them.**
 
-- The `records` job downloads the published x86_64-musl tarball and `SHA256SUMS.txt`, and
+- The release job runs [`scripts/record-release-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/record-release-size.sh). It downloads the published x86_64-musl tarball and `SHA256SUMS.txt`, and
   [`scripts/release-records.py`](https://github.com/NormB/sipnab/blob/main/scripts/release-records.py) `ceiling` checks the sha256 of the
   tarball and measures the `sipnab` file in it.
   It writes the binary-ceiling line, and the job uploads it as the run's `release-records` artifact.
@@ -2913,7 +3002,7 @@ None of them builds anything, so none of them goes through heavy-run.
 
 **Prerequisites.**
 
-- The release workflow of the tag is green, so the assets exist and the `advertise` job has deployed the site.
+- The release workflow of the tag is green, so the assets exist and the release run has deployed the site.
 - `gh` has a login with write access to the releases and the workflows of `NormB/sipnab`.
 - `ssh <user>@<host>` to the x86_64 OpenSIPS VM works without a password prompt (`BatchMode`), and `sudo` there needs no password.
   That VM has kernel BTF.
@@ -3141,8 +3230,7 @@ The release runs only on a tag.
 The macOS half of the split runs on no other job there.
 So a break in it would first show on a tag that is already public.
 
-The `symbol-split` job in `ci-full.yml` closes that gap for Linux on every push to `main`, nightly, on a manual run and on a release pull request.
-`symbol-split-macos` closes it for macOS on every push to `main`, nightly and on a manual run, not on a pull request
+The `symbol-split` job in `ci-full.yml` closes that gap for Linux, and `symbol-split-macos` for macOS: nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved
 ([The macOS jobs](#the-macos-jobs)).
 
 - They build the release profile with the same `--rustflags` flags on

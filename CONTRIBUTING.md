@@ -366,7 +366,8 @@ CI's full feature matrix is not in the hook. That matrix is every combination
 `RUSTFLAGS=-Dwarnings`.
 
 - The Features job lints and tests it on GitHub's aarch64 runners on every
-  pull request from a branch of this repository and every push to `main`.
+  pull request from a branch of this repository, and on a push to `main` that
+  no pull request proved.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.

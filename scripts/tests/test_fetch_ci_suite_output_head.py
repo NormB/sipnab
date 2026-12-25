@@ -11,8 +11,8 @@ from a merged pull request's head when GitHub reports the same tree for the
 head and the commit being deployed (`read_pr_heads` in
 scripts/tag-push-proof.py, the rule the tag gate uses).
 
-The commit's own run still decides when it has finished: if it completed
-without the artifact, its suite failed on that tree, and no head can stand in.
+The commit's own run still decides when it has failed: its suite failed on that
+tree, and no head can stand in.
 """
 
 from conftest import load
@@ -47,6 +47,13 @@ def test_the_commits_own_artifact_is_preferred_when_both_exist():
 
 def test_without_heads_the_old_rule_holds():
     assert fetch.choose(OWN_RUNNING, ["suite-output"], [])[:2] == ("download", 1)
+
+
+def test_a_push_its_pull_request_proved_takes_the_heads_artifact():
+    # Its run is green and skipped the suite (scripts/main-push-proof.py).
+    skipped = {"id": 1, "status": "completed", "conclusion": "success"}
+    assert fetch.choose(skipped, [], [head(HEAD_DONE, ["suite-output"])])[:2] == ("download", 2)
+    assert fetch.choose(skipped, [], [])[0] == "fail", "no head has it either"
 
 
 # ── FAILURE ────────────────────────────────────────────────────────────────

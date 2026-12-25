@@ -158,6 +158,7 @@ def world(pulls=True, head_run_status="completed", own_status="in_progress", tre
         f"repos/o/r/commits/{C1}/check-runs": (0, ""),
         f"repos/o/r/commits/{C1}/status": (0, ""),
         f"repos/o/r/commits/{C1}/pulls": (0, f"734\t{H1}\n" if pulls else ""),
+        "repos/o/r/pulls/734": (0, "topic\n"),
         f"repos/o/r/git/commits/{C1}": (0, "t1\n"),
         f"repos/o/r/git/commits/{H1}": (0, f"{tree_h}\n"),
         f"repos/o/r/commits/{H1}/check-runs": (0, "CI success\t2026-11-10T07:20:00Z\tsuccess\n"),

@@ -82,7 +82,8 @@ fn push_paths(workflow: &str) -> Vec<String> {
             in_push = line == "push:";
             continue;
         }
-        if in_push && line == "paths:" {
+        // The list may carry an anchor, which `pull_request` names again.
+        if in_push && (line == "paths:" || line.starts_with("paths: &")) {
             paths_indent = Some(indent);
         }
     }

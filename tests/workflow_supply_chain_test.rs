@@ -1244,7 +1244,11 @@ fn a_tag_push_does_not_start_a_workflow_limited_by_paths() -> Result<(), TestErr
             .map(str::trim)
             .filter(|l| !l.starts_with('#'))
             .collect();
-        if !push.contains(&"paths:") {
+        // The list may carry an anchor, or be one that `pull_request` holds.
+        if !push
+            .iter()
+            .any(|l| *l == "paths:" || l.starts_with("paths: &") || l.starts_with("paths: *"))
+        {
             continue;
         }
         assert!(
@@ -1257,11 +1261,12 @@ fn a_tag_push_does_not_start_a_workflow_limited_by_paths() -> Result<(), TestErr
         );
         limited.push(name);
     }
-    // The scan is known to match: these four have such a trigger.
+    // The scan is known to match: these five have such a trigger.
     for name in [
         "cert-expiry.yml",
         "memcheck.yml",
         "mutants.yml",
+        "proofs.yml",
         "sanitizers.yml",
     ] {
         assert!(

@@ -98,7 +98,10 @@ jobs:
         uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          fuzz-seconds: 600
+          # For all targets together: the action divides it among them, so each
+          # of the 28 gets 85 seconds. With 600 the merge of one corpus of 6,280
+          # files was stopped after 22 seconds (run 51784532221).
+          fuzz-seconds: 2400
           mode: 'prune'
 
   coverage:

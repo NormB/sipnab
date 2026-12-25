@@ -242,9 +242,13 @@ class Run:
     conclusion: str | None
     event: str
     head_sha: str
-    # The workflow file, as GitHub's run record names it; `gh run list` has
+    # The workflow file, as GitHub's run record names it; `parse_runs` has
     # no such field, so `with_paths` reads it, where it can matter.
     path: str | None = None
+    # The branch and the repository the run was started for. "" when GitHub
+    # names none (a fork that is gone); None when the answer was not asked.
+    branch: str | None = None
+    repo: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -272,6 +276,31 @@ def latest_runs(runs: list, sha: str) -> list:
         if r.name not in newest or r.id > newest[r.name].id:
             newest[r.name] = r
     return [newest[n] for n in sorted(newest)]
+
+
+# The jobs that gate each tier of CI. scripts/main-push-proof.py skips one on a
+# push to main whose tree a pull request proved.
+TIER_GATES = ("CI success", "CI extended success", "CI full success")
+
+
+def proven_elsewhere(checks: Checks) -> bool:
+    """Whether a tier of CI was skipped on this commit and passed nowhere on
+    it. Its green runs then say that a pull request's head proved the tree,
+    and not that anything ran here, so the head has to answer."""
+    for gate in TIER_GATES:
+        got = {r[2] for r in checks.runs if r[0] == gate}
+        if "skipped" in got and "success" not in got:
+            return True
+    return False
+
+
+def runs_of(runs: list | None, repo: str, branch: str | None = None) -> list | None:
+    """The runs started for `branch` (any, when None) of this repository. A
+    commit can be the head of two pull requests, and one from a fork runs
+    fewer jobs, so its newer green run would hide a red one of ours."""
+    if runs is None:
+        return None
+    return [r for r in runs if r.repo in (None, repo) and (branch is None or r.branch in (None, branch))]
 
 
 def _describe(r: Run) -> str:
@@ -363,19 +392,27 @@ def tag_ci(
     `contains`, `required`, `heads` and `checks` are as `decide` takes them;
     `head_runs` maps a head sha to its runs (None: unreadable).
 
-    The commit passes on its own runs when they are all green. Otherwise a
+    The commit passes on its own runs when they are all green and no tier of
+    CI was skipped there (`proven_elsewhere`). Otherwise a
     merged pull request head proves it when the commit is on main, the head
     has the same tree, every required check concluded `success` on the head,
-    every workflow run on the head is green by the same rule as the commit's
-    own runs (so a job that `CI success` leaves out still gates), and no run
-    on the commit itself has concluded red. No pull request runs CI's macOS
-    jobs, so the head says nothing of them: a macOS failure is a red run on
-    the commit itself, and scripts/scheduled-runs.py, which the pre-push
-    hook runs for every v* tag, refuses while the newest finished CI run on
-    main is red."""
+    every workflow run that this repository started for the pull request's
+    branch on the head is green by the same rule as the commit's
+    own runs (so a job that `CI success` leaves out still gates; a workflow
+    the pull request skipped has to be green on the commit instead), and no
+    run on the commit itself has concluded red. A release pull request runs
+    CI's macOS jobs, so a macOS failure is a red run on its head. The head of
+    any other says nothing of them: there a macOS failure is a red run on the
+    commit itself, and scripts/scheduled-runs.py, which the pre-push
+    hook runs for every v* tag, refuses while a CI run on main is red and
+    no scheduled or manual one passed since."""
     own_state, own_lines = runs_verdict(own, commit)
     if own_state == "green":
-        return TagCi("green", f"all {len(own_lines)} workflow runs on {_short(commit)} succeeded")
+        if checks.get(commit, ()) is None:
+            return _fallback("not_green", own_lines, f"the checks of {_short(commit)} could not be read")
+        if commit not in checks or not proven_elsewhere(checks[commit]):
+            return TagCi("green", f"all {len(own_lines)} workflow runs on {_short(commit)} succeeded")
+        own_state = "not_green"
     why = _head_refusal(commit, own, contains, required, heads, checks, head_runs)
     if isinstance(why, tuple):
         (n, h), count = why
@@ -393,6 +430,20 @@ def _fallback(own_state: str, own_lines: list[str], why: str) -> TagCi:
     """The commit's own verdict, with the reason no head proved it."""
     own_text = "\n".join(own_lines)
     return TagCi(own_state, f"PR head proof not used: {why}" + (f"\n{own_text}" if own_text else ""))
+
+
+def _without_run_on_main(runs: list | None, head: str, own: list, commit: str) -> list | None:
+    """`runs` of a head without each workflow that the pull request skipped
+    and the commit itself passed. ci-full.yml runs no job on a pull request
+    whose branch is not `release/`, so the merge of a repair to a release had
+    its run skipped on the head, and the tag waited for every run on main
+    (0.6.0, #1139). main-push-proof.py lets such a workflow run on main; this
+    asks for that run and for no other."""
+    if runs is None:
+        return None
+    passed = {r.name for r in latest_runs(own, commit) if r.status == "completed" and r.conclusion == "success"}
+    skipped = {r.name for r in latest_runs(runs, head) if r.status == "completed" and r.conclusion == "skipped"}
+    return [r for r in runs if r.name not in skipped & passed]
 
 
 def _head_refusal(commit, own, contains, required, heads, checks, head_runs):
@@ -424,7 +475,7 @@ def _head_refusal(commit, own, contains, required, heads, checks, head_runs):
             bad = _unmet(checks.get(h), required)
             reasons.append(f"PR #{n} head {_short(h)}: " + ("checks unreadable" if bad is None else ", ".join(bad)))
             continue
-        state, lines = runs_verdict(head_runs.get(h), h)
+        state, lines = runs_verdict(_without_run_on_main(head_runs.get(h), h, judged, commit), h)
         if state == "green":
             return (n, h), len(lines)
         reasons.append(f"PR #{n} head {_short(h)} workflow runs {state}: " + (", ".join(lines) or "none"))
@@ -549,6 +600,12 @@ def read_pr_heads(repo: str, commit: str, gh) -> list:
     return found
 
 
+def read_head_ref(repo: str, number: int, gh) -> str | None:
+    """The branch of pull request `number`, None when it cannot be read."""
+    rc, ref = gh(f"repos/{repo}/pulls/{number}", ".head.ref")
+    return ref.strip() or None if rc == 0 else None
+
+
 def parse_runs(text: str) -> list | None:
     """`gh run list --json databaseId,headSha,status,conclusion,name,event`
     output as Runs; None when it is not that."""
@@ -564,19 +621,28 @@ def parse_runs(text: str) -> list | None:
         # missing event is not "schedule". The name, status and commit are
         # what the verdict is about, so a run without them is unreadable.
         try:
+            origin = {k: d[key] or "" for k, key in (("branch", "headBranch"), ("repo", "headRepo")) if key in d}
             out.append(Run(int(d.get("databaseId") or 0), str(d["name"]), str(d["status"]), d.get("conclusion"),
-                           str(d.get("event") or ""), str(d["headSha"])))
+                           str(d.get("event") or ""), str(d["headSha"]), **origin))
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
     return out
 
 
+# GitHub's run records, under the names `gh run list --json` gives them.
+RUNS_JQ = (
+    "[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, name, event, "
+    "headBranch: .head_branch, headRepo: .head_repository.full_name}]"
+)
+
+
 def gh_run_list(sha: str) -> tuple[int, str]:
     """The workflow runs of one commit. Scoped by the FULL sha, not by
-    recency: `--commit` returns nothing for an abbreviated one, and a window
-    over the most recent runs lost older commits."""
-    cmd = ["gh", "run", "list", "--commit", sha, "--limit", "50",
-           "--json", "databaseId,headSha,status,conclusion,name,event"]
+    recency: GitHub returns nothing for an abbreviated one, and a window over
+    the most recent runs lost older commits. Through the API, because
+    `gh run list` does not name the repository a run was started for; gh
+    fills in {owner} and {repo} from the directory."""
+    cmd = ["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100", "--jq", RUNS_JQ]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -613,22 +679,27 @@ def gather_tag_ci(repo: str | None, commit: str, gh, run_list) -> TagCi:
     if rc == 0 and own is None:
         # gh answered, and the answer is not a run list: refuse rather than
         # skip, since "gh unavailable" is the only case the hook lets through.
-        return TagCi("not_green", f"gh run list answered for {_short(commit)} with something that is not a run list")
-    if runs_verdict(own, commit)[0] == "green":
-        return tag_ci(commit, own, None, None, [], {}, {})
-    if repo is None:
+        return TagCi("not_green", f"GitHub answered for the runs of {_short(commit)} with something that is not a run list")
+    if repo is not None:
+        own = runs_of(own, repo)
+    if repo is None and runs_verdict(own, commit)[0] != "green":
         return _fallback(*runs_verdict(own, commit), "origin is not a GitHub repository")
-    own = with_paths(repo, own, gh)
+    own = with_paths(repo, own, gh) if repo else own
+    checks = {}
     if runs_verdict(own, commit)[0] == "green":
-        return tag_ci(commit, own, None, None, [], {}, {})
+        checks[commit] = read_checks(repo, commit, gh) if repo else Checks([], [])
+        if checks[commit] is None or not proven_elsewhere(checks[commit]):
+            return tag_ci(commit, own, None, None, [], checks, {})
     required = read_required(repo, gh)
     contains = on_main(repo, commit, gh)
     heads = read_pr_heads(repo, commit, gh)
-    checks, head_runs = {}, {}
-    for _n, h, same in heads:
+    head_runs = {}
+    for n, h, same in heads:
         if same:
             checks[h] = read_checks(repo, h, gh)
-            head_runs[h] = with_paths(repo, _read_runs(run_list, h), gh)
+            ref = read_head_ref(repo, n, gh)
+            runs = runs_of(_read_runs(run_list, h), repo, ref) if ref else None
+            head_runs[h] = with_paths(repo, runs, gh)
     return tag_ci(commit, own, contains, required, heads, checks, head_runs)
 
 
@@ -753,7 +824,7 @@ def main_ready(commit: str) -> int:
     """`--ready <commit>`: print both answers; exit 0 when a tag on the
     commit would take the hook's fast path now, 1 when not. The hook runs
     this script from the repository; the release train runs it from whatever
-    directory the operator is in, and both git and `gh run list` take the
+    directory the operator is in, and both git and `gh api` take the
     repository from the directory, so this moves to the script's checkout."""
     os.chdir(HERE)
     url = _git("remote", "get-url", "origin") or ""

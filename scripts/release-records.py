@@ -51,8 +51,10 @@ _PENDING = re.compile(r"(?m)^#\s+pending\s+\+[0-9,]+\s+bytes\s+against\s+(\d+\.\
 _CEILING = re.compile(r'(?m)^binary_size_ceiling_mb = "(\d+)"$')
 _ROW = re.compile(r"^\| (\d+\.\d+\.\d+) \|")
 ARTIFACT = "release-records"
-# The `name:` of release.yml's `records` job, the one job that uploads ARTIFACT.
+# The `name:` of release.yml's `records` job, which uploads ARTIFACT when the
+# step of that name in the release job did not succeed, and of the release job.
 RECORDS_JOB = "Record the binary size"
+RELEASE_JOB = "Create Release"
 LEDGER = "docs/internals/uprobe-capture.md"
 CONFIG = "website/config.toml"
 
@@ -158,8 +160,9 @@ def tag_run(runs: list, tag: str) -> int:
 
 
 def records_source(run: dict, artifacts: list, tag: str) -> str:
-    """One line naming the run the records come from, once its records job
-    succeeded and its artifact has not expired.
+    """One line naming the run the records come from, once the job that made
+    them succeeded and its artifact has not expired. That job is the release
+    job, which skips the records job, or the records job.
 
     The run's own conclusion is printed and decides nothing. The artifact is
     the work of one job, so a run that is red, or in progress on a re-run,
@@ -171,10 +174,15 @@ def records_source(run: dict, artifacts: list, tag: str) -> str:
         raise RecordError(f"run {run_id} of {tag} has no job {RECORDS_JOB!r}")
     if len(jobs) > 1:
         raise RecordError(f"run {run_id} of {tag} has {len(jobs)} jobs named {RECORDS_JOB!r}")
+    if jobs[0].get("conclusion") == "skipped":
+        jobs = [j for j in run["jobs"] if j.get("name") == RELEASE_JOB]
+        if len(jobs) != 1:
+            raise RecordError(f"run {run_id} of {tag} has {len(jobs)} jobs named {RELEASE_JOB!r}")
+    source = jobs[0]["name"]
     concluded = jobs[0].get("conclusion") or "none yet"
     if concluded != "success":
         raise RecordError(
-            f"the job {RECORDS_JOB!r} of run {run_id} of {tag} did not succeed: status "
+            f"the job {source!r} of run {run_id} of {tag} did not succeed: status "
             f"{jobs[0].get('status')}, conclusion {concluded}"
         )
     named = [a for a in artifacts if a.get("name") == ARTIFACT]
@@ -185,7 +193,7 @@ def records_source(run: dict, artifacts: list, tag: str) -> str:
         raise RecordError(f"the `{ARTIFACT}` artifact of run {run_id} of {tag} expired at {named[0].get('expires_at')}")
     return (
         f"release-records: {tag}: run {run_id}, attempt {run.get('attempt')}, status {run.get('status')}, "
-        f"conclusion {run.get('conclusion') or 'none yet'}; job {RECORDS_JOB!r} succeeded; "
+        f"conclusion {run.get('conclusion') or 'none yet'}; job {source!r} succeeded; "
         f"artifact {live[0].get('id')} expires {live[0].get('expires_at')}"
     )
 

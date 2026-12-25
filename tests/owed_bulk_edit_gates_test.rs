@@ -208,6 +208,7 @@ fn the_full_workflow_set_is_accounted_for() -> Result<(), TestError> {
         "pages.yml",
         "pr-closed.yml",
         "pr-text.yml",
+        "proofs.yml",
         "quality.yml",
         "release.yml",
         "reproducible.yml",

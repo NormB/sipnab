@@ -285,7 +285,29 @@ def test_the_attempt_printed_is_the_runs(attempt):
     assert f"attempt {attempt}," in rr.records_source(viewed(attempt=attempt), [artifact()], TAG)
 
 
-@pytest.mark.parametrize("job", ["failure", "cancelled", "skipped", "timed_out", "neutral", "", None])
+def both(release, records="skipped"):
+    return [{"name": rr.RELEASE_JOB, "status": "completed", "conclusion": release},
+            {"name": JOB, "status": "completed", "conclusion": records}]
+
+
+def test_the_release_job_stands_for_a_skipped_records_job():
+    # Its step measured and uploaded, so the job of that name had nothing to do.
+    said = rr.records_source(viewed(jobs=both("success")), [artifact()], TAG)
+    assert repr(rr.RELEASE_JOB) in said, said
+
+
+@pytest.mark.parametrize("jobs,artifacts,why", [
+    (both("failure"), [artifact()], "did not succeed"),
+    (both("success"), [], "no `release-records` artifact"),
+    (both("success", "failure"), [artifact()], "did not succeed"),
+    (both("success")[1:], [artifact()], "0 jobs named"),
+])
+def test_a_skipped_records_job_alone_proves_nothing(jobs, artifacts, why):
+    with pytest.raises(rr.RecordError, match=why):
+        rr.records_source(viewed(jobs=jobs), artifacts, TAG)
+
+
+@pytest.mark.parametrize("job", ["failure", "cancelled", "timed_out", "neutral", "", None])
 def test_a_run_whose_records_job_did_not_succeed_is_refused(job):
     with pytest.raises(rr.RecordError) as e:
         rr.records_source(viewed("success", job=job), [artifact()], TAG)
@@ -431,12 +453,12 @@ def test_the_fetch_writes_where_it_is_told(monkeypatch):
 @pytest.mark.parametrize("gh, why", [
     (Gh([]), "no tag-push run"),
     (Gh([push_run(7)], viewed("success", job="failure"), [artifact()]), "did not succeed"),
-    (Gh([push_run(7)], viewed("success", job="skipped"), [artifact()]), "did not succeed"),
+    (Gh([push_run(7)], viewed("failure", jobs=both("failure")), [artifact()]), "did not succeed"),
     (Gh([push_run(7, "", status="in_progress")], viewed("", "in_progress", job=""), [artifact()]), "did not succeed"),
     (Gh([push_run(7)], viewed("success"), []), "no `release-records` artifact"),
     (Gh([push_run(7)], viewed("success"), [artifact(expired=True)]), "expired"),
     (Gh("not json"), ""),
-], ids=["no run", "records job failed", "records job skipped", "records job still running", "no artifact",
+], ids=["no run", "records job failed", "release job failed", "records job still running", "no artifact",
         "artifact expired", "gh answered no JSON"])
 def test_the_fetch_refuses_and_downloads_nothing(monkeypatch, capsys, gh, why):
     assert fetch(monkeypatch, gh) == 1

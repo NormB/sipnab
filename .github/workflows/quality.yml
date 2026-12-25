@@ -50,6 +50,38 @@ env:
   COVERAGE_IGNORE_REGEX: gen_fixture\.rs
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (Quality)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow quality.yml
+
   # ---------------------------------------------------------------------------
   # Benchmarks: four criterion suites live in benches/ (parser, store, pipeline,
   # tui_derived) and until now NOTHING ran them. The only reference to them in
@@ -73,7 +105,8 @@ jobs:
   # --all-targets still compiles every benchmark on every pull request.
   # ---------------------------------------------------------------------------
   bench:
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) }}
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 12.9 min slowest (Coverage / Benchmarks).
     timeout-minutes: 40
@@ -152,17 +185,19 @@ jobs:
   # is skipped cleanly when the secret is absent, so the job stays green.
   # ---------------------------------------------------------------------------
   coverage:
-    # On every push to main and by hand, not on a pull request (since
-    # 2026-12-02). It runs the whole suite again after ci.yml's Test shards,
+    # Once a week, by hand, and on a push to main that no pull request
+    # proved; not on a pull request (since 2026-12-02). It runs the whole suite again after ci.yml's Test shards,
     # instrumented, and took 39 to 42 minutes in the seven runs to 2026-12-02
     # (47003023534 back to 46946514128). Folding the instrumentation into
     # ci.yml's Test shards would put COVERAGE_TEST_SKIPS (below) on the suite
     # the release gate and the published count read, or run those tests
-    # twice. So the 93% floor holds main: a change that lowers coverage turns
-    # main's Coverage red, which the tag gate refuses, and is fixed before a
-    # release. The landing tooling lists Coverage as skipped by design on a
+    # twice. So the 93% floor holds main, up to a week late: a change that
+    # lowers coverage turns the next weekly run red, and from then on
+    # scripts/scheduled-runs.py refuses a release tag until a run is green. A
+    # release made before that run is not held. The landing tooling lists Coverage as skipped by design on a
     # pull request.
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'pull_request' }}
     # Bounds a wedged job: an unbounded one holds its concurrency group
     # indefinitely. The timeout clears the slowest successful run by half
     # again, so only a wedged job reaches it
@@ -336,7 +371,8 @@ jobs:
   # line report instead of replacing it.
   # ---------------------------------------------------------------------------
   coverage-branch:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     # Instrumented nightly build plus the full suite; the line job's slowest
     # observed run was 12.9 min, and branch instrumentation adds to it.
     timeout-minutes: 60
@@ -426,7 +462,8 @@ jobs:
   # so this job does not fail the build.
   # ---------------------------------------------------------------------------
   clippy-sarif:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 12.9 min slowest (Coverage / Benchmarks).
     timeout-minutes: 40
@@ -540,7 +577,8 @@ jobs:
   # it produced on first run.
   # ---------------------------------------------------------------------------
   docs:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 12.9 min slowest (Coverage / Benchmarks).
     timeout-minutes: 40
@@ -875,7 +913,8 @@ jobs:
   # three choices next to the constant that implements it.
   # ---------------------------------------------------------------------------
   accessibility:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Bounds a wedged job: an unbounded one holds its concurrency group
     # indefinitely. Observed locally: 12s for the nine specs, so this is
     # bounding a hang rather than the work.
@@ -1051,6 +1090,8 @@ jobs:
   # records the date, the commit and the observed value beside each one.
   # ---------------------------------------------------------------------------
   lighthouse:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     # Bounds a wedged job. Observed locally: five URLs x 3 runs at roughly
     # 20-25s each, so ~6 min of work.
     timeout-minutes: 25

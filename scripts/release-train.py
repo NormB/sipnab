@@ -54,8 +54,8 @@ Measured: on 0.5.239 there was no window, and the tag push waited 769 s behind
 an ordinary job that had started 7 s before it. On 0.5.240 the window was
 closed for all of CI, an ordinary hook started in the same second, and the tag
 queued 434 s behind it. The default estimate is 30 min of pull request CI: a
-release pull request runs all three tiers of CI, and the longest job, Miri in
-tier 2, ran 25 min (median) plus a few minutes of queue on the 20 pull
+release pull request runs all three tiers of CI, and the longest job, then Miri
+in tier 2, ran 25 min (median) plus a few minutes of queue on the 20 pull
 requests before 2026-12-17. Tier 1 alone is about 15.
 
 THE TIERS. Branch protection requires tier 1 (`CI success`, ci.yml) and the

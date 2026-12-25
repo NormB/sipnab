@@ -1,8 +1,8 @@
 name: CI full
 
 # Tier 3 of CI: the jobs that have never caught a defect on a pull request
-# but check what a release ships. They run on every push to main, nightly, by
-# hand, and on a release pull request (a head branch of this repository
+# but check what a release ships. They run nightly, by hand, on a push to main
+# that no pull request proved, and on a release pull request (a head branch of this repository
 # whose name starts with `release/`), and scripts/release-train.py lands a
 # release only when
 # `CI full success` is green on the release pull request's head; release.yml
@@ -34,6 +34,38 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (CI full)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow ci-full.yml
+
   # What `cargo publish` would upload, built from its own files alone.
   # `tests/crate_package_test.rs` packages without compiling, so it catches a
   # missing dependency version, the size limit, an embedded file left out of
@@ -44,7 +76,8 @@ jobs:
   # dependencies are resolved against the freshly packaged sipnab-bpf-types,
   # sipnab-common and sipnab-g729 rather than crates.io, which may not have them yet.
   crate-package:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. A cold default-feature build.
     timeout-minutes: 40
@@ -79,7 +112,8 @@ jobs:
   # A minimal feature set keeps it cheap: the flags and the link are what
   # decide whether the symbols survive, not which features are compiled.
   symbol-split:
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # Bounds how long this job can hold the main-branch concurrency group.
     # A cold release build with LTO: not yet observed in CI, bounded like the
     # check job.
@@ -87,9 +121,7 @@ jobs:
     name: Symbol split (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     # The macOS half is the job `symbol-split-macos` below, which runs these
-    # same steps (the YAML alias `*symbol-split-steps`) and which no pull
-    # request runs, a release pull request included, for the reason
-    # check-macos in ci.yml gives.
+    # same steps (the YAML alias `*symbol-split-steps`) on the same events.
     strategy:
       fail-fast: false
       matrix:
@@ -221,13 +253,15 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # The macOS half of the symbol split: the same steps as `symbol-split`,
-  # through the YAML alias. Like check-macos in ci.yml, no pull request runs
-  # it: GitHub canceled it for capacity on pull request #631 (run
-  # 41725010284, 2026-11-03). It runs on every push to main, on the nightly
-  # schedule and on a run by hand, and on main a failure fails the CI full
-  # run, which the pre-push hook's tag gate refuses.
+  # through the YAML alias. Like check-macos in ci.yml, of the pull requests a
+  # release's alone runs it: the merge of one is proven by its head and runs
+  # nothing again, so without it a release would reach its tag with the macOS
+  # split never tried. GitHub canceled this job for capacity on pull request
+  # #631 (run 41725010284, 2026-11-03); rerun-not-acquired.yml starts such a
+  # run again.
   symbol-split-macos:
-    if: github.event_name != 'pull_request'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     timeout-minutes: 40
     name: Symbol split (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -240,27 +274,22 @@ jobs:
     steps: *symbol-split-steps
 
 
-  # The tier's verdict. Every job must succeed, except the macOS symbol split
-  # on a release pull request, which no pull request runs (see check-macos in
-  # ci.yml); main's push run has it, and the tag gate refuses a red one.
+  # The tier's verdict. Every job must succeed, the macOS symbol split too, on
+  # each event the tier runs on.
   ci-full-success:
     timeout-minutes: 10
     name: CI full success
-    if: always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository)
-    needs: [crate-package, symbol-split, symbol-split-macos]
+    if: ${{ always() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [main-proof, crate-package, symbol-split, symbol-split-macos]
     runs-on: ubuntu-24.04
     steps:
       - name: Verify every tier-3 job succeeded
         env:
-          EVENT: ${{ github.event_name }}
           CRATE_PACKAGE: ${{ needs.crate-package.result }}
           SYMBOL_SPLIT: ${{ needs.symbol-split.result }}
           SYMBOL_SPLIT_MACOS: ${{ needs.symbol-split-macos.result }}
         run: |
           echo "crate-package: $CRATE_PACKAGE, symbol-split: $SYMBOL_SPLIT, symbol-split-macos: $SYMBOL_SPLIT_MACOS"
-          if [ "$EVENT" = pull_request ] && [ "$SYMBOL_SPLIT_MACOS" = skipped ]; then
-            SYMBOL_SPLIT_MACOS=success
-          fi
           for r in "$CRATE_PACKAGE" "$SYMBOL_SPLIT" "$SYMBOL_SPLIT_MACOS"; do
             if [ "$r" != "success" ]; then
               echo "::error::a tier-3 CI job did not succeed ($r)"

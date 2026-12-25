@@ -6,17 +6,22 @@ on:
   pull_request:
     branches: [main]
   # The nightly run and the run by hand are for the macOS jobs (check-macos,
-  # test-macos, symbol-split-macos), which no pull request runs: see the
-  # comment on `check-macos`. The nightly run starts those three jobs and no
-  # other: every other job has `if: github.event_name != 'schedule'`. A run
+  # test-macos), which no pull request but a release's runs: see the comment
+  # on `check-macos`. The nightly run starts those jobs and no other: every
+  # other job has the condition `github.event_name != 'schedule'`. A run
   # by hand (`gh workflow run ci.yml --ref main`) starts every job, the
   # macOS ones too, so it is how a fix is proven on main without waiting for
   # the night. It is also how a branch is tried on macOS before it merges
   # (`--ref <branch>`); there `Code scanning has no open alerts` fails after
   # its 10-minute wait when CodeQL has no analysis of that ref, and the
   # macOS jobs' results stand all the same.
+  #
+  # On Sundays the same run starts `check` and `test` too. They save the cargo
+  # caches of main, which every pull request restores, and a push to main
+  # whose tree its pull request proved no longer runs them.
   schedule:
-    - cron: '52 0 * * *'
+    - cron: '52 0 * * 1-6'
+    - cron: '52 0 * * 0'
   workflow_dispatch:
 
 env:
@@ -52,8 +57,41 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (CI)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow ci.yml
+
   check:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0') }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed on GitHub's runners: 20.2 and
     # 22.1 min ubuntu-24.04-arm, 20.8 and 24.3 min macos (2026-10-09); 23.4
@@ -373,7 +411,7 @@ jobs:
         # The macOS arm of every `#[cfg(target_os = ...)]` split, linted and
         # documented on Linux: scripts/check-non-linux.sh checks a copy of the
         # tree with the target_os values swapped. The macOS legs run on no
-        # pull request (see `check-macos`), and the Docs step above is Linux-only, so
+        # pull request but a release's (see `check-macos`), and the Docs step above is Linux-only, so
         # until 2026-12-02 the pre-push hook was the only place a pull request
         # met this check; the hook left its tree gates to CI that day and the
         # check moved here. Its exit status 2 is NOT CHECKED, which is a
@@ -453,7 +491,8 @@ jobs:
   # test sees the machine it saw there; no cargo cache, as nothing here
   # builds the workspace.
   check-python:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Observed as a step of Check: 8.4 min (median, 2026-12-15..17).
     timeout-minutes: 30
     name: Python examples and documentation tooling
@@ -505,7 +544,8 @@ jobs:
   # own family (tests/ci_cache_policy_test.rs), and this one builds the
   # default features only, which Check's entry does not hold.
   check-formal:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Observed as a step of Check: 4.3 min (median, 2026-12-15..17), on a
     # warm build; the build from nothing comes on top.
     timeout-minutes: 30
@@ -530,8 +570,8 @@ jobs:
   # alias. The macOS suite is the job `test-macos`, which follows the same
   # rule as this one.
   #
-  # No pull request runs this job (`if:` below), and `CI success`, the one
-  # required status check, does not need it. GitHub gives an account five
+  # Of the pull requests a release's alone runs this job (`if:` below), and
+  # `CI success`, the one required status check, does not need it. GitHub gives an account five
   # macOS jobs at a time, and its macOS runners are short of capacity: on
   # 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull
   # request #601 (41510139494 and 41514782896) with "The job was not
@@ -541,17 +581,20 @@ jobs:
   # jobs for each push to each pull request, and every merge and release
   # waited in that queue.
   #
-  # The job runs on every push to main, on the nightly schedule and on a run
-  # by hand. A failed job fails the workflow run whether or not `CI success`
+  # A release pull request (a `release/` branch of this repository) runs it
+  # since 0.6.1: its merge is proven by its head and runs nothing again, so
+  # its head has to show macOS. The job runs as well on the nightly schedule,
+  # by hand, and on a push to main that no pull request proved. A failed job fails the workflow run whether or not `CI success`
   # needs it, so a macOS failure on main is a red CI run, and two rules of
   # the pre-push hook's tag gate refuse a v* tag over it: the tagged
-  # commit's own CI run must not be red, and scripts/scheduled-runs.py
-  # refuses while the newest finished CI run on main (a push's, the
-  # nightly one or one by hand) is red, which also covers a tag whose own
-  # run has not finished. the_macos_leg_blocks_main_and_no_pull_request in
+  # commit's own CI run, or its pull request head's, must not be red, and
+  # scripts/scheduled-runs.py refuses while a CI run on main (a push's, the
+  # nightly one or one by hand) is red and no later nightly or manual one
+  # passed. the_macos_leg_blocks_main_and_no_pull_request in
   # tests/site_journey_test.rs holds the layout.
   check-macos:
-    if: github.event_name != 'pull_request'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # Slowest run measured on GitHub's runners: 45.5 min (canceled at the
     # cap, run 43880888975, 2026-11-16), 38.2 of it the suite, which has
     # since moved to `test-macos`; the rest of the job took about 6.7 to
@@ -579,7 +622,8 @@ jobs:
   # repository's real targets too, and the `test-results` job refuses a set
   # of Linux outputs that is not every shard with every target exactly once.
   test:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0') }}
     # Slowest run measured on GitHub's runners: 27.7 min
     timeout-minutes: 45
     name: Test (${{ matrix.os }}, shard ${{ matrix.shard }})
@@ -731,14 +775,16 @@ jobs:
   # alias, in shards by the same rule, so each shard compiles only its own
   # targets. It ran whole in `check-macos` until that job reached its
   # 45-minute cap on main's run 43880888975 (2026-11-16), the suite step
-  # taking 38.2 minutes of it. Like `check-macos`, no pull request runs it
+  # taking 38.2 minutes of it. Like `check-macos`, of the pull requests a
+  # release's alone runs it
   # and `CI success` does not need it, and on main a failed shard fails the
   # CI run, which the tag gate refuses. The shards' outputs are not uploaded (that
   # step is Linux-only): the published test count describes the Linux suite.
   # the_macos_leg_blocks_main_and_no_pull_request in
   # tests/site_journey_test.rs and tests/support/macos_suite.rs hold it.
   test-macos:
-    if: github.event_name != 'pull_request'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     # The whole suite took 22.3 to 38.2 min in one job on the four main runs
     # before the split. In two shards with the Linux unit weight, shard 1
     # took 17.8 to 23.8 min and shard 2 13.8 to 15.9 on six main runs
@@ -756,10 +802,10 @@ jobs:
 
   # The Linux shards' outputs, put back together and checked as one run.
   test-results:
-    if: github.event_name != 'schedule'
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && needs.test.result == 'success' && github.event_name != 'schedule' }}
     timeout-minutes: 15
     name: Test results (ubuntu-24.04)
-    needs: [test]
+    needs: [main-proof, test]
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -868,7 +914,8 @@ jobs:
   # (`if: success() || failure()`), so one red step does not hide the
   # others' verdicts.
   scripts:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 to 0.3 min per step.
     timeout-minutes: 15
@@ -965,7 +1012,8 @@ jobs:
         run: shellcheck -s sh -S warning scripts/pick-tag-proof.sh
 
   pre-push-scenarios:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # The pre-push hook's own BDD suite, which nothing ran. From 2026-09-10 to
     # 2026-09-25 its throwaway fixture lacked the fuzz/ and bpf/ packages the
     # hook formats by name, so every scenario died at the fmt step: the
@@ -1003,7 +1051,8 @@ jobs:
         run: sh scripts/test-pre-commit.sh
 
   audit:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.6 min.
     timeout-minutes: 15
@@ -1071,7 +1120,8 @@ jobs:
         run: python3 scripts/check-lockfile-drift.py
 
   fuzz-check:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 3.8 min.
     timeout-minutes: 20
@@ -1097,7 +1147,8 @@ jobs:
         run: cd fuzz && cargo check
 
   code-scanning-clean:
-    if: github.event_name != 'schedule'
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     name: Code scanning has no open alerts
     # Longer than --max-wait-secs below by 10 minutes, so the script ends the
     # wait and prints its reason; a job GitHub cancels at its timeout prints
@@ -1139,7 +1190,7 @@ jobs:
     name: CI success
     # Not on the nightly schedule: that run starts the macOS jobs only, and
     # every job this one needs is skipped there.
-    if: always() && github.event_name != 'schedule'
+    if: ${{ always() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
     # Every other job in this file but the macOS-only ones, enforced by
     # ci_success_gates_every_job in site_journey_test.rs. This list read
     # [check, features, audit, fuzz-check] while the comment above claimed
@@ -1154,19 +1205,23 @@ jobs:
     # the_macos_leg_blocks_main_and_no_pull_request in site_journey_test.rs
     # holds it.
     #
-    # This file is tier 1 of three. The feature matrix, Kani, Miri and the
+    # This file is tier 1 of three. The feature matrix and the
     # RPM packaging job are tier 2 (ci-extended.yml, `CI extended success`);
     # the crate package and the symbol split are tier 3 (ci-full.yml,
     # `CI full success`). Neither blocks a merge; both block a release
     # (scripts/release-train.py, scripts/tier-gate.py).
-    needs: [check, check-python, check-formal, test, test-results, scripts,
+    needs: [main-proof, check, check-python, check-formal, test, test-results, scripts,
             pre-push-scenarios, audit, fuzz-check, code-scanning-clean]
     runs-on: ubuntu-24.04
     steps:
       - name: Verify all required jobs succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          results="${{ join(needs.*.result, ' ') }}"
+          # Not main-proof: it judges nothing, and a pull request skips it.
+          results=$(jq -r 'to_entries[] | select(.key != "main-proof") | .value.result' <<<"$NEEDS" | paste -sd' ' -)
           echo "dependency results: $results"
+          [ -n "$results" ] || { echo "::error::no job result to read"; exit 1; }
           for r in $results; do
             if [ "$r" != "success" ]; then
               echo "::error::a required CI job did not succeed ($r)"

@@ -1271,7 +1271,7 @@ fn every_site_operator_page_is_in_the_docs_nav_list() -> Result<(), TestError> {
 /// half until `scorecard.yml` became the ninth.
 #[test]
 fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
-    const WORDS: [&str; 26] = [
+    const WORDS: [&str; 27] = [
         "zero",
         "one",
         "two",
@@ -1298,6 +1298,7 @@ fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
         "twenty-three",
         "twenty-four",
         "twenty-five",
+        "twenty-six",
     ];
     let dir = repo().join(".github/workflows");
     let mut names: Vec<String> = std::fs::read_dir(&dir)?

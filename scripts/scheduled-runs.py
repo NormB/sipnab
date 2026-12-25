@@ -18,17 +18,22 @@ script is the one rule for "is a scheduled workflow red":
   `gh api` reads through scripts/gh-retry.py. A manual run counts, so a fix
   is proven by `gh workflow run <file> --ref main` without waiting a week
   for the next scheduled run.
-- A scheduled workflow with a job that no pull request runs (a job whose
-  `if:` is `github.event_name != 'pull_request'`; ci.yml's three macOS jobs
-  since 2026-12-14) has its push runs on the branch read too: one more read,
-  of that workflow's newest 100 push runs. No pull request proved those
-  jobs, so the newest finished run on main speaks for them whatever started
-  it, and a release does not ship over a macOS failure on main while the
-  tagged commit's own run is still going.
+- A scheduled workflow with a job that an ordinary pull request does not run
+  (a job whose `if:` is `github.event_name != 'pull_request'`, or that with a
+  release pull request let in, beside the condition of
+  scripts/main-push-proof.py; ci.yml's macOS jobs since 2026-12-14) has its
+  push runs on the branch read too: one more read, of that workflow's newest
+  100 push runs. Only a RED push run counts. A push of a tree that its pull
+  request proved skips those jobs and its run is green, so a green push run
+  must not hide a red night. A red one is cleared as a red night is: by the
+  next green scheduled run, or by a run by hand.
 - For each workflow the newest FINISHED run decides: `success` is green;
-  `failure`, `timed_out` and `startup_failure` are red. A run still going,
-  `"cancelled"`, `skipped`, `neutral`, `stale` and `action_required` say
-  nothing about the code and are passed over. A workflow with no deciding
+  `failure`, `timed_out` and `startup_failure` are red, and so is a scheduled
+  run that ended `"cancelled"`: a job that reaches its time limit, or that no
+  runner takes, ends its run so, and that night checked nothing. A run by
+  hand or a push that was canceled, a run still going, `skipped`, `neutral`,
+  `stale` and `action_required` say nothing about the code and are passed
+  over. A workflow with no deciding
   run in the window passes and the report says so.
 - A red workflow is named with its run's address and the date it went red:
   the first failure after its newest green run, or "at or before" the
@@ -63,8 +68,18 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVENTS = ("schedule", "workflow_dispatch")
 # The job condition that keeps a job off every pull request.
 NO_PULL_REQUEST = "if: github.event_name != 'pull_request'"
+# The one that lets a release pull request run it and no other.
+RELEASE_PULL_REQUEST = (
+    "if: (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')"
+    " && github.event.pull_request.head.repo.full_name == github.repository)"
+)
+# What each job of a workflow with a `main-proof` job asks first
+# (scripts/main-push-proof.py).
+PROOF_GUARD = "!cancelled() && needs.main-proof.outputs.proven != 'true' && "
 GREEN = frozenset({"success"})
 RED = frozenset({"failure", "timed_out", "startup_failure"})
+# What a night that did not finish ends in.
+UNFINISHED = "cancelled"
 # The most seconds one gh read may take. gh sets no limit of its own.
 READ_TIMEOUT_S = 30
 PER_PAGE = 100
@@ -96,6 +111,7 @@ class Verdict:
     url: str | None = None
     since: str | None = None
     since_exact: bool = True
+    unfinished: bool = False
 
 
 _ON = re.compile(r"""^(on|"on"|'on')\s*:(.*)$""")
@@ -152,27 +168,42 @@ def scheduled_workflows(directory):
         raise CannotCheck(f"cannot read the workflows in {directory}: {error}") from error
 
 
+def _own_condition(line):
+    """A job's `if:` LINE without the condition of the main push proof."""
+    return line.strip().replace(PROOF_GUARD, "", 1).removesuffix(" }}").replace("if: ${{ ", "if: ", 1)
+
+
 def skips_pull_requests(text):
-    """Whether the workflow TEXT has a job that no pull request runs: a
-    job-level `if:` (four spaces in) that is NO_PULL_REQUEST and no more."""
+    """Whether the workflow TEXT has a job that an ordinary pull request does
+    not run: a job-level `if:` (four spaces in) that is NO_PULL_REQUEST or
+    RELEASE_PULL_REQUEST and no more, the main push proof's condition aside."""
     return any(
-        raw.startswith("    ") and not raw.startswith("     ") and _uncommented(raw).strip() == NO_PULL_REQUEST
+        raw.startswith("    ")
+        and not raw.startswith("     ")
+        and _own_condition(_uncommented(raw)) in (NO_PULL_REQUEST, RELEASE_PULL_REQUEST)
         for raw in text.splitlines()
     )
 
 
 def push_read_workflows(directory):
-    """The scheduled workflows in DIRECTORY whose push runs count too, as
+    """The scheduled workflows in DIRECTORY that start on a push and whose push
+    runs count too, as
     `.github/workflows/<file>`, sorted. CannotCheck as scheduled_workflows."""
     directory = pathlib.Path(directory)
     try:
         return [
             path
             for path in scheduled_workflows(directory)
-            if skips_pull_requests((directory / path.rsplit("/", 1)[-1]).read_text(encoding="utf-8"))
+            if skips_pull_requests(text := (directory / path.rsplit("/", 1)[-1]).read_text(encoding="utf-8"))
+            and re.search(r"(?m)^  push:", text)
         ]
     except (OSError, UnicodeDecodeError) as error:
         raise CannotCheck(f"cannot read the workflows in {directory}: {error}") from error
+
+
+def _red(run):
+    """Whether RUN counts as failed: a night that was cut short does."""
+    return run.get("conclusion") in RED or run.get("conclusion") == UNFINISHED and run.get("event") == "schedule"
 
 
 def _order(run):
@@ -182,7 +213,7 @@ def _order(run):
 def verdicts(workflows, runs, branch="main", push=()):
     """One Verdict for each path in WORKFLOWS, from RUNS (GitHub's run
     objects), reading only runs on BRANCH started by a schedule or by hand,
-    and for a path in PUSH those started by a push as well."""
+    and for a path in PUSH the red ones started by a push as well."""
     out = []
     for path in workflows:
         events = (*EVENTS, "push") if path in push else EVENTS
@@ -194,7 +225,7 @@ def verdicts(workflows, runs, branch="main", push=()):
                 and r.get("head_branch") == branch
                 and r.get("event") in events
                 and r.get("status") == "completed"
-                and (r.get("conclusion") in GREEN or r.get("conclusion") in RED)
+                and (_red(r) or r.get("conclusion") in GREEN and r.get("event") != "push")
             ),
             key=_order,
             reverse=True,
@@ -208,12 +239,12 @@ def verdicts(workflows, runs, branch="main", push=()):
             continue
         streak = []
         for r in own:
-            if r.get("conclusion") not in RED:
+            if not _red(r):
                 break
             streak.append(r)
         exact = len(streak) < len(own)
         since = str(streak[-1].get("created_at") or "")[:10]
-        out.append(Verdict(path, "red", newest.get("html_url"), since, exact))
+        out.append(Verdict(path, "red", newest.get("html_url"), since, exact, newest.get("conclusion") == UNFINISHED))
     return out
 
 
@@ -226,7 +257,8 @@ def report(found):
         name = v.path.rsplit("/", 1)[-1]
         if v.state == "red":
             when = v.since if v.since_exact else f"{v.since} (at or before)"
-            lines.append(f"RED    {name}: red since {when}; newest run {v.url}")
+            cut = " (canceled before it finished: a time limit, or no runner)" if v.unfinished else ""
+            lines.append(f"RED    {name}: red since {when}; newest run {v.url}{cut}")
         elif v.state == "green":
             lines.append(f"green  {name}: {v.url}")
         else:

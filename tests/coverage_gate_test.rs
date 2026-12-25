@@ -295,26 +295,32 @@ fn branch_coverage_runs_weekly_on_the_shared_nightly_pin() -> Result<(), TestErr
          not a second nightly of its own"
     );
 
-    // Every OTHER job skips the weekly schedule: it exists for the branch job,
-    // and a scheduled rerun of the docs, bench and line jobs buys nothing.
-    let others = ["bench", "clippy-sarif", "docs", "accessibility"];
-    for name in others {
+    // The jobs a pull request runs skip the weekly schedule. Those that it
+    // does not (bench, coverage) run then, because a push to main whose tree
+    // the pull request proved skips them.
+    for name in ["docs", "accessibility"] {
         assert!(
-            job(name)?.contains("if: github.event_name != 'schedule'"),
+            job(name)?.contains(&format!(
+                "{UNPROVEN} && github.event_name != 'schedule' }}}}"
+            )),
             "the `{name}` job runs on the weekly schedule too; it should not"
         );
     }
     assert!(
-        job("coverage")?.contains(LINE_COVERAGE_RUNS_ON),
-        "the `coverage` job must run on a push and by hand only"
+        job("coverage")?.contains(&line_coverage_runs_on()),
+        "the `coverage` job must run on the schedule, by hand and on an unproven push"
     );
     Ok(())
 }
 
-/// The line-coverage job's condition: a push (to main, the only branch the
-/// workflow takes pushes from) or a run by hand.
-const LINE_COVERAGE_RUNS_ON: &str =
-    "if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'";
+/// What every job of the workflow asks first (scripts/main-push-proof.py).
+const UNPROVEN: &str = "if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true'";
+
+/// The line-coverage job's condition: the weekly schedule, a run by hand, or a
+/// push to main that no pull request proved.
+fn line_coverage_runs_on() -> String {
+    format!("{UNPROVEN} && github.event_name != 'pull_request' }}}}")
+}
 
 /// Line coverage runs on main, not on a pull request (since 2026-12-02).
 ///
@@ -331,7 +337,7 @@ fn line_coverage_runs_on_main_and_not_on_a_pull_request() -> Result<(), TestErro
     );
     let coverage = job("coverage")?;
     assert!(
-        coverage.contains(LINE_COVERAGE_RUNS_ON),
+        coverage.contains(&line_coverage_runs_on()),
         "the coverage job's condition changed:\n{coverage}"
     );
     assert!(

@@ -16,12 +16,36 @@ on:
         description: "Seconds to run each target (a positive whole number)"
         required: false
         default: "300"
+  # A pull request that changes a target or a parser the targets read: the
+  # one job `smoke`, not the matrix.
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/fuzz.yml'
+      - 'fuzz/**'
+      - 'src/capture/dtls.rs'
+      - 'src/capture/hep.rs'
+      - 'src/capture/pcap_reader.rs'
+      - 'src/capture/reassembly.rs'
+      - 'src/capture/tls.rs'
+      - 'src/capture/websocket.rs'
+      - 'src/llmnr/**'
+      - 'src/rtp/parser.rs'
+      - 'src/rtp/rtcp.rs'
+      - 'src/rtp/srtp.rs'
+      - 'src/rtpengine/**'
+      - 'src/sip/parser.rs'
+      - 'src/sip/sdp.rs'
+      - 'src/sip/siprec.rs'
+      - 'src/sip/stir_shaken.rs'
+      - 'src/stun.rs'
 
 permissions:
   contents: read
 
 jobs:
   fuzz:
+    if: github.event_name != 'pull_request'
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 11.4 min per fuzz target.
     timeout-minutes: 30
@@ -102,4 +126,48 @@ jobs:
         with:
           name: fuzz-artifacts-${{ matrix.target }}
           path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore
+
+  # Every target for 20 seconds, one after the other on one runner: enough to
+  # show that each still starts and reads its seeds. The matrix above is what
+  # looks for crashes.
+  smoke:
+    if: github.event_name == 'pull_request'
+    timeout-minutes: 45
+    name: Fuzz smoke (every target, 20 s)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: nightly
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+      - name: Run every target
+        shell: bash
+        run: |
+          set -euo pipefail
+          targets=$(cargo fuzz list)
+          [ -n "$targets" ] || { echo "::error::cargo fuzz lists no target"; exit 1; }
+          while IFS= read -r target; do
+            seed="fuzz/corpus/${target#fuzz_}"
+            seed_args=""
+            if [ -d "$seed" ]; then seed_args="$seed"; fi
+            # shellcheck disable=SC2086 # empty or one path, as in the matrix
+            cargo fuzz run "$target" $seed_args -- -max_total_time=20 -print_final_stats=1 </dev/null
+          done <<<"$targets"
+      - name: Upload crash reproducers
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fuzz-artifacts-smoke
+          path: fuzz/artifacts/
           if-no-files-found: ignore

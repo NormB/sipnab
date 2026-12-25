@@ -16,10 +16,12 @@
 /// ran the suite. The fix was to split the work, not to raise the cap.
 const MACOS_SUITE_CAP_MINUTES: u32 = 45;
 
-/// The one job-level condition a macOS job has: it runs on a push to main,
-/// on the nightly schedule and on a run by hand, and on no pull request.
+/// The one job-level condition a macOS job has: it runs on the nightly
+/// schedule, on a run by hand and on a push to main that no pull request
+/// proved (scripts/main-push-proof.py), and of the pull requests on a
+/// release's alone.
 #[allow(dead_code)]
-const MACOS_SUITE_NO_PULL_REQUEST: &str = "    if: github.event_name != 'pull_request'";
+const MACOS_SUITE_RUNS_ON: &str = "    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}";
 
 /// The jobs of a workflow's text, as (id, body) in file order. A job starts
 /// at a two-space-indented `id:` line under `jobs:`; comment lines are left
@@ -186,15 +188,15 @@ fn macos_suite_problems(ci: &str) -> Vec<String> {
         Some(Ok(_)) => {}
         _ => problems.push("`test-macos` has no timeout-minutes number".to_string()),
     }
-    // One job-level condition is the rule, not a problem: no pull request
-    // runs the macOS jobs (see `check-macos` in ci.yml). Any other condition
+    // One job-level condition is the rule, not a problem: no pull request but
+    // a release's runs the macOS jobs (see `check-macos` in ci.yml). Any other condition
     // could skip the suite on main.
     if mac
         .iter()
-        .any(|l| l.starts_with("    if:") && l != MACOS_SUITE_NO_PULL_REQUEST)
+        .any(|l| l.starts_with("    if:") && l != MACOS_SUITE_RUNS_ON)
     {
         problems.push(
-            "`test-macos` has a job-level `if:` other than the one that skips pull requests"
+            "`test-macos` has a job-level `if:` other than the one that skips ordinary pull requests"
                 .to_string(),
         );
     }

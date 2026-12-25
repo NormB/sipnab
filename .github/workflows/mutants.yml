@@ -33,10 +33,13 @@ on:
     # tag push, so without it every release tag started this workflow: the
     # v0.5.295 tag did.
     branches: [main]
-    paths:
+    paths: &checked-paths
       - '.github/workflows/mutants.yml'
       - '.cargo/mutants.toml'
       - 'crates/sipnab-common/src/private_file.rs'
+  pull_request:
+    branches: [main]
+    paths: *checked-paths
 
 permissions:
   contents: read
@@ -46,13 +49,47 @@ env:
   # How many shards the mutants are dealt into. The matrix below lists the
   # same count; `shard k/SHARDS` with a k outside it would test nothing.
   SHARDS: '24'
-  # A push tests shard 0 of this many in place of SHARDS: two or three
+  # A push or a pull request tests shard 0 of this many in place of SHARDS: two or three
   # mutants, which is enough to show that the workflow still measures, lists
   # and reports. A shard of 24 is about 22 mutants and took 80 minutes.
   SMOKE_SHARDS: '240'
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (Mutation testing)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow mutants.yml
+
   mutants:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     name: Mutants (shard ${{ matrix.shard }})
     # ubuntu-24.04: cargo-mutants publishes one Linux binary, for x86_64, and
     # .github/actions/pinned-tool pins that one.
@@ -69,7 +106,7 @@ jobs:
       matrix:
         # All 24 on the schedule and by hand; shard 0 alone on a push that
         # changes this file or the scope.
-        shard: ${{ fromJSON(github.event_name == 'push' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
+        shard: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'pull_request') && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -103,7 +140,7 @@ jobs:
         run: |
           set -uo pipefail
           of=$SHARDS
-          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
+          case "$GITHUB_EVENT_NAME" in push|pull_request) of=$SMOKE_SHARDS ;; esac
           rc=0
           cargo mutants --in-place --no-shuffle --sharding round-robin \
             --shard "$SHARD/$of" || rc=$?
@@ -148,7 +185,7 @@ jobs:
           fi
           count() { if [ -f "$out/$1" ]; then wc -l < "$out/$1"; else echo 0; fi; }
           of=$SHARDS
-          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
+          case "$GITHUB_EVENT_NAME" in push|pull_request) of=$SMOKE_SHARDS ;; esac
           {
             echo "### Mutants, shard $SHARD of $of"
             echo
@@ -180,9 +217,9 @@ jobs:
   # in the run summary and in one artifact.
   report:
     name: Mutants report
-    needs: mutants
+    needs: [main-proof, mutants]
     # Also after a shard failed: the other shards' lists are still results.
-    if: always()
+    if: ${{ always() && needs.main-proof.outputs.proven != 'true' && needs.mutants.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

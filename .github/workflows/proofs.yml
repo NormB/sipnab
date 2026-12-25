@@ -1,0 +1,269 @@
+name: Proofs
+
+# Kani and Miri: a bounded model checker and an interpreter, each over the few
+# modules it can execute. Until 0.6.1 both were jobs of ci-extended.yml and
+# ran for every pull request and every push to main, 20 to 27 minutes each.
+#
+# They run every night on main, and on a pull request that changes the code
+# they check, their lists or this file. A red night blocks the next release:
+# scripts/scheduled-runs.py, which the pre-push hook runs for every v* tag,
+# reads each workflow that has a schedule. By hand: `gh workflow run
+# proofs.yml --ref main`, or a branch.
+on:
+  schedule:
+    - cron: '13 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    # scripts/tests/test_main_push_proof_workflows.py derives the files from
+    # ops/miri/unit-tests.txt and from the `#[kani::proof]` attributes, and
+    # refuses one that is missing here.
+    paths: &proved-code
+      - '.github/workflows/proofs.yml'
+      - 'ops/miri/**'
+      - 'crates/sipnab-bpf-types/**'
+      - 'src/capture/next_ex.rs'
+      - 'src/capture/uprobe/**'
+      - 'src/crash/frames.rs'
+      - 'src/input_wait.rs'
+      - 'src/mcp/login_throttle.rs'
+      - 'src/privilege.rs'
+      - 'src/rtp/parser.rs'
+      - 'src/sandbox.rs'
+      - 'src/seccomp.rs'
+      - 'src/signals.rs'
+      - 'src/test_alloc.rs'
+  push:
+    # `branches` keeps a tag push out: GitHub does not evaluate `paths` for one.
+    branches: [main]
+    paths: *proved-code
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proofs-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (Proofs)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow proofs.yml
+
+  # Kani, a bounded model checker for Rust, proves every `#[kani::proof]`
+  # harness under src/: for each one, that no input within its stated bound
+  # panics, reads out of bounds, overflows or breaks the harness's
+  # assertions. docs/internals/testing.md ("Kani proofs") lists each proof,
+  # its bound and what it does not cover.
+  #
+  # Three pins, each exact. Kani 0.68.0 is the `kani-verifier` crate at that
+  # version, built with `--locked`; its release bundle (the compiler, CBMC
+  # and Kani's own standard library) is one archive checked against
+  # KANI_SHA256; and the bundle is built against exactly one nightly, the one
+  # its `rust-toolchain-version` file names, which is KANI_TOOLCHAIN. Kani
+  # refuses to set up with any other. To move Kani, change the three values
+  # together: the hash is the asset's `digest` in `gh api
+  # repos/model-checking/kani/releases/tags/kani-<version>`.
+  kani:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
+    # Bounds a wedged job.
+    timeout-minutes: 30
+    name: Kani proofs
+    # ubuntu-24.04-arm: the proofs are of the aarch64 build, the one the
+    # Linux leg of Check and the suite also build.
+    runs-on: ubuntu-24.04-arm
+    env:
+      KANI_VERSION: '0.68.0'
+      KANI_TOOLCHAIN: 'nightly-2026-08-21'
+      KANI_SHA256: '0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c'
+      # Not the workflow's -Dwarnings: Kani compiles with its own nightly,
+      # and a lint that nightly has and the stable pin does not would fail a
+      # proof for a reason that is not the proof. Check and the feature
+      # matrix hold the warnings on the stable pin.
+      RUSTFLAGS: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # The nightly the bundle was built against, through the retrying
+      # installer, so Kani's own setup downloads no toolchain.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.KANI_TOOLCHAIN }}
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Fetch the Kani bundle (pinned, cached)
+        id: bundle
+        uses: ./.github/actions/pinned-download
+        with:
+          name: kani
+          version: ${{ env.KANI_VERSION }}
+          sha256: ${{ env.KANI_SHA256 }}
+          url: https://github.com/model-checking/kani/releases/download/kani-${{ env.KANI_VERSION }}/kani-${{ env.KANI_VERSION }}-aarch64-unknown-linux-gnu.tar.gz
+          file: kani.tar.gz
+      # `cargo kani setup` with both `--use-local-*` options unpacks the
+      # verified archive and links the installed toolchain; it downloads
+      # nothing. Without them it fetches the bundle itself, unchecked.
+      - name: Install Kani
+        env:
+          KANI_BUNDLE: ${{ steps.bundle.outputs.path }}
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup --use-local-bundle "$KANI_BUNDLE" --use-local-toolchain "$(rustc --print sysroot)"
+          cargo kani --version
+      # `mcp-http` on top of the default features: the login throttle is
+      # compiled only with it. `--lib`: every harness is in the library, and
+      # without it Kani compiles the crate a second time for the binary. A
+      # harness added outside the library fails the count below.
+      #
+      # RUSTFLAGS is unset here, not empty: Kani appends its own flags to
+      # the variable and hands the compiler each piece, so the job's empty
+      # value becomes an empty argument, which rustc reads as a second
+      # input file ("multiple input filenames provided").
+      - name: Prove every harness
+        run: |
+          set -o pipefail
+          unset RUSTFLAGS
+          cargo kani --lib --features mcp-http 2>&1 | tee kani.log
+      # `cargo kani` succeeds when it finds no harness at all. The count it
+      # proved must be the count of `#[kani::proof]` attributes in the tree,
+      # so a harness that stops being compiled fails here instead of passing
+      # unproved.
+      - name: Every harness in the tree was proved
+        run: |
+          set -euo pipefail
+          want=$(grep -rhoE '^\s*#\[kani::proof\]' src | wc -l || true)
+          got=$(sed -n 's/^Complete - \([0-9][0-9]*\) successfully verified harnesses, 0 failures, \([0-9][0-9]*\) total\.$/\1 \2/p' kani.log)
+          echo "harnesses in src/: $want; proved and total: ${got:-none reported}"
+          if [ "$want" -eq 0 ] || [ "$got" != "$want $want" ]; then
+            echo "::error::Kani proved '${got:-nothing}' of the $want harnesses under src/"
+            exit 1
+          fi
+          {
+            echo "### Kani proofs"
+            echo
+            echo "$want of $want harnesses proved, with Kani $KANI_VERSION."
+            echo
+            echo '```text'
+            grep -E '^(Checking harness |VERIFICATION:- |Verification Time: )' kani.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Miri interprets the compiled program and stops at undefined behavior the
+  # tests reach: a read outside an allocation, a use after free, a reference
+  # made from a dangling or misaligned pointer, a data race, an invalid value.
+  # The borrow checker stops at `unsafe`; this is what looks inside it.
+  #
+  # Miri has no model of most of libc and none of libpcap, and most of
+  # sipnab's `unsafe` is a call into one of them. So the job runs the unit
+  # tests of the modules whose `unsafe` Miri can execute, named in
+  # ops/miri/unit-tests.txt, and docs/internals/testing.md ("Miri") lists the
+  # modules it cannot run and the call that stops each.
+  #
+  # The nightly is pinned to a date, like every other tool here: Miri changes
+  # with the compiler, and a floating nightly would fail this job for a
+  # change nobody made. Moving it is a commit.
+  miri:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
+    # Bounds a wedged job. Observed: 26.5 min.
+    timeout-minutes: 45
+    name: Miri (unit tests of the unsafe modules)
+    runs-on: ubuntu-24.04-arm
+    env:
+      MIRI_TOOLCHAIN: 'nightly-2026-10-24'
+      # Not the workflow's -Dwarnings: the nightly has lints the stable pin
+      # does not, and Check holds the warnings on the stable pin.
+      RUSTFLAGS: ''
+      # The tests read the clock, the environment and scratch files. Miri
+      # refuses all three unless its isolation is off.
+      MIRIFLAGS: -Zmiri-disable-isolation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # rust-src: Miri builds its own standard library from source.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.MIRI_TOOLCHAIN }}
+          components: miri,rust-src
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Build the standard library for Miri
+        run: cargo miri setup
+      # The record the eBPF program and sipnab share: every test of the
+      # crate, its doctests included.
+      - name: Run sipnab-bpf-types under Miri
+        run: cargo miri test -p sipnab-bpf-types
+      # One libtest argument a line in the list: a module filter, or a
+      # `--skip=` with the reason above it.
+      - name: Run the listed unit tests under Miri
+        run: |
+          set -euo pipefail
+          mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
+          cargo miri test --lib -- "${args[@]}" 2>&1 | tee miri.log
+      # A filter that matches no test passes with nothing run, so a renamed
+      # module would leave the job green over nothing.
+      - name: Every listed module ran a test
+        run: |
+          set -euo pipefail
+          missing=0
+          while IFS= read -r filter; do
+            ran=$(grep -cF "test $filter" miri.log || true)
+            echo "$filter $ran test line(s)"
+            if [ "$ran" -eq 0 ]; then
+              echo "::error::ops/miri/unit-tests.txt lists $filter and no test under it ran"
+              missing=1
+            fi
+          done < <(grep -vE '^[[:space:]]*(#|--|$)' ops/miri/unit-tests.txt)
+          {
+            echo "### Miri"
+            echo
+            echo '```text'
+            grep -E '^test result: ' miri.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$missing"
