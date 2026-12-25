@@ -613,6 +613,7 @@ fn parsed(shown: &str, lines: &[Vec<u8>]) -> Result<Vec<IntakeRecord>, String> {
         .enumerate()
         .map(|(index, line)| {
             serde_json::from_slice::<IntakeRecord>(line).map_err(|e| {
+                let e = crate::json_error::problem(&e);
                 format!(
                     "the intake '{shown}': sealed layer: record {} is not a call record: {e}",
                     index + 1

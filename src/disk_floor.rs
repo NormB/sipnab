@@ -379,20 +379,8 @@ pub fn probe_free(w: &Watched) -> std::io::Result<u64> {
 /// `fstatvfs(3)` of `file`: the bytes an unprivileged writer may still use.
 #[cfg(unix)]
 fn fstatvfs_free(file: &std::fs::File) -> std::io::Result<u64> {
-    use std::os::fd::AsRawFd as _;
-    // SAFETY: `statvfs` is plain data, so all zeroes is a valid value; the
-    // call gets a descriptor that is open for as long as `file` is borrowed
-    // and a pointer to a `statvfs` of the right size, which it fills in.
-    let (rc, st) = unsafe {
-        let mut st: libc::statvfs = std::mem::zeroed();
-        let rc = libc::fstatvfs(file.as_raw_fd(), &raw mut st);
-        (rc, st)
-    };
-    if rc != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    #[allow(clippy::useless_conversion)] // the field widths differ by platform
-    Ok(free_bytes(u64::from(st.f_bavail), u64::from(st.f_frsize)))
+    let st = rustix::fs::fstatvfs(file)?;
+    Ok(free_bytes(st.f_bavail, st.f_frsize))
 }
 
 /// No free-space call off Unix: every directory reads as unreadable, once.

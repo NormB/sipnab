@@ -5,7 +5,7 @@
 # tests/common_crate_test.rs holds the rule.
 [package]
 name = "sipnab-common"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Norm Brandinger"]
@@ -31,7 +31,7 @@ fleet = ["dep:aws-lc-rs", "dep:base64", "dep:chrono", "dep:serde", "dep:zeroize"
 test-support = ["fleet"]
 
 [dependencies]
-libc = "0.2"
+rustix = { version = "1.1", features = ["process"] }
 # The same crypto library and features as sipnab's own `aws-lc-rs` line, so a
 # program that links both builds one.
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }

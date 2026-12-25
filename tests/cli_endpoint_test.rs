@@ -132,7 +132,7 @@ fn bad_selectors_exit_2() -> Result<(), TestError> {
     let run = run_cli(PCAP, &["--endpoint-ip", "bogus"])?;
     assert_eq!(run.code, Some(2), "stderr:\n{}", run.stderr);
     assert!(
-        run.stderr.contains("ip 'bogus' is not an address"),
+        run.stderr.contains("ip '...' is not an address"),
         "stderr:\n{}",
         run.stderr
     );

@@ -2630,14 +2630,9 @@ mod tests {
     /// missing path: only the first two are refused, each by what it is.
     #[test]
     fn not_a_file_names_pipes_and_devices_only() -> Result<(), TestError> {
-        use std::os::unix::ffi::OsStrExt as _;
         let dir = tempfile::tempdir()?;
         let fifo = dir.path().join("live.pcap");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes())?;
-        // SAFETY: mkfifo(3) with a valid NUL-terminated path.
-        if unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        crate::test_utils::mkfifo(&fifo, 0o600)?;
         let why = not_a_file(&fifo).ok_or("a FIFO was taken for a file")?;
         assert!(why.starts_with("is a pipe or FIFO, not a file"), "{why}");
         let why = not_a_file(Path::new("/dev/null")).ok_or("a device was taken for a file")?;
@@ -2661,14 +2656,9 @@ mod tests {
     /// open would wait for one, and a stop signal would not end the wait.
     #[test]
     fn open_offline_refuses_a_fifo_without_waiting() -> Result<(), TestError> {
-        use std::os::unix::ffi::OsStrExt as _;
         let dir = tempfile::tempdir()?;
         let fifo = dir.path().join("live.pcap");
-        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes())?;
-        // SAFETY: mkfifo(3) with a valid NUL-terminated path.
-        if unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
+        crate::test_utils::mkfifo(&fifo, 0o600)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let opening = fifo.clone();
         // On a thread, so an open that waits fails this test instead of
@@ -3276,9 +3266,7 @@ mod tests {
     fn opening_a_set_up_front_never_waits_on_a_fifo() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let fifo = dir.path().join("pipe.pcap");
-        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes())?;
-        // SAFETY: `c` is a valid NUL-terminated path; mkfifo only creates it.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "mkfifo");
+        crate::test_utils::mkfifo(&fifo, 0o600)?;
         let paths = vec![fifo.clone()];
         let (tx, rx) = crossbeam_channel::bounded(1);
         let opener = std::thread::spawn(move || {

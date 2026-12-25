@@ -1,6 +1,25 @@
 {# SPDX-License-Identifier: MIT OR Apache-2.0 #}
 {# SPDX-FileCopyrightText: The sipnab contributors #}
 
+{# The HTML Zola rendered from a Markdown file, with every table in a box of
+   its own that scrolls sideways, so a wide table does not widen the page.
+   Every template that shows Markdown calls this, and also loads
+   js/table-scroll.js, which lets a keyboard into the box.
+
+   `| safe` is required and not removable: `html` is the HTML Zola already
+   rendered, and escaping it would print the tags as literal text, so every
+   docs page would render as its own source. The value is not
+   attacker-controlled: it is produced at build time from .md files committed
+   to this repository and built only from `main`, so the trust boundary is the
+   repository, not the request. If a page's body ever comes from somewhere a
+   visitor can write, this filter has to go first; the allowlist in
+   every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist is
+   what forces that to be a deliberate, reviewed edit. A code block that shows
+   a table tag holds it escaped, so the replacements cannot touch it. #}
+{% macro markdown(html) %}
+{{ html | replace(from="<table>", to='<div class="table-wrapper"><table>') | replace(from="</table>", to="</table></div>") | safe }}
+{% endmacro %}
+
 {# One row on the notes index: the kind chip, the date, the title and the
    one-line description. Shared so the how-to and feature groups cannot drift
    into rendering the same thing two ways. #}

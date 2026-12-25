@@ -117,18 +117,18 @@ static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// opened with `1<> /dev/null`, or that daemon(3) and start-stop-daemon set
 /// up, which are writable outputs a run must not refuse. Only a check made
 /// before that start-up can tell them apart. The probe does one `fcntl` and
-/// one atomic store, and allocates nothing.
+/// one atomic store, and allocates nothing: on Linux rustix issues the system
+/// call itself, which needs nothing of the C library this early.
 ///
 /// On a platform with neither registration below, nothing runs it, and a
 /// closed standard output is not told apart from `/dev/null`.
 #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
 extern "C" fn probe_at_exec() {
-    // SAFETY: fcntl(2) with F_GETFD on the fixed descriptor 1 only reads its
-    // descriptor flags; it touches no memory of this process. It runs before
-    // std's `sanitize_standard_fds`, so a closed descriptor still fails here
-    // with EBADF instead of naming the `/dev/null` std opens on it later.
-    let closed = unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFD) } == -1
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EBADF);
+    // This runs before std's `sanitize_standard_fds`, so a closed descriptor
+    // still fails here with EBADF instead of naming the `/dev/null` std opens
+    // on it later.
+    let flags = rustix::io::fcntl_getfd(rustix::stdio::stdout());
+    let closed = flags == Err(rustix::io::Errno::BADF);
     CLOSED_AT_EXEC.store(closed, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -151,11 +151,10 @@ static PROBE_AT_EXEC: extern "C" fn() = probe_at_exec;
 pub fn unwritable() -> Option<Unwritable> {
     static STATE: std::sync::OnceLock<Option<Unwritable>> = std::sync::OnceLock::new();
     *STATE.get_or_init(|| {
-        // SAFETY: as in `probe_at_exec`; F_GETFL only reads the flags.
-        let flags = unsafe { libc::fcntl(libc::STDOUT_FILENO, libc::F_GETFL) };
+        let flags = rustix::fs::fcntl_getfl(rustix::stdio::stdout());
         classify(
             CLOSED_AT_EXEC.load(std::sync::atomic::Ordering::Relaxed),
-            (flags != -1).then_some(flags),
+            flags.ok().map(|flags| flags.bits().cast_signed()),
         )
     })
 }

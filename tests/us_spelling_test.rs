@@ -257,10 +257,12 @@ fn doubled_l(word: &str) -> Option<(&'static str, &'static str)> {
 /// GitHub Actions' `conclusion` is the doubled-l form of `cancel`, and the
 /// stubbed `gh run list` output in scripts/test-pre-push.sh and the cases in
 /// scripts/tests/test_tag_push_proof.py have to reproduce it verbatim. Quoted,
-/// so it matches the JSON value and not the word in a sentence. Built at
-/// runtime, like the fixtures.
+/// so it matches the JSON value and not the word in a sentence. The same word
+/// with `()` is GitHub's status function, which the `if:` of a job calls.
+/// Built at runtime, like the fixtures.
 fn wire_contexts() -> Vec<String> {
-    vec![format!("\"{}\"", british_form("cance", "lled"))]
+    let word = british_form("cance", "lled");
+    vec![format!("\"{word}\""), format!("{word}()")]
 }
 
 #[path = "support/repo.rs"]

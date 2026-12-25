@@ -45,6 +45,11 @@ use std::path::{Path, PathBuf};
 /// break. Keep the list sorted by file, then by position in the file.
 const ALLOWED: &[(&str, &str, &str)] = &[
     (
+        "src/cli/given.rs",
+        r#"const HIDDEN: &str = "...";"#,
+        r#"sipnab's own mark for the value of a wrong argument, as it prints it"#,
+    ),
+    (
         "CHANGELOG.md",
         r#"- **`--find-in-files <PATH>...` finds which capture files hold the dialogs the run's filter selects.**"#,
         r#"clap's notation for a value that repeats, as `--help` prints `--find-in-files <PATH>...`"#,

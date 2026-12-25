@@ -370,7 +370,7 @@ router name in disguise.
 
 **The good news is that the existing surface already does the right thing and
 needs no new discipline.** `find_correlated`'s response
-([`server.rs:9555`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9555)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
+([`server.rs:9551`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9551)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
 `score`, `strategy`, `identifier_match` and `observed_gap_ms` — and never the
 matched identifier. `session_id` matches today without the `Session-ID` value
 ever reaching a client. **A sixth strategy that reports only its name inherits
@@ -399,7 +399,7 @@ Three concrete follow-ons:
   file on 2026-09-17 (`75c01a974`). PA5 shipped on 2026-08-28 as
   [`src/output/redact.rs`](../../src/output/redact.rs), and its header table
   replaces `P-Charging-Vector` at
-  [`redact.rs:1237`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs#L1237)<!-- ""p-charging-vector" => HeaderAction::Replace(self.charging_vector(value))," -->.
+  [`allow.rs:203`](https://github.com/NormB/sipnab/blob/main/src/output/redact/allow.rs#L203)<!-- "("P-Charging-Vector", HeaderRule::ChargingVector)," -->.
 - **A conformance lint is not proposed.** `Session-ID` earned one because
   malformedness there explains a *failed* correlation
   ([`session_id.rs:53-68`](https://github.com/NormB/sipnab/blob/main/src/sip/session_id.rs#L53-L68)<!-- "//! # Where the deviations come out" -->). An icid has no

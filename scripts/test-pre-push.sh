@@ -696,12 +696,12 @@ fmt_fixture
 # produced on demand against a real repository.
 STUB_BIN="$TMP/stubbin"
 mkdir -p "$STUB_BIN"
-make_gh() { # $1 = json array the stub prints for `gh run list`
+make_gh() { # $1 = json array the stub prints for the runs of a commit
 	cat >"$STUB_BIN/gh" <<EOF
 #!/bin/sh
-case "\$1" in
-run) printf '%s' '$1' ;;
-*)   exit 1 ;;
+case "\$2" in
+*/actions/runs\?head_sha=*) printf '%s' '$1' ;;
+*) exit 1 ;;
 esac
 EOF
 	chmod +x "$STUB_BIN/gh"
@@ -1253,14 +1253,11 @@ make_gh_world() { # $1 own runs json, $2 head runs json, $3 head tree
 	printf '701\t%s\n' "$PRHEAD" >"$TMP/gh-pulls"
 	cat >"$STUB_BIN/gh" <<EOF_GH_WORLD
 #!/bin/sh
-if [ "\$1" = run ]; then
-	c=""; prev=""
-	for a in "\$@"; do [ "\$prev" = --commit ] && c=\$a; prev=\$a; done
-	if [ "\$c" = "$TAGGED" ]; then cat "$TMP/gh-own.json"; else cat "$TMP/gh-head.json"; fi
-	exit 0
-fi
 [ "\$1" = api ] || exit 1
 case "\$2" in
+repos/*/actions/runs\?head_sha=$TAGGED*) cat "$TMP/gh-own.json" ;;
+repos/*/actions/runs\?head_sha=*) cat "$TMP/gh-head.json" ;;
+repos/*/pulls/701) echo topic ;;
 repos/*/rules/branches/main) printf 'CI success\nlicense/cla\n' ;;
 repos/*/branches/main/protection) echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;
 repos/*/compare/*) echo behind ;;

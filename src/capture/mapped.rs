@@ -428,13 +428,15 @@ impl MappedPcap {
 /// supported platform; a wrong value here costs the page-release hint, not
 /// correctness.
 ///
-/// Crate-visible so the uprobe perf ring's test stand-in lays its file out in
-/// the same pages the reader maps, from the one place that asks.
+/// Crate-visible so the uprobe perf ring and its test stand-in are laid out
+/// in the same pages, from the one place that asks.
 pub(crate) fn page_size() -> usize {
     static PAGE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *PAGE.get_or_init(|| {
         // SAFETY: `sysconf` takes an int and returns a long, touches no memory
-        // the caller owns, and is documented thread-safe.
+        // the caller owns, and is documented thread-safe. On libc: rustix
+        // reads the value with `prctl` or from `/proc/self/auxv`, which a
+        // sandboxed run may refuse, and panics when it cannot.
         let n = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
         if n > 0 { n as usize } else { 4096 }
     })

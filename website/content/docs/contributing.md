@@ -371,7 +371,8 @@ CI's full feature matrix is not in the hook. That matrix is every combination
 `RUSTFLAGS=-Dwarnings`.
 
 - The Features job lints and tests it on GitHub's aarch64 runners on every
-  pull request from a branch of this repository and every push to `main`.
+  pull request from a branch of this repository, and on a push to `main` that
+  no pull request proved.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.
@@ -710,7 +711,7 @@ This project enforces consistent style through tooling and convention:
   - A site that no input can reach keeps the call only under
     `#[expect(clippy::<lint>, reason = "<why no input reaches it>")]`.
 - **Rustdoc on public types.** Every `pub fn`, `pub struct`, and `pub enum` must have a `///` doc comment.
-- **No `unsafe` without justification.** Where code needs `unsafe`, add a `// SAFETY:` comment explaining the invariant.
+- **No `unsafe` without justification.** Look for a safe form in `std`, `rustix` or `socket2` first. Where code needs `unsafe`, add a `// SAFETY:` comment that explains the invariant and says why no safe form does.
 
 ### Shell and `pipefail`
 

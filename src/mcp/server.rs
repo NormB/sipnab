@@ -3478,9 +3478,7 @@ pub fn tls_libraries_response() -> TlsLibrariesResponse {
         // walk sees other users' processes AND whether a probe could be
         // installed afterwards, and reporting it lets a caller tell "no TLS
         // here" apart from "this server cannot see it".
-        // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no
-        // memory this process owns.
-        let privileged = unsafe { libc::geteuid() } == 0;
+        let privileged = crate::app::run_provenance::effective_uid() == 0;
         let libraries = discover::discover()
             .iter()
             .map(|l| TlsLibraryEntry {
@@ -7484,9 +7482,7 @@ impl SipnabMcp {
         // Checked here rather than left to the attach, because the attach
         // happens on a background thread and its failure would reach the agent
         // as an empty capture minutes later.
-        // SAFETY: `geteuid` takes no arguments, cannot fail, and touches no
-        // memory this process owns.
-        if unsafe { libc::geteuid() } != 0 {
+        if crate::app::run_provenance::effective_uid() != 0 {
             return Err(errors::refuse(
                 Reason::Unsupported,
                 "installing a uprobe needs root, and this server is not running \

@@ -518,7 +518,7 @@ exits with status 0, with or without rows in its answer.
 
 | What you see | Why | What to do |
 |---|---|---|
-| Exit 2 and `invalid value 'code' for '--count-by <DIMENSION>'` | The dimension is not one the flag takes | Use a name from the list the message gives, such as `response_code` |
+| Exit 2 and a line that calls the value for `--count-by` invalid | The dimension is not one the flag takes | Use a name from the list the message gives, such as `response_code` |
 | Exit 1 and `Call-ID 'nope@x' not found in tracked dialogs` | `--compare-dialogs` matches each Call-ID exactly | Copy the Call-ID from `--report` or `--json-dialogs` |
 | Every count is 0, or the answer has no rows | The filter or the time window admits no call, or the capture's SIP is outside `--portrange` | Run without the filter. If sipnab reports no SIP at all, see [Read a capture whose SIP is not on port 5060](examples.md#read-a-capture-whose-sip-is-not-on-port-5060) |
 | `--find-in-files` exits 2 with `needs something to find` | It has no filter to search with | Give `--filter`, an alias such as `--problems`, or `--since`/`--until` |

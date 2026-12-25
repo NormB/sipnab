@@ -45,11 +45,15 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      # Reads when this run was created, for the crates.io job.
+      actions: read
       # The tier gate below reads the tagged commit's check runs and commit
       # statuses, and the merged pull request it is the merge commit of.
       checks: read
       statuses: read
       pull-requests: read
+    outputs:
+      created: ${{ steps.run.outputs.created }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -57,6 +61,27 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
+      # A release is vX.Y.Z. The site, the size record and crates.io take no
+      # other form, so a pre-release tag stops here, before the builds, and not
+      # after the release is out.
+      - name: Refuse a tag that is not vX.Y.Z
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a release tag: a release is vX.Y.Z, and this workflow publishes no pre-release"
+            exit 1
+          fi
+      # The crates.io job takes only a release this run published. A re-run
+      # keeps the time the run was created.
+      - name: Note when this run was created
+        id: run
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "created=$created" >> "$GITHUB_OUTPUT"
       - name: Compare the tag against Cargo.toml
         run: |
           set -euo pipefail
@@ -922,7 +947,9 @@ jobs:
   release:
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 16.7 min slowest (aarch64-apple-darwin build).
-    timeout-minutes: 45
+    # The release itself takes about 7 minutes (0.6.0); the rest is the wait
+    # for the site deploy, bounded at its step.
+    timeout-minutes: 120
     name: Create Release
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -930,10 +957,18 @@ jobs:
     # id-token + attestations power the sigstore provenance and signing
     # steps below; contents must be restated because a job-level block
     # replaces the workflow-level grant.
+    # actions:write starts the site deploy (scripts/advertise-site.sh) and
+    # reads its run.
     permissions:
       contents: write
       id-token: write
       attestations: write
+      actions: write
+    # What the two steps after the release did, for the jobs `advertise` and
+    # `records`, which try again.
+    outputs:
+      site: ${{ steps.site.outcome }}
+      size: ${{ steps.size-upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1205,18 +1240,52 @@ jobs:
             artifacts/SHA256SUMS.txt.sigstore.json
             artifacts/*.intoto.jsonl
 
+      # The release is published from here on. The two steps below used to be
+      # jobs, and on 0.6.0 each waited hours for a runner after this one had
+      # finished. Neither can fail this job (`continue-on-error`): a release
+      # that exists must not read as one that failed, and running this job
+      # again would sign and upload every file again. What did not succeed is
+      # tried again by the job of its own below, which is red when it fails
+      # and can be run again alone.
+      - name: Record the binary size
+        id: size
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/record-release-size.sh "${GITHUB_REF_NAME#v}" release-records
+      - name: Upload the release records
+        id: size-upload
+        if: steps.size.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-records
+          path: release-records/
+          if-no-files-found: error
+          # The next release reads it; releases are days apart, not months.
+          retention-days: 90
+      - name: Advertise the release on the site
+        id: site
+        continue-on-error: true
+        timeout-minutes: 75
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
+
   crates-io:
     # Bounds a wedged job: an unbounded one holds its concurrency group
     # indefinitely. `cargo publish` verifies each crate with the cold
     # default-feature build ci.yml's crate-package job runs, observed at 1.9
     # to 5.3 min over four runs on 2026-09-18, then waits for the index.
-    timeout-minutes: 40
+    # The wait for the release comes first, 90 minutes at most.
+    timeout-minutes: 130
     name: Publish to crates.io
-    # After the GitHub release exists. A tag push starts every tag workflow at
-    # once, and a crates.io version can never be replaced, so an upload running
-    # beside a build that then failed would publish a version the release
-    # never gets.
-    needs: release
+    # Starts beside the release job, once every build is green, so that it
+    # queues for a runner once. The upload still comes after the GitHub
+    # release exists: a crates.io version can never be replaced, so the step
+    # "Wait for the GitHub release" stands before the token is asked for, and
+    # a release that a check of the release job refused is never uploaded.
+    needs: [preflight, build]
     # workflow_dispatch builds without releasing, and must not publish either.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
@@ -1245,6 +1314,12 @@ jobs:
           packages: libpcap-dev libasound2-dev
 
       - uses: ./.github/actions/rust-toolchain
+      - name: Wait for the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A tag that was moved has an older release, of another commit.
+          CREATED: ${{ needs.preflight.outputs.created }}
+        run: bash scripts/wait-for-release.sh "${GITHUB_REF_NAME}" 5400 "$CREATED"
       # Exchanges this job's OIDC identity for a crates.io token, and revokes
       # the token when the job ends. No crates.io credential is stored in the
       # repository.
@@ -1259,6 +1334,9 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: python3 scripts/publish-crates.py --tag "${GITHUB_REF_NAME}"
 
+  # The second try of the release job's step of the same name: it starts only
+  # when that step did not succeed.
+  #
   # RELEASE-FAST C: no phase-two pull request. Once the assets are published,
   # this dispatches pages.yml on main with `expect` set to this release and
   # waits for that run. pages.yml's "Advertise the newest complete release"
@@ -1283,51 +1361,36 @@ jobs:
     timeout-minutes: 150
     name: Advertise the release on the site
     needs: release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs.site != 'success'
     runs-on: ubuntu-24.04
     # actions:write dispatches pages.yml and reads its run; nothing else.
     permissions:
       contents: read
       actions: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
       - name: Dispatch the site deploy and wait for it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main -f expect="$version"
-          run=""
-          for _ in $(seq 1 30); do
-            # The oldest dispatch created since ours went out is ours.
-            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow pages.yml --event workflow_dispatch \
-              -L 20 --json databaseId,createdAt \
-              --jq "[.[] | select(.createdAt >= \"$since\")] | last | .databaseId // empty")
-            [ -n "$run" ] && break
-            sleep 10
-          done
-          if [ -z "$run" ]; then
-            echo "::error::pages.yml has no workflow_dispatch run created since $since; the site does not advertise $version"
-            exit 1
-          fi
-          echo "Waiting for pages.yml run $run (expect=$version)"
-          if ! gh run watch "$run" --repo "$GITHUB_REPOSITORY" --exit-status --interval 30; then
-            echo "::error::pages.yml run $run failed, so the site is not known to advertise $version. If its 'live' job failed (scripts/pages-live.py), the deploy reported success and the site is stale or could not be read; its annotations say which. Re-run this job."
-            exit 1
-          fi
+        run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
 
+  # The second try of the release job's step of the same name, as `advertise`.
+  #
   # The binary-ceiling record, measured from the PUBLISHED x86_64-musl
   # tarball once SHA256SUMS.txt vouches for it, the way phase two measured it
   # by hand. The line goes up as this run's `release-records` artifact; the
   # next release pull request's advertisement commit writes it into
-  # website/config.toml (`scripts/release-records.py fetch` and `write`).
+  # website/config.toml (the fetch and write commands of scripts/release-records.py).
   records:
     # Two downloads and a tar listing.
     timeout-minutes: 15
     name: Record the binary size
     needs: release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs.size != 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1338,17 +1401,7 @@ jobs:
       - name: Measure the published x86_64-musl binary
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          tarball="sipnab-${version}-x86_64-unknown-linux-musl.tar.gz"
-          mkdir -p release-records
-          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
-            --pattern "$tarball" --pattern SHA256SUMS.txt --dir .
-          python3 scripts/release-records.py ceiling --version "$version" \
-            --tarball "$tarball" --sums SHA256SUMS.txt --config website/config.toml \
-            > release-records/ceiling-line.txt
-          cat release-records/ceiling-line.txt
+        run: bash scripts/record-release-size.sh "${GITHUB_REF_NAME#v}" release-records
       - name: Upload the release records
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

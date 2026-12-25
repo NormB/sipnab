@@ -77,8 +77,9 @@ A capture carries personal data:
 
 vcon.store is another party's system. Decide what may leave the machine first:
 
-- `--redact` replaces identities, addresses and correlation identifiers with
-  keyed tokens. It also withholds the audio.
+- `--redact` replaces identities, addresses, correlation identifiers and free
+  text with references. It also withholds message bodies and the audio
+  ([What redaction keeps](@/docs/vcon.md#what-redaction-keeps)).
   - It works on a capture file (`-I`), not on a live capture.
 - A redacted container carries no audio. Its `recording` Dialog Object names
   the parties and has no `body`.

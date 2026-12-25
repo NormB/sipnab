@@ -115,7 +115,8 @@ fn set_filter(fd: std::os::fd::BorrowedFd<'_>, filter: &str) -> io::Result<()> {
     let filter = std::ffi::CString::new(filter)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a filter holds no NUL"))?;
     // SAFETY: `fd` is open for the call and `filter` is a NUL-terminated
-    // string that outlives it; the kernel copies it.
+    // string that outlives it; the kernel copies it. On libc: no crate here
+    // has a safe form of this request.
     let rc = unsafe {
         libc::ioctl(
             fd.as_raw_fd(),
@@ -210,7 +211,7 @@ impl PerfRing {
             //
             // SAFETY: `attr` outlives the call; pid -1 with a cpu means
             // "every process on this cpu", which is what a library-wide uprobe
-            // needs.
+            // needs. On libc: rustix has no form of this call.
             let fd = unsafe {
                 libc::syscall(
                     libc::SYS_perf_event_open,
@@ -241,10 +242,12 @@ impl PerfRing {
             data_pages.is_power_of_two(),
             "the kernel requires a power-of-two data area"
         );
-        // SAFETY: `sysconf` is always safe to call.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+        let page = crate::capture::mapped::page_size();
         let map_len = page * (data_pages + 1);
-        // SAFETY: a fresh anonymous-shared mapping of the perf fd.
+        // SAFETY: a new shared mapping of the perf descriptor, at an address
+        // the kernel chooses; the result is checked below. On libc: the kernel
+        // writes into the mapping while it lives, so creating it, reading it
+        // and unmapping it are unsafe in every library.
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),

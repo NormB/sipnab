@@ -2555,7 +2555,7 @@ pub fn run_tui_with_pause(
     // redirected to another terminal), so both are asked.
     let (outcome, hung_up) = terminal_input::settle(outcome, || {
         input.gone().unwrap_or(false)
-            || terminal_input::output_gone(libc::STDOUT_FILENO).unwrap_or(false)
+            || terminal_input::output_gone(rustix::stdio::stdout()).unwrap_or(false)
     });
     if hung_up {
         tracing::warn!("the terminal has gone; stopping");

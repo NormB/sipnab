@@ -24,10 +24,10 @@ commit it is:
 Anything else falls back to the tagged commit's own runs: unreadable, pending,
 neutral, skipped, missing or failed means wait or refuse.
 
-Since 2026-12-14 no pull request runs CI's macOS jobs, so the head carries no
-macOS verdict. scripts/scheduled-runs.py reads ci.yml's push, nightly and
-manual runs on main, and the hook refuses a v* tag while the newest finished
-one is red; the last test here holds the two files together.
+Of the pull requests a release's alone runs CI's macOS jobs, so another head
+carries no macOS verdict. scripts/scheduled-runs.py reads ci.yml's push,
+nightly and manual runs on main, and the hook refuses a v* tag while one is
+red and no later one passed; a test here holds the two files together.
 """
 
 import json
@@ -311,15 +311,16 @@ def test_a_head_proof_is_not_looked_for_when_the_commits_own_runs_are_green():
     asked = []
 
     def gh(path, jq=None, paginate=False):
-        asked.append(path)
-        return 1, ""
+        asked.append(path.rsplit("/", 1)[-1])
+        return 0, "CI success\tt\tsuccess\n" if "check-runs" in path else ""
 
     def runs(sha):
         return 0, json.dumps([{"databaseId": 1, "headSha": C, "status": "completed", "conclusion": "success",
                                "name": "CI", "event": "push"}])
 
     v = tp.gather_tag_ci("o/r", C, gh, runs)
-    assert v.state == "green" and asked == [], (v, asked)
+    # Its checks are read, to tell a run from a push its pull request proved.
+    assert v.state == "green" and asked == ["check-runs?per_page=100", "status"], (v, asked)
 
 
 def gh_world(own_runs, head_runs, tree_c="t1", tree_h="t1"):
@@ -328,6 +329,7 @@ def gh_world(own_runs, head_runs, tree_c="t1", tree_h="t1"):
         "repos/o/r/branches/main/protection": (1, "Branch not protected"),
         "repos/o/r/compare/": (0, "behind\n"),
         f"repos/o/r/commits/{C}/pulls": (0, f"701\t{H}\n"),
+        "repos/o/r/pulls/701": (0, "topic\n"),
         f"repos/o/r/git/commits/{C}": (0, tree_c + "\n"),
         f"repos/o/r/git/commits/{H}": (0, tree_h + "\n"),
         f"repos/o/r/commits/{H}/check-runs": (0, "CI success\tt\tsuccess\nCommit messages and PR title name no private identity\tt\tsuccess\n"),
@@ -397,17 +399,111 @@ def test_ci_success_needs_the_code_scanning_job_the_head_proof_relies_on():
 
 
 def test_the_macos_jobs_the_head_does_not_run_are_judged_by_the_newest_ci_run_on_main():
-    # No pull request runs the macOS jobs, so a head proof says nothing of
-    # them. What gates a tag instead is scripts/scheduled-runs.py, which must
+    # An ordinary pull request does not run the macOS jobs, so its head says
+    # nothing of them. What gates a tag instead is scripts/scheduled-runs.py, which must
     # therefore read ci.yml and ci-full.yml (tier 3, the macOS symbol split),
     # their push runs included.
     sr = load("scheduled-runs")
     full = (REPO / ".github/workflows/ci-full.yml").read_text()
-    for text, job in ((_ci(), "check-macos"), (_ci(), "test-macos"), (full, "symbol-split-macos")):
+    for text, job, on in ((_ci(), "check-macos", sr.RELEASE_PULL_REQUEST), (_ci(), "test-macos", sr.RELEASE_PULL_REQUEST),
+                          (full, "symbol-split-macos", sr.RELEASE_PULL_REQUEST)):
         block = text[text.index(f"\n  {job}:\n"):]
         block = block[: block.index("\n    steps:")]
-        assert "\n    if: github.event_name != 'pull_request'\n" in block, block
+        assert f"\n    if: ${{{{ {sr.PROOF_GUARD}{on.removeprefix('if: ')} }}}}\n" in block, block
         assert "continue-on-error" not in block, block
     workflows = REPO / ".github" / "workflows"
     assert ".github/workflows/ci.yml" in sr.scheduled_workflows(workflows)
-    assert sr.push_read_workflows(workflows) == [".github/workflows/ci-full.yml", ".github/workflows/ci.yml"]
+    assert sr.push_read_workflows(workflows) == [
+        ".github/workflows/ci-full.yml", ".github/workflows/ci.yml", ".github/workflows/quality.yml"]
+
+
+# ── A push to main that its pull request proved ────────────────────────────
+#
+# scripts/main-push-proof.py skips the jobs of such a push. Its runs are green
+# and say nothing of the tree, so the pull request's head has to answer.
+
+SKIPPED = tp.Checks(runs=[("CI success", "t", "skipped"), ("Main push proof (CI)", "t", "success")], statuses=[])
+OWN_GREEN = [run(1, "CI"), run(2, "Quality")]
+
+
+def proven_push(head_runs, own=None, checks=SKIPPED):
+    return tp.tag_ci(C, own or OWN_GREEN, True, REQ, [(9, H, True)], {C: checks, H: required_green()}, {H: head_runs})
+
+
+def test_a_proven_push_passes_through_the_head_that_proved_it():
+    v = proven_push(head_green())
+    assert v.state == "head" and v.via == (9, H), v
+
+
+def test_a_proven_push_does_not_vouch_for_itself():
+    red = head_green() + [run(20, "CI extended", conclusion="failure", event="pull_request", sha=H)]
+    assert proven_push(red).state == "not_green"
+    assert proven_push(None).state == "not_green"
+
+
+def test_a_commit_whose_checks_cannot_be_read_does_not_pass_on_green_runs():
+    assert proven_push(head_green(), checks=None).state == "not_green"
+
+
+def test_a_tier_that_was_skipped_and_also_passed_ran_on_the_commit():
+    # The nightly run of the same commit skips `CI success`.
+    both = tp.Checks(runs=[("CI success", "t", "success"), ("CI success", "u", "skipped")], statuses=[])
+    assert proven_push(head_green(), checks=both).state == "green"
+
+
+def full(conclusion, sha, status="completed", rid=30):
+    return run(rid, "CI full", status=status, conclusion=conclusion, event="push" if sha == C else "pull_request", sha=sha)
+
+
+def test_a_workflow_the_pull_request_skipped_is_taken_from_the_commit():
+    # #1139 repaired 0.6.0 from a branch that is not release/, so its head ran
+    # no CI full. The merge commit ran it, and nothing else is waited for.
+    own = PENDING_OWN + [full("success", C)]
+    v = tag_ci(own=own, head_runs={H: head_green() + [full("skipped", H)]})
+    assert v.state == "head", v
+
+
+@pytest.mark.parametrize("own", [[], [full(None, C, status="in_progress")], [full("cancelled", C)], [full("skipped", C)]])
+def test_a_workflow_that_ran_on_neither_keeps_the_tag_waiting(own):
+    v = tag_ci(own=PENDING_OWN + own, head_runs={H: head_green() + [full("skipped", H)]})
+    assert v.state == "not_green" and "completed/skipped/CI full" in v.line, v
+
+
+def test_a_failure_on_the_head_is_not_excused_by_a_pass_on_the_commit():
+    v = tag_ci(own=PENDING_OWN + [full("success", C)], head_runs={H: head_green() + [full("failure", H)]})
+    assert v.state == "not_green", v
+
+
+# ── A pull request from a fork on the same head ────────────────────────────
+#
+# A commit can be the head of two pull requests. One from a fork runs fewer
+# jobs (no macOS), so its newer green run must not stand for ours.
+
+
+def api_runs(*rows):
+    return json.dumps([{"databaseId": rid, "headSha": H, "status": st, "conclusion": con, "name": "CI", "event": "pull_request",
+                        "headBranch": branch, "headRepo": repo} for rid, st, con, branch, repo in rows])
+
+
+@pytest.mark.parametrize("ours", [("completed", "failure"), ("in_progress", None)])
+@pytest.mark.parametrize("branch,repo", [("topic", "fork/r"), ("other", "o/r"), ("topic", None)])
+def test_a_green_run_of_another_pull_request_does_not_hide_ours(ours, branch, repo):
+    gh, _runs = gh_world(PENDING_OWN, head_green())
+    rows = api_runs((11, *ours, "topic", "o/r"), (12, "completed", "success", branch, repo))
+    own = json.dumps([{"databaseId": 1, "headSha": C, "status": "in_progress", "conclusion": None, "name": "CI", "event": "push",
+                       "headBranch": "main", "headRepo": "o/r"}])
+    v = tp.gather_tag_ci("o/r", C, gh, lambda sha: (0, own if sha == C else rows))
+    assert v.state == "not_green", v
+    green = api_runs((11, "completed", "success", "topic", "o/r"), (12, "completed", "failure", branch, repo))
+    v = tp.gather_tag_ci("o/r", C, gh, lambda sha: (0, own if sha == C else green))
+    assert v.state == "head", f"nor does a red one of theirs count against ours: {v}"
+
+
+def test_a_head_whose_branch_cannot_be_read_proves_nothing():
+    gh, runs = gh_world(PENDING_OWN, head_green())
+    v = tp.gather_tag_ci("o/r", C, lambda path, *a: (1, "") if "/pulls/701" in path else gh(path, *a), runs)
+    assert v.state == "not_green", v
+
+
+def test_the_runs_are_read_with_the_repository_they_were_started_for():
+    assert "headRepo: .head_repository.full_name" in tp.RUNS_JQ and "headBranch: .head_branch" in tp.RUNS_JQ

@@ -925,7 +925,7 @@ pub fn receipt_endpoint(service: &Endpoint, location: &str) -> Result<Endpoint, 
     // Quoted with its userinfo redacted, as `Endpoint::parse` quotes it: the
     // Location comes from the service's answer, and credentials in it are
     // refused precisely so that they never reach the log.
-    let shown = crate::app::run_provenance::redact_url_userinfo(location);
+    let shown = crate::app::run_provenance::shown_url(location);
     let refuse = |why: &str| {
         format!(
             "not polled: the Location {shown:?} is not on the transparency service's origin \

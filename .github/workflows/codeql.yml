@@ -17,7 +17,9 @@ on:
   pull_request:
     branches: [ "main" ]
   schedule:
-    - cron: '34 2 * * 2'
+    # Every night, not once a week: a push to main whose tree its pull request
+    # proved runs no analysis, and main's list of alerts is made from main's.
+    - cron: '34 2 * * *'
 
 # Least privilege by default. Every job below declares its own `permissions:`
 # block, which REPLACES this one rather than adding to it — so this grants the
@@ -27,7 +29,41 @@ permissions:
   contents: read
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (CodeQL)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow codeql.yml
+
   analyze:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 2.5 min slowest analyze leg.
     timeout-minutes: 30

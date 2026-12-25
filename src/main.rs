@@ -97,6 +97,11 @@ fn main() {
     {
         use sipnab::cli::argv_order::{Route, Subcommand};
         let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        // Before anything that could repeat an argument reads it.
+        if let Some(msg) = sipnab::cli::given::refusal(&argv) {
+            let e = clap::Error::raw(clap::error::ErrorKind::ValueValidation, format!("{msg}\n"));
+            std::process::exit(sipnab::output::stdout::clap_exit_code(&e));
+        }
         match sipnab::cli::argv_order::route(&argv) {
             Route::Capture => {}
             Route::Subcommand { which, args } => {
@@ -331,10 +336,15 @@ fn run_g729_command(args: Vec<std::ffi::OsString>) -> i32 {
     }
 }
 
-/// Steps 1b to 2b of [`main`]: archive passwords, the immediate commands,
-/// and the exec privilege block. Each step either continues or exits the
+/// Steps 1a to 2b of [`main`]: the key pipe, archive passwords, the immediate
+/// commands, and the exec privilege block. Each step either continues or exits the
 /// process.
 fn run_immediate_steps(cli: &Cli) {
+    // 1a. Before the first program this run can start, which is
+    //     --archive-password-command in step 1b: the pipe that carries TLS
+    //     secrets is not for it to hold.
+    bootstrap::withhold_keylog_fd(cli);
+
     // 1b. Archive passwords, from every source the operator configured,
     //     before anything below resolves `-I`: the immediate commands in step
     //     2 read inputs too. A source that cannot supply one is an argument

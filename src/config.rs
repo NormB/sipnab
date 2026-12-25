@@ -5139,6 +5139,8 @@ impl Config {
         // always did.
         expand_env_in_value(&mut value, lookup)
             .map_err(|e| crate::Error::ConfigInvalid(format!("{display}: {e}")))?;
+        refuse_text_for_a_file(&value)
+            .map_err(|e| crate::Error::ConfigInvalid(format!("{display}: {e}")))?;
 
         // Deserialize leniently into Config from the already-parsed value
         // rather than re-parsing the string a second time.
@@ -5157,6 +5159,49 @@ impl Config {
     pub fn dump(&self) -> Result<String, crate::Error> {
         toml::to_string_pretty(self).map_err(|e| crate::Error::ConfigSerialize(e.to_string()))
     }
+}
+
+/// Whether the configuration key `key` names a file or a directory.
+fn names_a_file(key: &str) -> bool {
+    const ENDS: [&str; 5] = ["_file", "_key", "_cert", "_ca", "_dir"];
+    const WHOLE: [&str; 9] = [
+        "key", "ca", "cert", "dir", "db", "ctl", "tables", "done", "failed",
+    ];
+    WHOLE.contains(&key) || ENDS.iter().any(|end| key.ends_with(end))
+}
+
+/// Refuse a key that names a file and holds the text of one: a key, a
+/// certificate or a token itself. The message names the key, as every refusal
+/// of a value does. The tables whose keys the operator chooses (`[filters]`,
+/// `[names.manual]`) are not read.
+///
+/// # Errors
+///
+/// The key, and nothing of its value.
+pub(crate) fn refuse_text_for_a_file(value: &toml::Value) -> Result<(), String> {
+    fn walk(value: &toml::Value, path: &str, key: &str) -> Result<(), String> {
+        match value {
+            toml::Value::Table(table) => table.iter().try_for_each(|(key, value)| {
+                let dot = if path.is_empty() { "" } else { "." };
+                let path = format!("{path}{dot}{key}");
+                if matches!(path.as_str(), "filters" | "names.manual") {
+                    return Ok(());
+                }
+                walk(value, &path, key)
+            }),
+            toml::Value::Array(values) => values.iter().try_for_each(|v| walk(v, path, key)),
+            toml::Value::String(text)
+                if names_a_file(key) && crate::own_text::is_no_file_name(text.as_bytes()) =>
+            {
+                Err(format!(
+                    "`{path}` takes the name of a file, and holds the text of one or a \
+                     token"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+    walk(value, "", "")
 }
 
 /// What is wrong with the TOML text `input`: the line and the column of
@@ -5792,6 +5837,34 @@ mod tests {
             ..VconConfig::default()
         };
         assert!(good.validate().is_ok());
+    }
+
+    /// A key that names a file and holds the text of one is refused by its
+    /// name, in a table of a list too; the same text elsewhere is not.
+    #[test]
+    fn a_key_that_names_a_file_takes_no_text() -> Result<(), TestError> {
+        for (text, key) in [
+            ("[hep]\ntls_key = \"\"\"a\nb\"\"\"\n", "`hep.tls_key`"),
+            (
+                "[[vcon.rule]]\nname = \"r\"\nsign_key = \"a\\nb\"\n",
+                "`vcon.rule.sign_key`",
+            ),
+            ("[names]\nhosts_file = \"a\\nb\"\n", "`names.hosts_file`"),
+        ] {
+            let e = Config::parse_toml_with_env(text, None, &|_| None)
+                .err()
+                .ok_or("it parsed")?
+                .to_string();
+            assert!(e.contains(key) && !e.contains("a\nb"), "{e}");
+        }
+        for text in [
+            "[filters]\nkey = \"a\\nb\"\n",
+            "[security]\nalert_exec = \"a\\nb\"\n",
+            "[hep]\ntls_key = \"/etc/keys/hep.pem\"\n",
+        ] {
+            Config::parse_toml_with_env(text, None, &|_| None)?;
+        }
+        Ok(())
     }
 
     /// An error in a file names the line, the column and what is wrong, and a

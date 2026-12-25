@@ -1271,7 +1271,7 @@ fn every_site_operator_page_is_in_the_docs_nav_list() -> Result<(), TestError> {
 /// half until `scorecard.yml` became the ninth.
 #[test]
 fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
-    const WORDS: [&str; 26] = [
+    const WORDS: [&str; 27] = [
         "zero",
         "one",
         "two",
@@ -1298,6 +1298,7 @@ fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
         "twenty-three",
         "twenty-four",
         "twenty-five",
+        "twenty-six",
     ];
     let dir = repo().join(".github/workflows");
     let mut names: Vec<String> = std::fs::read_dir(&dir)?
@@ -2205,7 +2206,11 @@ fn line_citations_point_at_the_code_they_name() -> Result<(), TestError> {
     // Attributed by measurement: with the page untracked the checker examines
     // 148 over 315 pages, with it staged 149 over 316; of its ten phrased line
     // citations one names a symbol this checker resolves.
-    let expected = 149;
+    // 149 -> 150 on 2026-12-25: docs/design/syscall-sandbox.md names
+    // `wait_readable` beside its citation of src/capture/live.rs, which
+    // defines it. Attributed by listing the citations the checker examines
+    // before and after; that is the one line that differs.
+    let expected = 150;
     assert_eq!(
         checked, expected,
         "the drift checker examined {checked} citations, not the {expected} \

@@ -1003,7 +1003,7 @@ def pre_push_sandbox(tmp_path):
             '"api repos/o/r/branches/main/protection") echo "gh: Branch not protected (HTTP 404)"; exit 1 ;;\n'
             '"api repos/o/r/commits/"*"/check-runs"*) printf "CI success\\t2026-11-08T04:00:00Z\\t%s\\n" "$ci" ;;\n'
             '"api repos/o/r/commits/"*"/status") printf "license/cla\\tsuccess\\n" ;;\n'
-            '"run list") sha=$(git rev-parse HEAD); '
+            '"api repos/"*"/actions/runs?head_sha="*) sha=$(git rev-parse HEAD); '
             'printf \'[{"databaseId":1,"headSha":"%s","status":"completed","conclusion":"success","name":"CI","event":"push"}]\' "$sha" ;;\n'
             '*) exit 1 ;;\n'
             'esac\n'

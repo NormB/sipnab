@@ -204,7 +204,6 @@ fn a_long_option_after_the_filter_is_refused_before_capture() -> Result<(), Test
     let err =
         refused_before_capture(&["-F", "-I", FIXTURE, "-N", "udp", "port", "5060", "--quiet"])?;
     assert!(err.contains("`--quiet`"), "{err}");
-    assert!(err.contains("`udp port 5060`"), "{err}");
     Ok(())
 }
 

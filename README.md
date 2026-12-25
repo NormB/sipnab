@@ -462,7 +462,7 @@ Next:
 
 sipnab is Rust everywhere except the OS boundary.
 
-- It has 133 `unsafe` blocks, most of them calls into the kernel or C
+- It has 61 `unsafe` blocks, most of them calls into the kernel or C
   libraries.
 - The build rejects any block that does not state its own soundness argument.
 

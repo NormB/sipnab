@@ -2349,6 +2349,8 @@ sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch
   - A path under `/run` is unreachable once sipnab has dropped to an unprivileged user or entered a `--chroot`.
 - An inherited descriptor needs no privilege at all.
   - So `--keylog-fd` works whatever sipnab drops to afterwards.
+- A program sipnab starts, such as an `--alert-exec` hook, does not hold the pipe.
+  - With `--keylog-fd 0` its standard input has already ended.
 - Core dumps are still disabled, exactly as for a keylog file.
   - The secrets arrive over a pipe, but land in the same process memory.
 
@@ -5683,10 +5685,10 @@ sipnab -N -I capture.pcap --export-vcon-when "response_code >= 400" --export-vco
 Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), the first command above prints one line for each of its four failed calls:
 
 ```text
-51ae8029b294a92737eb2e97729395315c00dd71e5696fd116d2faacee3ff7be  daaa24e0fc775a22_53.86.151.175-992d52aa8c84153c.vcon.json
-4745b593bb282ce2663d4e4e33287fedca2683fe7747416852ac2fc71d5506b8  eedfc115bbc3152c_48.243.172.187-4987f9f14c36bf15.vcon.json
-7d1e48d6b2277bfba33d085db8c034453b6431b8f1802fa90c99124ed0f2121f  2610ecbfd4d2af36_58.95.71.192-f1e274d2fb9cd7ce.vcon.json
-81fbd7695e5ca22758add9789a38bd990323477471123aea28dc6dcdf8351362  874677a357dd03aa_53.86.151.128-22e223cd1d2d334f.vcon.json
+880d485ab64666e764db438f9c42be1991aabbb701cadfbfbd2f7b285d4956d0  018bcfe5-73b8-80c5-bf21-4d188cbb2856.vcon.json
+a918e31ef2160cda29def13515ea4f27c34acd59f39c21a1373703149fa69214  018bcfe5-7f70-8aa6-89f0-aa18ede8ddf4.vcon.json
+c7d684349be61fab286cafaa0823a3d8b544a3a118081ea2a0305abcd185b58c  018bcfe5-8b28-8d8a-9661-031ffb8080fd.vcon.json
+267c2726215859bd1f77803c4cade0fa8ae1a1d026a6332c358c5a4dc30ebabc  018bcfe5-96e0-80fc-8820-81f3ba467467.vcon.json
 ```
 
 The digests and file names change on every run, because each run draws a fresh redaction key.
@@ -5714,12 +5716,13 @@ To check the containers later, save the lines and verify them from inside the ex
   - Across containers the references do not join: "these forty failures came from one subscriber" is no longer answerable on the output.
   - `redacted_strings` gives each reference its type: contact, location or unspecified.
   - [`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) writes keyed pseudonyms instead, which do join across containers and keep an address's subnet.
-- Two things go entirely, rather than becoming references: digest credentials and inline audio.
+- Digest credentials, keys, message bodies and audio go entirely, rather than becoming references.
+- What stays is a list: methods, status codes, times, ports, codecs and more ([What redaction keeps](vcon.md#what-redaction-keeps)).
 - Redaction affects the **serialized container only**.
   - The TUI, the reports and every in-process analysis keep the real values.
   - So a redacted export and a live triage session read the same capture.
 - Every run draws a fresh redaction key, unless you pass `--redact-key-file`.
-  - The key names the container files, and makes the pseudonyms of a `0.4.0` container.
+  - The key names the container files, and makes each `uuid` and the pseudonyms of a `0.4.0` container.
   - That default is the safe one: nothing anywhere can reverse the names or the pseudonyms.
   - Supply a file when the names, or the `0.4.0` pseudonyms, must stay stable across captures or across hosts.
   - The whole file is the secret, trailing newline included.
@@ -14489,7 +14492,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.304 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.0 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14512,7 +14515,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.304` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.0` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14745,7 +14748,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.304) | Plugin | `Recommends` |
+| Artifact (0.6.0) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14785,11 +14788,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.304 for the
+it first, in the same shell, to the release you want, e.g. 0.6.0 for the
 latest:
 
 ```bash
-VERSION=0.5.304
+VERSION=0.6.0
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14930,13 +14933,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.304, as in
+you want, e.g. 0.6.0, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.304
+   VERSION=0.6.0
    ```
 
 - Download the package:
@@ -15057,25 +15060,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.304-1.x86_64.rpm
+sudo dnf install ./sipnab-0.6.0-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.304-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.0-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.304-1.aarch64.rpm
+sudo dnf install ./sipnab-0.6.0-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.304-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.0-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15446,10 +15449,10 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 
 | Feature | Description | Dependencies |
 |---------|-------------|--------------|
-| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
+| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `rustix`, `socket2`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
-| `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
-| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
+| `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc`, `rustix` (plugin: `rodio`) |
+| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc`, `rustix` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `rustls`, `base64`, `aws-lc-rs` |
 | `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize`, `rcgen`, `sipnab-common/fleet` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `aws-lc-rs` |
@@ -15566,15 +15569,15 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.304
+docker pull ghcr.io/normb/sipnab:0.6.0
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.304` | That release |
-| `0.5` | The newest release in the 0.5 series |
+| `0.6.0` | That release |
+| `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
 | `sha-<commit>` | The image the push of that commit to `main` built |
@@ -15610,7 +15613,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.304 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.6.0 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15623,11 +15626,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.304 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.6.0 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.304` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.304`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.6.0` that is
+`.github/workflows/docker.yml@refs/tags/v0.6.0`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15829,7 +15832,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.6.0 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.6.1 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -16053,7 +16056,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.304
+docker pull ghcr.io/normb/sipnab:0.6.0
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -23656,8 +23659,8 @@ Multiple diagnostic flags combine with OR.
 | `--content-deny-tombstone` | -- | off | 0.5.128 | Write an identity-only container for each dialog `--content-deny-header` suppressed, instead of nothing. Requires `--content-deny-header`. The container carries the dialog's identity and a `redacted_from` object (`redacted` in syntax `0.4.0`) declaring `type` alone, because no fuller version of the container exists anywhere to point at. It carries no message trace, no media and no bodies. Off by default. A tombstone reveals that the call EXISTED, so leave it off when the header means "this call must leave no trace". Needs the `vcon` Cargo feature |
 | `--vcon-out` | `<PATH>` | stdout | 0.5.125 | Write the `--export-vcon` container to this path instead of stdout. Requires `--export-vcon`. Refuses a path that names a capture this run reads, or that lies inside a directory this run reads, before opening any writer. A write that fails exits non-zero. Leaves the per-message stream alone, since the container no longer shares stdout with it. Pair with `--no-cli-print` for a silent run |
 | `--vcon-digest` | -- | off | 0.5.128 | Print a SHA-256 of every container `--export-vcon-when` writes into `--export-vcon-dir`, in `sha256sum` format, on stdout while the progress summary stays on stderr. Each line names the bare file name, so `sha256sum -c` run inside that directory verifies it. It prints nothing for `--export-vcon`, with or without `--vcon-out`. Implies `--no-cli-print`, so no message line shares stdout with the digests. Prints to stdout, so it needs `-N` and `--mcp` refuses it. Needs the `vcon` Cargo feature |
-| `--redact` | -- | off | 0.5.130 | Take identities, addresses, hostnames and correlation identifiers out of an exported vCon. In a container of syntax `0.5.0`, the default, a reference `__REDACTED_REF_n` stands in each one's place and `redacted_strings` gives its type, as [section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16) of draft-ietf-vcon-vcon-core-05 asks ([how](vcon.md#redact-a-container)). In a container of the deprecated syntax `0.4.0`, every identity becomes a keyed token that is equal exactly when the original was equal, and every address goes through a prefix-preserving map. sipnab deletes digest credentials and inline audio. Rewrites the serialized container only: the TUI, the reports and every in-process analysis keep the real values. Refused when the run exports no container. Needs the `vcon` Cargo feature |
-| `--redact-key-file` | `<FILE>` | fresh key | 0.5.130 | Read the redaction secret from this file instead of drawing a fresh one from the operating system. The key makes the pseudonyms of a `0.4.0` container and the names of redacted container files. A `0.5.0` container holds references, which no key changes. Without it no token joins against any other export and nothing can reverse them; supply a file when the same subscriber must carry the same token across exports. The whole file is the secret, trailing newline included. Requires `--redact` |
+| `--redact` | -- | off | 0.5.130 | Keep in an exported vCon only what sipnab knows to be free of identity, and replace the rest: names, numbers, addresses, host names, tags, unknown headers and free text ([the list](vcon.md#what-redaction-keeps)). In a container of syntax `0.5.0`, the default, a reference `__REDACTED_REF_n` stands in each one's place and `redacted_strings` gives its type, as [section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16) of draft-ietf-vcon-vcon-core-05 asks ([how](vcon.md#redact-a-container)). In a container of the deprecated syntax `0.4.0`, every identity becomes a keyed token that is equal when the original was equal (two numbers of fewer than seven digits can share a token), and every address goes through a prefix-preserving map. sipnab deletes digest credentials, keys, message bodies and audio. Rewrites the serialized container only: `--api`, `--mcp`, the TUI, the reports and every in-process analysis keep the real values. Refused when the run exports no container. Needs the `vcon` Cargo feature |
+| `--redact-key-file` | `<FILE>` | fresh key | 0.5.130 | Read the redaction secret from this file instead of drawing a fresh one from the operating system. The key makes the pseudonyms of a `0.4.0` container, and the uuid and the file name of every redacted container. A `0.5.0` container holds references, which no key changes. Without it no token joins against any other export and nothing can reverse them; supply a file when the same subscriber must carry the same token across exports. Use 32 random bytes: `(umask 077; head -c 32 /dev/urandom > redact.key)`. sipnab refuses a file of fewer than 16 bytes. The whole file is the secret, trailing newline included. Requires `--redact` |
 | `--redact-keep-prefix` | `<N>` | `0` | 0.5.130 | Keep this many leading digits of a number verbatim, so route and NPA analysis survives. Every retained digit is a digit of a real subscriber number in the clear. A country code is one to three digits and an NANP area code is three, so choose the count for your numbering plan. Requires `--redact` |
 | `--redact-map` | `<FILE>` | -- | 0.5.130 | Write the token-to-original table to this file, mode `0600`, set at creation rather than by a `chmod` afterwards. A reference of a `0.5.0` container is the row `<uuid>/__REDACTED_REF_n`, and a pseudonym the row of its token. It reverses every reference and pseudonym the run produced, so it is as sensitive as the capture it came from. Refuses to write over an existing file. Requires `--redact` |
 | `--markdown` | -- | off | 0.3.0 | Format report output as Markdown |
@@ -26127,7 +26130,7 @@ Both commands take these options:
 |------|-------|---------|-------|-------------|
 | `-f`, `--config` | `<FILE>` | -- | 0.3.0 | Path to configuration file (must exist) |
 | `-F`, `--no-config` | -- | off | 0.3.0 | Skip loading any configuration file |
-| `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown |
+| `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown, and sipnab prints `[redacted]` for credentials inside a URL |
 | `--completions` | `<SHELL>` | -- | 0.5.3 | Print a shell completion script (bash, zsh, fish, elvish, powershell) to stdout and exit |
 
 **Examples**
@@ -26486,7 +26489,8 @@ A name in angle brackets, such as `<addr>`, stands for the part that changes.
 | `Could not write --vcon-out '<path>': <reason>` | Correct the path, or its directory's permissions | 1 |
 | `Could not create --redact-map '<path>': it already exists and sipnab will not write over it` | Name a path that does not exist, or move the old file. sipnab wrote no container | 1 |
 | `--token-scope fleet-report needs --api-token-ttl:` | Add `--api-token-ttl` with the lifetime in seconds | 2 |
-| `--vcon-fetch: "<value>" is not a uuid (1 to 64 characters, each a letter, a digit or '-')` | Pass the vCon's `uuid` | 2 |
+| `error: an argument holds the text of a file, or a token, where the name of the file belongs.` | From 0.6.1. Give the path of the file, not its text. Make a new key or token: other users of the host could see this one | 2 |
+| `--vcon-fetch: a value is not a uuid (1 to 64 characters, each a letter, a digit or '-')` | Pass the vCon's `uuid` | 2 |
 | `--vcon-fetch needs a credential: give --vcon-fetch-auth-file` | Give the file, or set the key in the config file | 2 |
 | `N TLS application-data record(s) on N connection(s) went unread because sipnab does not decrypt their cipher suite (<suite>).` | From 0.5.304. Your keys are right, and restarting the connection does not help. Allow only AES-GCM suites at one end, and capture again. See [When decryption does not work](tls-capture.md#when-decryption-does-not-work) | None, or 1 when the run read nothing else |
 | `Run incomplete: no SIP and no RTP was read, and N TLS application-data record(s) could not be decrypted; a zero in a report of this run is not a finding.` | From 0.5.304. Pass the key log with `--keylog`. With `N frame(s) could not be decoded` instead, read the `NOT DECODED` line | 1 |
@@ -28529,6 +28533,14 @@ sipnab could not write the configuration file while saving from the terminal UI,
 **What to do:** Check that the disk has free space, then save again.
 
 **Exit code:** None. sipnab shows the error on the terminal UI status line, and the run continues.
+
+### `` `{path}` takes the name of a file, and holds the text of one or a token ``
+
+A key of the configuration file that names a file or a directory holds the text of one. `{path}` is the key, for example `api.tls_key` or `vcon.rule.sign_key`. sipnab does not print the value. The full line reads `invalid config value: <file>:` followed by this text.
+
+**What to do:** Put the key, the certificate or the token in a file that only the user running sipnab can read, and give the path of that file.
+
+**Exit code:** 1.
 
 ### `{display}: {e}`
 
@@ -30861,6 +30873,22 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 **Exit code:** 1.
 
+### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
+
+The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `--redact-key-file '{}' holds {} byte(s), and a redaction key has at least {MIN_REDACTION_SECRET}: whoever guesses the key can test which number a token stands for. Write one with: head -c 32 /dev/urandom`
+
+The file `--redact-key-file` names has fewer than 16 bytes, so sipnab wrote no redacted vCon. With a key that is empty or short, somebody can try every key and every telephone number, and find the number behind a token.
+
+**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file.
+
+**Exit code:** 1.
+
 ### `cannot read the spool '{}': {e}`
 
 The forwarder could not list the files in its spool directory at the start of a pass, so that pass sends nothing. `{}` is the spool path, and `{e}` is the operating system error. The forwarder tries again after `--vcon-forward-interval`.
@@ -30924,7 +30952,7 @@ sipnab could not write the vCon file at the quoted path.
 
 **Exit code:** 1.
 
-### `Could not write the vCon for Call-ID '{call_id}' to '{}': {e}. Nothing was exported.`
+### `Could not write the vCon for Call-ID '{}' to '{}': {e}. Nothing was exported.`
 
 sipnab built the vCon container for `{call_id}` but could not write it to the `--vcon-out` path `'{}'`. `{e}` is the operating system's error. sipnab writes the file atomically (it renames a temporary file into place), so a file already at that path stays unchanged.
 
@@ -31098,9 +31126,9 @@ The credential file is larger than 8192 bytes. It must hold one line. `{from}` i
 
 **Exit code:** 2 when a flag named the file (`--vcon-forward-auth-file` or `--vcon-fetch-auth-file`), and 1 when `[vcon_forward] auth_file` or `[vcon_fetch] auth_file` named it.
 
-### `line {}: {line:?} is not a uuid (1 to 64 characters, each a letter, a digit or '-')`
+### `line {} is not a uuid (1 to 64 characters, each a letter, a digit or '-')`
 
-`--vcon-fetch -` reads uuids from standard input, one per line, and line `{}` is not a uuid. `{line:?}` is that line, quoted. A uuid here is 1 to 64 characters, each a letter, a digit or `-`. sipnab skips blank lines and lines that start with `#`. The message starts with `--vcon-fetch -: `.
+`--vcon-fetch -` reads uuids from standard input, one per line, and line `{}` is not a uuid. sipnab does not print the line. A uuid here is 1 to 64 characters, each a letter, a digit or `-`. sipnab skips blank lines and lines that start with `#`. The message starts with `--vcon-fetch -: `.
 
 **What to do:** Correct or remove the line the message names, or comment it out with `#`.
 
@@ -31533,7 +31561,7 @@ This sipnab binary does not include the `vcon` Cargo feature (a build-time optio
 
 **Exit code:** 2.
 
-### `The vCon for Call-ID '{call_id}' would not serialize: {e}`
+### `The vCon for Call-ID '{}' would not serialize: {e}`
 
 sipnab built the vCon container for `{call_id}` but could not convert it to JSON. `{e}` is the JSON serializer's error. sipnab writes nothing for that call.
 
@@ -32203,6 +32231,14 @@ The `[[host]]` table named in the message has `url = ""`.
 
 **What to do:** Give the instance's REST API URL, such as
 `url = "https://192.0.2.11:8443"`.
+
+**Exit code:** 2.
+
+### ``host '{}': `{key}` takes the name of a file, and holds the text of one or a token``
+
+A `[[host]]` in the hosts file of `sipnab fleet inventory` holds the text of a file where the path belongs. `{}` is the host's `name`, and `{key}` is `token_file`, `ca_file`, `client_cert_file` or `client_key_file`. sipnab does not print the value.
+
+**What to do:** Put the token, the key or the certificate in a file that only you can read, and give the path of that file.
 
 **Exit code:** 2.
 
@@ -35569,7 +35605,7 @@ exits with status 0, with or without rows in its answer.
 
 | What you see | Why | What to do |
 |---|---|---|
-| Exit 2 and `invalid value 'code' for '--count-by <DIMENSION>'` | The dimension is not one the flag takes | Use a name from the list the message gives, such as `response_code` |
+| Exit 2 and a line that calls the value for `--count-by` invalid | The dimension is not one the flag takes | Use a name from the list the message gives, such as `response_code` |
 | Exit 1 and `Call-ID 'nope@x' not found in tracked dialogs` | `--compare-dialogs` matches each Call-ID exactly | Copy the Call-ID from `--report` or `--json-dialogs` |
 | Every count is 0, or the answer has no rows | The filter or the time window admits no call, or the capture's SIP is outside `--portrange` | Run without the filter. If sipnab reports no SIP at all, see [Read a capture whose SIP is not on port 5060](examples.md#read-a-capture-whose-sip-is-not-on-port-5060) |
 | `--find-in-files` exits 2 with `needs something to find` | It has no filter to search with | Give `--filter`, an alias such as `--problems`, or `--since`/`--until` |
@@ -40320,7 +40356,7 @@ variable's value itself contains `${HOME}`, those seven characters stay as they
 are.
 
 `--dump-config` prints values after expansion. That is what sipnab is actually
-using.
+using. For a user name, a password or a key inside a URL it prints `[redacted]`.
 
 ## Format
 
@@ -42501,7 +42537,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.6.0 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.1 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -43248,7 +43284,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.0"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.1"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -43944,7 +43980,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -44901,7 +44937,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.0"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.1"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -58236,7 +58272,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -62287,7 +62323,7 @@ recognize as an option is the filter. sipnab refuses an option that comes
 after it, with exit `2`:
 
 ```text
-error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
+error: `--config` comes after the capture filter, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
 ```
 
 A SIP word as the filter, as `sngrep` and `sipgrep` take, does not compile
@@ -65793,32 +65829,36 @@ Read on for what the container means once you hold one.
 
 ### Redact a container
 
-`--redact` takes the identities, addresses, hostnames and correlation
-identifiers out of every container the run writes. It deletes digest
-credentials and inline audio. Only the written container changes: the TUI,
-the reports and every analysis keep the real values.
+`--redact` keeps only what sipnab knows to be free of identity, and takes
+everything else out of every container the run writes. It deletes digest
+credentials, keys, message bodies and audio. [What redaction keeps](#what-redaction-keeps) is the list.
+Only the written container changes: the TUI, the reports, every analysis, the log
+and the answers of `--api` and `--mcp` keep the real values.
+
+**Export again what 0.6.0 or an earlier release redacted.** Those releases left
+identities in the message trace, the SDP and the report.
 
 In a container of syntax `0.5.0`, the default, sipnab redacts as
 [section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)
 of draft-ietf-vcon-vcon-core-05 asks. A reference `__REDACTED_REF_n` stands in
 place of each substring it takes out, and `redacted_strings` gives each
 reference its type and no original. The committed call [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip_call.pcap), exported with `--redact`,
-has this `subject`, `redacted_from` and `redacted_strings`, and these first two parties, the caller and the callee.
-The third party, sipnab as observer, holds `__REDACTED_REF_6`, the name of the host that ran it:
+has this `subject` and `redacted_from`, these first seven of its 20 `redacted_strings`, and these first two parties, the caller and the callee.
+The third party, sipnab as observer, holds `__REDACTED_REF_7`, the name of the host that ran it:
 
 ```json
 {"subject":"SIP call __REDACTED_REF_1@__REDACTED_REF_2","redacted_from":{"type":"UNSPECIFIED"},
  "redacted_strings":[{"ref":1,"type":"UNSPECIFIED"},{"ref":2,"type":"LOC_INFO"},{"ref":3,"type":"CONTACT_INFO"},
-                     {"ref":4,"type":"CONTACT_INFO"},{"ref":5,"type":"LOC_INFO"},{"ref":6,"type":"LOC_INFO"}]}
+                     {"ref":4,"type":"UNSPECIFIED"},{"ref":5,"type":"CONTACT_INFO"},{"ref":6,"type":"LOC_INFO"},{"ref":7,"type":"LOC_INFO"}]}
 ```
 
 ```json
-[{"sip":"sip:__REDACTED_REF_3@__REDACTED_REF_2","validation":"none","sip_contact":"<sip:__REDACTED_REF_3@__REDACTED_REF_2:5060>","sip_user_agent":"sipnab-test/1.0"},
- {"sip":"sip:__REDACTED_REF_4@__REDACTED_REF_5","validation":"none","sip_contact":"<sip:__REDACTED_REF_4@__REDACTED_REF_5:5060>"}]
+[{"sip":"sip:__REDACTED_REF_3@__REDACTED_REF_2","validation":"none","sip_contact":"<sip:__REDACTED_REF_3@__REDACTED_REF_2:5060>","sip_user_agent":"sipnab __REDACTED_REF_4"},
+ {"sip":"sip:__REDACTED_REF_5@__REDACTED_REF_6","validation":"none","sip_contact":"<sip:__REDACTED_REF_5@__REDACTED_REF_6:5060>"}]
 ```
 
 - A user part, a number and a display name are `CONTACT_INFO`. A host name and an
-  IP address are `LOC_INFO`. A Call-ID and every other identifier sipnab takes out
+  IP address are `LOC_INFO`. A Call-ID and everything else sipnab takes out
   are `UNSPECIFIED`.
 - One substring has one reference throughout its container: `__REDACTED_REF_2` above
   is the same host in the subject and in the party.
@@ -65843,12 +65883,14 @@ does not recommend. What that changes:
   reference in two containers, so containers no longer join on a redacted identity,
   and an address no longer keeps its subnet.
 - `--redact-map` writes a reference as the row `<uuid>/__REDACTED_REF_n`, with the
-  container's uuid, and the original after a tab.
-- A container's file name is still the keyed pseudonym of its Call-ID, so two calls
-  never share a name. The name is no longer the Call-ID inside the container.
+  container's uuid, and the original after a tab. A line break in the original is
+  written `\n`.
+- sipnab names the file `<uuid>.vcon.json`, after the redacted `uuid`, with `syntax`
+  `0.5.0` and `0.4.0`. The name says nothing about the Call-ID or its host.
   `--redact-key-file` keeps the name the same across re-exports.
 - [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it) writes the
-  keyed pseudonyms, byte for byte as earlier releases did, since core-04 defines no `redacted_strings`.
+  keyed pseudonyms, since core-04 defines no `redacted_strings`. One key gives a number, a name,
+  an address and a Call-ID the pseudonym that earlier releases gave it.
 
 The draft leaves two points open. sipnab settles each as vcon-server 0.5.0 does,
 so the store reads what sipnab writes the way sipnab means it:
@@ -65862,6 +65904,90 @@ so the store reads what sipnab writes the way sipnab means it:
 - **The registry of types.** The draft asks IANA for a registry the working group
   has not created. sipnab writes only the ten values of section 4.8.2 and uses three
   of them. vcon-server writes the same ten and reads a value it does not know as `UNSPECIFIED`.
+
+#### What redaction keeps
+
+A value stays only when it is on sipnab's list. sipnab replaces or removes everything
+else, so a header, a parameter or an SDP attribute that it has never seen
+does not pass through. This holds for `0.5.0` and `0.4.0`.
+
+These parts of the container stay:
+
+| Stays | What sipnab replaces or removes beside it |
+|---|---|
+| Method, status code, SIP version | A method sipnab does not know |
+| `CSeq`, `RSeq`, `RAck` and `sip_cseq` up to six digits | The start of a longer series, which can be a telephone number: sipnab writes another number and keeps the steps |
+| A standard reason text, such as `Busy Here` or `Normal call clearing` | Any other reason text |
+| Time of each message, start and duration of the call | -- |
+| Transport and ports | Addresses and host names |
+| The form of a URI: scheme, `transport`, `lr`, `user=phone` | User, password, host, and each parameter and header sipnab does not know |
+| `verstat`, and the `result` and `attestation` of the STIR report | The PASSporT, `orig_tn` and `dest_tn` |
+| The product a `User-Agent` names, when sipnab knows it | Its version and the text after it |
+| Which message came from which party, `disposition`, transfers, holds | Names and numbers of the parties, `campaign`, `skill`, `interaction_id` |
+| Numbers of the diagnosis and the media quality | The SSRC of a stream, `hints`, `mos_note` and `media_note`, whose text quotes the call |
+| The position of a frame in the capture | The path of the capture file and the hash of the frame |
+| The time in the first 48 bits of the `uuid` | The rest of the `uuid`, except the bits of a [`uuid_domain`](config-reference.md#sections) |
+| The names of your rules and filters in `tags` | -- |
+
+sipnab removes the following and leaves no reference:
+
+- message bodies (`body`), so the text of a MESSAGE, a location (PIDF-LO), a contact card (`text/vcard`), SIPREC metadata and ISUP,
+- key presses (`keydown`, `keyup`),
+- audio, and the text of a text dialog,
+- the attachments of [`sip_messages`](#the-invite-and-the-final-response),
+- every attachment and analysis that is not sipnab's own.
+
+Of an SDP body these lines stay:
+
+| Line | Stays | What sipnab replaces |
+|---|---|---|
+| `v=`, `b=`, `t=0 0` | A number up to six digits | A longer number, and any other `t=` |
+| `m=` | Media, port, protocol, and each format that is static or has an `rtpmap` | A word or a format sipnab does not know |
+| `o=` | The form; the version counts from 0 | User, session number and address |
+| `c=` | The form, and the hold address `0.0.0.0` | The address |
+| `a=` | Direction, `rtpmap`, `fmtp`, `ptime`, `rtcp`, `setup`, `group`, `mid`, T.38, and the ports and types of a candidate | Addresses, SSRCs, candidate priorities, `cname`, `label`, fingerprints, `ice-ufrag` and every attribute sipnab does not know |
+| `a=crypto`, `a=ice-pwd`, `a=key-mgmt`, `k=` | The name of the line | `[redacted]` stands for the key |
+| `s=`, `i=`, `u=`, `e=`, `p=`, `r=`, `z=` | The letter | The text |
+
+Of a header these parts stay. Where a row says that words stay, sipnab replaces a
+word it does not know:
+
+<!-- Generated: header_table() in src/output/redact/allow.rs. A test compares the two. -->
+
+| What stays | Headers |
+|---|---|
+| Words sipnab knows; parameters: `q`, `charset`, `boundary`, `version`, `base`, `type` | `Accept`, `Content-Type` |
+| The form of each address, the port and the parameters sipnab knows | `Accept-Contact`, `Alert-Info`, `Call-Info`, `Contact`, `Diversion`, `Error-Info`, `From`, `History-Info`, `P-Asserted-Identity`, `P-Associated-URI`, `P-Called-Party-ID`, `P-Preferred-Identity`, `P-Served-User`, `Path`, `Record-Route`, `Refer-To`, `Referred-By`, `Reject-Contact`, `Remote-Party-ID`, `Reply-To`, `Route`, `Service-Route`, `To` |
+| Words sipnab knows; parameters: `q` | `Accept-Encoding` |
+| Which values are equal | `Accept-Language`, `Accept-Resource-Priority`, `Additional-Identity`, `Attestation-Info`, `Cellular-Network-Info`, `Content-ID`, `Content-Language`, `DC-Info`, `Encryption`, `Feature-Caps`, `Geolocation`, `Geolocation-Error`, `Hide`, `Identity`, `Identity-Info`, `Organization`, `Origination-Id`, `P-Access-Network-Info`, `P-Asserted-Service`, `P-DCS-Billing-Info`, `P-DCS-LAES`, `P-DCS-OSPS`, `P-DCS-Redirect`, `P-DCS-Trace-Party-ID`, `P-Preferred-Service`, `P-Private-Network-Indication`, `P-Profile-Key`, `P-Refused-URI-List`, `P-User-Database`, `P-Visited-Network-ID`, `Permission-Missing`, `Policy-Contact`, `Policy-ID`, `Priority-Share`, `Priority-Verstat`, `Reason-Phrase`, `Refer-Events-At`, `Relayed-Charge`, `Resource-Priority`, `Resource-Share`, `Response-Key`, `Response-Source`, `Restoration-Info`, `Security-Client`, `Security-Server`, `Security-Verify`, `Service-Interact-Info`, `SIP-ETag`, `SIP-If-Match`, `Subject`, `Suppress-If-Match`, `Timestamp`, `Trigger-Consent`, `User-to-User` |
+| Words sipnab knows | `Allow`, `Content-Encoding`, `Geolocation-Routing`, `Info-Package`, `MIME-Version`, `P-Answer-State`, `P-Early-Media`, `Priority`, `Proxy-Require`, `Recv-Info`, `Refer-Sub`, `Request-Disposition`, `Require`, `Supported`, `Unsupported` |
+| Words sipnab knows; parameters: `id`, `call-id`, `to-tag`, `from-tag`, `include-session-description` | `Allow-Events`, `Event` |
+| Words sipnab knows; parameters: `require` | `Answer-Mode`, `Priv-Answer-Mode` |
+| None: sipnab removes the header | `Authentication-Info`, `Authorization`, `P-Media-Authorization`, `Proxy-Authenticate`, `Proxy-Authentication-Info`, `Proxy-Authorization`, `WWW-Authenticate` |
+| The `@` | `Call-ID`, `In-Reply-To` |
+| Words sipnab knows; parameters: `handling` | `Content-Disposition` |
+| The number, up to six digits | `Content-Length`, `Expires`, `Flow-Timer`, `Max-Breadth`, `Min-Expires`, `Min-SE` |
+| Numbers up to six digits, the steps of longer ones, and a method sipnab knows | `CSeq`, `RAck` |
+| The date | `Date` |
+| The `@`; parameters: `to-tag`, `from-tag`, `local-tag`, `remote-tag`, `early-only` | `Join`, `Replaces`, `Target-Dialog` |
+| The number, up to three digits | `Max-Forwards` |
+| Parameters: `ccf`, `ecf`, `ccf-2`, `ecf-2` | `P-Charging-Function-Addresses` |
+| The parameters sipnab knows, `void` and the hop numbers | `P-Charging-Vector` |
+| Parameters: `header`, `session`, `user`, `none`, `critical`, `id`, `history`, `off`, `full` | `Privacy` |
+| Words sipnab knows; parameters: `cause`, `text`, `location` | `Reason` |
+| The seconds and `duration` | `Retry-After` |
+| The number up to six digits, and the steps of a longer one | `RSeq` |
+| The product, if sipnab knows it | `Server`, `User-Agent` |
+| The number, up to six digits; parameters: `refresher` | `Session-Expires` |
+| A nil UUID; parameters: `remote`, `logme` | `Session-ID` |
+| Words sipnab knows; parameters: `expires`, `retry-after`, `reason` | `Subscription-State` |
+| The protocol and the port; parameters: `branch`, `received`, `rport`, `maddr`, `ttl`, `alias`, `keep`, `comp` | `Via` |
+| The code, the port and a standard text | `Warning` |
+| Which lines are equal, under the name `X-Redacted` | Every other header |
+
+**What a reader can still learn.** The times, the duration, the ports, the products
+and numbers up to six digits stay. Somebody who has another record of the
+same call can match the two. `--redact-keep-prefix` leaves digits of each number.
 
 ## Write calls by rule
 
@@ -67667,17 +67793,17 @@ beyond the first 180 characters. They still get two names:
 - The readable part of the name can match.
 - The SHA-256 suffix differs.
 
-**With `--redact`, the name comes from the keyed pseudonym of the Call-ID.**
+**With `--redact`, the name is `<uuid>.vcon.json`, with the redacted `uuid`.**
 
 - So the original Call-ID and the host address inside it appear in none of these:
   - the spool,
   - the `--vcon-digest` lines,
   - the forwarder's `delivered/` and `failed/` directories and log lines.
-- In a `0.4.0` container the name matches the pseudonym the container carries in `sip_call_id`.
-  A `0.5.0` container carries references there, which every container numbers from 1,
-  so the name does not match them.
+- The name matches the `uuid` inside the container. Releases before 0.6.1 made
+  the name from a pseudonym of the Call-ID, which joined the calls of one host.
 - With the same `--redact-key-file`, a re-export produces the same
   name and overwrites the file.
+- An encrypted or signed container has its `uuid` as its name with or without `--redact`.
 
 **A container is complete when it appears.** There is no partial state, no
 lock file and no sentinel to wait for. Read it, forward it, delete it.
@@ -67992,6 +68118,8 @@ syntax = "0.4.0"
     of the run, and the `parties` of a recording of two channels. 0.5.295 left
     `parties` out when it could not attribute a channel, against section 4.3.4
     of the draft.
+  - A `--redact` export differs on purpose: 0.5.295 left identities in it
+    ([Redact a container](#redact-a-container)).
 - **This is a deprecated setting.** sipnab logs one warning at startup when
   it finds the key, and a later release removes it. Delete the key once your
   store accepts `0.5.0`.
@@ -69679,8 +69807,8 @@ interaction_id_header = "X-Interaction-ID"
 - A header the call never carried, or one with no value, leaves its parameter absent.
 - The values go on the first Dialog Object, the signaling one.
 - A key that is not a SIP header name, such as one holding a space or a colon, refuses the run.
-- `--redact` turns `interaction_id` into a reference of type `UNSPECIFIED`, and sweeps `campaign` and `skill` as free text.
-  In a `0.4.0` container it is a keyed token instead, so two containers of one interaction still match.
+- `--redact` turns each of the three into a reference of type `UNSPECIFIED`.
+  In a `0.4.0` container each is a keyed token instead, so two containers of one interaction still match.
 - The parameter is `interaction_id`, as section 3.2.3 spells it.
   vcon-lib's list of Dialog parameters spells it `interaction`, so a vcon-lib reader that filters on that list drops it.
 
@@ -69770,7 +69898,7 @@ Its body follows the trace format of [section 6.2.1](https://datatracker.ietf.or
     A body that is not UTF-8 is base64url text, with `body_encoding: "base64url"`.
 - Under `--redact`, no message keeps `body` or `body_encoding`.
   - A body can be the conversation itself, such as the text of a SIP MESSAGE.
-  - The SDP is still in `sdp`, which redaction rewrites like every other field.
+  - The SDP is still in `sdp`, [redacted](#what-redaction-keeps).
 - A container that holds several legs moves each message's `party` with the rest of the party indices.
 
 ### The INVITE and the final response
@@ -73425,7 +73553,7 @@ reads characters such as `;` or `&` in a Call-ID as its own.
 These two end with exit status 2, before sipnab reads a file or opens a
 network interface:
 
-**``error: `-q` comes after the capture filter `udp`, and sipnab reads every word from the filter on as filter text``.**
+**``error: `-q` comes after the capture filter, and sipnab reads every word from the filter on as filter text``.**
 sipnab reads every word after its options as a capture (BPF) filter, so an
 option typed after the filter would be filter text. Move the options before
 the filter: `sipnab -I sample-call.pcap -N -q udp`, not
@@ -78459,7 +78587,7 @@ Run these in the demo directory, before you remove it.
 These three runs ran on 2026-10-07:
 
 - against the same vCon server as the section above,
-- with sipnab 0.5.206 built from source,
+- with sipnab built from source,
 - with that server's configuration file in place of `/opt/vcon/config.yml`.
 
 With the bare key in a file:
@@ -78734,8 +78862,9 @@ A capture carries personal data:
 
 vcon.store is another party's system. Decide what may leave the machine first:
 
-- `--redact` replaces identities, addresses and correlation identifiers with
-  keyed tokens. It also withholds the audio.
+- `--redact` replaces identities, addresses, correlation identifiers and free
+  text with references. It also withholds message bodies and the audio
+  ([What redaction keeps](vcon.md#what-redaction-keeps)).
   - It works on a capture file (`-I`), not on a live capture.
 - A redacted container carries no audio. Its `recording` Dialog Object names
   the parties and has no `body`.
@@ -93682,7 +93811,8 @@ CI's full feature matrix is not in the hook. That matrix is every combination
 `RUSTFLAGS=-Dwarnings`.
 
 - The Features job lints and tests it on GitHub's aarch64 runners on every
-  pull request from a branch of this repository and every push to `main`.
+  pull request from a branch of this repository, and on a push to `main` that
+  no pull request proved.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.
@@ -94021,7 +94151,7 @@ This project enforces consistent style through tooling and convention:
   - A site that no input can reach keeps the call only under
     `#[expect(clippy::<lint>, reason = "<why no input reaches it>")]`.
 - **Rustdoc on public types.** Every `pub fn`, `pub struct`, and `pub enum` must have a `///` doc comment.
-- **No `unsafe` without justification.** Where code needs `unsafe`, add a `// SAFETY:` comment explaining the invariant.
+- **No `unsafe` without justification.** Look for a safe form in `std`, `rustix` or `socket2` first. Where code needs `unsafe`, add a `// SAFETY:` comment that explains the invariant and says why no safe form does.
 
 ### Shell and `pipefail`
 
@@ -95292,10 +95422,10 @@ any call.
   call audio unless `--retain-audio`, `--export-audio` or a vCon rule asks for
   it. The terminal UI holds the audio of the calls it shows in memory
   ([Audio retention budget](config-reference.md#audio-retention-budget)).
-- **Redaction.** `--redact` replaces identities, addresses and hostnames in an
-  exported vCon with references, and deletes inline audio
+- **Redaction.** `--redact` replaces identities, addresses, hostnames and free
+  text in an exported vCon with references, and deletes message bodies and audio
   ([the `--redact` flags](cli-reference.md#output),
-  [Redact a container](vcon.md#redact-a-container)).
+  [What redaction keeps](vcon.md#what-redaction-keeps)). The times of the call stay.
 - **Stopping on request.** A running capture can stop writing call content and
   start again without a restart
   ([Stop writing call content partway through a run](vcon.md#stop-writing-call-content-partway-through-a-run)).
@@ -96307,10 +96437,10 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 
 | Feature | Description | Dependencies |
 |---------|-------------|--------------|
-| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
+| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `rustix`, `socket2`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
-| `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
-| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
+| `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc`, `rustix` (plugin: `rodio`) |
+| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc`, `rustix` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `rustls`, `base64`, `aws-lc-rs` |
 | `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize`, `rcgen`, `sipnab-common/fleet` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `aws-lc-rs` |
@@ -99317,7 +99447,7 @@ The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
 
 - It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
 - It checks only what a test executes. A line no test reaches gets no verdict.
-- The `miri` job of `ci-extended.yml` runs on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
+- The `miri` job of `proofs.yml` runs every night on main, and on a pull request that changes a module it checks. It is not among the checks a merge requires. A failed night blocks the next release.
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
   - It also runs every test of the [`sipnab-bpf-types`](../../crates/sipnab-bpf-types) crate.
   - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
@@ -99343,25 +99473,21 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 |---|---|---|---|
 | `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
 | `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
-| `sandbox::` | The Landlock system calls, `uname` and `prctl`. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
-| `seccomp::` | The `prctl` and `seccomp` calls that install the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
+| `sandbox::` | The Landlock system calls. | 54 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
+| `seccomp::` | The `seccomp` call that installs the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
-| `crash::tests::` | `geteuid`, `isatty`, `poll` and `read` for the crash report. | 24 | 9: four install the panic hook, whose report walks the stack; five compare Miri's user ID with a directory's owner |
-| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
-| `app::run_provenance::` | `geteuid`, `sysconf`, `getpwuid_r` and the name read out of its buffer. | 4 | 3: `getpwuid_r` |
-| `privilege::` | The privilege drop: the user lookup, the ID and capability changes, `chroot`, `prctl` and `mlockall`. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
+| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 5 | 1: `pcap_open_offline` |
+| `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
 | `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
-| `input_wait::` | `poll` on the input descriptor. | 8 | 0 |
-| `signals::` | The `sigaction` call that installs the handlers. | 12 | 0 |
-| `security::tfps::` | `kill` of an alert hook's process group. | 2 | 0 |
-| `output::stdout::` | `fcntl` on standard output, once from the `.init_array` entry that runs before `main`. | 31 | 0 |
+| `capture::uprobe::tests::` | The volatile write that wipes key material. | 25 | 0 |
+| `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
+| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 16 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-15: the job runs 278 unit tests and skips 34. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-25: the job runs 227 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
-A test that compares the two passes only where that user is 1000. The job skips the six that do: they passed at a desk and failed on the CI runner.
+A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.
 
 The run took 21 minutes at a desk and 26 minutes in CI, 14 and 17 of them before the first test.
 Miri interprets the test harness too, and the harness compares each of the library's 9,000 test names with every line of the list.
@@ -99377,22 +99503,19 @@ These modules have `unsafe` and stay out of the list, each for the first call th
 
 | Module | What stops its tests |
 |---|---|
-| `capture::file`, `capture::live`, `capture::libpcap`, `tui::controllers::file_open` | libpcap: `pcap_open_offline`, `pcap_create`, `pcap_lib_version`. |
+| `capture::file`, `capture::libpcap` | libpcap: `pcap_open_offline`, `pcap_lib_version`. |
 | `capture::writer` | `faccessat`, then `pcap_open_offline`. |
 | `capture::mapped`, `capture::uprobe::perf` | A file-backed `mmap`. `capture::uprobe::perf` also calls `perf_event_open`. |
-| `capture::atomic`, `names` | `fsync` of a directory. `capture::atomic` also calls `renameat2`. |
+| `names` | `fsync` of a directory. |
 | `capture::fanout` | `setsockopt` at the `SOL_PACKET` level. |
-| `no_links` | `openat2`. |
 | `clock` | `adjtimex`. |
-| `disk_floor` | `fstatvfs`. |
 | `privilege`, in part | 15 of the skipped tests above: Miri has no `getpwnam_r`, `getgid`, `chroot`, `mlockall`, `capset`, `prctl(PR_SET_DUMPABLE)` or `posix_spawn`. |
 | `process_isolation` | `prctl(PR_CAP_AMBIENT)`, a `SOCK_DGRAM` socket and `posix_spawn`. |
 | `process_isolation::worker_process` | Nothing stops 16 of its 17 tests, and they take about 20 minutes. The job leaves them out for the time. |
 | `rtp::playback` | `dlopen` of the audio plugin, and `getgid`. |
 | `security::alerting` | A `SOCK_SEQPACKET` socket pair. |
-| `tui::terminal_input` | `openpty` and `sigaction`. |
-| `capture::keylog_source`, `capture::archive::tty`, `capture::archive::password`, `capture::hep` | Nothing: the `tls`, `archive` and `hep` features gate them, and the job builds the default features. |
-| `app::bootstrap`, `mcp::server`, `output::cli_print` | Not tried. Their `unsafe` is `getrlimit` and `setrlimit`, `geteuid` and `isatty`, and the three have 657 unit tests between them. |
+| `capture::keylog_source` | Nothing: the `tls` feature gates it, and the job builds the default features. |
+| `app::bootstrap` | Not tried. Its `unsafe` is one `getrlimit`, and it has several hundred unit tests. |
 | `sipnab-audio` crate | Not tried. Its `unsafe` is the C interface the audio plugin exports over the sound library. |
 
 ThreadSanitizer and Valgrind cover part of that gap on the real binary: see [Build, CI and release](build-ci-release.md).
@@ -99415,7 +99538,7 @@ Kani then checks every value those inputs can take within the harness's bound, n
 - The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
   - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
   - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
-- The `kani` job of `ci-extended.yml` proves every harness on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
+- The `kani` job of `proofs.yml` proves every harness every night on main, and on a pull request that changes a file with a harness. It is not among the checks a merge requires. A failed night blocks the next release.
   - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
     `cargo kani` alone succeeds when it finds no harness.
   - It proves the library (`--lib`), so a harness belongs in a module of the library.
@@ -100338,26 +100461,29 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-five workflows
+## The twenty-six workflows
+
+[What runs when](#what-runs-when) says which of them start for a change, for a merge and at night.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on no pull request: on a push to `main`, nightly, where they are the only jobs, and on a manual run. See [The macOS jobs](#the-macos-jobs). |
-| `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), manual | Tier 2 of CI: the feature matrix, Kani, Miri and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
+| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on a release pull request and on no other, nightly, where they are the only jobs but on Sundays, on a manual run, and on a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved). See [The macOS jobs](#the-macos-jobs). |
+| `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), weekly cron (Sundays 01:37 UTC), manual | Tier 2 of CI: the feature matrix and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
 | `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
+| `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](testing.md#kani-proofs) and [Miri](testing.md#miri). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on a push to `main` that changes it or a file it reads | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
-| `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule, where it is the only job, and on a manual run, alongside the rest. Not required by `ci-success`. |
-| `codeql.yml` | push to main, PR, weekly cron (Tuesdays 02:34 UTC) | GitHub's static analysis. |
-| `fuzz.yml` | weekly cron (Mondays 05:17 UTC) + manual | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. |
+| `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule and on a manual run. Line coverage and the benchmarks run on the schedule too, because an ordinary pull request does not run them. Not required by `ci-success`. |
+| `codeql.yml` | push to main, PR, nightly cron (02:34 UTC) | GitHub's static analysis. The nightly run keeps main's list of alerts current. |
+| `fuzz.yml` | weekly cron (Mondays 05:17 UTC), manual, and a PR that changes a target or a parser it reads | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. A pull request runs one job, every target for 20 seconds. |
 | `clusterfuzzlite.yml` | daily (batch 02:23 UTC, pruning 05:23 UTC), weekly (coverage Sundays 06:23 UTC) + manual | Continuous fuzzing with a corpus that survives between runs, which `fuzz.yml` cannot do: batch fuzzing grows it, pruning keeps it minimal, and the coverage job reports which code it reaches. Builds in the OSS-Fuzz Rust builder image from `.clusterfuzzlite/`, which compiles the targets the way ClusterFuzzLite runs them. No pull-request fuzzing: without continuous builds on every push it would report pre-existing crashes as though the change introduced them. |
 | `docker.yml` | push to main, `v*` tags, pull requests that change the Dockerfile, the workflow or the files its `paths:` list names | Builds the image natively on an amd64 and an arm64 runner, smoke-tests and scans each, pushes each by digest, and joins them into one manifest list on GHCR with sigstore provenance. `latest` moves only on a release tag, and `edge` follows main. Each tag has one writing trigger: the tag push writes the version tags and `latest`, the push to main writes `edge` and `sha-<commit>`, and the `manifest` job reads its list back by the run's own tag (`sha-<commit>` on main, the full version on a tag). On a pull request it logs in nowhere and pushes nothing to GHCR: each leg hands its image to the `manifest` job, which assembles and checks the list in a registry it starts on localhost. |
 | `pages.yml` | push to main (path-filtered) | Builds and deploys the Zola website, with the homepage test count taken from CI's run of the same commit. |
 | `scorecard.yml` | push to main, weekly cron (Mondays 07:20 UTC), branch-protection change | OpenSSF Scorecard posture analysis → Security tab. Report-only. |
 | `wiki-sync.yml` | push to main (path-filtered) | Regenerates the wiki from `docs/` via [`scripts/build-wiki.py`](../../scripts/build-wiki.py). |
 | `release.yml` | `v*` tags | The release. See below. |
-| `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
-| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
-| `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
+| `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a PR or a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
+| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a PR or a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
+| `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a PR or a push to `main` that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a change of its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
 | `contract.yml` | PR | Advisory: compares the pull request's REST API, report schemas and `tests/contract/` snapshots with the newest release tag (`scripts/contract-diff.py --against`), and fails on a breaking change. Branch protection does not require it. See [Check what a release keeps compatible](../stability.md). |
@@ -100367,6 +100493,75 @@ That is exactly why CI has a feature matrix.
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
+
+### What runs when
+
+GitHub gives this account 20 jobs at a time.
+Until 0.6.1 a merge started every workflow again on the tree the pull request had just proved: 0.6.0 took 49 jobs on its pull request and 60 more on `main`, and the last jobs of its release waited hours for a runner.
+
+| When | What runs | Jobs |
+|---|---|---|
+| A pull request | `ci.yml`, `ci-extended.yml`, `quality.yml`, `codeql.yml`, `osv-scanner.yml`, `contract.yml`, `pr-text.yml` | 32, and 2 more when `src/` or the manifests change (`binary-size.yml`, `reproducible.yml`) |
+| A pull request from `release/<version>` | The same, with macOS (`ci.yml`), `ci-full.yml` and the benchmarks | 8 more |
+| A pull request that changes what a heavy check reads | `proofs.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml` or the smoke job of `fuzz.yml`, each by its own `paths:` list | 1 or 2 each |
+| A merge whose tree the pull request proved | One `main-proof` job for each of `ci.yml`, `ci-extended.yml`, `ci-full.yml`, `quality.yml` and `codeql.yml`, and what belongs to `main`: the edge image, the site, the wiki, Scorecard and OSV-Scanner | 15, before 48 |
+| Any other push to `main` | Everything, as before | 51 |
+| Every night | macOS (`ci.yml`), tier 3 (`ci-full.yml`), `codeql.yml`, `proofs.yml`, `bench.yml`, `cert-expiry.yml`, ClusterFuzzLite | 16 |
+| Once a week | `fuzz.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml`, `reproducible.yml`, `binary-size.yml`, `osv-scanner.yml`, Scorecard, coverage and benchmarks (`quality.yml`), and the Linux jobs that fill the caches (`ci.yml` and `ci-extended.yml`, Sundays) | |
+| A `v*` tag | `release.yml` and `docker.yml` | 10 and 3 |
+
+- A red scheduled run blocks the next release. See [Scheduled workflows](#scheduled-workflows).
+- Start a heavy check by hand with `gh workflow run <file> --ref <branch>`.
+- Only a run on `main` saves the cargo caches that pull requests restore. `check`, `test` and `features` do that on Sundays; between two Sundays a pull request restores the newest cache and builds what changed.
+
+#### A push to main that its pull request proved
+
+The first job of each of the five workflows above is `main-proof`.
+It runs [`scripts/main-push-proof.py`](../../scripts/main-push-proof.py) on a push to `main` and has read permissions only.
+The pull request proves the push for one workflow when all of these hold:
+
+- The commit is the merge or squash commit of a merged pull request.
+- The head of that pull request has the same tree, as GitHub reports it.
+- That head was not behind `main` at the merge. Its checks ran on the merge of the head and `main`, so only then did they run on this tree.
+- Every check that `main` requires concluded `success` on that head.
+- The newest run of that workflow for the pull request on that head concluded `success`, and no newer run of it there failed or is still going.
+
+Only runs that this repository started for the pull request's own branch count.
+A pull request from a fork can have the same head and runs fewer jobs, so its green run must not stand for ours. The merge of a fork's pull request therefore runs everything.
+
+Then the workflow's other jobs show as skipped, and the summary of `main-proof` says "proven by PR #N, head" with the full commit id.
+`CI success` shows as skipped too. It does not report a success for jobs that did not run.
+
+Everything else runs the whole workflow:
+
+- a direct push, or a merge with another tree;
+- a missing, skipped, canceled, failed or unfinished run on the head;
+- an answer from GitHub that is an error, or that the script cannot read;
+- a `main-proof` job that fails or gets no runner, because each job asks whether the answer is `true`.
+
+The run of a workflow on the head speaks for that workflow alone.
+So `ci-full.yml` runs on `main` after a pull request whose branch is not `release/<version>`, which skipped it, and the others need not.
+
+A release pull request runs all but line coverage. Any other also leaves out macOS, the benchmarks and tier 3.
+Those run at night or once a week, and [`test_main_push_proof_workflows.py`](../../scripts/tests/test_main_push_proof_workflows.py) refuses a job that a proven push skips and nothing else runs.
+
+So some faults show later than they did when every merge ran everything:
+
+| What | Found |
+|---|---|
+| A fault only Kani or Miri sees, in a file outside the `paths:` list of `proofs.yml` | The next night |
+| A macOS fault of an ordinary pull request | The next night, or on the release pull request |
+| Line coverage below its floor | Up to a week later |
+| A benchmark that no longer runs | Up to a week later, or on the release pull request |
+
+A release made before that night or that weekly run does not wait for it.
+
+What reads the runs of `main` knows about such a push:
+
+- [`tag-push-proof.py`](../../scripts/tag-push-proof.py) does not take its green runs as proof. The head of the pull request has to answer.
+  A workflow the head skipped has to be green on the commit itself, so a tag on the merge of a repair waits for tier 3 on `main` and for nothing else.
+- [`scheduled-runs.py`](../../scripts/scheduled-runs.py) does not let its green run hide a red night.
+- [`fetch-ci-suite-output.py`](../../scripts/fetch-ci-suite-output.py) takes the homepage's test count from the head of the pull request.
 
 ### Scorecard token
 
@@ -100403,9 +100598,9 @@ and reports that the token cannot read classic branch protection rules.
 `-Zsanitizer=thread`, weekly.
 It exists because nothing else in the suite can see a data race.
 
-It also runs on a push to `main` that changes a file those suites compile.
+It also runs on a pull request, and on a push to `main`, that changes a file those suites compile.
 
-- The push filter lists every file the run step's `--test` targets compile under `tests/`, through `mod`, `#[path]` and `include!` lines, beside the workflow, `ops/tsan/**` and [`src/main.rs`](../../src/main.rs).
+- The filter of both lists every file the run step's `--test` targets compile under `tests/`, through `mod`, `#[path]` and `include!` lines, beside the workflow, `ops/tsan/**` and [`src/main.rs`](../../src/main.rs).
 - Pull request #821 fixed [`tests/hep_test.rs`](../../tests/hep_test.rs), the test this job failed on in 0.5.258, and the filter did not list it, so main's CI never ran this job on that fix.
 - [`tests/sanitizers_paths_test.rs`](../../tests/sanitizers_paths_test.rs) derives the list from the run step. It fails on a file missing from the filter and on a `tests/` path no target compiles.
 - To add a suite, add its `--test` line to the run step, run `cargo test --features full --test sanitizers_paths_test`, and add the paths it names as missing.
@@ -100418,9 +100613,10 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 172 `unsafe` blocks are libc FFI.
-- They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
-  and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
+- Most of this crate's 76 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
+- They concentrate in the uprobe ring ([`perf.rs`](../../src/capture/uprobe/perf.rs)),
+  the crash report ([`frames.rs`](../../src/crash/frames.rs)) and the audio plugin
+  ([`playback.rs`](../../src/rtp/playback.rs)).
 - Recount with `grep -rc 'unsafe {' src/ crates/sipnab-common/src/` rather than trusting that figure.
   This sentence said 49 until 2026-09-06, when the tree held 92.
 
@@ -100685,12 +100881,15 @@ Which workflows and which runs:
   A new scheduled workflow needs no list to edit.
 - It reads the newest 100 scheduled and the newest 100 manual runs on `main`, two `gh api` reads through [`scripts/gh-retry.py`](../../scripts/gh-retry.py).
   A run on another branch, manual or not, does not count.
-- A scheduled workflow with a job that no pull request runs also has its push runs on `main` read, the newest 100, in one more read.
-  The script finds such a workflow by a job-level `if: github.event_name != 'pull_request'`.
-  `ci.yml` is the one such workflow, for [its macOS jobs](#the-macos-jobs): no pull request proved them, so the newest finished CI run on `main` speaks for them, whatever started it.
+- A scheduled workflow with a job that an ordinary pull request does not run also has its push runs on `main` read, the newest 100, in one more read.
+  The script finds such a workflow by a job-level `if:` that lets in no pull request, or a release's alone, beside the condition of `main-proof`.
+  They are `ci.yml` and `ci-full.yml`, for [the macOS jobs](#the-macos-jobs), and `quality.yml`, for line coverage.
+  - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-its-pull-request-proved) skips those jobs and is green, so it must not hide a red night.
+  - A later green scheduled or manual run clears it.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
-  The script skips a run still going, and the conclusions `"cancelled"`, `skipped` and `action_required`.
+  - A scheduled run that ended `"cancelled"` fails too. A job that reaches its time limit, or that no runner takes, ends its run so, and that night checked nothing.
+  - The script skips a run still going, a manual or push run that ended `"cancelled"`, and the conclusions `skipped` and `action_required`.
 - For a failed workflow the report gives its newest run and the date it began to fail.
   When no passing run falls in the window, the date reads "at or before" the oldest run it read.
 
@@ -100800,18 +100999,20 @@ Most of that time went to waiting for a runner, not to running.
   - The suite runs in three shards, not two.
   - The six script jobs (the installer, the deb, the Homebrew formula, the ops scripts, the bench script, the hooks' shellcheck) are one job, `scripts`.
     Each step takes under 0.3 minutes, and each job had waited 9 to 23 minutes (median) for a runner.
-- **Tier 2, `ci-extended.yml`, `CI extended success`**: `features`, `kani`, `miri` and `rpm-packaging`.
-  - It runs on every push to `main` and on a pull request from a branch of this repository.
+- **Tier 2, `ci-extended.yml`, `CI extended success`**: `features` and `rpm-packaging`.
+  - Kani and Miri were jobs of this tier until 0.6.1. They are in `proofs.yml`, which runs at night and for the code they check.
+  - It runs on a pull request from a branch of this repository, on Sundays, and on a push to `main` that no pull request proved.
     The tier decides a release, and no release comes from a fork, so each job has the job-level condition that skips a fork's pull request.
   - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
     It does not block the merge; it blocks the release.
   - Every job runs on GitHub's runners.
 - **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
-  - It runs on every push to `main`, nightly, on a manual run and on a release pull request.
+  - It runs nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved.
+    The merge of an ordinary pull request is such a push, because that pull request skipped it.
     An ordinary pull request starts the workflow and skips every job, the aggregator too.
   - None of these failed on a pull request in the window, and each checks what a release ships.
-  - `symbol-split-macos` runs on no pull request, a release one included, for the reason in [The macOS jobs](#the-macos-jobs).
-  - `quality.yml`'s `bench` job is tier 3 too: it runs on a push to `main` and on a release pull request only.
+  - `symbol-split-macos` runs on a release pull request too, and `CI full success` needs it there, for the reason in [The macOS jobs](#the-macos-jobs).
+  - `quality.yml`'s `bench` job is tier 3 too: of the pull requests, a release's alone runs it.
 - **Branch protection** requires `CI success`, `Commit messages and PR title name no private identity` and `DCO`, unchanged.
   `CI extended success` and `CI full success` are not required: each reports on the pull request.
 - **The release** requires all three tiers.
@@ -100825,8 +101026,9 @@ Most of that time went to waiting for a runner, not to running.
 
 #### The macOS jobs
 
-`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose, and tier 3 runs `symbol-split-macos` on no pull request.
-Since 2026-12-14 no pull request runs them either.
+`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose.
+Of the pull requests, a release's alone runs them and tier 3's `symbol-split-macos`: one from a `release/` branch of this repository.
+From 2026-12-14 to 0.6.0 none did.
 
 - GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
   - On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601
@@ -100836,15 +101038,17 @@ Since 2026-12-14 no pull request runs them either.
   - GitHub canceled the macOS half of the symbol split for capacity on pull request #631 (run 41725010284).
   - `CI success` did not wait for the macOS jobs, but until 2026-12-14 each push to each pull request still started four of them.
     They filled the queue that pushes to `main` and release builds wait in.
-- Each macOS job has the condition `if: github.event_name != 'pull_request'`. The jobs run on three events:
-  - every push to `main`;
-  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone: every other job has
-    `if: github.event_name != 'schedule'`, and `CI success` skips the schedule too;
+- The three macOS jobs have one condition, after that of `main-proof`. They run on four events:
+  - a release pull request. Its head proves the merge, which runs nothing again, so its head has to show macOS.
+    `CI success` does not wait for `check-macos` and `test-macos`, but a failed one fails the CI run, and then the head proves neither the merge nor the tag;
+  - a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved);
+  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone, and on Sundays `check` and `test` too, to fill the caches.
+    `CI success` skips the schedule;
   - a manual run, `gh workflow run ci.yml --ref main`, which starts every job.
     With `--ref <branch>` it tries a branch on macOS before it merges.
     There the job `Code scanning has no open alerts` fails after its 10-minute wait when CodeQL has no analysis of the branch.
-- A pull request therefore shows no macOS check.
-  A change that breaks macOS only shows on `main`, after the merge.
+- An ordinary pull request therefore shows no macOS check.
+  A change that breaks macOS shows on `main` in the night after the merge, or on the release pull request.
   The Linux `check` job still lints and documents the macOS arm of every `target_os` split
   ([`scripts/check-non-linux.sh`](../../scripts/check-non-linux.sh)), which catches what does not compile.
 - A nightly run and a manual run each take a concurrency group of their own, the group of a push to `main` with the event's name at its end.
@@ -100852,8 +101056,8 @@ Since 2026-12-14 no pull request runs them either.
 - A macOS failure on `main` blocks the next release in two ways:
   - A failed job fails its run whether or not another job needs it, so the CI run of that commit fails.
     The pre-push hook's tag gate refuses to tag a commit whose CI run failed.
-  - [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses a `v*` tag while the newest finished CI run on `main` has failed:
-    a push's, the nightly one or a manual one. See [Scheduled workflows](#scheduled-workflows).
+  - [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses a `v*` tag while a CI run on `main` has failed, a push's, the nightly one or a manual one,
+    and no later nightly or manual one passed. See [Scheduled workflows](#scheduled-workflows).
     This covers a tag on a later commit whose own run is still going, which the merged pull request's head would otherwise prove
     without a word about macOS.
   - To clear it, fix the cause on `main` through a pull request, or run `gh workflow run ci.yml --ref main`, and wait for a green run.
@@ -100934,7 +101138,7 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
-- **`kani`** (tier 2): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
+- **`kani`** (`proofs.yml`, not a merge gate): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
   - It runs on `ubuntu-24.04-arm`, so the proofs are of the aarch64 build.
   - Three values in the job pin the tool, and they move together:
     - `KANI_VERSION` is the `kani-verifier` crate, installed with `--locked`.
@@ -100942,7 +101146,7 @@ Their contents are worth spelling out.
     - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
   - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
   - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
-- **`miri`** (tier 2): Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
+- **`miri`** (`proofs.yml`, not a merge gate): Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
   - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
   - The job fails when a listed module ran no test.
@@ -102371,8 +102575,12 @@ the GitHub release exists.**
 - A tag push starts every tag workflow at once.
 - A crates.io version is permanent.
   `cargo yank` only stops new dependency resolution from choosing it, and nothing removes it.
-- So the job `needs: release`.
-  A tag whose build fails never reaches crates.io.
+- So the job `needs: build`, and a tag whose build fails never reaches crates.io.
+- It starts beside the release job, so that it queues for a runner once. On 0.6.0 it waited hours for one after the release job had ended.
+- Its step "Wait for the GitHub release" ([`scripts/wait-for-release.sh`](../../scripts/wait-for-release.sh)) stands before the token and the upload.
+  When a check of the release job refuses a release, no release appears. The wait then ends after 90 minutes and the job uploads nothing.
+  A release older than the workflow run belongs to an earlier run, from before somebody moved the tag, and the step refuses it at once.
+- The preflight job refuses a tag that is not `vX.Y.Z`, so a pre-release tag stops before the builds.
 - It runs [`scripts/publish-crates.py`](../../scripts/publish-crates.py).
 
 The script:
@@ -102508,9 +102716,11 @@ A hook enforces this rather than merely advising it.
   proves the same tree: the commit is on `main`, GitHub reports the same tree for both, every
   required check concluded `success` on the head, every workflow run on the head succeeded,
   and no run on the merge commit itself concluded red.
-  - The head's runs say nothing of macOS: no pull request runs [the macOS jobs](#the-macos-jobs).
-    A macOS failure on the commit itself fails its CI run, which refuses the tag.
-    While that run is still going, [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses the tag when the newest finished CI run on `main` has failed.
+  - A release pull request runs [the macOS jobs](#the-macos-jobs), so a macOS failure is a failed run on its head.
+    The head of any other says nothing of macOS: there a failure on the commit itself fails its CI run, which refuses the tag.
+    [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses the tag while a night's or an earlier push's CI run on `main` has failed and none has passed since.
+  - A commit whose jobs GitHub skipped because [its pull request proved the tree](#a-push-to-main-that-its-pull-request-proved) passes the same way, through the head.
+  - A workflow that the head skipped has to be green on the commit itself. `ci-full.yml` is the case: no pull request runs it but a release's.
   - Two skipped runs do not count, on the head or on the commit itself: the `pull_request` run
     of [`pr-closed.yml`](../../.github/workflows/pr-closed.yml), which skips its only job on a
     merge, and the `workflow_run` run of `rerun-not-acquired.yml`, which skips its only job
@@ -102590,21 +102800,24 @@ RELEASE-FAST C removes that pull request.
 
 **`release.yml` advertises the release once its assets exist.**
 
-- The `advertise` job, after `release`, dispatches `pages.yml` on `main` with `expect` set to the tag's
-  version and waits for that run.
+- The release job publishes the release, records the binary size and then dispatches `pages.yml` on `main` with `expect` set to the tag's
+  version and waits for that run ([`scripts/advertise-site.sh`](../../scripts/advertise-site.sh)).
+  - A step of the two that fails leaves the release job green: the release exists, and running that job again would sign and upload every file again.
+  - The job of the same name, `advertise` or `records`, then tries it once more, and fails the run when that fails too. It starts only in that case.
+  - To run one again alone, re-run that job. After a green release, `gh workflow run pages.yml --ref main -f expect=<version>` deploys the site.
   With `expect`, the deploy fails unless the resolved release is that one.
   So an incomplete release fails the release run instead of leaving the site on the previous version.
 - It dispatches on `main` because the `github-pages` environment takes deployments from `main` only.
 - The `pages` concurrency group keeps one pending run.
   A push to `main` while the dispatched run waits can supersede it, and the job then fails.
-  Re-run the job; the superseding deploy advertises the release too.
+  The `advertise` job tries again, and the superseding deploy advertises the release too.
 - The homepage test count comes from the suite of the release commit itself.
   `ci.yml` uploads `suite-output` on pull requests as well as pushes, and
   [`fetch-ci-suite-output.py`](../../scripts/fetch-ci-suite-output.py) takes it from a merged pull
   request's head when GitHub reports the same tree for the head and the deployed commit
   (`read_pr_heads` in `tag-push-proof.py`, the tag gate's rule).
-  The run of the deployed commit still decides once it has finished:
-  finished without the artifact means its suite failed, and no head stands in for it.
+  The run of the deployed commit still decides once it has failed: no head stands in for a suite that failed.
+  A green run without the artifact skipped the suite, because the pull request had proved the tree.
   On 0.5.238 this wait was 39 minutes.
 
 **The live site judges every deploy.**
@@ -102709,7 +102922,7 @@ Troubleshoot `NOT VERIFIED`: read the two files and the page from another addres
 `sh scripts/verify-site-advertises.sh <version>` reads the page, and the line gives the HTTP status of each file.
 
 - A `workflow_dispatch` run enforces the verdict (`--enforce`). A release advertises itself through such a run, and a withdrawal redeploys through one.
-  The `advertise` job of `release.yml` waits for that run, so a stale site makes the release run red.
+  `release.yml` waits for that run and tries it a second time, so a site that stays stale makes the release run red.
 - A push run prints the same annotations and passes.
   The pre-push tag gate refuses a release tag while a run on its merge commit has failed, and a push deploys a commit GitHub has not seen.
 
@@ -102726,7 +102939,7 @@ Troubleshooting:
 
 **The records are artifacts, and the next release pull request commits them.**
 
-- The `records` job downloads the published x86_64-musl tarball and `SHA256SUMS.txt`, and
+- The release job runs [`scripts/record-release-size.sh`](../../scripts/record-release-size.sh). It downloads the published x86_64-musl tarball and `SHA256SUMS.txt`, and
   [`scripts/release-records.py`](../../scripts/release-records.py) `ceiling` checks the sha256 of the
   tarball and measures the `sipnab` file in it.
   It writes the binary-ceiling line, and the job uploads it as the run's `release-records` artifact.
@@ -103037,7 +103250,7 @@ It runs these stages, each only when the facts say it is due:
 |---|---|---|
 | `ci-wait` | Waits for the pull request's checks. The train posts no status for the retired `license/cla` check, which DCO sign-off replaced on 2026-11-20. | Closed, then open for the last 15 minutes of the longest pending check |
 | `land` | Lands the pull request through `land-queue` and `required-checks`, and prints what the two printed. | Open |
-| `tag` | Moves the checkout to the merge commit, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
+| `tag` | Picks [the commit to tag](#before-the-tag), moves the checkout to it, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
 | `release-wait` | Waits for `release.yml` on the tag. | Closed |
 | `post` | Runs `scripts/post-release.py run <version> --host <user>@<host>`. | Closed |
 
@@ -103072,6 +103285,15 @@ So it has to be open for about one hook's length before a local step, and it mus
 
 #### Before the tag
 
+The tag goes on the tip of `main` when that tip contains the release's merge commit and has the release's version in `Cargo.toml`.
+So a pull request that repairs the release after its merge is in the tag.
+
+- When the tip has another version, the tag goes on the release's merge commit.
+- When the tip does not contain the merge commit, or the train cannot read it, the train stops.
+- When the tip is not green, the train stops at the second step below. It does not tag the older commit.
+- On 0.6.0 a second pull request repaired a release test, and the train tagged the commit before it.
+
+In the steps below, "the merge commit" is the commit the tag goes on.
 The `tag` stage does two things before it makes or pushes the tag.
 Both come from the 0.5.243 release, where the train pushed the tag one second after the pull request merged, and the pre-push hook refused it twice.
 That cost about six minutes.
@@ -103149,7 +103371,7 @@ None of them builds anything, so none of them goes through heavy-run.
 
 **Prerequisites.**
 
-- The release workflow of the tag is green, so the assets exist and the `advertise` job has deployed the site.
+- The release workflow of the tag is green, so the assets exist and the release run has deployed the site.
 - `gh` has a login with write access to the releases and the workflows of `NormB/sipnab`.
 - `ssh <user>@<host>` to the x86_64 OpenSIPS VM works without a password prompt (`BatchMode`), and `sudo` there needs no password.
   That VM has kernel BTF.
@@ -103377,8 +103599,7 @@ The release runs only on a tag.
 The macOS half of the split runs on no other job there.
 So a break in it would first show on a tag that is already public.
 
-The `symbol-split` job in `ci-full.yml` closes that gap for Linux on every push to `main`, nightly, on a manual run and on a release pull request.
-`symbol-split-macos` closes it for macOS on every push to `main`, nightly and on a manual run, not on a pull request
+The `symbol-split` job in `ci-full.yml` closes that gap for Linux, and `symbol-split-macos` for macOS: nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved
 ([The macOS jobs](#the-macos-jobs)).
 
 - They build the release profile with the same `--rustflags` flags on
@@ -106452,6 +106673,7 @@ Each successful run gets a row here.
 | 0.5.302 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-23 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.303 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.304 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.0 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-25 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

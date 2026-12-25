@@ -395,32 +395,36 @@ Read on for what the container means once you hold one.
 
 ### Redact a container
 
-`--redact` takes the identities, addresses, hostnames and correlation
-identifiers out of every container the run writes. It deletes digest
-credentials and inline audio. Only the written container changes: the TUI,
-the reports and every analysis keep the real values.
+`--redact` keeps only what sipnab knows to be free of identity, and takes
+everything else out of every container the run writes. It deletes digest
+credentials, keys, message bodies and audio. [What redaction keeps](#what-redaction-keeps) is the list.
+Only the written container changes: the TUI, the reports, every analysis, the log
+and the answers of `--api` and `--mcp` keep the real values.
+
+**Export again what 0.6.0 or an earlier release redacted.** Those releases left
+identities in the message trace, the SDP and the report.
 
 In a container of syntax `0.5.0`, the default, sipnab redacts as
 [section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)
 of draft-ietf-vcon-vcon-core-05 asks. A reference `__REDACTED_REF_n` stands in
 place of each substring it takes out, and `redacted_strings` gives each
 reference its type and no original. The committed call [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip_call.pcap), exported with `--redact`,
-has this `subject`, `redacted_from` and `redacted_strings`, and these first two parties, the caller and the callee.
-The third party, sipnab as observer, holds `__REDACTED_REF_6`, the name of the host that ran it:
+has this `subject` and `redacted_from`, these first seven of its 20 `redacted_strings`, and these first two parties, the caller and the callee.
+The third party, sipnab as observer, holds `__REDACTED_REF_7`, the name of the host that ran it:
 
 ```json
 {"subject":"SIP call __REDACTED_REF_1@__REDACTED_REF_2","redacted_from":{"type":"UNSPECIFIED"},
  "redacted_strings":[{"ref":1,"type":"UNSPECIFIED"},{"ref":2,"type":"LOC_INFO"},{"ref":3,"type":"CONTACT_INFO"},
-                     {"ref":4,"type":"CONTACT_INFO"},{"ref":5,"type":"LOC_INFO"},{"ref":6,"type":"LOC_INFO"}]}
+                     {"ref":4,"type":"UNSPECIFIED"},{"ref":5,"type":"CONTACT_INFO"},{"ref":6,"type":"LOC_INFO"},{"ref":7,"type":"LOC_INFO"}]}
 ```
 
 ```json
-[{"sip":"sip:__REDACTED_REF_3@__REDACTED_REF_2","validation":"none","sip_contact":"<sip:__REDACTED_REF_3@__REDACTED_REF_2:5060>","sip_user_agent":"sipnab-test/1.0"},
- {"sip":"sip:__REDACTED_REF_4@__REDACTED_REF_5","validation":"none","sip_contact":"<sip:__REDACTED_REF_4@__REDACTED_REF_5:5060>"}]
+[{"sip":"sip:__REDACTED_REF_3@__REDACTED_REF_2","validation":"none","sip_contact":"<sip:__REDACTED_REF_3@__REDACTED_REF_2:5060>","sip_user_agent":"sipnab __REDACTED_REF_4"},
+ {"sip":"sip:__REDACTED_REF_5@__REDACTED_REF_6","validation":"none","sip_contact":"<sip:__REDACTED_REF_5@__REDACTED_REF_6:5060>"}]
 ```
 
 - A user part, a number and a display name are `CONTACT_INFO`. A host name and an
-  IP address are `LOC_INFO`. A Call-ID and every other identifier sipnab takes out
+  IP address are `LOC_INFO`. A Call-ID and everything else sipnab takes out
   are `UNSPECIFIED`.
 - One substring has one reference throughout its container: `__REDACTED_REF_2` above
   is the same host in the subject and in the party.
@@ -445,12 +449,14 @@ does not recommend. What that changes:
   reference in two containers, so containers no longer join on a redacted identity,
   and an address no longer keeps its subnet.
 - `--redact-map` writes a reference as the row `<uuid>/__REDACTED_REF_n`, with the
-  container's uuid, and the original after a tab.
-- A container's file name is still the keyed pseudonym of its Call-ID, so two calls
-  never share a name. The name is no longer the Call-ID inside the container.
+  container's uuid, and the original after a tab. A line break in the original is
+  written `\n`.
+- sipnab names the file `<uuid>.vcon.json`, after the redacted `uuid`, with `syntax`
+  `0.5.0` and `0.4.0`. The name says nothing about the Call-ID or its host.
   `--redact-key-file` keeps the name the same across re-exports.
 - [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it) writes the
-  keyed pseudonyms, byte for byte as earlier releases did, since core-04 defines no `redacted_strings`.
+  keyed pseudonyms, since core-04 defines no `redacted_strings`. One key gives a number, a name,
+  an address and a Call-ID the pseudonym that earlier releases gave it.
 
 The draft leaves two points open. sipnab settles each as vcon-server 0.5.0 does,
 so the store reads what sipnab writes the way sipnab means it:
@@ -464,6 +470,90 @@ so the store reads what sipnab writes the way sipnab means it:
 - **The registry of types.** The draft asks IANA for a registry the working group
   has not created. sipnab writes only the ten values of section 4.8.2 and uses three
   of them. vcon-server writes the same ten and reads a value it does not know as `UNSPECIFIED`.
+
+#### What redaction keeps
+
+A value stays only when it is on sipnab's list. sipnab replaces or removes everything
+else, so a header, a parameter or an SDP attribute that it has never seen
+does not pass through. This holds for `0.5.0` and `0.4.0`.
+
+These parts of the container stay:
+
+| Stays | What sipnab replaces or removes beside it |
+|---|---|
+| Method, status code, SIP version | A method sipnab does not know |
+| `CSeq`, `RSeq`, `RAck` and `sip_cseq` up to six digits | The start of a longer series, which can be a telephone number: sipnab writes another number and keeps the steps |
+| A standard reason text, such as `Busy Here` or `Normal call clearing` | Any other reason text |
+| Time of each message, start and duration of the call | -- |
+| Transport and ports | Addresses and host names |
+| The form of a URI: scheme, `transport`, `lr`, `user=phone` | User, password, host, and each parameter and header sipnab does not know |
+| `verstat`, and the `result` and `attestation` of the STIR report | The PASSporT, `orig_tn` and `dest_tn` |
+| The product a `User-Agent` names, when sipnab knows it | Its version and the text after it |
+| Which message came from which party, `disposition`, transfers, holds | Names and numbers of the parties, `campaign`, `skill`, `interaction_id` |
+| Numbers of the diagnosis and the media quality | The SSRC of a stream, `hints`, `mos_note` and `media_note`, whose text quotes the call |
+| The position of a frame in the capture | The path of the capture file and the hash of the frame |
+| The time in the first 48 bits of the `uuid` | The rest of the `uuid`, except the bits of a [`uuid_domain`](config-reference.md#sections) |
+| The names of your rules and filters in `tags` | -- |
+
+sipnab removes the following and leaves no reference:
+
+- message bodies (`body`), so the text of a MESSAGE, a location (PIDF-LO), a contact card (`text/vcard`), SIPREC metadata and ISUP,
+- key presses (`keydown`, `keyup`),
+- audio, and the text of a text dialog,
+- the attachments of [`sip_messages`](#the-invite-and-the-final-response),
+- every attachment and analysis that is not sipnab's own.
+
+Of an SDP body these lines stay:
+
+| Line | Stays | What sipnab replaces |
+|---|---|---|
+| `v=`, `b=`, `t=0 0` | A number up to six digits | A longer number, and any other `t=` |
+| `m=` | Media, port, protocol, and each format that is static or has an `rtpmap` | A word or a format sipnab does not know |
+| `o=` | The form; the version counts from 0 | User, session number and address |
+| `c=` | The form, and the hold address `0.0.0.0` | The address |
+| `a=` | Direction, `rtpmap`, `fmtp`, `ptime`, `rtcp`, `setup`, `group`, `mid`, T.38, and the ports and types of a candidate | Addresses, SSRCs, candidate priorities, `cname`, `label`, fingerprints, `ice-ufrag` and every attribute sipnab does not know |
+| `a=crypto`, `a=ice-pwd`, `a=key-mgmt`, `k=` | The name of the line | `[redacted]` stands for the key |
+| `s=`, `i=`, `u=`, `e=`, `p=`, `r=`, `z=` | The letter | The text |
+
+Of a header these parts stay. Where a row says that words stay, sipnab replaces a
+word it does not know:
+
+<!-- Generated: header_table() in src/output/redact/allow.rs. A test compares the two. -->
+
+| What stays | Headers |
+|---|---|
+| Words sipnab knows; parameters: `q`, `charset`, `boundary`, `version`, `base`, `type` | `Accept`, `Content-Type` |
+| The form of each address, the port and the parameters sipnab knows | `Accept-Contact`, `Alert-Info`, `Call-Info`, `Contact`, `Diversion`, `Error-Info`, `From`, `History-Info`, `P-Asserted-Identity`, `P-Associated-URI`, `P-Called-Party-ID`, `P-Preferred-Identity`, `P-Served-User`, `Path`, `Record-Route`, `Refer-To`, `Referred-By`, `Reject-Contact`, `Remote-Party-ID`, `Reply-To`, `Route`, `Service-Route`, `To` |
+| Words sipnab knows; parameters: `q` | `Accept-Encoding` |
+| Which values are equal | `Accept-Language`, `Accept-Resource-Priority`, `Additional-Identity`, `Attestation-Info`, `Cellular-Network-Info`, `Content-ID`, `Content-Language`, `DC-Info`, `Encryption`, `Feature-Caps`, `Geolocation`, `Geolocation-Error`, `Hide`, `Identity`, `Identity-Info`, `Organization`, `Origination-Id`, `P-Access-Network-Info`, `P-Asserted-Service`, `P-DCS-Billing-Info`, `P-DCS-LAES`, `P-DCS-OSPS`, `P-DCS-Redirect`, `P-DCS-Trace-Party-ID`, `P-Preferred-Service`, `P-Private-Network-Indication`, `P-Profile-Key`, `P-Refused-URI-List`, `P-User-Database`, `P-Visited-Network-ID`, `Permission-Missing`, `Policy-Contact`, `Policy-ID`, `Priority-Share`, `Priority-Verstat`, `Reason-Phrase`, `Refer-Events-At`, `Relayed-Charge`, `Resource-Priority`, `Resource-Share`, `Response-Key`, `Response-Source`, `Restoration-Info`, `Security-Client`, `Security-Server`, `Security-Verify`, `Service-Interact-Info`, `SIP-ETag`, `SIP-If-Match`, `Subject`, `Suppress-If-Match`, `Timestamp`, `Trigger-Consent`, `User-to-User` |
+| Words sipnab knows | `Allow`, `Content-Encoding`, `Geolocation-Routing`, `Info-Package`, `MIME-Version`, `P-Answer-State`, `P-Early-Media`, `Priority`, `Proxy-Require`, `Recv-Info`, `Refer-Sub`, `Request-Disposition`, `Require`, `Supported`, `Unsupported` |
+| Words sipnab knows; parameters: `id`, `call-id`, `to-tag`, `from-tag`, `include-session-description` | `Allow-Events`, `Event` |
+| Words sipnab knows; parameters: `require` | `Answer-Mode`, `Priv-Answer-Mode` |
+| None: sipnab removes the header | `Authentication-Info`, `Authorization`, `P-Media-Authorization`, `Proxy-Authenticate`, `Proxy-Authentication-Info`, `Proxy-Authorization`, `WWW-Authenticate` |
+| The `@` | `Call-ID`, `In-Reply-To` |
+| Words sipnab knows; parameters: `handling` | `Content-Disposition` |
+| The number, up to six digits | `Content-Length`, `Expires`, `Flow-Timer`, `Max-Breadth`, `Min-Expires`, `Min-SE` |
+| Numbers up to six digits, the steps of longer ones, and a method sipnab knows | `CSeq`, `RAck` |
+| The date | `Date` |
+| The `@`; parameters: `to-tag`, `from-tag`, `local-tag`, `remote-tag`, `early-only` | `Join`, `Replaces`, `Target-Dialog` |
+| The number, up to three digits | `Max-Forwards` |
+| Parameters: `ccf`, `ecf`, `ccf-2`, `ecf-2` | `P-Charging-Function-Addresses` |
+| The parameters sipnab knows, `void` and the hop numbers | `P-Charging-Vector` |
+| Parameters: `header`, `session`, `user`, `none`, `critical`, `id`, `history`, `off`, `full` | `Privacy` |
+| Words sipnab knows; parameters: `cause`, `text`, `location` | `Reason` |
+| The seconds and `duration` | `Retry-After` |
+| The number up to six digits, and the steps of a longer one | `RSeq` |
+| The product, if sipnab knows it | `Server`, `User-Agent` |
+| The number, up to six digits; parameters: `refresher` | `Session-Expires` |
+| A nil UUID; parameters: `remote`, `logme` | `Session-ID` |
+| Words sipnab knows; parameters: `expires`, `retry-after`, `reason` | `Subscription-State` |
+| The protocol and the port; parameters: `branch`, `received`, `rport`, `maddr`, `ttl`, `alias`, `keep`, `comp` | `Via` |
+| The code, the port and a standard text | `Warning` |
+| Which lines are equal, under the name `X-Redacted` | Every other header |
+
+**What a reader can still learn.** The times, the duration, the ports, the products
+and numbers up to six digits stay. Somebody who has another record of the
+same call can match the two. `--redact-keep-prefix` leaves digits of each number.
 
 ## Write calls by rule
 
@@ -2269,17 +2359,17 @@ beyond the first 180 characters. They still get two names:
 - The readable part of the name can match.
 - The SHA-256 suffix differs.
 
-**With `--redact`, the name comes from the keyed pseudonym of the Call-ID.**
+**With `--redact`, the name is `<uuid>.vcon.json`, with the redacted `uuid`.**
 
 - So the original Call-ID and the host address inside it appear in none of these:
   - the spool,
   - the `--vcon-digest` lines,
   - the forwarder's `delivered/` and `failed/` directories and log lines.
-- In a `0.4.0` container the name matches the pseudonym the container carries in `sip_call_id`.
-  A `0.5.0` container carries references there, which every container numbers from 1,
-  so the name does not match them.
+- The name matches the `uuid` inside the container. Releases before 0.6.1 made
+  the name from a pseudonym of the Call-ID, which joined the calls of one host.
 - With the same `--redact-key-file`, a re-export produces the same
   name and overwrites the file.
+- An encrypted or signed container has its `uuid` as its name with or without `--redact`.
 
 **A container is complete when it appears.** There is no partial state, no
 lock file and no sentinel to wait for. Read it, forward it, delete it.
@@ -2594,6 +2684,8 @@ syntax = "0.4.0"
     of the run, and the `parties` of a recording of two channels. 0.5.295 left
     `parties` out when it could not attribute a channel, against section 4.3.4
     of the draft.
+  - A `--redact` export differs on purpose: 0.5.295 left identities in it
+    ([Redact a container](#redact-a-container)).
 - **This is a deprecated setting.** sipnab logs one warning at startup when
   it finds the key, and a later release removes it. Delete the key once your
   store accepts `0.5.0`.
@@ -4281,8 +4373,8 @@ interaction_id_header = "X-Interaction-ID"
 - A header the call never carried, or one with no value, leaves its parameter absent.
 - The values go on the first Dialog Object, the signaling one.
 - A key that is not a SIP header name, such as one holding a space or a colon, refuses the run.
-- `--redact` turns `interaction_id` into a reference of type `UNSPECIFIED`, and sweeps `campaign` and `skill` as free text.
-  In a `0.4.0` container it is a keyed token instead, so two containers of one interaction still match.
+- `--redact` turns each of the three into a reference of type `UNSPECIFIED`.
+  In a `0.4.0` container each is a keyed token instead, so two containers of one interaction still match.
 - The parameter is `interaction_id`, as section 3.2.3 spells it.
   vcon-lib's list of Dialog parameters spells it `interaction`, so a vcon-lib reader that filters on that list drops it.
 
@@ -4372,7 +4464,7 @@ Its body follows the trace format of [section 6.2.1](https://datatracker.ietf.or
     A body that is not UTF-8 is base64url text, with `body_encoding: "base64url"`.
 - Under `--redact`, no message keeps `body` or `body_encoding`.
   - A body can be the conversation itself, such as the text of a SIP MESSAGE.
-  - The SDP is still in `sdp`, which redaction rewrites like every other field.
+  - The SDP is still in `sdp`, [redacted](#what-redaction-keeps).
 - A container that holds several legs moves each message's `party` with the rest of the party indices.
 
 ### The INVITE and the final response

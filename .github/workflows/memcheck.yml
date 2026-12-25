@@ -16,11 +16,14 @@ on:
     # `branches` keeps a tag push out: GitHub does not evaluate `paths` for
     # one, so without it every release tag started this workflow.
     branches: [main]
-    paths:
+    paths: &checked-paths
       - '.github/workflows/memcheck.yml'
       - 'ops/memcheck/**'
       - 'scripts/memcheck-workloads.sh'
       - 'scripts/memcheck-verdict.py'
+  pull_request:
+    branches: [main]
+    paths: *checked-paths
 
 permissions:
   contents: read
@@ -29,7 +32,41 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # On a push to main: did the merged pull request run this workflow on this
+  # very tree? Then every other job here is skipped, and this job's summary
+  # names the pull request and its head. Whatever is not proven runs as it
+  # always did (scripts/main-push-proof.py).
+  main-proof:
+    if: github.event_name == 'push'
+    # Two or three reads of GitHub, and up to 3 minutes for GitHub to list the
+    # pull request of a merge made seconds ago.
+    timeout-minutes: 10
+    name: Main push proof (Memcheck)
+    runs-on: ubuntu-24.04
+    # Reads only: the pull request, its head's checks, statuses and runs.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+      actions: read
+    outputs:
+      proven: ${{ steps.proof.outputs.proven }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Ask whether the pull request proved this tree
+        id: proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/main-push-proof.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --workflow memcheck.yml
+
   memcheck:
+    needs: main-proof
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     name: Valgrind memcheck
     # A heavy, repeatable check that runs on a push touching its own files,
     # on a schedule or by hand, never per pull request.

@@ -233,7 +233,7 @@ fn the_extra_dimensions_work_and_an_unknown_one_exits_2() -> Result<(), TestErro
     assert_eq!(run.code, Some(2), "stderr:\n{}", run.stderr);
     assert!(
         run.stderr
-            .contains("cannot group by 'bogus'; one of: state, ")
+            .contains("cannot group by '...'; one of: state, ")
             && run.stderr.contains("to_domain, hour, next_hop")
             && run.stderr.contains("narrow with --filter"),
         "stderr:\n{}",

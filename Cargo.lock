@@ -4266,7 +4266,7 @@ checksum = "b2aa850e253778c88a04c3d7323b043aeda9d3e30d5971937c1855769763678e"
 
 [[package]]
 name = "sipnab"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "aes",
  "ahash",
@@ -4320,6 +4320,7 @@ dependencies = [
  "ring",
  "rmcp",
  "rsa",
+ "rustix",
  "rustls",
  "rustls-webpki",
  "scitt",
@@ -4382,12 +4383,12 @@ dependencies = [
 
 [[package]]
 name = "sipnab-common"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
  "chrono",
- "libc",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

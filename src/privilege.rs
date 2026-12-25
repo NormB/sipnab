@@ -265,33 +265,32 @@ pub fn capture_effective(effective: u64, permitted: u64) -> Option<u64> {
     (want != effective).then_some(want)
 }
 
-/// `struct __user_cap_header_struct` for `capget(2)` and `capset(2)`.
+/// Empty the calling thread's effective, permitted and inheritable capability
+/// sets. Lowering a set needs no privilege.
+///
+/// # Errors
+///
+/// `capset(2)` fails.
 #[cfg(target_os = "linux")]
-#[repr(C)]
-pub(crate) struct CapHeader {
-    /// [`CAP_VERSION_3`].
-    pub(crate) version: u32,
-    /// 0 for the calling thread.
-    pub(crate) pid: libc::c_int,
+pub(crate) fn empty_capability_sets() -> std::io::Result<()> {
+    use rustix::thread::{CapabilitySet, CapabilitySets, set_capabilities};
+    let empty = CapabilitySet::empty();
+    Ok(set_capabilities(
+        None,
+        CapabilitySets {
+            effective: empty,
+            permitted: empty,
+            inheritable: empty,
+        },
+    )?)
 }
 
-/// `struct __user_cap_data_struct`: 32 bits of each set. Version 3 uses two,
-/// low bits first.
+/// The calling thread's capability sets.
 #[cfg(target_os = "linux")]
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct CapData {
-    /// The effective set.
-    pub(crate) effective: u32,
-    /// The permitted set.
-    pub(crate) permitted: u32,
-    /// The inheritable set.
-    pub(crate) inheritable: u32,
+fn capability_sets() -> Result<rustix::thread::CapabilitySets> {
+    rustix::thread::capabilities(None)
+        .map_err(|e| anyhow::anyhow!("capget failed: {}", std::io::Error::from(e)))
 }
-
-/// `_LINUX_CAPABILITY_VERSION_3`: two [`CapData`], 64 capability bits.
-#[cfg(target_os = "linux")]
-pub(crate) const CAP_VERSION_3: u32 = 0x2008_0522;
 
 /// Raise the capture capabilities this thread is permitted into its
 /// effective set, and return the new effective set, or `None` when nothing
@@ -315,49 +314,15 @@ pub(crate) const CAP_VERSION_3: u32 = 0x2008_0522;
 pub fn raise_capture_capabilities() -> Result<Option<u64>> {
     #[cfg(target_os = "linux")]
     {
-        let mut header = CapHeader {
-            version: CAP_VERSION_3,
-            pid: 0,
-        };
-        let mut data = [CapData::default(); 2];
-        // SAFETY: capget(2) writes exactly two version-3 data structs, laid
-        // out as the kernel declares them (repr(C), three u32), into `data`,
-        // which lives on this frame for the call.
-        let rc = unsafe {
-            libc::syscall(
-                libc::SYS_capget,
-                std::ptr::addr_of_mut!(header),
-                data.as_mut_ptr(),
-            )
-        };
-        if rc != 0 {
-            bail!("capget failed: {}", std::io::Error::last_os_error());
-        }
-        let join = |lo: u32, hi: u32| u64::from(lo) | (u64::from(hi) << 32);
-        let effective = join(data[0].effective, data[1].effective);
-        let permitted = join(data[0].permitted, data[1].permitted);
-        let Some(want) = capture_effective(effective, permitted) else {
+        let mut sets = capability_sets()?;
+        let Some(want) = capture_effective(sets.effective.bits(), sets.permitted.bits()) else {
             return Ok(None);
         };
-        // The truncating casts are the split into the low and high 32 bits.
-        data[0].effective = want as u32;
-        data[1].effective = (want >> 32) as u32;
-        header.version = CAP_VERSION_3;
-        header.pid = 0;
-        // SAFETY: capset(2) reads one header and two version-3 data structs,
-        // laid out as above and live for the call. The permitted and
-        // inheritable sets are written back as read; only effective bits
-        // that are already permitted are added.
-        let rc = unsafe {
-            libc::syscall(
-                libc::SYS_capset,
-                std::ptr::addr_of_mut!(header),
-                data.as_ptr(),
-            )
-        };
-        if rc != 0 {
-            bail!("capset failed: {}", std::io::Error::last_os_error());
-        }
+        // The permitted and inheritable sets are written back as read; only
+        // effective bits that are already permitted are added.
+        sets.effective = rustix::thread::CapabilitySet::from_bits_retain(want);
+        rustix::thread::set_capabilities(None, sets)
+            .map_err(|e| anyhow::anyhow!("capset failed: {}", std::io::Error::from(e)))?;
         Ok(Some(want))
     }
     #[cfg(not(target_os = "linux"))]
@@ -405,63 +370,16 @@ pub fn shed_thread_capabilities() -> Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: PR_CAP_AMBIENT_CLEAR_ALL takes no pointers; lowering the
-        // ambient set needs no privilege.
-        let rc = unsafe {
-            libc::prctl(
-                libc::PR_CAP_AMBIENT,
-                libc::PR_CAP_AMBIENT_CLEAR_ALL,
-                0,
-                0,
-                0,
-            )
-        };
-        if rc != 0 {
-            bail!(
+        rustix::thread::clear_ambient_capability_set().map_err(|e| {
+            anyhow::anyhow!(
                 "clearing the ambient capability set failed: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-        let mut header = CapHeader {
-            version: CAP_VERSION_3,
-            pid: 0,
-        };
-        let empty = [CapData::default(); 2];
-        // SAFETY: capset(2) reads one header and two version-3 data structs,
-        // laid out as the kernel declares them (repr(C), three u32), live on
-        // this frame for the call. Lowering every set needs no privilege.
-        let rc = unsafe {
-            libc::syscall(
-                libc::SYS_capset,
-                std::ptr::addr_of_mut!(header),
-                empty.as_ptr(),
+                std::io::Error::from(e)
             )
-        };
-        if rc != 0 {
-            bail!(
-                "emptying the capability sets failed: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-        let mut read = [CapData::default(); 2];
-        header.version = CAP_VERSION_3;
-        header.pid = 0;
-        // SAFETY: capget(2) writes exactly two version-3 data structs into
-        // `read`, laid out as above and live for the call.
-        let rc = unsafe {
-            libc::syscall(
-                libc::SYS_capget,
-                std::ptr::addr_of_mut!(header),
-                read.as_mut_ptr(),
-            )
-        };
-        if rc != 0 {
-            bail!("capget failed: {}", std::io::Error::last_os_error());
-        }
-        let held = read
-            .iter()
-            .any(|d| d.effective != 0 || d.permitted != 0 || d.inheritable != 0);
-        if held {
+        })?;
+        empty_capability_sets()
+            .map_err(|e| anyhow::anyhow!("emptying the capability sets failed: {e}"))?;
+        let left = capability_sets()?;
+        if !(left.effective | left.permitted | left.inheritable).is_empty() {
             bail!("a capability set is not empty after emptying it");
         }
         tracing::debug!("capability sets emptied for this thread");
@@ -702,8 +620,7 @@ pub fn read_private_file(
 
 /// Check if the current process is running as root (UID 0).
 pub fn is_root() -> bool {
-    // SAFETY: getuid() is always safe — it reads kernel state and cannot fail.
-    unsafe { libc::getuid() == 0 }
+    rustix::process::getuid().is_root()
 }
 
 /// Whether key material is resident in unswappable memory, and why not.
@@ -742,13 +659,9 @@ pub enum MemoryLock {
 pub fn lock_key_memory() -> MemoryLock {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: mlockall takes a flags word and touches no memory we own.
-        let rc = unsafe { libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) };
-        memory_lock_outcome(if rc == 0 {
-            Ok(())
-        } else {
-            Err(std::io::Error::last_os_error())
-        })
+        use rustix::mm::{MlockAllFlags, mlockall};
+        let locked = mlockall(MlockAllFlags::CURRENT | MlockAllFlags::FUTURE);
+        memory_lock_outcome(locked.map_err(Into::into))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -828,88 +741,91 @@ pub fn disable_core_dumps() -> Result<()> {
 pub fn make_undumpable() -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: prctl with PR_SET_DUMPABLE is a simple flag toggle;
-        // the trailing arguments are unused but required by the syscall ABI.
-        unsafe {
-            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 {
-                let e = std::io::Error::last_os_error();
-                return Err(std::io::Error::new(
-                    e.kind(),
-                    format!("prctl(PR_SET_DUMPABLE, 0) failed: {e}"),
-                ));
-            }
-        }
+        use rustix::process::{DumpableBehavior, set_dumpable_behavior};
+        set_dumpable_behavior(DumpableBehavior::NotDumpable)
+            .map_err(|e| failed("prctl(PR_SET_DUMPABLE, 0)", e))
     }
 
     #[cfg(target_os = "macos")]
     {
-        // SAFETY: setrlimit with RLIMIT_CORE and a zeroed rlimit struct
-        // disables core dumps. The struct is valid for the duration of the call.
-        unsafe {
-            let rlimit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::setrlimit(libc::RLIMIT_CORE, &rlimit) != 0 {
-                let e = std::io::Error::last_os_error();
-                return Err(std::io::Error::new(
-                    e.kind(),
-                    format!("setrlimit(RLIMIT_CORE, 0) failed: {e}"),
-                ));
-            }
-        }
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        setrlimit(Resource::Core, none).map_err(|e| failed("setrlimit(RLIMIT_CORE, 0)", e))
     }
 
     // Neither arm compiled in: nothing was done, so nothing may be claimed.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    return Err(std::io::Error::new(
+    Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "making a process undumpable is not implemented for this platform",
-    ));
-
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    Ok(())
+    ))
 }
 
-/// Resolve a username to its UID and primary GID via the system password database.
-///
-/// Uses the reentrant `getpwnam_r` (caller-owned `passwd` + scratch buffer)
-/// rather than `getpwnam`, which returns a pointer into a shared static buffer
-/// that a concurrent `getpwnam`/`getpwuid` on another thread can overwrite
-/// between the lookup and reading the fields. Production resolution happens once
-/// at single-threaded startup, but the reentrant call is correct regardless.
-pub(crate) fn resolve_user(username: &str) -> Result<(u32, u32)> {
-    // Initial scratch-buffer size for the string fields; grow on ERANGE.
-    // SAFETY: `sysconf` takes no pointers and only reads a system constant.
-    let initial: usize = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
-        n if n > 0 => n as usize,
-        _ => 16_384,
-    };
-    resolve_user_with_buffer(username, initial)
+/// The error of the system call `call`, with its name in front.
+fn failed(call: &str, errno: rustix::io::Errno) -> std::io::Error {
+    let e = std::io::Error::from(errno);
+    std::io::Error::new(e.kind(), format!("{call} failed: {e}"))
 }
 
-/// [`resolve_user`], starting from a scratch buffer of `initial` bytes.
-///
-/// The starting size is an argument because it comes from `sysconf`, and on
-/// every real host it is large enough that the ERANGE growth below never runs.
-/// A test hands in one byte to prove the growth does.
-fn resolve_user_with_buffer(username: &str, initial: usize) -> Result<(u32, u32)> {
-    let c_user = std::ffi::CString::new(username)
-        .map_err(|_| anyhow::anyhow!("Username '{}' contains a null byte", username))?;
+/// An entry of the system password database.
+pub(crate) struct Account {
+    /// The user id.
+    pub(crate) uid: u32,
+    /// The primary group id.
+    pub(crate) gid: u32,
+    /// The login name.
+    pub(crate) name: String,
+}
 
+/// What [`account`] looks an entry up by.
+#[derive(Clone, Copy)]
+pub(crate) enum AccountKey<'a> {
+    /// The login name.
+    Name(&'a std::ffi::CStr),
+    /// The user id.
+    Uid(u32),
+}
+
+/// The scratch buffer a lookup starts with, for the strings of the entry:
+/// what glibc's `sysconf(_SC_GETPW_R_SIZE_MAX)` answers. An entry that needs
+/// more makes it grow.
+const ACCOUNT_BUFFER: usize = 1024;
+
+/// The password-database entry for `key`, or `None` when there is none.
+///
+/// # Errors
+///
+/// The error number the lookup returned.
+pub(crate) fn account(key: AccountKey<'_>) -> std::result::Result<Option<Account>, i32> {
+    account_with_buffer(key, ACCOUNT_BUFFER)
+}
+
+/// [`account`], starting from a scratch buffer of `initial` bytes, so that a
+/// test can start with one too small for any entry.
+///
+/// Uses the reentrant `getpwnam_r` and `getpwuid_r` (caller-owned `passwd` +
+/// scratch buffer): the other forms return a pointer into a shared static
+/// buffer that a concurrent lookup on another thread can overwrite between
+/// the lookup and reading the fields.
+fn account_with_buffer(
+    key: AccountKey<'_>,
+    initial: usize,
+) -> std::result::Result<Option<Account>, i32> {
     let mut buf_len = initial;
 
     loop {
-        // SAFETY: `libc::passwd` is a plain-old-data C struct for which
-        // all-zero bytes is a valid (if meaningless) value; `getpwnam_r`
-        // below overwrites it before any field is read.
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut pwd = std::mem::MaybeUninit::<libc::passwd>::uninit();
         let mut buf = vec![0 as libc::c_char; buf_len];
         let mut result: *mut libc::passwd = std::ptr::null_mut();
 
-        // SAFETY: `getpwnam_r` writes the entry into our owned `pwd` and the
-        // string fields into our owned `buf`; on success `result` is set to
-        // `&pwd`. We copy out only the scalar uid/gid before `pwd` drops.
+        // SAFETY: the call writes the entry into our owned `pwd` and the
+        // string fields into our owned `buf`, whose length is passed; on
+        // success `result` is set to `&pwd`, else to null. The name in `key`
+        // is NUL-terminated and outlives the call. On libc: only the C
+        // library reads the password database (NSS).
         //
         // `_r` makes this reentrant with respect to its own buffers, but that
         // is NOT the same as being safe to call first from a multithreaded
@@ -920,38 +836,60 @@ fn resolve_user_with_buffer(username: &str, initial: usize) -> Result<(u32, u32)
         // privilege drop, before any thread is spawned, which is why the
         // deadlock has only ever been seen in the test harness.
         let ret = unsafe {
-            libc::getpwnam_r(
-                c_user.as_ptr(),
-                &mut pwd,
-                buf.as_mut_ptr(),
-                buf_len,
-                &mut result,
-            )
+            let (pwd, buf) = (pwd.as_mut_ptr(), buf.as_mut_ptr());
+            match key {
+                AccountKey::Name(name) => {
+                    libc::getpwnam_r(name.as_ptr(), pwd, buf, buf_len, &mut result)
+                }
+                AccountKey::Uid(uid) => libc::getpwuid_r(uid, pwd, buf, buf_len, &mut result),
+            }
         };
 
         if ret == libc::ERANGE && buf_len < (1 << 20) {
             buf_len *= 2; // buffer too small — retry larger
             continue;
         }
-        // "Not found" arrives two ways, both POSIX-sanctioned: glibc's files
-        // backend returns 0 with a null result, while NSS modules such as
-        // sss/systemd surface ENOENT (or ESRCH) as the return value.
-        if result.is_null() && (ret == 0 || ret == libc::ENOENT || ret == libc::ESRCH) {
-            bail!(
-                "User '{}' not found. Create it with \
-                 'useradd -r -s /usr/sbin/nologin {}' or use --user <name>",
-                username,
-                username
-            );
+        if ret != 0 || result.is_null() {
+            // "Not found" arrives two ways, both POSIX-sanctioned: glibc's
+            // files backend returns 0 with a null result, while NSS modules
+            // such as sss/systemd surface ENOENT (or ESRCH) as the return
+            // value.
+            let not_found = result.is_null() && matches!(ret, 0 | libc::ENOENT | libc::ESRCH);
+            return if not_found { Ok(None) } else { Err(ret) };
         }
-        if ret != 0 {
-            bail!(
-                "Failed to resolve user '{}': {}",
-                username,
-                std::io::Error::from_raw_os_error(ret)
-            );
-        }
-        return Ok((pwd.pw_uid, pwd.pw_gid));
+        // SAFETY: the lookup succeeded, so it filled in `pwd`, and `pw_name`
+        // is a NUL-terminated string in `buf`. Both are alive here, and the
+        // name is copied out.
+        return Ok(Some(unsafe {
+            let entry = pwd.assume_init();
+            Account {
+                uid: entry.pw_uid,
+                gid: entry.pw_gid,
+                name: std::ffi::CStr::from_ptr(entry.pw_name)
+                    .to_string_lossy()
+                    .into_owned(),
+            }
+        }));
+    }
+}
+
+/// Resolve a username to its UID and primary GID via the system password database.
+pub(crate) fn resolve_user(username: &str) -> Result<(u32, u32)> {
+    let c_user = std::ffi::CString::new(username)
+        .map_err(|_| anyhow::anyhow!("Username '{}' contains a null byte", username))?;
+    match account(AccountKey::Name(&c_user)) {
+        Ok(Some(found)) => Ok((found.uid, found.gid)),
+        Ok(None) => bail!(
+            "User '{}' not found. Create it with \
+             'useradd -r -s /usr/sbin/nologin {}' or use --user <name>",
+            username,
+            username
+        ),
+        Err(errno) => bail!(
+            "Failed to resolve user '{}': {}",
+            username,
+            std::io::Error::from_raw_os_error(errno)
+        ),
     }
 }
 
@@ -1028,6 +966,9 @@ fn drop_supplementary_groups() -> Result<()> {
     // SAFETY: a null pointer is valid when ngroups is 0. What the call MEANS is
     // platform-specific — an empty list on Linux, a one-entry list holding GID 0
     // on Darwin — but neither reads nor writes memory through the pointer.
+    //
+    // On libc, as `setgid` and `setuid` below: the C library changes every
+    // thread of the process, and rustix only the thread that calls.
     unsafe {
         if libc::setgroups(0, std::ptr::null()) != 0 {
             bail!("setgroups failed: {}", std::io::Error::last_os_error());
@@ -1040,6 +981,7 @@ fn drop_supplementary_groups() -> Result<()> {
 fn set_gid(gid: u32) -> Result<()> {
     // SAFETY: setgid changes the process group ID. We call it while still
     // running as root (before dropping UID), so it has permission to succeed.
+    // On libc for the reason `drop_supplementary_groups` gives.
     unsafe {
         if libc::setgid(gid) != 0 {
             bail!(
@@ -1056,7 +998,8 @@ fn set_gid(gid: u32) -> Result<()> {
 fn set_uid(uid: u32) -> Result<()> {
     // SAFETY: setuid changes the process user ID. After this call, the
     // process permanently loses root privileges (on Linux, all saved-set
-    // UIDs are also changed when called by root).
+    // UIDs are also changed when called by root). On libc for the reason
+    // `drop_supplementary_groups` gives.
     unsafe {
         if libc::setuid(uid) != 0 {
             bail!(
@@ -1177,19 +1120,12 @@ fn status_for_hint(
 /// The `prctl` failing, or the flag reading back clear afterwards.
 #[cfg(target_os = "linux")]
 fn set_no_new_privs() -> Result<()> {
-    // SAFETY: prctl with PR_SET_NO_NEW_PRIVS is a one-way flag —
-    // once set, it cannot be unset. Trailing args are unused.
-    unsafe {
-        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-            bail!(
-                "prctl(PR_SET_NO_NEW_PRIVS, 1) failed: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
-    // SAFETY: the read form takes no pointers and cannot fail for a flag the
-    // kernel just accepted; a negative return is treated as "not set" below.
-    let readback = unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
+    // A one-way flag: once set, it cannot be unset.
+    rustix::thread::set_no_new_privs(true)
+        .map_err(|e| failed("prctl(PR_SET_NO_NEW_PRIVS, 1)", e))?;
+    // The read cannot fail for a flag the kernel just accepted; a failure is
+    // "not set" all the same.
+    let readback = rustix::thread::no_new_privs().map_or(-1, i32::from);
     if readback != 1 {
         bail!(
             "prctl(PR_SET_NO_NEW_PRIVS, 1) reported success but the flag reads \
@@ -1215,23 +1151,9 @@ pub fn do_chroot(dir: &std::path::Path) -> Result<()> {
     let dir_c = std::ffi::CString::new(dir_str)
         .map_err(|_| anyhow::anyhow!("chroot path contains null byte"))?;
 
-    // SAFETY: chroot changes the root directory of the process. The CString
-    // is valid for the duration of the call.
-    unsafe {
-        if libc::chroot(dir_c.as_ptr()) != 0 {
-            bail!(
-                "chroot({}) failed: {}",
-                dir.display(),
-                std::io::Error::last_os_error()
-            );
-        }
-        if libc::chdir(c"/".as_ptr()) != 0 {
-            bail!(
-                "chdir(/) after chroot failed: {}",
-                std::io::Error::last_os_error()
-            );
-        }
-    }
+    rustix::process::chroot(&dir_c)
+        .map_err(|e| failed(&format!("chroot({})", dir.display()), e))?;
+    rustix::process::chdir(c"/").map_err(|e| failed("chdir(/) after chroot", e))?;
 
     tracing::info!("Chrooted to {}", dir.display());
     Ok(())
@@ -1239,15 +1161,13 @@ pub fn do_chroot(dir: &std::path::Path) -> Result<()> {
 
 /// Verify that the process is now running with the expected UID and GID.
 fn verify_dropped(expected_uid: u32, expected_gid: u32) -> Result<()> {
-    // SAFETY: getuid/getgid/geteuid/getegid are always safe read-only syscalls.
-    let held = unsafe {
-        (
-            libc::getuid(),
-            libc::getgid(),
-            libc::geteuid(),
-            libc::getegid(),
-        )
-    };
+    use rustix::process::{getegid, geteuid, getgid, getuid};
+    let held = (
+        getuid().as_raw(),
+        getgid().as_raw(),
+        geteuid().as_raw(),
+        getegid().as_raw(),
+    );
     check_dropped_ids(expected_uid, expected_gid, held)
 }
 
@@ -1714,8 +1634,7 @@ mod tests {
                      (VmLck {before} kB -> {after} kB); key material could still \
                      reach swap"
                 );
-                // SAFETY: releasing what this test pinned; no memory is freed.
-                unsafe { libc::munlockall() };
+                rustix::mm::munlockall()?;
             }
             MemoryLock::Unlocked(reason) => {
                 assert!(
@@ -2272,6 +2191,14 @@ mod tests {
         )
     }
 
+    /// The real user and group id of this process.
+    fn own_ids() -> (u32, u32) {
+        (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        )
+    }
+
     /// The post-drop verification rejects ids that are not the ones asked for.
     ///
     /// `verify_dropped` is the last line of defense: it is what would catch a
@@ -2281,8 +2208,7 @@ mod tests {
     /// compares rather than always returning `Ok`.
     #[test]
     fn verify_dropped_rejects_ids_that_are_not_the_ones_requested() -> Result<(), TestError> {
-        // SAFETY: getuid/getgid are read-only syscalls that cannot fail.
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let (uid, gid) = own_ids();
         // Pick a target this process demonstrably does not have.
         let (wrong_uid, wrong_gid) = (uid.wrapping_add(1), gid.wrapping_add(1));
         let msg = verify_dropped(wrong_uid, wrong_gid)
@@ -2305,8 +2231,7 @@ mod tests {
     /// rejection above is a real comparison and not a blanket failure.
     #[test]
     fn verify_dropped_accepts_the_ids_the_process_actually_holds() -> Result<(), TestError> {
-        // SAFETY: getuid/getgid are read-only syscalls that cannot fail.
-        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let (uid, gid) = own_ids();
         assert!(
             verify_dropped(uid, gid).is_ok(),
             "a process already holding the target ids has completed the drop"
@@ -2478,9 +2403,12 @@ mod tests {
     /// a user that exists as unresolvable.
     #[test]
     fn a_scratch_buffer_too_small_for_the_entry_grows_until_it_fits() -> Result<(), TestError> {
-        let (uid, _gid) = resolve_user_with_buffer("root", 1)
-            .map_err(|e| format!("a one-byte buffer is grown, not fatal: {e:?}"))?;
-        assert_eq!(uid, 0);
+        for key in [AccountKey::Name(c"root"), AccountKey::Uid(0)] {
+            let found = account_with_buffer(key, 1)
+                .map_err(|e| format!("a one-byte buffer is grown, not fatal: {e}"))?
+                .ok_or("root has an entry")?;
+            assert_eq!((found.uid, found.name.as_str()), (0, "root"));
+        }
         Ok(())
     }
 

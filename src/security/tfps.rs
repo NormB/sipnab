@@ -816,15 +816,8 @@ fn stop_tree(child: &mut std::process::Child) {
     {
         // The child is its own group leader (see `run_bounded`), so its pid
         // names the group; a negative pid kills every member.
-        let pid = child.id();
-        if let Ok(pid) = i32::try_from(pid) {
-            // SAFETY: `kill(2)` with a negative pid signals a process group;
-            // the group is the one this call created, so it cannot name
-            // anything but the peer and its descendants.
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-        }
+        let group = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -914,7 +907,9 @@ fn drain_in_background<R: Read + Send + 'static>(mut pipe: R) -> Drained {
 ///
 /// A message naming what was wrong, for [`TfpsError::Unparseable`].
 fn parse_object<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, String> {
-    serde_json::from_str(text.trim()).map_err(|e| format!("not the agreed JSON object: {e}"))
+    serde_json::from_str(text.trim())
+        .map_err(|e| crate::json_error::problem(&e))
+        .map_err(|e| format!("not the agreed JSON object: {e}"))
 }
 
 /// Parse JSON Lines: one object per line, blank lines skipped.
@@ -932,7 +927,9 @@ fn parse_lines<T: for<'de> Deserialize<'de>>(text: &str) -> Result<Vec<T>, Strin
         if line.trim().is_empty() {
             continue;
         }
-        let row = serde_json::from_str(line).map_err(|e| format!("line {}: {e}", i + 1))?;
+        let row = serde_json::from_str(line)
+            .map_err(|e| crate::json_error::problem(&e))
+            .map_err(|e| format!("line {}: {e}", i + 1))?;
         out.push(row);
     }
     Ok(out)

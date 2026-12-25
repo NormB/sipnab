@@ -18,7 +18,7 @@
 //! password prompt and [`read_to_string_unless_stopped`] use it.
 
 use std::io::{self, Read};
-use std::os::fd::{AsFd, AsRawFd as _, RawFd};
+use std::os::fd::{AsFd, AsRawFd as _, BorrowedFd};
 use std::time::Duration;
 
 /// How long one wait lasts before the caller checks its stop flag again:
@@ -41,24 +41,56 @@ const CHUNK: usize = 64 * 1024;
 /// # Errors
 ///
 /// `poll(2)` failed for a reason other than a signal.
-pub fn poll_one(fd: RawFd, events: libc::c_short, timeout: Duration) -> io::Result<libc::c_short> {
+pub fn poll_one(
+    fd: BorrowedFd<'_>,
+    events: libc::c_short,
+    timeout: Duration,
+) -> io::Result<libc::c_short> {
     let mut pfd = libc::pollfd {
-        fd,
+        fd: fd.as_raw_fd(),
         events,
         revents: 0,
     };
-    let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
-    // SAFETY: `pfd` is one valid pollfd, and the count passed is 1. A
-    // descriptor that is not open is reported as POLLNVAL, not undefined.
-    let ready = unsafe { libc::poll(&mut pfd, 1, millis) };
-    if ready < 0 {
-        let e = io::Error::last_os_error();
-        if e.kind() == io::ErrorKind::Interrupted {
-            return Ok(0);
-        }
-        return Err(e);
+    // SAFETY: `pfd` is one valid pollfd, and the count passed is 1.
+    //
+    // On libc, the one `poll` of the program: rustix waits with `ppoll(2)`,
+    // which on x86_64 is another system call. A `--seccomp enforce` run ends
+    // at a call that is not on its host's list, and a list made with an
+    // earlier version names `poll`.
+    let ready = unsafe { libc::poll(&mut pfd, 1, timeout_millis(timeout)) };
+    // errno is read here, straight after the call, before anything can
+    // overwrite it.
+    let ready = if ready < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(ready)
+    };
+    poll_outcome(ready, pfd.revents)
+}
+
+/// `timeout` in the milliseconds `poll(2)` takes, at most `c_int::MAX`.
+///
+/// The limit is load-bearing: an unchecked cast of a long duration can wrap
+/// to a negative number, and a negative `poll` timeout means "wait forever".
+fn timeout_millis(timeout: Duration) -> libc::c_int {
+    libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX)
+}
+
+/// What [`poll_one`] answers for one `poll(2)`: `ready` is the call's return
+/// value, or the error it failed with, and `revents` what it reported.
+/// Separate because an interrupted call and a failed one cannot be produced
+/// on demand by a real descriptor.
+fn poll_outcome(
+    ready: io::Result<libc::c_int>,
+    revents: libc::c_short,
+) -> io::Result<libc::c_short> {
+    match ready {
+        Ok(0) => Ok(0),
+        Ok(_) => Ok(revents),
+        // A signal arrived: the caller checks its stop flag.
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
+        Err(e) => Err(e),
     }
-    Ok(if ready == 0 { 0 } else { pfd.revents })
 }
 
 /// Read `src` to its end as UTF-8 text, as [`Read::read_to_string`] does,
@@ -77,14 +109,13 @@ pub fn read_to_string_unless_stopped<R: Read + AsFd>(
     src: &mut R,
     stopped: &dyn Fn() -> bool,
 ) -> io::Result<Option<String>> {
-    let fd = src.as_fd().as_raw_fd();
     let mut bytes = Vec::new();
     let mut chunk = vec![0u8; CHUNK];
     loop {
         if stopped() {
             return Ok(None);
         }
-        if poll_one(fd, libc::POLLIN, POLL_INTERVAL)? == 0 {
+        if poll_one(src.as_fd(), libc::POLLIN, POLL_INTERVAL)? == 0 {
             continue;
         }
         // Readable, at its end, or failed: this read does not wait.
@@ -258,12 +289,51 @@ mod tests {
         Ok(())
     }
 
+    /// A duration converts to its milliseconds, and one past `c_int::MAX`
+    /// stops there: a negative number would mean "wait forever".
+    #[test]
+    fn a_timeout_is_clamped_and_never_wraps() {
+        let max = libc::c_int::MAX;
+        for (timeout, millis) in [
+            (Duration::ZERO, 0),
+            (Duration::from_millis(100), 100),
+            (Duration::from_millis(max as u64), max),
+            (Duration::from_millis(max as u64 + 1), max),
+            (Duration::from_millis(u64::MAX), max),
+        ] {
+            assert_eq!(timeout_millis(timeout), millis, "{timeout:?}");
+        }
+    }
+
+    /// A signal and a time-out both answer 0, so the caller checks its stop
+    /// flag; any other failure of `poll` is the kernel's error.
+    #[test]
+    fn an_interrupted_poll_is_a_timeout_and_a_failed_one_an_error() -> TestResult {
+        let errno = |n| Err(io::Error::from_raw_os_error(n));
+        assert_eq!(
+            poll_outcome(errno(libc::EINTR), libc::POLLIN)?,
+            0,
+            "a signal"
+        );
+        assert_eq!(poll_outcome(Ok(0), libc::POLLNVAL)?, 0, "a time-out");
+        assert_eq!(
+            poll_outcome(Ok(1), libc::POLLNVAL)?,
+            libc::POLLNVAL,
+            "what the kernel reported"
+        );
+        let e = poll_outcome(errno(libc::ENOMEM), 0)
+            .err()
+            .ok_or("a failed poll was taken for an answer")?;
+        assert_eq!(e.raw_os_error(), Some(libc::ENOMEM), "the kernel's error");
+        Ok(())
+    }
+
     /// An idle descriptor times out with 0; a readable one reports POLLIN;
     /// one whose writer has gone reports POLLHUP.
     #[test]
     fn poll_one_reports_what_poll_saw() -> TestResult {
         let (reader, mut writer) = std::io::pipe()?;
-        let fd = reader.as_fd().as_raw_fd();
+        let fd = reader.as_fd();
         assert_eq!(poll_one(fd, libc::POLLIN, Duration::ZERO)?, 0, "idle");
         writer.write_all(b"x")?;
         assert_ne!(

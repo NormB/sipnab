@@ -728,9 +728,9 @@ mod mode_tests {
             return Ok(());
         };
         let umask = u32::from_str_radix(&umask.to_string_lossy(), 8)?;
-        // SAFETY: umask has no preconditions; this process runs this one
+        // The umask is the whole process's, and this process runs this one
         // test only (--exact, --test-threads=1).
-        unsafe { libc::umask(umask as libc::mode_t) };
+        rustix::process::umask(rustix::fs::Mode::from_raw_mode(umask as _));
         assert_eq!(
             mode_after_replace(0o664)?,
             0o664,
@@ -937,10 +937,7 @@ mod mode_tests {
     fn a_fifo_at_the_path_gives_a_new_0600_file() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("sipnab.toml");
-        let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
-        // SAFETY: `c_path` is a NUL-terminated path that outlives the call.
-        let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o666) };
-        assert_eq!(rc, 0, "mkfifo: {}", io::Error::last_os_error());
+        crate::test_utils::mkfifo(&path, 0o666)?;
         write_atomic(&path, |w| w.write_all(b"new\n"))?;
         assert_eq!(own_mode(&path)?, (0o600, true), "a new owner-only file");
         Ok(())
@@ -968,11 +965,11 @@ mod mode_tests {
         let probe = dir.path().join("probe");
         std::fs::write(&probe, b"").ok()?;
         let primary = std::fs::metadata(&probe).ok()?.gid();
-        let mut groups = vec![0 as libc::gid_t; 256];
-        // SAFETY: the buffer holds `groups.len()` entries.
-        let count = unsafe { libc::getgroups(groups.len() as libc::c_int, groups.as_mut_ptr()) };
-        groups.truncate(usize::try_from(count).unwrap_or(0));
-        groups.into_iter().find(|g| *g != primary)
+        let groups = rustix::process::getgroups().ok()?;
+        groups
+            .into_iter()
+            .map(|g| g.as_raw())
+            .find(|g| *g != primary)
     }
 
     /// The group of the file a symlink points to is not given to the new

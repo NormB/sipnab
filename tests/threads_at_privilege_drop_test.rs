@@ -384,11 +384,14 @@ mod before_the_launch {
     /// a text found on the line or on one of the three code lines above it, and
     /// the rows of `sipnab::early_exit` that leave through it. The one exit
     /// with no row is the end of a run that did launch.
-    const MAIN_EXITS: [(&str, &[&str]); 25] = [
+    const MAIN_EXITS: [(&str, &[&str]); 26] = [
         (
             "worker_process::run_if_requested()",
             &["--internal-kill-worker"],
         ),
+        // An argument that holds a file's text or a token: refused before
+        // anything reads the command line, as clap's argument errors are.
+        ("cli::given::refusal(&argv)", &["argument error"]),
         (
             "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),",
             &[

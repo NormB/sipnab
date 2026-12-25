@@ -3656,7 +3656,7 @@ fn ci_derives_the_test_count_and_hands_the_suite_output_to_the_site() -> Result<
         .get("test-results")
         .ok_or("ci.yml has no test-results job")?;
     for needle in [
-        "\n    needs: [test]\n",
+        "\n    needs: [main-proof, test]\n",
         "\n    runs-on: ubuntu-24.04-arm\n",
         "- name: Merge the shards' outputs",
         "- name: Derive the published test count",
@@ -6166,10 +6166,12 @@ fn macos_only_jobs(yaml: &str) -> Result<BTreeSet<String>, TestError> {
 /// request #601 for lack of capacity ("The job was not acquired by Runner of
 /// type hosted even after multiple attempts"), and each rerun cost about 28
 /// minutes. So the required `CI success` check does not need the macOS-only
-/// jobs, directly or through another job, and since 2026-12-14 no pull
-/// request runs them: GitHub gives an account five macOS jobs at a time, and
-/// every merge and release waited in that queue. They run on every push to
-/// main, on a nightly schedule and on a run by hand, with that one `if:` and
+/// jobs, directly or through another job, and since 2026-12-14 no
+/// ordinary pull request runs them: GitHub gives an account five macOS jobs
+/// at a time, and every merge and release waited in that queue. They run on a
+/// release pull request, whose merge is proven by its head, on a nightly
+/// schedule, by hand and on a push to main that its pull request did not
+/// prove (scripts/main-push-proof.py), with that one `if:` and
 /// no `continue-on-error`, so on main a macOS failure fails the CI run, and
 /// the pre-push hook's tag gate refuses a `v*` tag while the newest finished
 /// CI run on main is red (scripts/scheduled-runs.py). The nightly run starts
@@ -6230,8 +6232,9 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
          macOS again and a capacity cancellation turns the required check red"
     );
 
-    // CI runs on every pull request and every push to main; the macOS jobs
-    // run on the pushes, on the nightly schedule and on a run by hand.
+    // CI starts on every pull request and every push to main; the macOS jobs
+    // run on a release pull request, on the nightly schedule, by hand and on
+    // a push nothing proved.
     let on = yaml
         .split_once("\non:\n")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
@@ -6260,8 +6263,9 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
         let body = &jobs[id];
         assert_eq!(
             job_ifs(body),
-            vec![MACOS_SUITE_NO_PULL_REQUEST.to_string()],
-            "{id} must run on no pull request and on every other event of ci.yml"
+            vec![MACOS_SUITE_RUNS_ON.to_string()],
+            "{id} must run on no pull request but a release's, and on every other event of \
+             ci.yml but a push its pull request proved"
         );
         assert!(
             !body
@@ -6275,18 +6279,30 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
     // The nightly run is for the macOS jobs: every other job skips it, and
     // CI success, with nothing to report, does too.
     for (id, body) in &jobs {
-        if macos.contains(id) {
+        if macos.contains(id) || id == "main-proof" {
             continue;
         }
-        let want = if id == "ci-success" {
-            "    if: always() && github.event_name != 'schedule'"
+        // On Sundays `check` and `test` run too, to save main's caches.
+        let on = if ["check", "test"].contains(&id.as_str()) {
+            "(github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0')"
+        } else if id == "test-results" {
+            "needs.test.result == 'success' && github.event_name != 'schedule'"
         } else {
-            "    if: github.event_name != 'schedule'"
+            "github.event_name != 'schedule'"
         };
+        let start = if id == "ci-success" {
+            "always()"
+        } else {
+            "!cancelled()"
+        };
+        let want = format!(
+            "    if: ${{{{ {start} && needs.main-proof.outputs.proven != 'true' && {on} }}}}"
+        );
         assert_eq!(
             job_ifs(body),
-            vec![want.to_string()],
-            "{id} must skip the nightly schedule and no other event"
+            vec![want],
+            "{id} must skip the nightly schedule and a push a pull request proved, and no \
+             other event"
         );
     }
 
@@ -6323,10 +6339,10 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
 
 /// Tier 3's symbol split (ci-full.yml) follows the macOS rule of
 /// `the_macos_leg_blocks_main_and_no_pull_request`: the macOS leg runs the
-/// Linux leg's steps through a YAML alias, on no pull request, a release
-/// pull request included.
+/// Linux leg's steps through a YAML alias, and of the pull requests on a
+/// release's alone. `CI full success` needs it on every event.
 #[test]
-fn the_macos_symbol_split_runs_on_no_pull_request() -> Result<(), TestError> {
+fn the_macos_symbol_split_runs_for_a_release() -> Result<(), TestError> {
     let job_ifs = |body: &str| -> Vec<String> {
         body.lines()
             .filter(|l| l.starts_with("    if:"))
@@ -6345,8 +6361,8 @@ fn the_macos_symbol_split_runs_on_no_pull_request() -> Result<(), TestError> {
         .ok_or("ci-full.yml has no symbol-split-macos job")?;
     assert_eq!(
         job_ifs(mac),
-        vec![MACOS_SUITE_NO_PULL_REQUEST.to_string()],
-        "symbol-split-macos must run on no pull request"
+        vec![MACOS_SUITE_RUNS_ON.to_string()],
+        "symbol-split-macos must run on no pull request but a release's"
     );
     assert!(
         full_jobs
@@ -6370,6 +6386,7 @@ fn the_macos_symbol_split_runs_on_no_pull_request() -> Result<(), TestError> {
 #[test]
 fn each_ci_tier_gates_every_job_and_skips_forks() -> Result<(), TestError> {
     const SAME_REPO: &str = "github.event.pull_request.head.repo.full_name == github.repository";
+    const UNPROVEN: &str = "needs.main-proof.outputs.proven != 'true'";
     for (file, aggregator, name, pr_rule) in [
         (
             ".github/workflows/ci-extended.yml",
@@ -6396,7 +6413,9 @@ fn each_ci_tier_gates_every_job_and_skips_forks() -> Result<(), TestError> {
             "{file}: {aggregator} must report as {name:?}, the name the release gates read"
         );
         assert!(
-            agg.contains(&format!("\n    if: always() && {pr_rule}\n")),
+            agg.contains(&format!(
+                "\n    if: ${{{{ always() && {UNPROVEN} && {pr_rule} }}}}\n"
+            )),
             "{file}: {aggregator} must run whatever its needs concluded, on the events its jobs run on"
         );
         let gated: BTreeSet<String> = job_needs(agg).into_iter().collect();
@@ -6405,18 +6424,16 @@ fn each_ci_tier_gates_every_job_and_skips_forks() -> Result<(), TestError> {
             gated, others,
             "{file}: {aggregator} must need every other job of the file"
         );
-        let bare = pr_rule
-            .strip_prefix('(')
-            .and_then(|r| r.strip_suffix(')'))
-            .unwrap_or(&pr_rule);
         for (id, body) in &jobs {
-            if id == aggregator || id == "symbol-split-macos" {
+            if id == aggregator || id == "main-proof" {
                 continue;
             }
             let ifs: Vec<&str> = body.lines().filter(|l| l.starts_with("    if:")).collect();
             assert_eq!(
                 ifs,
-                vec![format!("    if: {bare}").as_str()],
+                vec![
+                    format!("    if: ${{{{ !cancelled() && {UNPROVEN} && {pr_rule} }}}}").as_str()
+                ],
                 "{file}: {id} must run on a pull request only as its tier allows"
             );
         }
@@ -6540,7 +6557,7 @@ macos_suite_cases! {
     macos_suite_ok_step_after_test: "      - name: Test the sipnab-bpf-types crate\n" => "      - name: Prune\n        run: true\n      - name: Test the sipnab-bpf-types crate\n", "";
     macos_suite_ok_job_order_test_macos_first: "" => &MACOS_SUITE_BASE.replace("\n  test-macos:", "\n  zz-moved:").replacen("jobs:\n", "jobs:\n  test-macos:\n    timeout-minutes: 45\n    strategy:\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n\n", 1).replace("  zz-moved:\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n", ""), "";
     macos_suite_ok_timeout_one_minute: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 1\n", "";
-    macos_suite_ok_no_pull_request: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name != 'pull_request'\n    timeout-minutes: 45\n", "";
+    macos_suite_ok_release_pull_request: MACOS_TIMEOUT => "  test-macos:\n    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}\n    timeout-minutes: 45\n", "";
     macos_suite_ok_quoted_os: MACOS_OS => "        os: ['macos-26']\n        shard", "";
     macos_suite_ok_extra_matrix_key: MACOS_SHARDS => "        shard: [1, 2]\n        include:\n          - shard: 1\n    steps: *test-steps", "";
 }
@@ -7540,34 +7557,12 @@ fn every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist()
              JS string quotes",
         ),
         (
-            "overview.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed .md file (the /features/, \
-             /deployments/ pages); escaping it would show the \
-             page as its own source",
-        ),
-        (
-            "page.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed .md file; escaping it would \
-             show every docs page as its own source",
-        ),
-        (
-            "section.html",
-            "{{ section.content | safe }}",
-            "HTML Zola rendered from a committed _index.md, as page.html",
-        ),
-        (
-            "notes.html",
-            "{{ section.content | safe }}",
-            "HTML Zola rendered from the committed notes/_index.md, as \
-             section.html. Notes carry no user-submitted content: every one is \
-             a file in this repository",
-        ),
-        (
-            "note.html",
-            "{{ page.content | safe }}",
-            "HTML Zola rendered from a committed note .md, as page.html",
+            "macros.html",
+            r#"{{ html | replace(from="<table>", to='<div class="table-wrapper"><table>') | replace(from="</table>", to="</table></div>") | safe }}"#,
+            "HTML Zola rendered from a committed .md file, for every template \
+             that shows Markdown; escaping it would show each page as its own \
+             source. Every page and note is a file in this repository, and \
+             only literals are added to it",
         ),
     ];
 

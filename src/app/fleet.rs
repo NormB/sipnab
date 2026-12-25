@@ -81,7 +81,8 @@ pub struct HostEntry {
 /// # Errors
 ///
 /// Not TOML, an unknown key, no `[[host]]` table, an empty or repeated
-/// name, or an empty URL. The message names the problem and its place.
+/// name, an empty URL, or a key that names a file and holds the text of one.
+/// The message names the problem and its place.
 pub fn parse_hosts(text: &str) -> Result<Vec<HostEntry>, String> {
     let file: HostsFile = toml::from_str(text)
         .map_err(|e| crate::config::toml_error(text, e).message().to_string())?;
@@ -98,6 +99,22 @@ pub fn parse_hosts(text: &str) -> Result<Vec<HostEntry>, String> {
         }
         if !seen.insert(h.name.as_str()) {
             return Err(format!("host '{}' is named twice", h.name));
+        }
+        // A path, as every key of the table that names a file takes.
+        for (key, path) in [
+            ("token_file", Some(&h.token_file)),
+            ("ca_file", h.ca_file.as_ref()),
+            ("client_cert_file", h.client_cert_file.as_ref()),
+            ("client_key_file", h.client_key_file.as_ref()),
+        ] {
+            let text = path.map(|path| path.as_os_str().as_encoded_bytes());
+            if text.is_some_and(crate::own_text::is_no_file_name) {
+                return Err(format!(
+                    "host '{}': `{key}` takes the name of a file, and holds the text \
+                     of one or a token",
+                    h.name
+                ));
+            }
         }
     }
     Ok(file.host)
@@ -408,7 +425,7 @@ pub fn fetch(entry: &HostEntry, timeout: std::time::Duration) -> HostResult {
 /// The URL of `entry` as the report shows it: one with credentials in it is
 /// refused, and is still in the report.
 fn shown_url(entry: &HostEntry) -> String {
-    super::run_provenance::redact_url_userinfo(&entry.url)
+    super::run_provenance::shown_url(&entry.url)
 }
 
 /// [`fetch`], with the files of `entry` already read by [`read_files`].
@@ -712,7 +729,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
     use std::io::Write as _;
     let cli = match crate::cli::fleet_args::FleetCli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(e) => return crate::output::stdout::clap_exit_code(&e),
+        Err(e) => {
+            let e = crate::cli::given::without_value(e);
+            return crate::output::stdout::clap_exit_code(&e);
+        }
     };
     let (hosts, json, timeout, run_as) = match cli.command {
         crate::cli::fleet_args::FleetCommand::Inventory {

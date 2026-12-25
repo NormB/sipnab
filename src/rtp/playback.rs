@@ -415,10 +415,8 @@ impl fmt::Display for OverrideRefusal {
 /// holding TLS key material, bearer tokens and the capture handle.
 #[cfg(unix)]
 fn started_privileged() -> bool {
-    // SAFETY: getuid/geteuid/getgid/getegid take no arguments, cannot fail, and
-    // only read this process's own credentials.
-    let ids_differ =
-        unsafe { libc::getuid() != libc::geteuid() || libc::getgid() != libc::getegid() };
+    use rustix::process::{getegid, geteuid, getgid, getuid};
+    let ids_differ = getuid() != geteuid() || getgid() != getegid();
 
     // File capabilities leave uid == euid, so comparing ids alone misses the
     // setcap deployment entirely — which is precisely how sipnab is meant to be
@@ -428,7 +426,7 @@ fn started_privileged() -> bool {
     {
         // SAFETY: getauxval reads the auxiliary vector the kernel placed in this
         // process at exec. It takes a scalar, cannot fail, and returns 0 for an
-        // absent entry.
+        // absent entry. On libc because rustix offers no safe read of it.
         ids_differ || unsafe { libc::getauxval(libc::AT_SECURE) } != 0
     }
     #[cfg(not(target_os = "linux"))]
@@ -461,9 +459,7 @@ fn vet_override(path: &Path) -> Result<(), OverrideRefusal> {
     if !meta.is_file() {
         return Err(OverrideRefusal::NotAFile);
     }
-    // SAFETY: getuid takes no arguments, cannot fail, and only reads this
-    // process's own real uid.
-    let own_uid = unsafe { libc::getuid() };
+    let own_uid = rustix::process::getuid().as_raw();
     if meta.uid() != 0 && meta.uid() != own_uid {
         return Err(OverrideRefusal::ForeignOwner(meta.uid()));
     }

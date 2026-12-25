@@ -46,6 +46,27 @@ struct FileId {
     ino: u64,
 }
 
+/// Keep the inherited descriptor `fd` out of every program this process starts
+/// from here on.
+///
+/// [`KeylogSource::from_fd`] does this too, but a run adopts its key pipe late,
+/// after `--archive-password-command` has run, so it calls this first.
+///
+/// # Errors
+///
+/// `EBADF`: `fd` is no open descriptor.
+#[cfg(unix)]
+pub fn close_on_exec(fd: std::os::fd::RawFd) -> std::io::Result<()> {
+    // SAFETY: `F_SETFD` takes two integers and touches no memory of this
+    // process; a number that is no open descriptor is EBADF. On libc: the safe
+    // forms take a descriptor known to be open, and this is a number from the
+    // command line.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// How this source reads, chosen once at open time.
 enum Mode {
     /// A regular file, resumed by identity and offset rather than by size.
@@ -195,23 +216,21 @@ impl KeylogSource {
         Self::open_file(path)
     }
 
-    /// `O_RDONLY | O_NONBLOCK`.
+    /// `O_RDONLY | O_NONBLOCK | O_CLOEXEC`.
     ///
     /// The non-blocking flag is the whole fix: on a FIFO it makes `open` return
     /// immediately with no writer present, where a plain `O_RDONLY` open blocks
     /// until one appears — inside the sweep loop that also drives dialog expiry
-    /// and output flushing.
+    /// and output flushing. Close-on-exec keeps the key pipe out of the
+    /// programs sipnab starts.
     #[cfg(unix)]
     fn open_fifo(path: &Path) -> Result<Self> {
-        use std::os::unix::ffi::OsStrExt;
-        let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: `c` is a valid NUL-terminated path for the duration of the call.
-        let raw = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_NONBLOCK) };
-        if raw < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        // SAFETY: `raw` is a fresh descriptor this function exclusively owns.
-        let fd = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(raw) };
+        use rustix::fs::{CWD, OFlags, openat};
+        let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        // `openat`, as the C library's `open` does, so that a filter on system
+        // calls set from outside sees the call it saw before.
+        let fd =
+            openat(CWD, path, flags, rustix::fs::Mode::empty()).map_err(std::io::Error::from)?;
         Ok(Self {
             mode: Mode::Stream {
                 fd,
@@ -224,7 +243,18 @@ impl KeylogSource {
     /// Take an already-open descriptor, as inherited from a supervisor that
     /// started the privileged producer.
     ///
-    /// # The caller's descriptor is left exactly as it was
+    /// # A started program does not hold the keys
+    ///
+    /// sipnab starts programs of the operator's choice (`--alert-exec`,
+    /// `--on-dialog-exec`), and a program holds every descriptor that is not
+    /// close-on-exec: it could read the TLS secrets, or take them from sipnab.
+    /// So the duplicate and `fd` itself both become close-on-exec. That flag
+    /// belongs to the descriptor number in this process, so a supervisor's own
+    /// copy does not change. Standard input cannot simply close, because a
+    /// program expects to have one: with `fd` 0, sipnab's standard input
+    /// becomes a pipe that has ended.
+    ///
+    /// # The caller's status flags are left exactly as they were
     ///
     /// It is duplicated, and **the duplicate's status flags are not touched**.
     /// An earlier version set `O_NONBLOCK` on the duplicate and claimed that
@@ -242,22 +272,27 @@ impl KeylogSource {
     /// waits for them is the intended behavior rather than a busy loop.
     #[cfg(unix)]
     pub fn from_fd(fd: std::os::fd::RawFd) -> Result<Self> {
-        // SAFETY: `dup` either returns a fresh owned descriptor or -1.
-        let dup = unsafe { libc::dup(fd) };
-        if dup < 0 {
-            return Err(std::io::Error::last_os_error().into());
+        close_on_exec(fd)?;
+        // SAFETY: `fcntl` takes any number and answers EBADF for one that is
+        // no open descriptor. What `F_DUPFD_CLOEXEC` returns otherwise is a
+        // new descriptor that nothing else owns. On libc: the safe forms take
+        // a descriptor known to be open, and this is a number from the command
+        // line.
+        //
+        // Deliberately no `F_SETFL` after it. See the contract above: the flag
+        // would land on the caller's descriptor too.
+        let owned = unsafe {
+            let dup = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0);
+            if dup < 0 {
+                return Err(std::io::Error::last_os_error().into());
+            }
+            <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(dup)
+        };
+        if fd == libc::STDIN_FILENO {
+            let (ended, writer) = std::io::pipe()?;
+            drop(writer);
+            rustix::stdio::dup2_stdin(&ended).map_err(std::io::Error::from)?;
         }
-        // Deliberately NOT `F_SETFL`. See the contract above: the flag would
-        // land on the caller's descriptor too.
-        let set = 0;
-        if set < 0 {
-            let err = std::io::Error::last_os_error();
-            // SAFETY: closing the descriptor this function just created.
-            unsafe { libc::close(dup) };
-            return Err(err.into());
-        }
-        // SAFETY: `dup` is owned here and not closed above on the success path.
-        let owned = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(dup) };
         Ok(Self {
             mode: Mode::Stream {
                 fd: owned,
@@ -403,7 +438,7 @@ impl KeylogSource {
     /// Stream mode: drain the descriptor until it would block or ends.
     #[cfg(unix)]
     fn poll_stream(&mut self) -> Result<PollOutcome> {
-        use std::os::fd::AsRawFd;
+        use rustix::io::Errno;
 
         let Mode::Stream { fd, exhausted } = &mut self.mode else {
             return Ok(PollOutcome::default());
@@ -415,29 +450,17 @@ impl KeylogSource {
         let mut raw = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
-            // SAFETY: `fd` is owned and open; `chunk` is a valid writable buffer.
-            let n = unsafe {
-                libc::read(
-                    fd.as_raw_fd(),
-                    chunk.as_mut_ptr().cast::<libc::c_void>(),
-                    chunk.len(),
-                )
-            };
-            if n > 0 {
-                raw.extend_from_slice(&chunk[..n as usize]);
-                continue;
-            }
-            if n == 0 {
+            match rustix::io::read(&*fd, &mut chunk) {
                 // Every writer closed. Not an error: the producer exited.
-                *exhausted = true;
-                break;
-            }
-            let err = std::io::Error::last_os_error();
-            match err.kind() {
+                Ok(0) => {
+                    *exhausted = true;
+                    break;
+                }
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
                 // No writer yet, or nothing queued. Both are ordinary.
-                std::io::ErrorKind::WouldBlock => break,
-                std::io::ErrorKind::Interrupted => continue,
-                _ => return Err(err.into()),
+                Err(Errno::WOULDBLOCK) => break,
+                Err(Errno::INTR) => {}
+                Err(e) => return Err(std::io::Error::from(e).into()),
             }
         }
         chunk.zeroize();
@@ -520,13 +543,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn mkfifo(path: &std::path::Path) -> Result<(), TestError> {
-        use std::os::unix::ffi::OsStrExt;
-        let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: `c` is a valid NUL-terminated path living across the call.
-        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
-        assert_eq!(rc, 0);
-        Ok(())
+    fn mkfifo(path: &std::path::Path) -> std::io::Result<()> {
+        crate::test_utils::mkfifo(path, 0o600)
     }
 
     #[test]
@@ -762,30 +780,20 @@ mod tests {
         use crate::capture::decrypt::TlsDecryptor;
         use std::os::fd::AsRawFd;
 
-        let (read_fd, write_fd) = {
-            let mut fds = [0i32; 2];
-            // SAFETY: `fds` is a valid two-element array for `pipe` to fill.
-            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-            (fds[0], fds[1])
-        };
+        let (reader, mut writer) = std::io::pipe()?;
 
         let mut decryptor = TlsDecryptor::new(None, crate::analysis_crypto::default_backend())
             .map_err(|e| format!("decryptor: {e:?}"))?;
         decryptor.set_keylog_source(
-            KeylogSource::from_fd(read_fd).map_err(|e| format!("adopt the read end: {e:?}"))?,
+            KeylogSource::from_fd(reader.as_raw_fd())
+                .map_err(|e| format!("adopt the read end: {e:?}"))?,
         );
         assert_eq!(decryptor.keylog_entry_count(), 0, "nothing yet");
 
-        // SAFETY: `read_fd` was duplicated by `from_fd`, so closing ours is safe.
-        unsafe { libc::close(read_fd) };
-
-        {
-            // SAFETY: `write_fd` is a fresh descriptor this scope owns.
-            let mut w = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(write_fd) };
-            w.write_all(line(3).as_bytes())?;
-            w.flush()?;
-            let _ = w.as_raw_fd();
-        } // the writer closes here
+        // `from_fd` duplicated it, so the source reads on without ours.
+        drop(reader);
+        writer.write_all(line(3).as_bytes())?;
+        drop(writer);
 
         let mut loaded = 0;
         for _ in 0..50 {
@@ -865,32 +873,38 @@ mod fd_contract_tests {
         std::fs::write(&path, b"").map_err(|e| format!("create: {e:?}"))?;
         let file = std::fs::File::open(&path).map_err(|e| format!("open: {e:?}"))?;
         let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
-
-        // SAFETY: `fd` is open and owned by `file` for the whole test.
-        let before = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        let nonblocking = || -> std::io::Result<bool> {
+            let flags = rustix::fs::fcntl_getfl(&file)?;
+            Ok(flags.contains(rustix::fs::OFlags::NONBLOCK))
+        };
         assert!(
-            before >= 0,
-            "F_GETFL failed: {}",
-            std::io::Error::last_os_error()
-        );
-        assert_eq!(
-            before & libc::O_NONBLOCK,
-            0,
+            !nonblocking()?,
             "the fixture must start BLOCKING or this test proves nothing"
         );
 
         let source = KeylogSource::from_fd(fd).map_err(|e| format!("from_fd: {e:?}"))?;
 
-        // SAFETY: as above.
-        let after = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        let after = nonblocking()?;
         drop(source);
-        assert_eq!(
-            after & libc::O_NONBLOCK,
-            0,
+        assert!(
+            !after,
             "from_fd set O_NONBLOCK on the CALLER's descriptor. `dup` shares the \
              open-file description, so F_SETFL on the duplicate changes both — \
              the doc comment promises the opposite"
         );
+        Ok(())
+    }
+
+    /// A number that is no open descriptor is refused with the kernel's own
+    /// words for it, not a panic: the operator types it on the command line.
+    #[test]
+    fn a_number_that_is_no_descriptor_is_refused() -> Result<(), TestError> {
+        for fd in [-1, i32::MIN, i32::MAX] {
+            let e = KeylogSource::from_fd(fd)
+                .err()
+                .ok_or("a descriptor nobody opened was adopted")?;
+            assert!(e.to_string().contains("Bad file descriptor"), "{fd}: {e}");
+        }
         Ok(())
     }
 }

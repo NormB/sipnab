@@ -126,12 +126,11 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 	cat > "$_d/src/privilege.rs" <<-'EOF'
 		//! Minimal stand-in for the real privilege-drop path.
 		pub fn block_privilege_escalation() -> Result<(), ()> {
-		    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
 		    set_no_new_privs()?;
 		    Ok(())
 		}
 		pub fn set_no_new_privs() -> Result<(), ()> {
-		    unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+		    let _ = rustix::thread::set_no_new_privs(true);
 		    Ok(())
 		}
 		pub fn drop_supplementary_groups() -> Result<(), ()> {
@@ -142,9 +141,9 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 		    Ok(())
 		}
 		pub fn harden() -> Result<(), ()> {
-		    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
-		    unsafe { libc::chroot(c"/var/empty".as_ptr()) };
-		    unsafe { libc::chdir(c"/".as_ptr()) };
+		    let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
+		    let _ = rustix::process::chroot(c"/var/empty");
+		    let _ = rustix::process::chdir(c"/");
 		    drop_supplementary_groups()?;
 		    set_gid(65534)?;
 		    set_no_new_privs()?;

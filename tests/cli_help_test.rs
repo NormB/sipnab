@@ -74,8 +74,8 @@ fn completions_reject_unknown_shell() -> Result<(), TestError> {
     let (_, stderr, code) = run(&["--completions", "tcsh"])?;
     assert_eq!(code, Some(2), "unknown shell must be a usage error");
     assert!(
-        stderr.contains("tcsh"),
-        "error should echo the bad value:\n{stderr}"
+        stderr.contains("--completions") && stderr.contains("[possible values: bash,"),
+        "the error names the option and the shells it takes:\n{stderr}"
     );
     Ok(())
 }

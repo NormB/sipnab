@@ -144,7 +144,8 @@ A name in angle brackets, such as `<addr>`, stands for the part that changes.
 | `Could not write --vcon-out '<path>': <reason>` | Correct the path, or its directory's permissions | 1 |
 | `Could not create --redact-map '<path>': it already exists and sipnab will not write over it` | Name a path that does not exist, or move the old file. sipnab wrote no container | 1 |
 | `--token-scope fleet-report needs --api-token-ttl:` | Add `--api-token-ttl` with the lifetime in seconds | 2 |
-| `--vcon-fetch: "<value>" is not a uuid (1 to 64 characters, each a letter, a digit or '-')` | Pass the vCon's `uuid` | 2 |
+| `error: an argument holds the text of a file, or a token, where the name of the file belongs.` | From 0.6.1. Give the path of the file, not its text. Make a new key or token: other users of the host could see this one | 2 |
+| `--vcon-fetch: a value is not a uuid (1 to 64 characters, each a letter, a digit or '-')` | Pass the vCon's `uuid` | 2 |
 | `--vcon-fetch needs a credential: give --vcon-fetch-auth-file` | Give the file, or set the key in the config file | 2 |
 | `N TLS application-data record(s) on N connection(s) went unread because sipnab does not decrypt their cipher suite (<suite>).` | From 0.5.304. Your keys are right, and restarting the connection does not help. Allow only AES-GCM suites at one end, and capture again. See [When decryption does not work](tls-capture.md#when-decryption-does-not-work) | None, or 1 when the run read nothing else |
 | `Run incomplete: no SIP and no RTP was read, and N TLS application-data record(s) could not be decrypted; a zero in a report of this run is not a finding.` | From 0.5.304. Pass the key log with `--keylog`. With `N frame(s) could not be decoded` instead, read the `NOT DECODED` line | 1 |
@@ -2187,6 +2188,14 @@ sipnab could not write the configuration file while saving from the terminal UI,
 **What to do:** Check that the disk has free space, then save again.
 
 **Exit code:** None. sipnab shows the error on the terminal UI status line, and the run continues.
+
+### `` `{path}` takes the name of a file, and holds the text of one or a token ``
+
+A key of the configuration file that names a file or a directory holds the text of one. `{path}` is the key, for example `api.tls_key` or `vcon.rule.sign_key`. sipnab does not print the value. The full line reads `invalid config value: <file>:` followed by this text.
+
+**What to do:** Put the key, the certificate or the token in a file that only the user running sipnab can read, and give the path of that file.
+
+**Exit code:** 1.
 
 ### `{display}: {e}`
 
@@ -4519,6 +4528,22 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 **Exit code:** 1.
 
+### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
+
+The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `--redact-key-file '{}' holds {} byte(s), and a redaction key has at least {MIN_REDACTION_SECRET}: whoever guesses the key can test which number a token stands for. Write one with: head -c 32 /dev/urandom`
+
+The file `--redact-key-file` names has fewer than 16 bytes, so sipnab wrote no redacted vCon. With a key that is empty or short, somebody can try every key and every telephone number, and find the number behind a token.
+
+**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file.
+
+**Exit code:** 1.
+
 ### `cannot read the spool '{}': {e}`
 
 The forwarder could not list the files in its spool directory at the start of a pass, so that pass sends nothing. `{}` is the spool path, and `{e}` is the operating system error. The forwarder tries again after `--vcon-forward-interval`.
@@ -4582,7 +4607,7 @@ sipnab could not write the vCon file at the quoted path.
 
 **Exit code:** 1.
 
-### `Could not write the vCon for Call-ID '{call_id}' to '{}': {e}. Nothing was exported.`
+### `Could not write the vCon for Call-ID '{}' to '{}': {e}. Nothing was exported.`
 
 sipnab built the vCon container for `{call_id}` but could not write it to the `--vcon-out` path `'{}'`. `{e}` is the operating system's error. sipnab writes the file atomically (it renames a temporary file into place), so a file already at that path stays unchanged.
 
@@ -4756,9 +4781,9 @@ The credential file is larger than 8192 bytes. It must hold one line. `{from}` i
 
 **Exit code:** 2 when a flag named the file (`--vcon-forward-auth-file` or `--vcon-fetch-auth-file`), and 1 when `[vcon_forward] auth_file` or `[vcon_fetch] auth_file` named it.
 
-### `line {}: {line:?} is not a uuid (1 to 64 characters, each a letter, a digit or '-')`
+### `line {} is not a uuid (1 to 64 characters, each a letter, a digit or '-')`
 
-`--vcon-fetch -` reads uuids from standard input, one per line, and line `{}` is not a uuid. `{line:?}` is that line, quoted. A uuid here is 1 to 64 characters, each a letter, a digit or `-`. sipnab skips blank lines and lines that start with `#`. The message starts with `--vcon-fetch -: `.
+`--vcon-fetch -` reads uuids from standard input, one per line, and line `{}` is not a uuid. sipnab does not print the line. A uuid here is 1 to 64 characters, each a letter, a digit or `-`. sipnab skips blank lines and lines that start with `#`. The message starts with `--vcon-fetch -: `.
 
 **What to do:** Correct or remove the line the message names, or comment it out with `#`.
 
@@ -5191,7 +5216,7 @@ This sipnab binary does not include the `vcon` Cargo feature (a build-time optio
 
 **Exit code:** 2.
 
-### `The vCon for Call-ID '{call_id}' would not serialize: {e}`
+### `The vCon for Call-ID '{}' would not serialize: {e}`
 
 sipnab built the vCon container for `{call_id}` but could not convert it to JSON. `{e}` is the JSON serializer's error. sipnab writes nothing for that call.
 
@@ -5861,6 +5886,14 @@ The `[[host]]` table named in the message has `url = ""`.
 
 **What to do:** Give the instance's REST API URL, such as
 `url = "https://192.0.2.11:8443"`.
+
+**Exit code:** 2.
+
+### ``host '{}': `{key}` takes the name of a file, and holds the text of one or a token``
+
+A `[[host]]` in the hosts file of `sipnab fleet inventory` holds the text of a file where the path belongs. `{}` is the host's `name`, and `{key}` is `token_file`, `ca_file`, `client_cert_file` or `client_key_file`. sipnab does not print the value.
+
+**What to do:** Put the token, the key or the certificate in a file that only you can read, and give the path of that file.
 
 **Exit code:** 2.
 

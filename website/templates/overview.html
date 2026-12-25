@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "macros.html" as macros %}
 {# SPDX-License-Identifier: MIT OR Apache-2.0 #}
 {# SPDX-FileCopyrightText: The sipnab contributors #}
 
@@ -29,11 +30,9 @@
       {% endif %}
     </header>
     <div class="doc-body">
-      {# `| safe`: page.content is the HTML Zola rendered at build time from a
-         Markdown file committed to this repository, the same trust boundary
-         as page.html's. #}
-      {{ page.content | safe }}
+      {{ macros::markdown(html=page.content) }}
     </div>
   </article>
 </div>
+<script src="{{ get_url(path='js/table-scroll.js', cachebust=true) }}" defer></script>
 {% endblock content %}

@@ -23,8 +23,10 @@ the same suite on the same tree. ci.yml now uploads `suite-output` on pull
 requests too, and `choose` takes it from a merged pull request's head when
 GitHub reports the same tree for the head and the commit (`read_pr_heads` in
 scripts/tag-push-proof.py, the rule the tag gate uses). The commit's own run
-still decides once it has finished: completed without the artifact means its
-suite failed on that tree, and no head stands in for it.
+still decides once it has failed: no head stands in for a suite that failed on
+that tree. A run that finished green without the artifact did not run the
+suite: a merged pull request had proved the tree (scripts/main-push-proof.py),
+and that pull request's head has the artifact.
 
 Usage:
     fetch-ci-suite-output.py --repo OWNER/NAME --sha SHA --dest DIR
@@ -69,9 +71,11 @@ def choose(own_run, own_names, heads):
     same-tree merged pull request heads (dicts of number, sha, run, names).
 
     The own run's artifact first; then the first head run that has one,
-    unless the own run already finished without it, which fails."""
+    unless the own run already finished without it and is not green, which
+    fails."""
     action, reason = next_action(own_run, own_names)
-    if action in ("download", "fail"):
+    skipped = action == "fail" and own_run.get("conclusion") == "success"
+    if action in ("download", "fail") and not skipped:
         return action, own_run["id"], reason
     for h in heads:
         if h["run"] and ARTIFACT in h["names"]:
@@ -79,7 +83,7 @@ def choose(own_run, own_names, heads):
                 f"CI run {h['run']['id']} of PR #{h['number']}'s head {h['sha'][:9]}, the same tree as "
                 f"this commit, has the {ARTIFACT} artifact"
             )
-    return "wait", None, reason
+    return action, own_run["id"] if skipped else None, reason
 
 
 def _tag_push_proof():

@@ -398,7 +398,7 @@ pub const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
 /// Run without a shell (restic's `--password-command`, borg's
 /// `BORG_PASSCOMMAND`). Its stderr passes through, so a secret manager can
 /// prompt; its stdin is the terminal's unless `stdin_taken`, when stdin is
-/// already carrying `--archive-password-stdin`.
+/// already carrying `--archive-password-stdin` or the keys of `--keylog-fd 0`.
 ///
 /// # Errors
 ///
@@ -557,6 +557,9 @@ pub struct SourceConfig {
     pub command: Option<String>,
     /// `--archive-password-stdin`.
     pub stdin: bool,
+    /// `--keylog-fd 0`: standard input carries TLS secrets, which the command
+    /// must not read.
+    pub keys_on_stdin: bool,
     /// `$CREDENTIALS_DIRECTORY`, which systemd sets for a unit that loads
     /// credentials.
     pub credentials_directory: Option<PathBuf>,
@@ -623,7 +626,7 @@ pub fn collect(cfg: &SourceConfig, stdin: &mut dyn Read) -> Result<Vec<Candidate
     if let Some(cmd) = &cfg.command {
         let timeout = cfg.command_timeout.unwrap_or(COMMAND_TIMEOUT);
         push(
-            run_password_command(cmd, timeout, cfg.stdin)?,
+            run_password_command(cmd, timeout, cfg.stdin || cfg.keys_on_stdin)?,
             Source::Command,
         );
     }
@@ -1327,11 +1330,7 @@ mod tests {
     fn a_fifo_is_read_whatever_its_mode() -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tmp: {e:?}"))?;
         let path = dir.path().join("fifo");
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|e| format!("cstr: {e:?}"))?;
-        // SAFETY: `c` is a valid NUL-terminated path; mkfifo reads nothing else.
-        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o644) };
-        assert_eq!(rc, 0, "mkfifo");
+        crate::test_utils::mkfifo(&path, 0o644)?;
         let writer_path = path.clone();
         let secret = crate::test_material::key_str("fifo");
         let writer = std::thread::spawn(move || -> Result<(), String> {
@@ -1457,6 +1456,7 @@ mod tests {
                 crate::test_material::key_str("s-cmd")
             )),
             stdin: true,
+            keys_on_stdin: false,
             credentials_directory: Some(creds),
             environment: Some(crate::test_material::key_str("s-env").into()),
             inline: Some(crate::test_material::key_str("s-inline").into()),

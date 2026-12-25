@@ -113,11 +113,14 @@ def gh_world(own_runs, head_runs, paths=None, path_rc=0):
         "repos/o/r/branches/main/protection": (1, "Branch not protected"),
         "repos/o/r/compare/": (0, "behind\n"),
         f"repos/o/r/commits/{C}/pulls": (0, f"822\t{H}\n"),
+        "repos/o/r/pulls/822": (0, "topic\n"),
         f"repos/o/r/git/commits/{C}": (0, "t1\n"),
         f"repos/o/r/git/commits/{H}": (0, "t1\n"),
         f"repos/o/r/commits/{H}/check-runs": (
             0, "CI success\tt\tsuccess\nCommit messages and PR title name no private identity\tt\tsuccess\n"),
         f"repos/o/r/commits/{H}/status": (0, ""),
+        f"repos/o/r/commits/{C}/check-runs": (0, "CI success\tt\tsuccess\n"),
+        f"repos/o/r/commits/{C}/status": (0, ""),
     }
     asked = []
 
@@ -502,7 +505,8 @@ def test_gather_reads_nothing_more_once_the_commits_own_runs_are_green():
     own = [run(1, "CI", event="push", sha=C), closed_run(sha=C)]
     gh, runs, asked = gh_world(own, head_green())
     v = tp.gather_tag_ci("o/r", C, gh, runs)
-    assert v.state == "green" and asked == ["repos/o/r/actions/runs/20"], (v, asked)
+    assert v.state == "green" and run_paths_asked(asked) == ["repos/o/r/actions/runs/20"], (v, asked)
+    assert len(asked) == 3, f"beside it the commit's checks and statuses only: {asked}"
 
 
 def test_gather_asks_about_each_skipped_run_once():

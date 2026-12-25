@@ -119,48 +119,25 @@ fn same_file(file: &std::fs::File, path: &Path) -> bool {
 /// on a kernel without `openat2`.
 #[cfg(target_os = "linux")]
 fn openat2_no_symlinks(path: &Path, access: Access) -> std::io::Result<std::fs::File> {
-    use std::os::fd::{FromRawFd as _, OwnedFd};
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     use std::os::unix::ffi::OsStrExt as _;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
     let (flags, mode) = match access {
-        Access::Read => (libc::O_RDONLY | libc::O_NONBLOCK | libc::O_CLOEXEC, 0),
+        Access::Read => (OFlags::RDONLY | OFlags::NONBLOCK, Mode::empty()),
         Access::CreateNew(bits) => (
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
-            u64::from(bits),
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+            Mode::from_bits_retain(bits),
         ),
-        Access::Update => (libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC, 0),
+        Access::Update => (OFlags::RDWR | OFlags::NONBLOCK, Mode::empty()),
         Access::Append => (
-            libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | libc::O_CLOEXEC,
-            0,
+            OFlags::WRONLY | OFlags::APPEND | OFlags::NONBLOCK,
+            Mode::empty(),
         ),
     };
-    // SAFETY: `open_how` is three integers, for which all-zero is valid; the
-    // fields the call reads are set below.
-    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-    how.flags = u64::from(flags.unsigned_abs());
-    how.mode = mode;
-    how.resolve = libc::RESOLVE_NO_SYMLINKS | libc::RESOLVE_NO_MAGICLINKS;
-    // SAFETY: `c_path` is a NUL-terminated path and `how` an `open_how` of
-    // the size passed, both of which outlive the call; openat2(2) reads them
-    // and writes nothing through them.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_openat2,
-            libc::AT_FDCWD,
-            c_path.as_ptr(),
-            std::ptr::addr_of!(how),
-            std::mem::size_of::<libc::open_how>(),
-        )
-    };
-    if rc < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    let fd =
-        i32::try_from(rc).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    // SAFETY: `fd` is the descriptor openat2(2) just returned; nothing else
-    // owns it.
-    Ok(std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+    let resolve = ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
+    let fd = openat2(CWD, &c_path, flags | OFlags::CLOEXEC, mode, resolve)?;
+    Ok(std::fs::File::from(fd))
 }
 
 /// The refusals the rule exists for, driven on real files.

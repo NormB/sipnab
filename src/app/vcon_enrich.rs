@@ -172,7 +172,7 @@ pub fn services(
                     entry.allow_http.unwrap_or(false),
                 )
                 .map_err(say)?;
-                (Target::Url(endpoint), url.clone())
+                (Target::Url(endpoint), super::run_provenance::shown_url(url))
             }
             (None, Some(command)) => (
                 Target::Command(command.clone()),

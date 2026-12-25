@@ -611,6 +611,42 @@ fn docs_and_notes_pages_load_the_one_copy_button_script() -> Result<(), TestErro
     Ok(())
 }
 
+/// Every template that shows Markdown puts its tables in a box that scrolls,
+/// and loads the script that lets a keyboard into the box.
+/// `e2e/tests/page-width.spec.js` measures the pages in a browser.
+#[test]
+fn every_markdown_template_boxes_its_tables() -> Result<(), TestError> {
+    let mut checked = Vec::new();
+    for entry in std::fs::read_dir(repo().join("website/templates"))? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "html") {
+            continue;
+        }
+        let name = path.display().to_string();
+        let markup = without_tera_comments(&std::fs::read_to_string(&path)?);
+        if !markup.contains("page.content") && !markup.contains("section.content") {
+            continue;
+        }
+        for held in [
+            "macros::markdown(html=",
+            "get_url(path='js/table-scroll.js', cachebust=true)",
+        ] {
+            assert!(
+                markup.contains(held),
+                "{name} shows Markdown without `{held}`: a wide table would \
+                 widen the page, or no keyboard could scroll it"
+            );
+        }
+        checked.push(name);
+    }
+    assert!(
+        checked.len() >= 5,
+        "only {checked:?} show Markdown; the five page kinds do, so this \
+         check reads the templates wrongly"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_copy_button_script_names_its_button_for_a_screen_reader() -> Result<(), TestError> {
     let script =

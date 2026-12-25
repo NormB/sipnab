@@ -6917,6 +6917,8 @@ fn the_tree_spells_in_us_english() -> Result<(), TestError> {
     //   `"cancelled"`         GitHub Actions' own `conclusion` value, which
     //                         scripts/test-pre-push.sh's stubbed `gh run list`
     //                         output has to reproduce verbatim (GATE-DUP1).
+    //   `cancelled()`         GitHub Actions' own status function, in the
+    //                         `if:` of every job behind a `main-proof` job.
     const EXEMPT_CONTEXTS: &[&str] = &[
         "cancelled_count",
         "aria-labelledby",
@@ -6925,6 +6927,7 @@ fn the_tree_spells_in_us_english() -> Result<(), TestError> {
         "uprobe_flavour",
         "\"flavours\"",
         "\"cancelled\"",
+        "cancelled()",
     ];
     let british: std::collections::BTreeSet<String> =
         BRITISH.iter().map(|w| (*w).to_string()).collect();

@@ -207,9 +207,9 @@ behavioral detector is not.
 **(c) The action is proportionate and self-limiting.** The kill path already
 does this and the numbers are the model: a global limiter at
 `DEFAULT_RATE_LIMIT = 10` per second
-([`process_isolation.rs:1504`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1504)<!-- "const DEFAULT_RATE_LIMIT: u32 = 10;" -->) and a
+([`process_isolation.rs:1417`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1417)<!-- "const DEFAULT_RATE_LIMIT: u32 = 10;" -->) and a
 per-destination limiter at `MAX_PER_DST_PER_MINUTE = 3`
-([`:1167`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1167)<!-- "const MAX_PER_DST_PER_MINUTE:" -->), both applied before any send. The
+([`:1080`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1080)<!-- "const MAX_PER_DST_PER_MINUTE:" -->), both applied before any send. The
 per-destination cap is the one that matters: it bounds the damage to *one* peer
 when the signature is wrong about that peer, which is the failure that actually
 happens. A global-only limiter would happily spend its whole budget on a single
@@ -225,7 +225,7 @@ the process that asked for it.
 And the standing rule that already holds across all of it: **every arming flag
 is off by default** — `--kill-scanner`, `-K`, `--hep-allow-kill`, `--fail2ban`,
 `--alert-exec`, `--on-dialog-exec`, `--on-quality-exec`
-([`cli.rs:2166-3348`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L2166-L3348)<!-- "pub fail2ban: bool," -->). Nothing in this document proposes
+([`cli.rs:2174-3356`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L2174-L3356)<!-- "pub fail2ban: bool," -->). Nothing in this document proposes
 changing that, and nothing should.
 
 ## 6. Three blind spots that make the tiers unverifiable
@@ -237,19 +237,19 @@ their current state, because a threshold nobody can audit is not a threshold.
 
 **Per-event outcomes are unobserved in production.** The kill worker produces a
 `KillResponse` — `Sent`, `RateLimited`, `Rejected { reason }`, `Error { message }`
-([`process_isolation.rs:433-452`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L433-L452)<!-- "pub enum KillResponse" -->) — and offers
+([`process_isolation.rs:346-365`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L346-L365)<!-- "pub enum KillResponse" -->) — and offers
 it on a 256-slot channel. Commit `56c6645` fixed the serious half of this: the
 offer is now `try_send`, and a full channel calls `note_unobserved_outcome()`
-([`:581`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L581)<!-- "fn note_unobserved_outcome(&self)" -->, fired at [`:1044`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1044)<!-- "shared.tally.note_unobserved_outcome();" -->)
+([`:494`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L494)<!-- "fn note_unobserved_outcome(&self)" -->, fired at [`:957`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L957)<!-- "shared.tally.note_unobserved_outcome();" -->)
 instead of blocking. Before that fix, outcome 257 stalled the worker, which
 stopped draining requests, which blocked `send_kill` on the capture thread while
 it held the dialog and stream write locks every MCP tool reads — a wedge of the
 entire surface. Outcomes are now also booked in an atomic `KillTally`
-([`:524`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L524)<!-- "struct KillTally" -->) before being offered, so totals
-survive and are logged at shutdown (`log_totals`, [`:958`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L958)<!-- "fn log_totals(&self)" -->).
+([`:437`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L437)<!-- "struct KillTally" -->) before being offered, so totals
+survive and are logged at shutdown (`log_totals`, [`:871`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L871)<!-- "fn log_totals(&self)" -->).
 What remains: nothing in `src/` calls `try_recv_response()`
-([`:919`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L919)<!-- "pub fn try_recv_response(&self)" -->) or `counts()`
-([`:894`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L894)<!-- "pub fn counts(&self)" -->) — the only callers are two integration
+([`:832`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L832)<!-- "pub fn try_recv_response(&self)" -->) or `counts()`
+([`:807`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L807)<!-- "pub fn counts(&self)" -->) — the only callers are two integration
 tests. Per-event attribution is still unavailable while a run is in progress.
 
 **Suppressed event-exec actions were completely silent — now fixed.**

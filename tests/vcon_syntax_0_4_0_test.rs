@@ -9,8 +9,12 @@
 //! draft-ietf-vcon-vcon-core-04. This file holds the binary to that promise
 //! against digests the released 0.5.295 binary produced
 //! (`tests/fixtures/vcon-syntax-0.4.0/golden.json`), for every committed
-//! capture and for the `--redact`, withheld, audio, grouping, key event,
-//! signed and encrypted paths.
+//! capture and for the withheld, audio, grouping, key event, signed and
+//! encrypted paths.
+//!
+//! A `--redact` export is not compared: what 0.5.295 wrote there still held
+//! identities. `redaction_leak_test` holds that export to its own promise in
+//! both syntaxes.
 //!
 //! What is compared is every byte except the ones that cannot repeat:
 //!
@@ -143,12 +147,8 @@ const G711: &str = "tests/pcap-samples/sip-rtp-g711.pcap";
 
 /// The sweeps over every capture, then the rule-written forms.
 fn cases() -> Result<Vec<Case>, TestError> {
-    let sweeps: [(&str, &[&str]); 4] = [
+    let sweeps: [(&str, &[&str]); 3] = [
         ("plain", &[]),
-        (
-            "redact",
-            &["--redact", "--redact-key-file", "{home}/redact.key"],
-        ),
         (
             "withheld",
             &[
@@ -241,8 +241,7 @@ fn cases() -> Result<Vec<Case>, TestError> {
     Ok(all)
 }
 
-/// A scratch home holding the fixture signing key, its chain and the
-/// redaction key.
+/// A scratch home holding the fixture signing key and its chain.
 fn home() -> Result<tempfile::TempDir, TestError> {
     use std::os::unix::fs::PermissionsExt as _;
     let home = tempfile::tempdir()?;
@@ -255,12 +254,6 @@ fn home() -> Result<tempfile::TempDir, TestError> {
         pem.push_str(&std::fs::read_to_string(fixtures.join(name))?);
     }
     std::fs::write(home.path().join("chain.pem"), pem)?;
-    let redact = home.path().join("redact.key");
-    std::fs::write(
-        &redact,
-        "a fixed key, so one subscriber is one token in every run\n",
-    )?;
-    std::fs::set_permissions(&redact, std::fs::Permissions::from_mode(0o600))?;
     Ok(home)
 }
 

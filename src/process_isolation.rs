@@ -73,11 +73,6 @@ use crate::security::transmit_guard::TransmitPermit;
 
 pub mod worker_process;
 
-/// `IPV6_HDRINCL` socket option (Linux ≥4.5) — not exposed by the `libc`
-/// crate, so we name the kernel constant directly.
-#[cfg(target_os = "linux")]
-const IPV6_HDRINCL: libc::c_int = 36;
-
 /// Raw sockets (`IP_HDRINCL` / `IPV6_HDRINCL`) for source-spoofed
 /// scanner-kill responses.
 ///
@@ -98,55 +93,17 @@ pub struct RawKillSocket {
 
 impl RawKillSocket {
     /// Open a raw `SOCK_RAW`/`IPPROTO_RAW` socket for `domain`. `IPPROTO_RAW`
-    /// already implies header inclusion (we supply the full IP header). For
-    /// IPv4 we still set `IP_HDRINCL` explicitly (`hdrincl`); for IPv6 the
-    /// `IPPROTO_RAW` socket includes the header implicitly and setting
-    /// `IPV6_HDRINCL` is unnecessary and rejected on some kernels, so it is
-    /// applied best-effort and its failure is ignored.
+    /// already implies header inclusion (we supply the full IP header).
+    ///
+    /// Close-on-exec from creation, which `Socket::new` asks for: this socket
+    /// is held from the privileged window until the worker is spawned, and
+    /// without the flag any program started in that time inherits a raw send
+    /// capability. The worker gets its copy by dup2 at a fixed slot, which
+    /// clears it.
     #[cfg(target_os = "linux")]
-    fn open_family(
-        domain: libc::c_int,
-        hdrincl: Option<(libc::c_int, libc::c_int)>,
-        hdrincl_required: bool,
-    ) -> std::io::Result<std::os::fd::OwnedFd> {
-        use std::os::fd::FromRawFd;
-        // SAFETY: raw syscall; the returned fd is immediately adopted by an
-        // OwnedFd so it is closed exactly once on drop.
-        //
-        // Close-on-exec from creation: this socket is held from the
-        // privileged window until the worker is spawned, and without the flag
-        // any program started in that time inherits a raw send capability.
-        // The worker gets its copy by dup2 at a fixed slot, which clears it.
-        let fd = unsafe {
-            libc::socket(
-                domain,
-                libc::SOCK_RAW | libc::SOCK_CLOEXEC,
-                libc::IPPROTO_RAW,
-            )
-        };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // SAFETY: `fd` is a fresh, valid, owned descriptor from socket() above;
-        // adopting it here gives it a single owner that closes it on drop.
-        let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-        if let Some((level, name)) = hdrincl {
-            let one: libc::c_int = 1;
-            // SAFETY: fd is valid; &one outlives the call.
-            let rc = unsafe {
-                libc::setsockopt(
-                    fd,
-                    level,
-                    name,
-                    std::ptr::addr_of!(one).cast(),
-                    std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-                )
-            };
-            if rc < 0 && hdrincl_required {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(owned)
+    fn open_family(domain: socket2::Domain) -> std::io::Result<socket2::Socket> {
+        let raw = socket2::Protocol::from(libc::IPPROTO_RAW);
+        socket2::Socket::new(domain, socket2::Type::RAW, Some(raw))
     }
 
     /// Open the raw IPv4 and IPv6 send sockets. Requires `CAP_NET_RAW`; call
@@ -160,26 +117,23 @@ impl RawKillSocket {
     /// [`crate::security::transmit_guard`].
     #[cfg(target_os = "linux")]
     pub fn open(_permit: &TransmitPermit) -> std::io::Result<Self> {
-        let v4 = Self::open_family(
-            libc::AF_INET,
-            Some((libc::IPPROTO_IP, libc::IP_HDRINCL)),
-            true,
-        );
+        let v4 = Self::open_family(socket2::Domain::IPV4).and_then(|socket| {
+            socket.set_header_included_v4(true)?;
+            Ok(socket)
+        });
         // IPPROTO_RAW already includes the IPv6 header; IPV6_HDRINCL is a
         // best-effort belt-and-braces (ignored if the kernel rejects it).
-        let v6 = Self::open_family(
-            libc::AF_INET6,
-            Some((libc::IPPROTO_IPV6, IPV6_HDRINCL)),
-            false,
-        );
+        let v6 = Self::open_family(socket2::Domain::IPV6).inspect(|socket| {
+            let _ = socket.set_header_included_v6(true);
+        });
         match (v4, v6) {
             (Ok(a), b) => Ok(Self {
-                fd_v4: Some(a),
-                fd_v6: b.ok(),
+                fd_v4: Some(a.into()),
+                fd_v6: b.ok().map(Into::into),
             }),
             (Err(_), Ok(b)) => Ok(Self {
                 fd_v4: None,
-                fd_v6: Some(b),
+                fd_v6: Some(b.into()),
             }),
             // Both failed — report the IPv4 error (usually EPERM).
             (Err(e4), Err(_)) => Err(e4),
@@ -240,31 +194,10 @@ impl RawKillSocket {
     /// opened it and handed it over.
     #[cfg(target_os = "linux")]
     fn send_to_v4(&self, packet: &[u8], dst: SocketAddrV4) -> std::io::Result<usize> {
-        use std::os::fd::AsRawFd;
         let fd = self.fd_v4.as_ref().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::Unsupported, "no IPv4 raw socket")
         })?;
-        // SAFETY: sockaddr_in is a plain-old-data C struct; an all-zero bit
-        // pattern is a valid (unspecified) value that we fully populate below.
-        let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-        sa.sin_family = libc::AF_INET as libc::sa_family_t;
-        sa.sin_port = dst.port().to_be();
-        sa.sin_addr.s_addr = u32::from_ne_bytes(dst.ip().octets());
-        // SAFETY: fd is valid; packet slice and sockaddr outlive the call.
-        let n = unsafe {
-            libc::sendto(
-                fd.as_raw_fd(),
-                packet.as_ptr().cast(),
-                packet.len(),
-                0,
-                std::ptr::addr_of!(sa).cast(),
-                std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
-            )
-        };
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(n as usize)
+        socket2::SockRef::from(fd).send_to(packet, &dst.into())
     }
 
     /// Send a pre-built IPv6 datagram (its own IPv6 header carries the spoofed
@@ -272,33 +205,13 @@ impl RawKillSocket {
     /// gives.
     #[cfg(target_os = "linux")]
     fn send_to_v6(&self, packet: &[u8], dst: std::net::SocketAddrV6) -> std::io::Result<usize> {
-        use std::os::fd::AsRawFd;
         let fd = self.fd_v6.as_ref().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::Unsupported, "no IPv6 raw socket")
         })?;
-        // SAFETY: sockaddr_in6 is a plain-old-data C struct; an all-zero bit
-        // pattern is a valid value that we fully populate below.
-        let mut sa: libc::sockaddr_in6 = unsafe { std::mem::zeroed() };
-        sa.sin6_family = libc::AF_INET6 as libc::sa_family_t;
         // Raw IPv6 sockets require sin6_port == 0 (the real dest port lives in
         // our own UDP header); a nonzero value here yields EINVAL.
-        sa.sin6_port = 0;
-        sa.sin6_addr.s6_addr = dst.ip().octets();
-        // SAFETY: fd is valid; packet slice and sockaddr outlive the call.
-        let n = unsafe {
-            libc::sendto(
-                fd.as_raw_fd(),
-                packet.as_ptr().cast(),
-                packet.len(),
-                0,
-                std::ptr::addr_of!(sa).cast(),
-                std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
-            )
-        };
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(n as usize)
+        let to = std::net::SocketAddrV6::new(*dst.ip(), 0, 0, 0);
+        socket2::SockRef::from(fd).send_to(packet, &to.into())
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -1712,11 +1625,14 @@ pub fn spawn_scanner_kill_worker(
     // SAFETY: the closure runs in the forked child between fork and exec,
     // where only async-signal-safe calls are sound because another thread may
     // have held a lock at the fork. It calls fcntl, dup2, close, getrlimit and
-    // the close_range syscall, all async-signal-safe; it allocates nothing and
-    // takes no lock; and `placement` is a plain `Copy` value captured by move,
-    // so the closure reads only memory initialized before the fork. The raw
-    // descriptors it names are owned by `descriptors`, which outlives the
-    // spawn below, so each is open when the child duplicates it.
+    // the close_range syscall. POSIX names fcntl, dup2 and close as safe here;
+    // getrlimit and close_range are plain system calls that take no lock and
+    // allocate nothing. The closure itself allocates nothing and takes no
+    // lock, and `placement` is a plain `Copy` value captured by move, so it
+    // reads only memory initialized before the fork. The raw descriptors it
+    // names are owned by `descriptors`, which outlives the spawn below, so
+    // each is open when the child duplicates it. On libc: `pre_exec` is unsafe
+    // whatever the closure calls.
     unsafe {
         command.pre_exec(move || {
             // Lift every source above the slot range first, so no dup2 below
@@ -1947,6 +1863,7 @@ pub mod wire {
         // caller no way to distinguish a corrupt frame from a dead pipe.
         serde_json::from_slice(&body)
             .map(Some)
+            .map_err(|e| crate::json_error::problem(&e))
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 

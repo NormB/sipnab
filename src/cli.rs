@@ -18,6 +18,7 @@ mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
 mod gate_args;
+pub mod given;
 pub mod one_shot;
 
 pub use aggregate_args::AggregateArgs;
@@ -1909,7 +1910,11 @@ pub struct OutputArgs {
 
     /// Redact identities, addresses and hostnames in exported containers.
     ///
-    /// A container of syntax 0.5.0, the default, takes each one out as
+    /// Only what sipnab knows to be free of identity stays, such as methods,
+    /// status codes, times and codecs. docs/vcon.md, "What redaction keeps",
+    /// is the list.
+    ///
+    /// A container of syntax 0.5.0, the default, takes each value out as
     /// draft-ietf-vcon-vcon-core-05 section 4.1.16 asks: a reference
     /// `__REDACTED_REF_n` stands in its place, and `redacted_strings` gives
     /// the reference its type (`CONTACT_INFO`, `LOC_INFO` or `UNSPECIFIED`)
@@ -1918,30 +1923,32 @@ pub struct OutputArgs {
     /// not recommend the keyed pseudonyms below.
     ///
     /// A container of the deprecated syntax 0.4.0 is pseudonymized, as
-    /// before. Every identity becomes a keyed token that is equal exactly
-    /// when the original was equal, and every address goes through a
+    /// before. Every identity becomes a keyed token that is equal when the
+    /// original was equal (two numbers of fewer than seven digits, such as
+    /// extensions, can share a token), and every address goes through a
     /// prefix-preserving map, so "these forty failures came from one
     /// subscriber" and "the media went to a subnet the SDP never advertised"
     /// are both still answerable on the output. Masking would answer neither,
     /// which is why a capture tool that masks has thrown away the reason it
     /// captured.
     ///
-    /// Two things are removed rather than tokenized, because no pseudonym of
+    /// Some things are removed rather than tokenized, because no pseudonym of
     /// them carries any diagnostic value: digest credentials (a `nonce` and
     /// `response` pair is an offline attack against the subscriber's password,
-    /// not a privacy nit) and inline audio.
+    /// not a privacy nit), the keys in an SDP body, message bodies and audio.
     ///
-    /// Affects the SERIALIZED container only. The TUI, the reports and every
-    /// in-process analysis keep the real values, so a redacted export and a
-    /// live triage session read the same capture.
+    /// Affects the SERIALIZED container only. The TUI, the reports, the
+    /// answers of --api and --mcp and every in-process analysis keep the real
+    /// values, so a redacted export and a live triage session read the same
+    /// capture.
     #[arg(help_heading = "Output", long = "redact")]
     pub redact: bool,
 
     /// Read the redaction secret from this file instead of drawing a fresh one.
     ///
-    /// The key makes the pseudonyms of a 0.4.0 container and the names of
-    /// redacted container files; a 0.5.0 container holds references, which
-    /// no key changes.
+    /// The key makes the pseudonyms of a 0.4.0 container, and the uuid and
+    /// the file name of every redacted container; a 0.5.0 container holds
+    /// references, which no key changes.
     ///
     /// Without it every run draws its own key, which is the safe default: the
     /// tokens cannot be joined against any other export and nothing anywhere
@@ -1952,7 +1959,8 @@ pub struct OutputArgs {
     ///
     /// The whole file is the secret, trailing newline included, so a key
     /// generated with `head -c 32 /dev/urandom > key` and one written by hand
-    /// both work and neither is silently truncated.
+    /// both work and neither is silently truncated. A file of fewer than 16
+    /// bytes is refused, because a key somebody can guess protects nothing.
     #[arg(
         help_heading = "Output",
         long = "redact-key-file",
@@ -9384,14 +9392,16 @@ impl Cli {
     /// filter holds an option or starts with a subcommand
     /// ([`argv_order::misplaced_filter_word`]), and without clap's tip to
     /// pass an unknown option after `--`, which would put it in the filter
-    /// ([`argv_order::without_trailing_value_tip`]). The one check every
+    /// ([`argv_order::without_trailing_value_tip`]), and without the value it
+    /// is about ([`given::without_value`]). The one check every
     /// parse of the capture command line passes, before any capture opens.
     ///
     /// # Errors
     /// clap's error, or the refusal as a `clap::Error` that exits 2.
     fn checked(parsed: Result<Self, clap::Error>) -> Result<Self, clap::Error> {
         use clap::CommandFactory as _;
-        let cli = parsed.map_err(argv_order::without_trailing_value_tip)?;
+        let cli =
+            parsed.map_err(|e| given::without_value(argv_order::without_trailing_value_tip(e)))?;
         match argv_order::misplaced_filter_word(&cli.bpf_filter) {
             None => Ok(cli),
             Some(msg) => Err(Cli::command().error(clap::error::ErrorKind::ArgumentConflict, msg)),

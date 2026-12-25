@@ -3,15 +3,17 @@
 
 """release.yml advertises the release itself, and records what phase two typed.
 
-RELEASE-FAST C. After the `release` job publishes the assets:
+RELEASE-FAST C. After the `release` job publishes the assets it takes both
+steps itself, so that neither waits for a runner again; a step that fails
+leaves the release job green, and the job of the same name tries it again:
 
-* `advertise` dispatches pages.yml on main with `expect` set to the tag's
+* `advertise` (scripts/advertise-site.sh) dispatches pages.yml on main with `expect` set to the tag's
   version and waits for that run, so the release run fails when the site
   cannot advertise the release (an incomplete asset set, a failed build);
 * pages.yml runs `scripts/advertise-release.py site` before `zola build`, on
   every deploy, so a later push to main cannot put the site back on the
   previous release;
-* `records` measures the published x86_64-musl binary with
+* `records` (scripts/record-release-size.sh) measures the published x86_64-musl binary with
   `scripts/release-records.py ceiling` and uploads the `release-records`
   artifact the next release pull request's advertisement commit reads;
 * no job bumps the Homebrew tap: the PAT's contents-API commit came back
@@ -32,6 +34,9 @@ import pytest
 REPO = pathlib.Path(__file__).resolve().parents[2]
 RELEASE = (REPO / ".github/workflows/release.yml").read_text()
 PAGES = (REPO / ".github/workflows/pages.yml").read_text()
+SITE = (REPO / "scripts/advertise-site.sh").read_text()
+SIZE = (REPO / "scripts/record-release-size.sh").read_text()
+RETRY = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs."
 
 
 def job(src, name):
@@ -51,21 +56,38 @@ def step(src, name):
 
 # ── SUCCESS ────────────────────────────────────────────────────────────────
 
-def test_advertise_runs_after_the_assets_publish_on_a_tag_push():
-    body = job(RELEASE, "advertise")
-    assert "needs: release" in body
-    assert "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')" in body
+def test_both_steps_run_in_the_release_job_after_the_release_is_published():
+    body = job(RELEASE, "release")
+    published = body.index("- name: Create GitHub Release")
+    for name, script in (("Record the binary size", "record-release-size.sh"),
+                         ("Advertise the release on the site", "advertise-site.sh")):
+        assert published < body.index(f"- name: {name}\n"), name
+        one = step(body, name)
+        assert f'bash scripts/{script} "${{GITHUB_REF_NAME#v}}"' in one, one
+        # A release that exists must not read as one that failed.
+        assert "continue-on-error: true" in one, one
+
+
+def test_a_step_that_did_not_succeed_is_tried_again_by_a_job_of_its_own():
+    body = job(RELEASE, "release")
+    assert "site: ${{ steps.site.outcome }}" in body and "size: ${{ steps.size-upload.outcome }}" in body
+    for name, output, script in (("advertise", "site", "advertise-site.sh"), ("records", "size", "record-release-size.sh")):
+        again = job(RELEASE, name)
+        assert "needs: release" in again and f"if: {RETRY}{output} != 'success'\n" in again, again
+        assert f"bash scripts/{script} " in again and "continue-on-error" not in again, again
+
+
+def test_the_size_is_uploaded_only_when_it_was_measured():
+    assert "if: steps.size.outcome == 'success'" in step(job(RELEASE, "release"), "Upload the release records")
 
 
 def test_advertise_dispatches_pages_on_main_expecting_the_tag():
-    body = job(RELEASE, "advertise")
-    assert "gh workflow run pages.yml" in body and "--ref main" in body
-    assert '-f expect="$version"' in body
+    assert "gh workflow run pages.yml" in SITE and "--ref main" in SITE
+    assert '-f expect="$version"' in SITE
 
 
 def test_advertise_waits_for_the_dispatched_run_and_fails_with_it():
-    body = job(RELEASE, "advertise")
-    assert "gh run watch" in body and "--exit-status" in body
+    assert "gh run watch" in SITE and "--exit-status" in SITE
 
 
 def test_pages_advertises_before_the_site_is_built():
@@ -76,8 +98,8 @@ def test_pages_advertises_before_the_site_is_built():
 def test_records_measures_the_published_tarball_and_uploads_the_line():
     body = job(RELEASE, "records")
     assert "needs: release" in body
-    assert "scripts/release-records.py ceiling" in body
-    assert "x86_64-unknown-linux-musl.tar.gz" in body and "SHA256SUMS.txt" in body
+    assert 'release-records.py" ceiling' in SIZE
+    assert "x86_64-unknown-linux-musl.tar.gz" in SIZE and "SHA256SUMS.txt" in SIZE
     assert "name: release-records" in body
 
 
@@ -119,9 +141,8 @@ def test_a_dispatch_without_expect_still_resolves_rather_than_skipping():
 def test_the_records_job_verifies_before_it_measures():
     # The checksum check is inside release-records.py; the job must hand it
     # the published SHA256SUMS.txt rather than one it computed.
-    body = job(RELEASE, "records")
-    assert "gh release download" in body and "--sums SHA256SUMS.txt" in body
-    assert "sha256sum" not in body
+    assert "gh release download" in SIZE and '--sums "$got/SHA256SUMS.txt"' in SIZE
+    assert "sha256sum" not in SIZE
 
 
 # ── EDGE ───────────────────────────────────────────────────────────────────
@@ -137,13 +158,12 @@ def test_a_change_to_what_pages_runs_rebuilds_the_site(path):
 
 
 def test_advertise_bounds_its_wait():
-    body = job(RELEASE, "advertise")
-    assert re.search(r"timeout-minutes: \d+", body)
+    assert re.search(r"timeout-minutes: \d+", job(RELEASE, "advertise"))
+    assert re.search(r"timeout-minutes: \d+", step(job(RELEASE, "release"), "Advertise the release on the site"))
 
 
 def test_advertise_finds_only_a_run_created_after_its_dispatch():
-    body = job(RELEASE, "advertise")
-    assert "createdAt" in body and "since" in body
+    assert "createdAt" in SITE and "since" in SITE
 
 
 def test_workflow_dispatch_of_release_never_advertises_or_records():

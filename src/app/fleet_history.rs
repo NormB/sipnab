@@ -454,6 +454,7 @@ impl Row for IntakeRecord {
                 })?;
                 let keys = match keys {
                     Some(keys) => serde_json::from_slice(bytes_at(keys, row)?).map_err(|e| {
+                        let e = crate::json_error::problem(&e);
                         format!("parquet: row {} has keys that are not keys: {e}", row + 1)
                     })?,
                     None => None,
@@ -647,6 +648,7 @@ impl Row for MemberRecord {
         rows.iter()
             .map(|&row| {
                 let calls = serde_json::from_slice(bytes_at(calls, row)?).map_err(|e| {
+                    let e = crate::json_error::problem(&e);
                     format!(
                         "parquet: row {} has call counts that do not parse: {e}",
                         row + 1
@@ -2137,6 +2139,7 @@ pub fn decode_keyed(
             let call_id = text(call_ids, row)?;
             let keys: Option<super::fleet_correlate::CallKeys> = match keys {
                 Some(keys) => serde_json::from_slice(bytes_at(keys, row)?).map_err(|e| {
+                    let e = crate::json_error::problem(&e);
                     format!("parquet: row {} has keys that are not keys: {e}", row + 1)
                 })?,
                 None => None,

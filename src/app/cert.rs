@@ -54,7 +54,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
     use std::io::Write as _;
     let cli = match CertCli::try_parse_from(args) {
         Ok(cli) => cli,
-        Err(e) => return crate::output::stdout::clap_exit_code(&e),
+        Err(e) => {
+            let e = crate::cli::given::without_value(e);
+            return crate::output::stdout::clap_exit_code(&e);
+        }
     };
     let CertCommand::Create {
         name,

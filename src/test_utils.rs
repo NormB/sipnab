@@ -27,6 +27,43 @@ pub fn write_private(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std:
     Ok(())
 }
 
+/// A descriptor opened with `O_PATH`: it names a file, and every call that
+/// needs an open file (`poll`, `setsockopt`) answers for it as for a closed
+/// one. Unlike the number of a closed descriptor, no other thread can take it.
+///
+/// # Errors
+///
+/// `/` does not open.
+#[cfg(all(target_os = "linux", feature = "native"))]
+pub fn o_path_fd() -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open("/")
+}
+
+/// Make a FIFO at `path` with `mode`, less the umask's bits.
+///
+/// The one `mkfifo` call of the unit tests, on libc because rustix has none
+/// for macOS.
+///
+/// # Errors
+///
+/// `path` holds a NUL, or `mkfifo(3)` fails.
+#[cfg(all(unix, any(feature = "native", feature = "tls")))]
+pub fn mkfifo(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: `path` is a NUL-terminated path that outlives the call, which
+    // only reads it.
+    if unsafe { libc::mkfifo(path.as_ptr(), mode as libc::mode_t) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// One UDP datagram from `src` to `dst` as the parser hands it on, captured
 /// off the wire at the Unix epoch.
 #[must_use]

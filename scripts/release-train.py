@@ -15,8 +15,9 @@ a crash continues from there:
     land          land the pull request (land-queue, required-checks), only
                   when the release pull request's head has `CI extended
                   success` and `CI full success` too
-    tag           move this checkout to the merge commit, wait for GitHub's
-                  proof of it, make the signed tag, push it in the lane
+    tag           pick the commit (main's tip, or the merge commit), move this
+                  checkout to it, wait for GitHub's proof of it, make the
+                  signed tag, push it in the lane
     release-wait  wait for the release workflow on the tag
     post          scripts/post-release.py run X.Y.Z --host USER@HOST
     done
@@ -53,8 +54,8 @@ Measured: on 0.5.239 there was no window, and the tag push waited 769 s behind
 an ordinary job that had started 7 s before it. On 0.5.240 the window was
 closed for all of CI, an ordinary hook started in the same second, and the tag
 queued 434 s behind it. The default estimate is 30 min of pull request CI: a
-release pull request runs all three tiers of CI, and the longest job, Miri in
-tier 2, ran 25 min (median) plus a few minutes of queue on the 20 pull
+release pull request runs all three tiers of CI, and the longest job, then Miri
+in tier 2, ran 25 min (median) plus a few minutes of queue on the 20 pull
 requests before 2026-12-17. Tier 1 alone is about 15.
 
 THE TIERS. Branch protection requires tier 1 (`CI success`, ci.yml) and the
@@ -96,6 +97,16 @@ twice, about six minutes in all. So the tag stage does two things first:
   engage. `tag-push-proof.py --ready` is the hook's two queries; the train
   asks every `proof_poll_s` for at most `proof_wait_s` (--proof-wait), and
   stops before making the tag if the proof never resolves.
+
+A REPAIR AFTER THE RELEASE (RELEASE-TRAIN-TAGS-BEFORE-REPAIR). The release's
+pull request is found by its branch, release/X.Y.Z. After 0.6.0's merge
+7d4d7c3c8 a second pull request (#1139) repaired a release test, and the train
+went on to tag 7d4d7c3c8, the commit without the repair. So `commit_to_tag`
+reads main after the fetch: when its tip contains the release's merge commit
+and still has the release's version in Cargo.toml, the tip is tagged. A tip
+with another version is work on the next release, and the merge commit is
+tagged. The proof is asked for the commit that is tagged, so a tip that is not
+green stops the train; it does not fall back to the older commit.
 
 Exit status: 0 done; 1 stopped (the output says at which stage and why, and a
 re-run resumes); 2 usage; 3 the post checks withdrew the release; 4 the
@@ -671,6 +682,34 @@ def landing_record(repo: str, pr_number, head: str, out: str) -> list:
             f"land: pull request {pr_number} merged with --match-head-commit {head}"]
 
 
+def commit_to_tag(cfg: Config, run, f: Facts) -> str:
+    """The commit the tag goes on: the tip of origin/main when it holds the
+    release and what was merged after it for the same version, else the
+    release's merge commit. The caller has fetched main."""
+    git = ["git", "-C", str(REPO)]
+    r = run([*git, "rev-parse", "refs/remotes/origin/main"], 30)
+    tip = r.out.strip()
+    if r.rc != 0 or not re.fullmatch(r"[0-9a-f]{40}", tip):
+        raise Stopped(f"the tip of origin/main could not be read: {tip}")
+    if tip == f.merge_sha:
+        return tip
+    r = run([*git, "merge-base", "--is-ancestor", f.merge_sha, tip], 60)
+    if r.rc != 0:
+        raise Stopped(f"origin/main at {tip[:9]} does not contain the release's merge commit "
+                      f"{f.merge_sha[:9]}: {r.out.strip() or f'exit status {r.rc}'}")
+    r = run([*git, "show", f"{tip}:Cargo.toml"], 30)
+    found = re.search(r'^version = "([^"]+)"', r.out, re.M) if r.rc == 0 else None
+    if found is None:
+        raise Stopped(f"the version in Cargo.toml at {tip[:9]} could not be read: {r.out.strip()[:200]}")
+    if found.group(1) != cfg.version:
+        print(f"tag: main is at {tip[:9]} with version {found.group(1)}; the tag goes on the release's "
+              f"merge commit {f.merge_sha[:9]}")
+        return f.merge_sha
+    print(f"tag: main moved from the release's merge commit {f.merge_sha[:9]} to {tip[:9]}, still at "
+          f"version {cfg.version}; the tag goes on {tip[:9]}")
+    return tip
+
+
 def checkout_at_merge(run, f: Facts) -> None:
     """Put this checkout at the merge commit. The pre-push hook's
     release-delivery test reads the files and the HEAD of the checkout it runs
@@ -731,6 +770,8 @@ def tag_and_push(cfg: Config, run, f: Facts, sleep=time.sleep, clock=time.time) 
     r = run([*git, "fetch", "origin", "main"], 300)
     if r.rc != 0:
         raise Stopped(f"git fetch failed: {r.out.strip()}")
+    # From here on the merge commit is the one the tag goes on.
+    f = dataclasses.replace(f, merge_sha=commit_to_tag(cfg, run, f))
     checkout_at_merge(run, f)
     wait_for_proof(cfg, run, f, sleep, clock)
     local = run([*git, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{commit}}"], 30)

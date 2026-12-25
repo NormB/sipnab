@@ -106,17 +106,6 @@ enum WaitResult {
     TimedOut,
 }
 
-/// Convert a [`Duration`](std::time::Duration) into a `poll(2)` timeout in
-/// milliseconds, clamped to `[0, c_int::MAX]`.
-///
-/// The clamp is load-bearing: an unchecked cast of a large duration can wrap to
-/// a negative value, and a negative `poll` timeout means "block forever" — the
-/// exact failure mode we are fixing. We never want that, so we saturate.
-#[cfg(unix)]
-fn poll_timeout_millis(timeout: std::time::Duration) -> libc::c_int {
-    timeout.as_millis().min(libc::c_int::MAX as u128) as libc::c_int
-}
-
 /// Wait up to `timeout` for `fd` to become readable.
 ///
 /// Returns [`WaitResult::Readable`] as soon as data is available, or
@@ -127,54 +116,17 @@ fn poll_timeout_millis(timeout: std::time::Duration) -> libc::c_int {
 /// returns nothing — would otherwise hot-spin.
 #[cfg(unix)]
 fn wait_readable(
-    fd: std::os::unix::io::RawFd,
+    fd: std::os::fd::BorrowedFd<'_>,
     timeout: std::time::Duration,
 ) -> std::io::Result<WaitResult> {
-    let mut pfd = libc::pollfd {
-        fd,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: `pfd` is a valid, owned pollfd for the duration of the call
-    // and the count (1) matches; `poll` only writes `revents`.
-    let ret = unsafe {
-        libc::poll(
-            &mut pfd as *mut libc::pollfd,
-            1,
-            poll_timeout_millis(timeout),
-        )
-    };
-    // errno is read here, straight after the call, before anything can
-    // overwrite it.
-    let ready = if ret < 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(ret)
-    };
-    poll_outcome(ready, pfd.revents)
+    readiness(crate::input_wait::poll_one(fd, libc::POLLIN, timeout)?)
 }
 
-/// What one `poll(2)` result means for the capture loop.
-///
-/// `ready` is the call's return value, or the error it failed with; `revents`
-/// is what it reported for the one descriptor. Separate from
-/// [`wait_readable`] because two of these answers -- an interrupted call and
-/// a failed one -- cannot be produced on demand by a real descriptor.
+/// What the `revents` of one wait mean for the capture loop; 0 is a wait that
+/// timed out or that a signal ended.
 #[cfg(unix)]
-fn poll_outcome(
-    ready: std::io::Result<libc::c_int>,
-    revents: libc::c_short,
-) -> std::io::Result<WaitResult> {
-    let ready = match ready {
-        Ok(n) => n,
-        // EINTR: a signal arrived. Treat as a timeout so the loop re-checks the
-        // shutdown flag immediately instead of erroring out.
-        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
-            return Ok(WaitResult::TimedOut);
-        }
-        Err(err) => return Err(err),
-    };
-    if ready == 0 {
+fn readiness(revents: libc::c_short) -> std::io::Result<WaitResult> {
+    if revents == 0 {
         return Ok(WaitResult::TimedOut);
     }
     if revents & libc::POLLNVAL != 0 {
@@ -502,7 +454,7 @@ fn fanout_fallback_warning(device: &str, failure: &ProbeFailure) -> String {
 fn probe_fanout(device: &str, config: &CaptureConfig, group: u16) -> Result<(), ProbeFailure> {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::io::AsRawFd;
+        use std::os::fd::AsFd as _;
         let cap = pcap::Capture::from_device(device)
             .and_then(|c| {
                 c.promisc(config.promisc && device != "any")
@@ -511,7 +463,7 @@ fn probe_fanout(device: &str, config: &CaptureConfig, group: u16) -> Result<(), 
                     .open()
             })
             .map_err(|e| ProbeFailure::Open(e.into()))?;
-        super::fanout::join_fanout_group(cap.as_raw_fd(), group)
+        super::fanout::join_fanout_group(cap.as_fd(), group)
             .map_err(|e| ProbeFailure::Join(anyhow::anyhow!("{e}")))?;
         Ok(())
     }
@@ -637,13 +589,6 @@ fn capture_live_group(
         // initial filter was applied at open (above); reconfigure only carries
         // CHANGES, so this starts at 0 (the control's resting generation).
         installed_filter_gen: 0,
-        // Selectable fd for poll(2). On Linux this is the packet-socket fd and is
-        // valid for the lifetime of the capture.
-        #[cfg(unix)]
-        poll_fd: {
-            use std::os::unix::io::AsRawFd;
-            cap.as_raw_fd()
-        },
     };
 
     tracing::info!(
@@ -845,8 +790,8 @@ fn join_fanout_or_refuse(
     fanout_group: Option<u16>,
 ) -> Result<()> {
     if let Some(group) = fanout_group {
-        use std::os::unix::io::AsRawFd;
-        if let Err(e) = super::fanout::join_fanout_group(cap.as_raw_fd(), group) {
+        use std::os::fd::AsFd as _;
+        if let Err(e) = super::fanout::join_fanout_group(cap.as_fd(), group) {
             anyhow::bail!(
                 "'{device}': could not join PACKET_FANOUT group {group}: {e}. \
                  Refusing to capture on this socket rather than duplicate every \
@@ -928,9 +873,6 @@ struct LiveSession<'a> {
     receiver_gone: bool,
     /// What the end of the loop left in the capture buffer.
     unread: Unread,
-    /// The capture fd `wait_readable` polls.
-    #[cfg(unix)]
-    poll_fd: std::os::unix::io::RawFd,
 }
 
 impl LiveSession<'_> {
@@ -967,11 +909,17 @@ impl LiveSession<'_> {
     /// Let nothing more into the capture buffer, so what is in it is what was
     /// captured before the stop. `false` where the platform or the capture
     /// backend cannot.
-    fn freeze(&self) -> bool {
+    fn freeze(cap: &pcap::Capture<pcap::Active>) -> bool {
         #[cfg(target_os = "linux")]
-        return reject_all(self.poll_fd);
+        {
+            use std::os::fd::AsFd as _;
+            reject_all(cap.as_fd())
+        }
         #[cfg(not(target_os = "linux"))]
-        false
+        {
+            let _ = cap;
+            false
+        }
     }
 
     /// How many packets libpcap should have handed over since the capture
@@ -1004,7 +952,7 @@ impl LiveSession<'_> {
                 return Ok(());
             }
             if quiet.is_none() && now.duration_since(began) >= STOP_GRACE {
-                quiet = Some(Quiet::new(self.freeze(), now));
+                quiet = Some(Quiet::new(Self::freeze(cap), now));
             }
             let read = match super::next_ex::next_packet(cap) {
                 Ok(None) => {
@@ -1040,7 +988,7 @@ impl LiveSession<'_> {
             }
             #[cfg(unix)]
             if read == EmptyRead::Timeout {
-                self.wait_for_ring(DRAIN_POLL)?;
+                self.wait_for_ring(cap, DRAIN_POLL)?;
             }
         }
     }
@@ -1071,7 +1019,7 @@ impl LiveSession<'_> {
     /// most [`COUNT_LIMIT`]. A packet from after `ends_at` is not part of it.
     fn count_unread(&mut self, cap: &mut pcap::Capture<pcap::Active>, ends_at: DateTime<Utc>) {
         let began = std::time::Instant::now();
-        let mut quiet = Quiet::new(self.freeze(), began);
+        let mut quiet = Quiet::new(Self::freeze(cap), began);
         let mut unread: u64 = 0;
         self.unread = loop {
             let now = std::time::Instant::now();
@@ -1101,7 +1049,7 @@ impl LiveSession<'_> {
                 break Unread::Exactly(unread);
             }
             #[cfg(unix)]
-            if read == EmptyRead::Timeout && self.wait_for_ring(DRAIN_POLL).is_err() {
+            if read == EmptyRead::Timeout && self.wait_for_ring(cap, DRAIN_POLL).is_err() {
                 break Unread::OrMore(unread);
             }
         };
@@ -1179,7 +1127,7 @@ impl LiveSession<'_> {
                 // re-checks shutdown/count/duration roughly every
                 // POLL_INTERVAL on a completely idle link.
                 #[cfg(unix)]
-                self.wait_for_ring(POLL_INTERVAL)?;
+                self.wait_for_ring(cap, POLL_INTERVAL)?;
                 Ok(ReadStep::Continue)
             }
             // The breaker's `pcap_breakloop` (see `_breaker` in
@@ -1233,10 +1181,16 @@ impl LiveSession<'_> {
         ReadStep::Continue
     }
 
-    /// Wait, bounded by `timeout`, for the capture fd to become readable.
+    /// Wait, bounded by `timeout`, for the descriptor of `cap` to become
+    /// readable: on Linux, its packet socket.
     #[cfg(unix)]
-    fn wait_for_ring(&self, timeout: std::time::Duration) -> Result<()> {
-        match wait_readable(self.poll_fd, timeout) {
+    fn wait_for_ring(
+        &self,
+        cap: &pcap::Capture<pcap::Active>,
+        timeout: std::time::Duration,
+    ) -> Result<()> {
+        use std::os::fd::AsFd as _;
+        match wait_readable(cap.as_fd(), timeout) {
             Ok(WaitResult::Readable) | Ok(WaitResult::TimedOut) => Ok(()),
             Err(e) => {
                 tracing::error!("poll on capture fd for '{}' failed: {e}", self.device);
@@ -1361,29 +1315,10 @@ impl Quiet {
 /// holds stays readable. On a capture socket this goes past libpcap, which
 /// would also apply the filter to the packets already captured.
 #[cfg(target_os = "linux")]
-pub(crate) fn reject_all(fd: std::os::unix::io::RawFd) -> bool {
+pub(crate) fn reject_all(fd: std::os::fd::BorrowedFd<'_>) -> bool {
     // `BPF_RET | BPF_K` with 0: keep no byte of any packet.
-    let mut ret = libc::sock_filter {
-        code: (libc::BPF_RET | libc::BPF_K) as u16,
-        jt: 0,
-        jf: 0,
-        k: 0,
-    };
-    let prog = libc::sock_fprog {
-        len: 1,
-        filter: &mut ret,
-    };
-    // SAFETY: `prog` points at one valid instruction for the length of the
-    // call, which copies it; the size is that of the structure passed.
-    unsafe {
-        libc::setsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_ATTACH_FILTER,
-            std::ptr::from_ref(&prog).cast(),
-            std::mem::size_of::<libc::sock_fprog>() as libc::socklen_t,
-        ) == 0
-    }
+    let ret = socket2::SockFilter::new((libc::BPF_RET | libc::BPF_K) as u16, 0, 0, 0);
+    socket2::SockRef::from(&fd).attach_filter(&[ret]).is_ok()
 }
 
 /// Whether `count` packets sent reach the `--count` `limit`, logging the stop
@@ -2021,52 +1956,6 @@ mod tests {
         }
     }
 
-    // ── poll_timeout_millis: overflow-safe Duration → c_int conversion ────
-    /// Tests that the Duration → `poll(2)` millisecond conversion clamps
-    /// instead of wrapping negative.
-    #[cfg(unix)]
-    mod poll_timeout {
-        use super::*;
-        use std::time::Duration;
-
-        /// A zero duration converts to a zero timeout.
-        #[test]
-        fn zero_duration_is_zero() {
-            assert_eq!(poll_timeout_millis(Duration::ZERO), 0);
-        }
-
-        /// An in-range duration converts to its exact millisecond count.
-        #[test]
-        fn normal_duration_converts_exactly() {
-            assert_eq!(poll_timeout_millis(Duration::from_millis(100)), 100);
-        }
-
-        /// Exactly `c_int::MAX` milliseconds passes through unclamped.
-        #[test]
-        fn boundary_at_int_max_is_preserved() {
-            let max = libc::c_int::MAX;
-            assert_eq!(poll_timeout_millis(Duration::from_millis(max as u64)), max);
-        }
-
-        /// A huge duration clamps to `c_int::MAX`, never wrapping negative
-        /// ("block forever" in poll(2)).
-        #[test]
-        fn overflowing_duration_clamps_not_wraps() {
-            // A huge duration must clamp to c_int::MAX, never wrap to a small or
-            // negative value (negative = "block forever" in poll(2) — the bug).
-            let huge = Duration::from_millis(u64::MAX);
-            assert_eq!(poll_timeout_millis(huge), libc::c_int::MAX);
-            assert!(poll_timeout_millis(huge) > 0);
-        }
-
-        /// One millisecond past `c_int::MAX` clamps to `c_int::MAX`.
-        #[test]
-        fn one_past_int_max_clamps() {
-            let over = Duration::from_millis(libc::c_int::MAX as u64 + 1);
-            assert_eq!(poll_timeout_millis(over), libc::c_int::MAX);
-        }
-    }
-
     // ── wait_readable: a BOUNDED wait that returns even with no data ──────
     // This is the property the idle capture loop lacked, which let --duration
     // hang. Tested deterministically with a pipe — no capture privileges.
@@ -2075,23 +1964,9 @@ mod tests {
     #[cfg(unix)]
     mod wait_readable_tests {
         use super::*;
-        use std::os::unix::io::RawFd;
+        use std::io::Write as _;
+        use std::os::fd::AsFd as _;
         use std::time::{Duration, Instant};
-
-        /// Create a pipe via `pipe(2)` and return `(read_fd, write_fd)`.
-        fn make_pipe() -> (RawFd, RawFd) {
-            let mut fds = [0 as libc::c_int; 2];
-            // SAFETY: `fds` is a valid 2-element array; `pipe` writes both.
-            let r = unsafe { libc::pipe(fds.as_mut_ptr()) };
-            assert_eq!(r, 0, "pipe(2) failed: {}", std::io::Error::last_os_error());
-            (fds[0], fds[1])
-        }
-
-        /// Close a pipe fd from `make_pipe` (exactly once).
-        fn close(fd: RawFd) {
-            // SAFETY: `fd` came from `make_pipe` and is closed exactly once.
-            unsafe { libc::close(fd) };
-        }
 
         /// An idle fd yields `TimedOut` — the bounded-wait property the old
         /// loop lacked.
@@ -2106,19 +1981,18 @@ mod tests {
         #[test]
         fn times_out_on_idle_fd() -> Result<(), TestError> {
             const CEILING: Duration = Duration::from_secs(30);
-            let (r, w) = make_pipe();
+            let (r, w) = std::io::pipe()?;
             let start = Instant::now();
             let (tx, rx) = std::sync::mpsc::channel();
             let waiter = std::thread::spawn(move || {
-                let res = wait_readable(r, Duration::from_millis(80));
+                let res = wait_readable(r.as_fd(), Duration::from_millis(80));
                 let elapsed = start.elapsed();
                 let _ = tx.send(());
                 (res, elapsed)
             });
             let answered = rx.recv_timeout(CEILING).is_ok();
-            close(w);
+            drop(w);
             let (res, elapsed) = waiter.join().map_err(|_| "the waiter panicked")?;
-            close(r);
             let res = res.map_err(|e| format!("poll ok: {e:?}"))?;
             assert!(answered, "the wait did not return within {CEILING:?}");
             assert_eq!(res, WaitResult::TimedOut, "an idle fd times out");
@@ -2132,16 +2006,14 @@ mod tests {
         /// With data already queued, the wait returns `Readable` promptly.
         #[test]
         fn returns_readable_when_data_present() -> Result<(), TestError> {
-            let (r, w) = make_pipe();
-            // SAFETY: `w` is a live pipe fd and the buffer is 1 valid byte.
-            let n = unsafe { libc::write(w, b"x".as_ptr() as *const libc::c_void, 1) };
-            assert_eq!(n, 1, "write failed");
+            let (r, mut w) = std::io::pipe()?;
+            w.write_all(b"x")?;
             let start = Instant::now();
             // The wait is ten minutes and the bound one: a wait that ignored
             // the queued byte would run ten times past the bound, and a host
             // loaded enough to stall this thread for a second or two (seen:
             // 1.5 s at load 36) stays far inside it.
-            let res = wait_readable(r, Duration::from_secs(600))
+            let res = wait_readable(r.as_fd(), Duration::from_secs(600))
                 .map_err(|e| format!("poll ok: {e:?}"))?;
             assert_eq!(res, WaitResult::Readable);
             assert!(
@@ -2149,17 +2021,16 @@ mod tests {
                 "should return when readable, not at its timeout: {:?}",
                 start.elapsed()
             );
-            close(r);
-            close(w);
             Ok(())
         }
 
         /// A zero timeout on an idle fd returns `TimedOut` immediately.
         #[test]
         fn zero_timeout_returns_immediately() -> Result<(), TestError> {
-            let (r, w) = make_pipe();
+            let (r, _w) = std::io::pipe()?;
             let start = Instant::now();
-            let res = wait_readable(r, Duration::ZERO).map_err(|e| format!("poll ok: {e:?}"))?;
+            let res =
+                wait_readable(r.as_fd(), Duration::ZERO).map_err(|e| format!("poll ok: {e:?}"))?;
             assert_eq!(res, WaitResult::TimedOut);
             // A zero timeout read as "no timeout" never returns on this idle
             // pipe, so the bound only has to tell a return from a hang: it
@@ -2169,42 +2040,22 @@ mod tests {
                 "a zero timeout must not wait: {:?}",
                 start.elapsed()
             );
-            close(r);
-            close(w);
             Ok(())
         }
 
-        /// A closed fd (POLLNVAL) surfaces as an error, never a spurious
-        /// `Readable` that would hot-spin the capture loop.
+        /// A descriptor `poll` cannot judge (POLLNVAL, as for a closed one)
+        /// surfaces as an error, never a spurious `Readable`, which paired
+        /// with a `next_packet` that returns nothing would hot-spin the
+        /// capture loop.
+        #[cfg(target_os = "linux")]
         #[test]
-        fn invalid_fd_is_an_error_not_a_spin() {
-            // Adversarial: a closed fd yields POLLNVAL. wait_readable must
-            // surface an error (fatal) rather than report Readable, which —
-            // paired with a no-op next_packet — would hot-spin forever.
-            //
-            // The fd table is process-global, so a bare close(r) + poll(r)
-            // races other parallel tests that can recycle the freed number
-            // into a live pipe (making the poll succeed). Retry with fresh
-            // pipes until one poll lands on a genuinely-closed fd: a correct
-            // wait_readable errors on the first non-recycled attempt, while
-            // a broken one that always reports Readable exhausts every try
-            // and fails. A false pass would need hundreds of consecutive
-            // recycle wins — astronomically unlikely.
-            let mut saw_error = false;
-            for _ in 0..512 {
-                let (r, w) = make_pipe();
-                close(r);
-                let res = wait_readable(r, Duration::from_millis(5));
-                close(w);
-                if res.is_err() {
-                    saw_error = true;
-                    break;
-                }
-            }
-            assert!(
-                saw_error,
-                "a closed fd must error (POLLNVAL); wait_readable never did"
-            );
+        fn invalid_fd_is_an_error_not_a_spin() -> Result<(), TestError> {
+            let path_only = crate::test_utils::o_path_fd()?;
+            let err = wait_readable(path_only.as_fd(), Duration::from_millis(5))
+                .err()
+                .ok_or("a descriptor poll cannot judge was taken for an answer")?;
+            assert!(err.to_string().contains("POLLNVAL"), "{err}");
+            Ok(())
         }
     }
 
@@ -2557,62 +2408,24 @@ mod tests {
         );
     }
 
-    // ── What one poll(2) result means ─────────────────────────────────────
-    //
-    // `wait_readable` can only be driven to the answers a pipe can produce:
-    // readable, timed out, and POLLNVAL. EINTR needs a signal to land inside
-    // the call and a hard failure needs the kernel to refuse `poll` itself, so
-    // the decision is pinned with the kernel's answer as an argument.
-
-    /// A signal interrupting the wait is a timeout, so the loop re-checks the
-    /// shutdown flag at once -- never a fatal capture error.
-    #[cfg(unix)]
-    #[test]
-    fn an_interrupted_poll_is_a_timeout_not_a_failure() -> Result<(), TestError> {
-        let eintr = Err(std::io::Error::from_raw_os_error(libc::EINTR));
-        assert_eq!(
-            poll_outcome(eintr, 0).map_err(|e| format!("not fatal: {e:?}"))?,
-            WaitResult::TimedOut
-        );
-        Ok(())
-    }
-
-    /// Any other failure of `poll` itself is returned as the kernel's error.
-    #[cfg(unix)]
-    #[test]
-    fn a_failing_poll_is_returned_as_the_kernels_error() -> Result<(), TestError> {
-        let err = poll_outcome(Err(std::io::Error::from_raw_os_error(libc::ENOMEM)), 0)
-            .err()
-            .ok_or("fatal")?;
-        assert_eq!(err.raw_os_error(), Some(libc::ENOMEM));
-        Ok(())
-    }
-
-    /// Nothing ready is a timeout, whatever `revents` happens to hold.
-    #[cfg(unix)]
-    #[test]
-    fn nothing_ready_is_a_timeout() -> Result<(), TestError> {
-        assert_eq!(
-            poll_outcome(Ok(0), libc::POLLNVAL).map_err(|e| format!("ok: {e:?}"))?,
-            WaitResult::TimedOut
-        );
-        Ok(())
-    }
-
+    /// Nothing reported is a wait that timed out or that a signal ended, so
+    /// the loop checks its flags again.
+    ///
     /// A ready descriptor is readable -- including on POLLERR or POLLHUP,
     /// which `next_packet` surfaces as the real error -- except POLLNVAL,
     /// which means the descriptor is not open and would spin the loop.
     #[cfg(unix)]
     #[test]
     fn a_ready_descriptor_is_readable_unless_it_is_invalid() -> Result<(), TestError> {
+        assert_eq!(readiness(0)?, WaitResult::TimedOut);
         for revents in [libc::POLLIN, libc::POLLERR, libc::POLLHUP] {
             assert_eq!(
-                poll_outcome(Ok(1), revents).map_err(|e| format!("ok: {e:?}"))?,
+                readiness(revents).map_err(|e| format!("ok: {e:?}"))?,
                 WaitResult::Readable,
                 "revents {revents:#x}"
             );
         }
-        let err = poll_outcome(Ok(1), libc::POLLNVAL)
+        let err = readiness(libc::POLLNVAL)
             .err()
             .ok_or("an invalid fd is fatal")?;
         assert!(err.to_string().contains("POLLNVAL"), "{err}");
@@ -2792,8 +2605,6 @@ mod tests {
             receiver_gone: false,
             unread: Unread::Exactly(0),
             installed_filter_gen: 0,
-            #[cfg(unix)]
-            poll_fd: -1,
         }
     }
 
@@ -3048,19 +2859,20 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_frozen_socket_keeps_what_it_holds_and_takes_no_more() -> Result<(), TestError> {
-        use std::os::unix::io::AsRawFd;
+        use std::os::fd::AsFd as _;
         let rx = std::net::UdpSocket::bind("127.0.0.1:0")?;
         rx.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
         let tx = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let to = rx.local_addr()?;
         tx.send_to(b"before", to)?;
-        assert!(reject_all(rx.as_raw_fd()), "a socket takes the filter");
+        assert!(reject_all(rx.as_fd()), "a socket takes the filter");
         tx.send_to(b"after", to)?;
         let mut buf = [0u8; 16];
         let n = rx.recv(&mut buf)?;
         assert_eq!(&buf[..n], b"before", "what it held is still there");
         assert!(rx.recv(&mut buf).is_err(), "nothing entered after it");
-        assert!(!reject_all(-1), "no socket, no freeze");
+        let file = std::fs::File::open("/dev/null")?;
+        assert!(!reject_all(file.as_fd()), "no socket, no freeze");
         Ok(())
     }
 

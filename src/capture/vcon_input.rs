@@ -975,7 +975,7 @@ mod reader {
             // Quoted with its userinfo redacted, as `Endpoint::parse` quotes
             // it: the URL comes from the vCon, and a password in it is refused
             // precisely so that it never reaches the log.
-            let shown = crate::app::run_provenance::redact_url_userinfo(url);
+            let shown = crate::app::run_provenance::shown_url(url);
             // The https rule is vcon_jose's, checked before any fetch.
             let endpoint = Endpoint::parse(url, crate::app::https_client::UrlUse::DOWNLOAD, false)
                 .map_err(|e| format!("x5u {shown:?}: {e}"))?;

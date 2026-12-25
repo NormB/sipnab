@@ -1037,6 +1037,8 @@ sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch
   - A path under `/run` is unreachable once sipnab has dropped to an unprivileged user or entered a `--chroot`.
 - An inherited descriptor needs no privilege at all.
   - So `--keylog-fd` works whatever sipnab drops to afterwards.
+- A program sipnab starts, such as an `--alert-exec` hook, does not hold the pipe.
+  - With `--keylog-fd 0` its standard input has already ended.
 - Core dumps are still disabled, exactly as for a keylog file.
   - The secrets arrive over a pipe, but land in the same process memory.
 
@@ -4371,10 +4373,10 @@ sipnab -N -I capture.pcap --export-vcon-when "response_code >= 400" --export-vco
 Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), the first command above prints one line for each of its four failed calls:
 
 ```text
-51ae8029b294a92737eb2e97729395315c00dd71e5696fd116d2faacee3ff7be  daaa24e0fc775a22_53.86.151.175-992d52aa8c84153c.vcon.json
-4745b593bb282ce2663d4e4e33287fedca2683fe7747416852ac2fc71d5506b8  eedfc115bbc3152c_48.243.172.187-4987f9f14c36bf15.vcon.json
-7d1e48d6b2277bfba33d085db8c034453b6431b8f1802fa90c99124ed0f2121f  2610ecbfd4d2af36_58.95.71.192-f1e274d2fb9cd7ce.vcon.json
-81fbd7695e5ca22758add9789a38bd990323477471123aea28dc6dcdf8351362  874677a357dd03aa_53.86.151.128-22e223cd1d2d334f.vcon.json
+880d485ab64666e764db438f9c42be1991aabbb701cadfbfbd2f7b285d4956d0  018bcfe5-73b8-80c5-bf21-4d188cbb2856.vcon.json
+a918e31ef2160cda29def13515ea4f27c34acd59f39c21a1373703149fa69214  018bcfe5-7f70-8aa6-89f0-aa18ede8ddf4.vcon.json
+c7d684349be61fab286cafaa0823a3d8b544a3a118081ea2a0305abcd185b58c  018bcfe5-8b28-8d8a-9661-031ffb8080fd.vcon.json
+267c2726215859bd1f77803c4cade0fa8ae1a1d026a6332c358c5a4dc30ebabc  018bcfe5-96e0-80fc-8820-81f3ba467467.vcon.json
 ```
 
 The digests and file names change on every run, because each run draws a fresh redaction key.
@@ -4402,12 +4404,13 @@ To check the containers later, save the lines and verify them from inside the ex
   - Across containers the references do not join: "these forty failures came from one subscriber" is no longer answerable on the output.
   - `redacted_strings` gives each reference its type: contact, location or unspecified.
   - [`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) writes keyed pseudonyms instead, which do join across containers and keep an address's subnet.
-- Two things go entirely, rather than becoming references: digest credentials and inline audio.
+- Digest credentials, keys, message bodies and audio go entirely, rather than becoming references.
+- What stays is a list: methods, status codes, times, ports, codecs and more ([What redaction keeps](vcon.md#what-redaction-keeps)).
 - Redaction affects the **serialized container only**.
   - The TUI, the reports and every in-process analysis keep the real values.
   - So a redacted export and a live triage session read the same capture.
 - Every run draws a fresh redaction key, unless you pass `--redact-key-file`.
-  - The key names the container files, and makes the pseudonyms of a `0.4.0` container.
+  - The key names the container files, and makes each `uuid` and the pseudonyms of a `0.4.0` container.
   - That default is the safe one: nothing anywhere can reverse the names or the pseudonyms.
   - Supply a file when the names, or the `0.4.0` pseudonyms, must stay stable across captures or across hosts.
   - The whole file is the secret, trailing newline included.

@@ -494,7 +494,7 @@ for commit in $tag_commits; do
 	# used to be a jq pipeline here, and the PR-head proof below needs the same
 	# rule applied to a second commit. What it judges, and why:
 	#
-	# Scoped by commit, NOT by recency: `gh run list --commit <full sha>`. A
+	# Scoped by commit, NOT by recency: `actions/runs?head_sha=<full sha>`. A
 	# `--limit 30` window over the most recent runs lost an older commit and
 	# the gate reported "no CI runs found" for one that had plenty. The
 	# headSha filter refuses to judge one commit by another commit's runs.
@@ -522,11 +522,11 @@ for commit in $tag_commits; do
 	# offline, an API error, a pending, neutral, skipped or missing check --
 	# means the commit's own runs decide, as before.
 	#
-	# The head says nothing of macOS: since 2026-12-14 no pull request runs
-	# CI's macOS jobs. A macOS failure on the tagged commit is a red run on
-	# the commit itself, refused above; while that run is still going, the
-	# scheduled-workflows gate below refuses the tag when the newest finished
-	# CI run on main is red.
+	# A release pull request runs CI's macOS jobs, so its head shows a macOS
+	# failure as a red run. The head of any other says nothing of macOS: a
+	# failure is then a red run on the commit itself, refused above, and the
+	# scheduled-workflows gate below refuses the tag while a CI run on main
+	# is red and no later nightly or manual one passed.
 	printf '  tag -> %s: checking CI ... ' "$short"
 	TAG_CI_RC=0
 	TAG_CI_OUT=$(python3 "$TAG_PROOF" --tag-ci "$commit" 2>&1) || TAG_CI_RC=$?
@@ -632,11 +632,10 @@ done
 # October 2026 one was red every week for three weeks before anyone looked.
 # scripts/scheduled-runs.py derives the scheduled workflows from
 # .github/workflows and reads the newest finished scheduled or manual run of
-# each on main. For ci.yml, whose macOS jobs no pull request runs, it reads
-# the push runs on main as well, so the newest finished CI run on main
-# decides: a macOS failure there holds the next tag until a later push's
-# run, the nightly one or one by hand (gh workflow run ci.yml --ref main)
-# is green. A v* tag is refused while one is red, or while GitHub cannot
+# each on main. For ci.yml, whose macOS jobs an ordinary pull request does
+# not run, it reads the red push runs on main as well: a macOS failure there
+# holds the next tag until a later nightly run or one by hand
+# (gh workflow run ci.yml --ref main) is green. A v* tag is refused while one is red, or while GitHub cannot
 # be read: nothing ships over a red scheduled check. Any other push only
 # prints the report: refusing it would block the push that fixes the red run,
 # and a push must work without the network. --no-retry keeps an offline push

@@ -320,11 +320,11 @@
     {
       "file": "src/config.rs",
       "call": "Error::ConfigInvalid(format!(\"{display}: {e}\"))",
-      "count": 1,
+      "count": 2,
       "carries": [
         "{display}: {e}"
       ],
-      "why": "Config::parse_toml_with_env in config.rs: {display} is the file path, and {e} is expand_env_in_value's walk prefix \"{path}: {e}\" (a format! in config.rs, explained in this entry) around expand_env_vars messages, which are Err(format!(..)) sites in src/config.rs. Carried because this site was reported non-literal."
+      "why": "Config::parse_toml_with_env in config.rs: {display} is the file path, and {e} is expand_env_in_value's walk prefix \"{path}: {e}\" (a format! in config.rs, explained in this entry) around expand_env_vars messages, which are Err(format!(..)) sites in src/config.rs. At the second site {e} is the message of refuse_text_for_a_file, a literal format! in src/config.rs. Carried because these sites were reported non-literal."
     },
     {
       "file": "src/config.rs",

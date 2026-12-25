@@ -209,9 +209,9 @@ def test_success_the_repository_list_matches_its_workflow_files():
 CI = ".github/workflows/ci.yml"
 
 
-def test_success_only_ci_and_ci_full_have_their_push_runs_read():
-    assert sr.push_read_workflows(WORKFLOWS) == [".github/workflows/ci-full.yml", CI], (
-        "the two workflows with jobs no pull request runs: the macOS legs")
+def test_success_the_workflows_with_jobs_no_pull_request_runs_have_their_push_runs_read():
+    assert sr.push_read_workflows(WORKFLOWS) == [".github/workflows/ci-full.yml", CI, ".github/workflows/quality.yml"], (
+        "the macOS legs and coverage; fuzz.yml has such a job and starts on no push")
 
 
 def test_success_a_job_condition_that_skips_pull_requests_is_found():
@@ -229,13 +229,34 @@ def test_failure_a_red_push_run_holds_a_push_read_workflow():
 
 
 def test_success_a_later_green_run_clears_a_red_push_run():
-    for event in ("push", "schedule", "workflow_dispatch"):
+    for event in ("schedule", "workflow_dispatch"):
         runs = [
             run(CI, "failure", "2026-12-14T09:00:00Z", event="push"),
             run(CI, "success", "2026-12-14T10:00:00Z", event=event),
         ]
         (v,) = sr.verdicts([CI], runs, push=[CI])
         assert v.state == "green", f"{event}: the newest finished run decides: {v}"
+
+
+def test_failure_a_green_push_run_does_not_hide_a_red_night():
+    # A push whose tree its pull request proved is green and ran no macOS job
+    # (scripts/main-push-proof.py).
+    for before in ("schedule", "push"):
+        runs = [
+            run(CI, "failure", "2026-12-14T09:00:00Z", event=before),
+            run(CI, "success", "2026-12-14T10:00:00Z", event="push"),
+        ]
+        (v,) = sr.verdicts([CI], runs, push=[CI])
+        assert v.state == "red", f"{before}: {v}"
+
+
+def test_success_a_job_behind_the_main_push_proof_is_still_known():
+    text = "jobs:\n  a:\n    if: ${{ " + sr.PROOF_GUARD + "github.event_name != 'pull_request' }}\n"
+    assert sr.skips_pull_requests(text)
+    release = text.replace(sr.NO_PULL_REQUEST.removeprefix("if: "), sr.RELEASE_PULL_REQUEST.removeprefix("if: "))
+    assert sr.skips_pull_requests(release), "a release pull request runs it, and no other"
+    longer = text.replace(" }}", " && github.ref == 'x' }}")
+    assert not sr.skips_pull_requests(longer), "only that condition and no more"
 
 
 def test_edge_a_push_run_still_going_leaves_the_red_one_before_it_deciding():
@@ -251,7 +272,7 @@ def test_edge_a_push_run_still_going_leaves_the_red_one_before_it_deciding():
 
 def test_edge_a_pull_request_run_never_counts():
     runs = [
-        run(CI, "success", "2026-12-14T09:00:00Z", event="push"),
+        run(CI, "success", "2026-12-14T09:00:00Z", event="schedule"),
         run(CI, "failure", "2026-12-14T10:00:00Z", event="pull_request"),
     ]
     (v,) = sr.verdicts([CI], runs, push=[CI])
@@ -460,8 +481,23 @@ def test_edge_a_run_still_going_is_passed_over():
     assert v.state == "red", f"the newest finished run decides: {v}"
 
 
-def test_edge_a_canceled_run_is_passed_over():
+def test_failure_a_night_that_was_cut_short_is_red_and_says_so():
+    # A job that reaches its time limit ends its run as "cancelled".
     runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "cancelled", "2026-12-10T05:17:00Z")]
+    found = sr.verdicts([N], runs)
+    assert found[0].state == "red" and found[0].unfinished and found[0].since == "2026-12-10", found
+    status, lines = sr.report(found)
+    assert status == 1 and "canceled before it finished" in lines[0], lines
+
+
+def test_success_a_later_green_run_clears_a_night_that_was_cut_short():
+    for event in ("schedule", "workflow_dispatch"):
+        runs = [run(N, "cancelled", "2026-12-09T05:17:00Z"), run(N, "success", "2026-12-10T05:17:00Z", event=event)]
+        assert sr.verdicts([N], runs)[0].state == "green", event
+
+
+def test_edge_a_canceled_run_by_hand_is_passed_over():
+    runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "cancelled", "2026-12-10T05:17:00Z", event="workflow_dispatch")]
     (v,) = sr.verdicts([N], runs)
     assert v.state == "green", f"a canceled run says nothing about the code: {v}"
 

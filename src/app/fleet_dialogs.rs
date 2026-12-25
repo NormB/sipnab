@@ -350,6 +350,8 @@ impl DrillCenter {
         if let Some(advertised) = self.report(member).and_then(|r| r.advertise_url)
             && advertised != url
         {
+            let advertised = super::run_provenance::shown_url(&advertised);
+            let url = super::run_provenance::shown_url(&url);
             return Err(format!(
                 "it advertises {advertised}, not the {url} the center pins for it in {}; the \
                  center pulls only the pinned URL",

@@ -88,7 +88,8 @@ def test_success_a_change_to_the_release_check_it_runs_rebuilds_the_site():
 
 
 def test_success_the_release_run_says_what_a_failed_live_check_means():
-    body = code(job(RELEASE, "advertise"))
+    # The release job and the job `advertise` both run this script.
+    body = (REPO / "scripts/advertise-site.sh").read_text(encoding="utf-8")
     assert "gh run watch" in body and "--exit-status" in body
     failed = body[body.index("if ! gh run watch"):]
     assert "::error::" in failed and "pages-live.py" in failed and "stale" in failed and "exit 1" in failed
