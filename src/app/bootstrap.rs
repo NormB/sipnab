@@ -2194,7 +2194,9 @@ fn open_file_limits() -> (u64, u64) {
         rlim_max: 0,
     };
     // SAFETY: getrlimit writes only the struct it is given and has no other
-    // effect; the struct is a valid, initialized local.
+    // effect; the struct is a valid, initialized local. On libc: rustix takes
+    // the call as one that cannot fail, and when a filter on system calls
+    // refuses it, rustix panics or answers with memory nobody filled in.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } == 0 {
         (limit.rlim_cur, limit.rlim_max)
     } else {
@@ -2209,18 +2211,13 @@ fn open_file_limits() -> (u64, u64) {
 ///
 /// The kernel refused the new limit.
 fn raise_open_file_soft_limit(soft: u64, hard: u64) -> std::io::Result<()> {
-    let limit = libc::rlimit {
-        rlim_cur: soft,
-        rlim_max: hard,
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    let given = |limit| (limit != u64::MAX).then_some(limit);
+    let limits = Rlimit {
+        current: given(soft),
+        maximum: given(hard),
     };
-    // SAFETY: setrlimit reads only the struct it is given, a valid,
-    // initialized local; raising the soft limit up to the hard one needs no
-    // privilege and changes nothing else.
-    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0 {
-        Ok(())
-    } else {
-        Err(std::io::Error::last_os_error())
-    }
+    Ok(setrlimit(Resource::Nofile, limits)?)
 }
 
 /// Make room under this process's open-file limit for a set of `files`
@@ -16421,20 +16418,21 @@ mod decision_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn core_dumps_are_disabled_unless_allowed() -> Result<(), TestError> {
-        // SAFETY: PR_GET_DUMPABLE and PR_SET_DUMPABLE take no pointers.
-        let dumpable = || unsafe { libc::prctl(libc::PR_GET_DUMPABLE) };
-        // SAFETY: as above.
-        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1) };
+        use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
+        set_dumpable_behavior(DumpableBehavior::Dumpable)?;
         apply_core_dump_policy(true).map_err(|e| format!("allowed: {e:?}"))?;
-        assert_eq!(dumpable(), 1, "--allow-coredump must leave core dumps on");
+        assert_eq!(
+            dumpable_behavior()?,
+            DumpableBehavior::Dumpable,
+            "--allow-coredump must leave core dumps on"
+        );
         apply_core_dump_policy(false).map_err(|e| format!("disabled: {e:?}"))?;
         assert_eq!(
-            dumpable(),
-            0,
+            dumpable_behavior()?,
+            DumpableBehavior::NotDumpable,
             "key material must make the process undumpable"
         );
-        // SAFETY: as above.
-        unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1) };
+        set_dumpable_behavior(DumpableBehavior::Dumpable)?;
         Ok(())
     }
 

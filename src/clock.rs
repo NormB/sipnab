@@ -102,6 +102,10 @@ pub fn discipline() -> ClockDiscipline {
 ///
 /// Linux-only and `native`-only, because it needs `libc`.
 #[cfg(all(target_os = "linux", feature = "native"))]
+#[allow(
+    clippy::unnecessary_cast,
+    reason = "the error fields are `c_long`, 32 bits wide on some platforms"
+)]
 fn read_linux() -> ClockDiscipline {
     // `STA_UNSYNC` (0x0040) is set when the clock is NOT synchronized. The
     // sense is inverted from what the field name suggests, which is worth
@@ -109,15 +113,14 @@ fn read_linux() -> ClockDiscipline {
     // undisciplined host as healthy.
     const STA_UNSYNC: i32 = 0x0040;
 
-    // SAFETY: `timex` is a plain C struct of integers with no invariants, so an
-    // all-zero bit pattern is a valid value of it.
-    let mut tx: libc::timex = unsafe { std::mem::zeroed() };
-    // SAFETY: `tx` is a live, initialized local, and the pointer stays valid
-    // for the whole call. `modes` was zeroed above, which means QUERY ONLY —
-    // adjtimex reads that field first and mutates no clock state when it is 0,
-    // so this cannot step on a running time daemon. The kernel writes only
-    // within the struct it was handed.
-    let rc = unsafe { libc::adjtimex(&raw mut tx) };
+    let mut tx = std::mem::MaybeUninit::<libc::timex>::zeroed();
+    // SAFETY: `timex` is a plain C struct of integers with no invariants, so
+    // the all-zero value `tx` starts with is a valid one, and the pointer
+    // stays valid for the whole call. `modes` is zero, which means QUERY ONLY
+    // — adjtimex reads that field first and mutates no clock state when it is
+    // 0, so this cannot step on a running time daemon. The kernel writes only
+    // within the struct it was handed. On libc: rustix has no form of it.
+    let (rc, tx) = unsafe { (libc::adjtimex(tx.as_mut_ptr()), tx.assume_init()) };
     if rc < 0 {
         return ClockDiscipline::unavailable();
     }

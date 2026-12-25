@@ -286,15 +286,15 @@ registry has grown since, and the count is pinned by
 `mcp_tool_table_lists_every_registered_tool` rather than by this sentence.
 The argument below does not depend on the number. Four
 of them touch something other than the stores: `export_capture`
-([`server.rs:9182`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9182)<!-- "pub async fn export_capture(" -->) writes a pcap, `export_audio`
-([`server.rs:9241`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9241)<!-- "pub async fn export_audio(" -->) writes a WAV, `list_captures`
-([`server.rs:8903`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8903)<!-- "pub async fn list_captures(" -->) reads a directory, and
-`shutdown_server` ([`server.rs:9767`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9767)<!-- "pub async fn shutdown_server(" -->) ends the process.
+([`server.rs:9178`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9178)<!-- "pub async fn export_capture(" -->) writes a pcap, `export_audio`
+([`server.rs:9237`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9237)<!-- "pub async fn export_audio(" -->) writes a WAV, `list_captures`
+([`server.rs:8899`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8899)<!-- "pub async fn list_captures(" -->) reads a directory, and
+`shutdown_server` ([`server.rs:9763`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9763)<!-- "pub async fn shutdown_server(" -->) ends the process.
 
 **None of them mutates a store.** `shutdown_server` reads `dialog_store` and
 `stream_store` for its report, optionally writes a file, and then calls
 `crate::signals::request_shutdown()`
-([`server.rs:9881`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9881)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
+([`server.rs:9877`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9877)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
 rule as written is intact, unqualified, across every tool. It does not need an
 exception because nothing has taken one.
 
@@ -340,13 +340,13 @@ guards, each visible in the code:
    ([`server.rs:1134`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1134)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
    when `cli.mcp_allow_shutdown` is set
    ([`servers.rs:1001-1005`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1001-L1005)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
-   statement of the handler ([`server.rs:9773`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9773)<!-- "if !self.allow_shutdown {" -->).
+   statement of the handler ([`server.rs:9769`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9769)<!-- "if !self.allow_shutdown {" -->).
 2. **Dry run by default.** `params.dry_run.unwrap_or(true)`
-   ([`server.rs:9784`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9784)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
+   ([`server.rs:9780`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9780)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
    argument gets a report.
 3. **The destructive path must be named.** An unsaved live capture is refused
    unless `save_to` or `discard_unsaved=true`
-   ([`server.rs:9817-9825`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9817-L9825)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
+   ([`server.rs:9813-9821`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9813-L9821)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
 4. **The blast radius is bounded and legible.** The process either exists or it
    does not; there is no partially-shut-down state to misread. And a live
    capture is the only thing that can be lost, which is exactly what guard 3
@@ -369,7 +369,7 @@ and it is not incidental — it is the tool working:
 - `DialogSummary.from_user` / `to_user`
   ([`model.rs:54-58`](https://github.com/NormB/sipnab/blob/main/src/output/model.rs#L54-L58)<!-- "/// User portion of the From" -->) are copied straight off the
   From/To URIs.
-- `get_message` ([`server.rs:6411`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6411)<!-- "pub async fn get_message(" -->) returns the parsed
+- `get_message` ([`server.rs:6409`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6409)<!-- "pub async fn get_message(" -->) returns the parsed
   message through `message_to_json_value`. Until 0.5.159 the phrasing here was
   *"headers and body included"*, and measured against 0.5.130 that was false:
   the projection had a closed field list and no headers map, so a `Diversion`
@@ -528,9 +528,9 @@ decisions as *"Fully implemented (P1–P5)"*, and the code matches claim for
 claim: the pure builders `build_ipv4_udp` / `build_ipv6_udp`
 ([`kill_packet.rs:34`, `:98`](../../src/security/kill_packet.rs)), the raw
 socket opened in the privileged window and handed to the worker
-(`RawKillSocket::open`, [`process_isolation.rs:152`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L152)<!-- "/// Open the raw IPv4 and IPv6 send sockets." -->),
+(`RawKillSocket::open`, [`process_isolation.rs:109`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L109)<!-- "/// Open the raw IPv4 and IPv6 send sockets." -->),
 `--kill-spoof {auto|raw|ephemeral}` with a loud failure for `raw`
-([`bootstrap.rs:5440-5448`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5440-L5448)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
+([`bootstrap.rs:5437-5445`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5437-L5445)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
 matters most — the forged source is never a parameter. It is always the sniffed
 packet's own destination ([`batch.rs:1775-1776`, `:1816-1817`](../../src/app/batch.rs)),
 so `-K` is a targeted transaction reply and not a general spoofer.
@@ -563,8 +563,8 @@ what made the hole invisible to the filters that were supposed to catch it.
 has a per-peer cap checked ahead of the global one
 ([`hep.rs:1206-1208`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/capture/hep.rs#L1206-L1208)) that fails closed when its
 tracking table fills; the kill worker has a global limiter (10/s,
-[`process_isolation.rs:1504`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1504)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
-per-destination one (3/min, [`process_isolation.rs:1167`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1167)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
+[`process_isolation.rs:1417`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1417)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
+per-destination one (3/min, [`process_isolation.rs:1080`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1080)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
 both applied *before* any send ([`:559`, `:565`](../../src/process_isolation.rs)).
 
 Every arming flag is off by default — `--kill-scanner`, `-K`, `--hep-allow-kill`,
@@ -582,12 +582,12 @@ verified:
 
 **Outcomes are computed and thrown away.** The kill worker produces a
 `KillResponse` for every request — `Sent`, `RateLimited`, `Rejected { reason }`,
-`Error { message }` ([`process_isolation.rs:433-448`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L433-L448)<!-- "pub enum KillResponse" -->)
-— and sends it on `resp_tx` ([`:1320`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1320)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
+`Error { message }` ([`process_isolation.rs:346-361`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L346-L361)<!-- "pub enum KillResponse" -->)
+— and sends it on `resp_tx` ([`:1233`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1233)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
 in production reads it. `try_recv_response`
-([`:919`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L919)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
+([`:832`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L832)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
 `process_isolation.rs` itself, both below the `#[cfg(test)] mod tests` boundary
-at [`:2174`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2174)<!-- "#[cfg(test)] mod tests" -->, and one in
+at [`:2090`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2090)<!-- "#[cfg(test)] mod tests" -->, and one in
 [`tests/security_test.rs:1743`](https://github.com/NormB/sipnab/blob/main/tests/security_test.rs#L1743)<!-- "while let Some(resp)" -->. Both dispatch
 sites discard the send result too — [`batch.rs:1772`, `:1813`](../../src/app/batch.rs)
 are `let _ = handle.send_kill(...)`.
@@ -614,7 +614,7 @@ findings ring buffer is annotated *"In-memory only"*
 the *action* — a `Finding` has no field saying whether a kill went out. The only
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
-([`process_isolation.rs:386-398`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L386-L398)<!-- "/// The process-global send counters behind" -->,
+([`process_isolation.rs:299-311`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L299-L311)<!-- "/// The process-global send counters behind" -->,
 [`prometheus.rs:1395-1410`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1395-L1410)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
 ([`prometheus.rs:385`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L385)<!-- "pub security_alerts_total:" -->) and formatted
@@ -698,7 +698,7 @@ state — needs the same opt-in treatment as shutdown."*
 a flag ([`cli.rs:4658-4671`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4658-L4671)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
 ([`server.rs:192`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L192)<!-- "allow_shutdown: bool, /// Where" -->), a builder
 ([`server.rs:1134`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1134)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
-([`server.rs:9773`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9773)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
+([`server.rs:9769`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9769)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
 nothing.
 
 **The path-confinement problem is solved.** The roadmap's other Tier 3 entry,
@@ -845,7 +845,7 @@ decision was taken, not as it stands now:
 The opt-in machinery and the path confinement are already solved and should be
 reused rather than redesigned: the `shutdown_server` flag, off-by-default field,
 builder and first-statement refusal
-([`server.rs:9767-9773`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9767-L9773)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
+([`server.rs:9763-9769`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9763-L9769)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
 `resolve_in_root` ([`server.rs:1430`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1430)<!-- "pub(crate) fn resolve_in_root(" -->).
 
 **What shipped**, against those three:

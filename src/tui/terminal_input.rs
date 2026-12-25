@@ -28,7 +28,7 @@
 
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd as _, RawFd};
+use std::os::fd::{AsFd as _, BorrowedFd};
 use std::time::Duration;
 
 /// What one wait on the terminal found.
@@ -142,7 +142,7 @@ pub(crate) fn settle<E>(
 /// # Errors
 ///
 /// `poll(2)` failed for a reason other than a signal.
-pub(crate) fn output_gone(fd: RawFd) -> io::Result<bool> {
+pub(crate) fn output_gone(fd: BorrowedFd<'_>) -> io::Result<bool> {
     let revents = crate::input_wait::poll_one(fd, libc::POLLOUT, Duration::ZERO)?;
     Ok(output_has_gone(revents))
 }
@@ -194,9 +194,8 @@ impl TerminalInput {
     ///
     /// Duplicating standard input or opening `/dev/tty` failed.
     pub(crate) fn open() -> io::Result<Self> {
-        use std::os::fd::AsFd as _;
-        // SAFETY: isatty(3) only inspects the descriptor.
-        if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+        use std::io::IsTerminal as _;
+        if io::stdin().is_terminal() {
             let stdin = io::stdin().as_fd().try_clone_to_owned()?;
             return Ok(TerminalInput {
                 file: File::from(stdin),
@@ -204,11 +203,6 @@ impl TerminalInput {
         }
         let file = File::options().read(true).write(true).open("/dev/tty")?;
         Ok(TerminalInput { file })
-    }
-
-    /// The descriptor waited on and read.
-    fn fd(&self) -> RawFd {
-        self.file.as_raw_fd()
     }
 
     /// Wait up to `timeout` for input or a hang-up.
@@ -224,7 +218,7 @@ impl TerminalInput {
     pub(crate) fn wait(&self, timeout: Duration) -> io::Result<Wait> {
         // A signal reads as nothing happened (0, so `Idle`): the caller
         // checks the stop flag before waiting again.
-        let revents = crate::input_wait::poll_one(self.fd(), libc::POLLIN, timeout)?;
+        let revents = crate::input_wait::poll_one(self.file.as_fd(), libc::POLLIN, timeout)?;
         let queued = (revents & libc::POLLIN != 0)
             .then(|| self.queued())
             .flatten();
@@ -234,11 +228,8 @@ impl TerminalInput {
     /// The bytes waiting to be read (`FIONREAD`), or `None` when the terminal
     /// will not say.
     fn queued(&self) -> Option<libc::c_int> {
-        let mut n: libc::c_int = 0;
-        // SAFETY: FIONREAD writes one c_int through the pointer, which points
-        // at `n`; the descriptor is open while `self` is.
-        let rc = unsafe { libc::ioctl(self.fd(), libc::FIONREAD, &mut n) };
-        (rc == 0).then_some(n)
+        let n = rustix::io::ioctl_fionread(&self.file).ok()?;
+        libc::c_int::try_from(n).ok()
     }
 
     /// Whether the terminal has gone, without waiting.
@@ -646,24 +637,25 @@ mod tests {
     /// failure.
     #[test]
     fn an_output_with_no_reader_has_gone() -> io::Result<()> {
-        let asked = |fd: RawFd| crate::input_wait::poll_one(fd, libc::POLLOUT, Duration::ZERO);
+        let asked =
+            |fd: BorrowedFd<'_>| crate::input_wait::poll_one(fd, libc::POLLOUT, Duration::ZERO);
         let (reader, writer) = io::pipe()?;
         assert!(
-            !output_gone(writer.as_raw_fd())?,
+            !output_gone(writer.as_fd())?,
             "a pipe with a reader has not gone: poll reported {:#x}",
-            asked(writer.as_raw_fd())?
+            asked(writer.as_fd())?
         );
         drop(reader);
         assert!(
-            soon(|| output_gone(writer.as_raw_fd()))?,
+            soon(|| output_gone(writer.as_fd()))?,
             "a pipe with no reader has gone: poll reported {:#x}",
-            asked(writer.as_raw_fd())?
+            asked(writer.as_fd())?
         );
         let file = File::options().write(true).open("/dev/null")?;
         assert!(
-            !output_gone(file.as_raw_fd())?,
+            !output_gone(file.as_fd())?,
             "/dev/null has not gone: poll reported {:#x}",
-            asked(file.as_raw_fd())?
+            asked(file.as_fd())?
         );
         Ok(())
     }
@@ -701,7 +693,7 @@ mod tests {
         // by POSIX) is taken whole at once.
         let block = [0u8; 512];
         let mut written = 0usize;
-        while crate::input_wait::poll_one(writer.as_raw_fd(), libc::POLLOUT, Duration::ZERO)?
+        while crate::input_wait::poll_one(writer.as_fd(), libc::POLLOUT, Duration::ZERO)?
             & libc::POLLOUT
             != 0
         {
@@ -711,12 +703,12 @@ mod tests {
         }
         assert!(written > 0, "an empty pipe must report writable");
         assert!(
-            !output_gone(writer.as_raw_fd())?,
+            !output_gone(writer.as_fd())?,
             "a full pipe with a reader has not gone"
         );
         drop(reader);
         assert!(
-            soon(|| output_gone(writer.as_raw_fd()))?,
+            soon(|| output_gone(writer.as_fd()))?,
             "a full pipe with no reader has gone"
         );
         Ok(())
@@ -821,7 +813,7 @@ mod tests {
             ("POLLIN", libc::POLLIN),
             ("POLLOUT", libc::POLLOUT),
         ] {
-            let revents = crate::input_wait::poll_one(slave.as_raw_fd(), events, Duration::ZERO)?;
+            let revents = crate::input_wait::poll_one(slave.as_fd(), events, Duration::ZERO)?;
             line.push_str(&format!("asked {name}: {revents:#06x}; "));
         }
         line.push_str(&format!("queued: {:?}", input_on(slave)?.queued()));
@@ -889,7 +881,7 @@ mod tests {
         soon(|| input_on(&slave)?.gone())?;
         let hung_up_poll = poll_answers(&slave)?;
         let hung_up_input = input_on(&slave)?.wait(SHORT)?;
-        let hung_up_output_gone = output_gone(slave.as_raw_fd())?;
+        let hung_up_output_gone = output_gone(slave.as_fd())?;
 
         let (master, with_input) = pty_with_input()?;
         let input_poll = poll_answers(&with_input)?;
@@ -998,13 +990,13 @@ mod tests {
         );
         assert!(!input.gone()?, "an open pty has not gone");
         assert!(
-            !output_gone(slave.as_raw_fd())?,
+            !output_gone(slave.as_fd())?,
             "an open pty has not gone for its writer"
         );
         drop(master);
         assert!(soon(|| input.gone())?, "a closed master is a hang-up");
         assert!(
-            output_gone(slave.as_raw_fd())?,
+            output_gone(slave.as_fd())?,
             "a closed master is a hang-up for the writer too"
         );
         assert_eq!(
@@ -1743,7 +1735,8 @@ mod tests {
         // returned 150 s later). The child is given the slave side opened
         // again non-blocking, so each read is recorded on its own. The path
         // comes from /proc, so the recorder runs on Linux.
-        let path = std::fs::read_link(format!("/proc/self/fd/{}", slave.as_raw_fd()))?;
+        let number = std::os::fd::AsRawFd::as_raw_fd(&slave);
+        let path = std::fs::read_link(format!("/proc/self/fd/{number}"))?;
         let slave = std::os::fd::OwnedFd::from(
             File::options()
                 .read(true)

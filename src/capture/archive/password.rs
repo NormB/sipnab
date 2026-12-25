@@ -1327,11 +1327,7 @@ mod tests {
     fn a_fifo_is_read_whatever_its_mode() -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tmp: {e:?}"))?;
         let path = dir.path().join("fifo");
-        let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-            .map_err(|e| format!("cstr: {e:?}"))?;
-        // SAFETY: `c` is a valid NUL-terminated path; mkfifo reads nothing else.
-        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o644) };
-        assert_eq!(rc, 0, "mkfifo");
+        crate::test_utils::mkfifo(&path, 0o644)?;
         let writer_path = path.clone();
         let secret = crate::test_material::key_str("fifo");
         let writer = std::thread::spawn(move || -> Result<(), String> {

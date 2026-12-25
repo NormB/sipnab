@@ -636,54 +636,30 @@ fn parse_hosts(text: &str) -> HashMap<IpAddr, String> {
 /// thread only.
 #[cfg(all(unix, feature = "native"))]
 fn reverse_dns(ip: IpAddr) -> Option<String> {
-    use std::ffi::CStr;
-
-    let mut host = [0 as libc::c_char; libc::NI_MAXHOST as usize];
-    // SAFETY: we zero-initialize the sockaddr, set only valid fields, and pass
-    // the matching length to getnameinfo. `host` is a fixed buffer of the
-    // documented maximum size; getnameinfo NUL-terminates within it.
+    let addr = socket2::SockAddr::from(std::net::SocketAddr::new(ip, 0));
+    let mut host = [0u8; libc::NI_MAXHOST as usize];
+    // SAFETY: `addr` holds a socket address of the length passed with it, and
+    // `host` is a buffer of the documented maximum size, passed with its
+    // length; getnameinfo NUL-terminates within it. The service name is not
+    // asked for: a null buffer of length 0. On libc: only the C library asks
+    // the system resolver.
     let ret = unsafe {
-        match ip {
-            IpAddr::V4(v4) => {
-                let mut sa: libc::sockaddr_in = std::mem::zeroed();
-                sa.sin_family = libc::AF_INET as libc::sa_family_t;
-                sa.sin_addr = libc::in_addr {
-                    s_addr: u32::from_ne_bytes(v4.octets()),
-                };
-                libc::getnameinfo(
-                    &sa as *const libc::sockaddr_in as *const libc::sockaddr,
-                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
-                    host.as_mut_ptr(),
-                    host.len() as libc::socklen_t,
-                    std::ptr::null_mut(),
-                    0,
-                    libc::NI_NAMEREQD,
-                )
-            }
-            IpAddr::V6(v6) => {
-                let mut sa: libc::sockaddr_in6 = std::mem::zeroed();
-                sa.sin6_family = libc::AF_INET6 as libc::sa_family_t;
-                sa.sin6_addr = libc::in6_addr {
-                    s6_addr: v6.octets(),
-                };
-                libc::getnameinfo(
-                    &sa as *const libc::sockaddr_in6 as *const libc::sockaddr,
-                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
-                    host.as_mut_ptr(),
-                    host.len() as libc::socklen_t,
-                    std::ptr::null_mut(),
-                    0,
-                    libc::NI_NAMEREQD,
-                )
-            }
-        }
+        libc::getnameinfo(
+            addr.as_ptr().cast(),
+            addr.len(),
+            host.as_mut_ptr().cast(),
+            host.len() as libc::socklen_t,
+            std::ptr::null_mut(),
+            0,
+            libc::NI_NAMEREQD,
+        )
     };
     if ret != 0 {
         return None;
     }
-    // SAFETY: getnameinfo NUL-terminated `host` on success.
-    let cstr = unsafe { CStr::from_ptr(host.as_ptr()) };
-    cstr.to_str()
+    std::ffi::CStr::from_bytes_until_nul(&host)
+        .ok()?
+        .to_str()
         .ok()
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())

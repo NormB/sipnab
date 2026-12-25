@@ -534,7 +534,7 @@ struct PathBeneathAttr {
 pub fn kernel_abi() -> Result<u32, LandlockStatus> {
     // SAFETY: the version query takes a null attribute and a zero size by
     // definition; it creates nothing and returns a version or a negative
-    // errno.
+    // errno. On libc, as every Landlock call here: rustix has none of them.
     let rc = unsafe {
         libc::syscall(
             SYS_LANDLOCK_CREATE_RULESET,
@@ -556,23 +556,14 @@ pub fn kernel_abi() -> Result<u32, LandlockStatus> {
 
 /// The release string of the running kernel, as `uname -r` prints it.
 ///
-/// `None` when `uname` fails or the field is not UTF-8.
+/// `None` when the field is not UTF-8.
 #[cfg(target_os = "linux")]
 fn running_release() -> Option<String> {
-    // SAFETY: `utsname` is plain C data with no invalid bit patterns, so a
-    // zeroed value is valid; `uname` fills it and returns 0, or -1 on error.
-    let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
-    // SAFETY: `uts` is a valid, writable `utsname` for the whole call.
-    if unsafe { libc::uname(&raw mut uts) } != 0 {
-        return None;
-    }
-    let bytes: Vec<u8> = uts
-        .release
-        .iter()
-        .take_while(|c| **c != 0)
-        .map(|c| c.to_ne_bytes()[0])
-        .collect();
-    String::from_utf8(bytes).ok()
+    rustix::system::uname()
+        .release()
+        .to_str()
+        .ok()
+        .map(str::to_owned)
 }
 
 /// The first Linux release with Landlock, as `(major, minor)`.
@@ -660,6 +651,9 @@ pub fn kernel_abi() -> Result<u32, LandlockStatus> {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn install(paths: &SandboxPaths) -> LandlockStatus {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
     let abi = match kernel_abi() {
         Ok(abi) => abi,
         Err(status) => return status,
@@ -669,9 +663,7 @@ pub fn install(paths: &SandboxPaths) -> LandlockStatus {
     // Read it back here rather than trusting that an earlier step set it: it
     // ran in another function, and a control asserted at a distance is a
     // control assumed.
-    // SAFETY: PR_GET_NO_NEW_PRIVS takes no output pointer and returns the flag.
-    let nnp = unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
-    if nnp != 1 {
+    if rustix::thread::no_new_privs() != Ok(true) {
         return LandlockStatus::Failed {
             reason: "PR_SET_NO_NEW_PRIVS is not set, which Landlock requires \
                      without CAP_SYS_ADMIN"
@@ -705,8 +697,12 @@ pub fn install(paths: &SandboxPaths) -> LandlockStatus {
             0u32,
         )
     };
-    let ruleset_fd = match libc::c_int::try_from(ruleset_fd) {
-        Ok(fd) if fd >= 0 => fd,
+    // Owned, so every return below closes it: a leaked descriptor on the
+    // startup path would survive the whole run.
+    let ruleset = match libc::c_int::try_from(ruleset_fd) {
+        // SAFETY: the kernel just returned this descriptor, and nothing else
+        // owns it.
+        Ok(fd) if fd >= 0 => unsafe { OwnedFd::from_raw_fd(fd) },
         _ => {
             return LandlockStatus::Failed {
                 reason: format!(
@@ -716,46 +712,34 @@ pub fn install(paths: &SandboxPaths) -> LandlockStatus {
             };
         }
     };
-    // Every return below closes it. A leaked descriptor on the startup path
-    // would survive the whole run.
-    let close_ruleset = || {
-        // SAFETY: `ruleset_fd` was returned by the kernel and is closed once.
-        unsafe { libc::close(ruleset_fd) };
-    };
 
     let mut added = 0usize;
     for rule in &rules {
-        let Ok(cpath) = std::ffi::CString::new(rule.path.as_os_str().as_encoded_bytes()) else {
-            // A NUL inside a path cannot be opened by anyone; skipping it is
-            // the same outcome as a path that does not exist.
-            continue;
-        };
-        // SAFETY: `cpath` is NUL-terminated and outlives the call.
-        let parent_fd = unsafe { libc::open(cpath.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        if parent_fd < 0 {
+        let flags = OFlags::PATH | OFlags::CLOEXEC;
+        // `openat`, as the C library's `open` does: a filter on system calls
+        // set from outside that knows only that call would drop the rule.
+        let Ok(parent) = openat(CWD, &rule.path, flags, Mode::empty()) else {
             // Unreadable now means unreachable later; the rule would have
             // granted access to something this process cannot open anyway.
             continue;
-        }
+        };
         let beneath = PathBeneathAttr {
             allowed_access: rule.access,
-            parent_fd,
+            parent_fd: parent.as_raw_fd(),
         };
-        // SAFETY: `beneath` outlives the call; the kernel copies it.
+        // SAFETY: `beneath` outlives the call, which copies it, and both
+        // descriptors are open: `ruleset` and `parent` own them.
         let rc = unsafe {
             libc::syscall(
                 SYS_LANDLOCK_ADD_RULE,
-                ruleset_fd,
+                ruleset.as_raw_fd(),
                 RULE_PATH_BENEATH,
                 std::ptr::from_ref(&beneath),
                 0u32,
             )
         };
-        // SAFETY: opened just above, closed exactly once.
-        unsafe { libc::close(parent_fd) };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
-            close_ruleset();
             return LandlockStatus::Failed {
                 reason: format!(
                     "landlock_add_rule failed for {}: {err}",
@@ -767,7 +751,6 @@ pub fn install(paths: &SandboxPaths) -> LandlockStatus {
     }
 
     if added == 0 {
-        close_ruleset();
         return LandlockStatus::Failed {
             reason: "every path rule was rejected, so the ruleset would deny \
                      every file this run needs"
@@ -777,10 +760,9 @@ pub fn install(paths: &SandboxPaths) -> LandlockStatus {
 
     // SAFETY: the ruleset descriptor is valid and this thread is the one being
     // confined.
-    let rc = unsafe { libc::syscall(SYS_LANDLOCK_RESTRICT_SELF, ruleset_fd, 0u32) };
-    let err = std::io::Error::last_os_error();
-    close_ruleset();
+    let rc = unsafe { libc::syscall(SYS_LANDLOCK_RESTRICT_SELF, ruleset.as_raw_fd(), 0u32) };
     if rc != 0 {
+        let err = std::io::Error::last_os_error();
         return LandlockStatus::Failed {
             reason: format!("landlock_restrict_self failed: {err}"),
         };
@@ -1457,12 +1439,7 @@ mod plan_tests {
     fn a_fifo_is_planned_as_a_file_rather_than_a_directory() -> Result<(), TestError> {
         let tmp = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
         let fifo = tmp.path().join("keylog.fifo");
-        let Ok(cpath) = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()) else {
-            return Err("the fixture path holds a NUL".into());
-        };
-        // SAFETY: `cpath` is NUL-terminated and outlives the call.
-        let rc = unsafe { libc::mkfifo(cpath.as_ptr(), 0o600) };
-        assert_eq!(rc, 0, "could not create the FIFO fixture");
+        crate::test_utils::mkfifo(&fifo, 0o600)?;
         let rules = plan_rules(
             &SandboxPaths {
                 read_files: vec![fifo.clone()],

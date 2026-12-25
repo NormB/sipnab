@@ -174,7 +174,9 @@ fn monotonic_ms() -> u64 {
         tv_nsec: 0,
     };
     // SAFETY: `ts` is a valid timespec the call fills in; on failure it stays
-    // zero, which reads as "the same moment as the first signal".
+    // zero, which reads as "the same moment as the first signal". On libc:
+    // the first `clock_gettime` of rustix looks the vDSO up, which can read a
+    // file, allocate and panic, and none of that may happen in a handler.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     (ts.tv_sec as u64)
         .saturating_mul(1000)
@@ -249,12 +251,13 @@ pub fn rotation_requested() -> bool {
 /// # Safety
 ///
 /// Uses `libc::sigaction()` which is safe to call from a single-threaded
-/// context during initialization. The handlers only perform atomic writes,
-/// which are async-signal-safe.
+/// context during initialization. The handlers use only atomic operations and
+/// `clock_gettime`, both safe in a handler.
 pub fn install_handlers() {
     // SAFETY: sigaction() is called once during single-threaded initialization before
-    // any threads are spawned. The handlers only perform atomic store operations,
-    // which are async-signal-safe per POSIX.1-2008 §2.4.3.
+    // any threads are spawned. The handlers use only atomic operations and
+    // `clock_gettime`, both safe in a handler (POSIX.1-2008 §2.4.3). On libc: a
+    // handler has no safe form, because the compiler cannot check what it calls.
     unsafe {
         let mut sa_shutdown: libc::sigaction = std::mem::zeroed();
         sa_shutdown.sa_sigaction = shutdown_handler as *const () as usize;

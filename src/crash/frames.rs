@@ -301,7 +301,8 @@ pub fn loaded_images() -> Vec<Image> {
 
     let mut images: Vec<Image> = Vec::new();
     // SAFETY: `each` matches the callback signature, never unwinds, and only
-    // touches `images` through the pointer passed here.
+    // touches `images` through the pointer passed here. On libc: only the
+    // dynamic loader knows the images, and it has no safe interface.
     unsafe { libc::dl_iterate_phdr(Some(each), (&raw mut images).cast()) };
     if let Some(exe) = images.first_mut()
         && exe.path.is_empty()
@@ -430,7 +431,8 @@ pub fn frame_addresses() -> Vec<usize> {
     }
     let mut frames: Vec<usize> = Vec::with_capacity(MAX_FRAMES);
     // SAFETY: `each` has the callback ABI the unwinder expects, does not
-    // unwind, and stops before the pre-sized vector would reallocate.
+    // unwind, and stops before the pre-sized vector would reallocate. The
+    // unwinder has no safe interface, and std's allocates.
     unsafe { _Unwind_Backtrace(each, (&raw mut frames).cast()) };
     frames
 }

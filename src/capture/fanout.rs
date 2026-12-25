@@ -83,15 +83,17 @@ const PACKET_FANOUT: libc::c_int = 18;
 /// refusing to capture because an optimization was unavailable would trade a
 /// throughput problem for a total outage.
 #[cfg(target_os = "linux")]
-pub fn join_fanout_group(fd: std::os::fd::RawFd, group_id: u16) -> std::io::Result<()> {
+pub fn join_fanout_group(fd: std::os::fd::BorrowedFd<'_>, group_id: u16) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
     let arg: u32 = (FANOUT_HASH_WITH_ROLLOVER << 16) | u32::from(group_id);
-    // SAFETY: `fd` is a raw descriptor owned by the caller and stays open for
-    // the duration of the call. `arg` is a `u32` local whose address and size
-    // are passed together, which is the shape `setsockopt` requires for an
-    // integer option. The call does not retain the pointer.
+    // SAFETY: `fd` is borrowed, so it stays open for the duration of the
+    // call. `arg` is a `u32` local whose address and size are passed
+    // together, which is the shape `setsockopt` requires for an integer
+    // option. The call does not retain the pointer. On libc: neither rustix
+    // nor socket2 has this option.
     let rc = unsafe {
         libc::setsockopt(
-            fd,
+            fd.as_raw_fd(),
             SOL_PACKET,
             PACKET_FANOUT,
             std::ptr::addr_of!(arg).cast(),
@@ -108,7 +110,7 @@ pub fn join_fanout_group(fd: std::os::fd::RawFd, group_id: u16) -> std::io::Resu
 /// Non-Linux: there is no `PACKET_FANOUT`. Report it as unsupported so the
 /// caller takes the same single-socket path it takes when the kernel refuses.
 #[cfg(not(target_os = "linux"))]
-pub fn join_fanout_group(_fd: std::os::fd::RawFd, _group_id: u16) -> std::io::Result<()> {
+pub fn join_fanout_group(_fd: std::os::fd::BorrowedFd<'_>, _group_id: u16) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "PACKET_FANOUT is Linux-only",
@@ -131,7 +133,9 @@ mod non_linux_tests {
 
     #[test]
     fn fanout_is_reported_unsupported_not_silently_ok() -> Result<(), TestError> {
-        let err = join_fanout_group(-1, 1)
+        use std::os::fd::AsFd as _;
+        let file = std::fs::File::open("/dev/null")?;
+        let err = join_fanout_group(file.as_fd(), 1)
             .err()
             .ok_or("there is no PACKET_FANOUT here, so joining must fail")?;
         assert_eq!(
@@ -146,7 +150,7 @@ mod non_linux_tests {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::os::fd::AsRawFd;
+    use std::os::fd::AsFd as _;
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
@@ -163,7 +167,7 @@ mod tests {
     fn a_non_packet_socket_is_refused() -> Result<(), TestError> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0")
             .map_err(|e| format!("bind ephemeral: {e}"))?;
-        let err = join_fanout_group(listener.as_raw_fd(), 1)
+        let err = join_fanout_group(listener.as_fd(), 1)
             .err()
             .ok_or("a TCP socket must not join a packet fanout group")?;
         // The kernel's exact errno varies (ENOPROTOOPT on current Linux); what
@@ -177,14 +181,16 @@ mod tests {
         Ok(())
     }
 
-    /// A closed/invalid descriptor is an error rather than a panic or a
-    /// success, because the caller's fallback path is driven entirely by the
-    /// return value.
+    /// A descriptor the kernel does not take is an error rather than a panic
+    /// or a success, because the caller's fallback path is driven entirely by
+    /// the return value. An `O_PATH` descriptor is `EBADF` to `setsockopt`,
+    /// as a closed one is.
     #[test]
     fn an_invalid_descriptor_is_an_error() -> Result<(), TestError> {
-        let err = join_fanout_group(-1, 1)
+        let path_only = crate::test_utils::o_path_fd()?;
+        let err = join_fanout_group(path_only.as_fd(), 1)
             .err()
-            .ok_or("-1 is not a socket, so joining must fail")?;
+            .ok_or("an O_PATH descriptor is not a socket, so joining must fail")?;
         assert_eq!(err.raw_os_error(), Some(libc::EBADF));
         Ok(())
     }
@@ -221,7 +227,7 @@ mod tests {
             .open()
             .map_err(|e| format!("open (needs CAP_NET_RAW): {e}"))?;
 
-        join_fanout_group(cap.as_raw_fd(), 0x5150).map_err(|e| {
+        join_fanout_group(cap.as_fd(), 0x5150).map_err(|e| {
             format!("PACKET_FANOUT on an already-open, ring-mapped pcap handle: {e}")
         })?;
 
@@ -233,7 +239,7 @@ mod tests {
             .immediate_mode(true)
             .open()
             .map_err(|e| format!("second open: {e}"))?;
-        join_fanout_group(cap2.as_raw_fd(), 0x5150)
+        join_fanout_group(cap2.as_fd(), 0x5150)
             .map_err(|e| format!("second socket joins the same group: {e}"))?;
         Ok(())
     }

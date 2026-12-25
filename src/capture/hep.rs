@@ -3298,8 +3298,8 @@ fn forward_received(
 fn stop_receiving(socket: &UdpSocket) -> bool {
     #[cfg(target_os = "linux")]
     {
-        use std::os::unix::io::AsRawFd;
-        super::live::reject_all(socket.as_raw_fd()) && socket.set_nonblocking(true).is_ok()
+        use std::os::fd::AsFd as _;
+        super::live::reject_all(socket.as_fd()) && socket.set_nonblocking(true).is_ok()
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -4526,28 +4526,14 @@ impl Default for HepSenderOpts<'_> {
 /// may send a session ticket, which is not a close).
 #[cfg(unix)]
 fn peer_closed(sock: &TcpStream) -> bool {
-    use std::os::fd::AsRawFd;
-    let mut byte = 0u8;
-    // SAFETY: `recv` writes at most one byte into `byte`, a live local; the
-    // descriptor is borrowed from `sock` for the duration of the call.
-    let n = unsafe {
-        libc::recv(
-            sock.as_raw_fd(),
-            (&raw mut byte).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    match n {
-        0 => true,
-        n if n > 0 => false,
-        _ => {
-            let e = std::io::Error::last_os_error();
-            !matches!(
-                e.kind(),
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-            )
-        }
+    let mut byte = [std::mem::MaybeUninit::uninit()];
+    let peek = libc::MSG_PEEK | libc::MSG_DONTWAIT;
+    match socket2::SockRef::from(sock).recv_with_flags(&mut byte, peek) {
+        Ok(n) => n == 0,
+        Err(e) => !matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+        ),
     }
 }
 

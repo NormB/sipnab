@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **sipnab makes most of its system calls through safe Rust functions.**
+  - Effect: fewer than half of the `unsafe` blocks outside tests remain, and what sipnab does is the same.
+  - Docs: [Fault model](docs/fault-model.md)
+
 ## [0.6.0] - 2026-12-24
 
 ### Deprecated

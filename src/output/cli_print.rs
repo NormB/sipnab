@@ -261,10 +261,8 @@ fn should_use_color(mode: ColorMode) -> bool {
 ///
 /// Reads `isatty(STDOUT_FILENO)` and the `NO_COLOR` environment variable.
 fn stdout_color_probe() -> (bool, bool) {
-    // SAFETY: isatty() with STDOUT_FILENO only reads kernel fd state; cannot cause UB.
-    let stdout_is_terminal = unsafe { libc::isatty(libc::STDOUT_FILENO) != 0 };
     (
-        stdout_is_terminal,
+        rustix::termios::isatty(rustix::stdio::stdout()),
         no_color_requested(std::env::var_os("NO_COLOR").as_deref()),
     )
 }

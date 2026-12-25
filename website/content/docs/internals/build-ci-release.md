@@ -172,9 +172,10 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 172 `unsafe` blocks are libc FFI.
-- They concentrate in privilege dropping ([`privilege.rs`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)
-  and [`process_isolation.rs`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs)) and capture setup.
+- Most of this crate's 75 `unsafe` blocks are calls into C: libc, libpcap, the unwinder and the audio plugin.
+- They concentrate in the uprobe ring ([`perf.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/uprobe/perf.rs)),
+  the crash report ([`frames.rs`](https://github.com/NormB/sipnab/blob/main/src/crash/frames.rs)) and the audio plugin
+  ([`playback.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs)).
 - Recount with `grep -rc 'unsafe {' src/ crates/sipnab-common/src/` rather than trusting that figure.
   This sentence said 49 until 2026-09-06, when the tree held 92.
 

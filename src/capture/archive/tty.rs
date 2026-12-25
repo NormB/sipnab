@@ -23,8 +23,11 @@
 //! every other run: exit 0, or 129 after SIGHUP.
 
 use std::io::Write;
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd as _, BorrowedFd};
 
+use rustix::termios::{
+    InputModes, LocalModes, OptionalActions, SpecialCodeIndex, Termios, tcgetattr, tcsetattr,
+};
 use zeroize::Zeroizing;
 
 use super::password::{ArchivePassword, MAX_PASSWORD_BYTES, PromptAnswer, PromptRequest, Prompter};
@@ -96,46 +99,38 @@ pub fn prompt_text(request: &PromptRequest) -> String {
 /// time. Output processing stays as it was, so the prompt's newline still
 /// returns the cursor.
 #[must_use]
-pub fn raw(mut t: libc::termios) -> libc::termios {
-    t.c_lflag &= !(libc::ECHO | libc::ECHONL | libc::ICANON | libc::ISIG | libc::IEXTEN);
-    t.c_iflag &= !(libc::ICRNL | libc::IXON);
-    t.c_cc[libc::VMIN] = 1;
-    t.c_cc[libc::VTIME] = 0;
+pub fn raw(mut t: Termios) -> Termios {
+    t.local_modes -= LocalModes::ECHO
+        | LocalModes::ECHONL
+        | LocalModes::ICANON
+        | LocalModes::ISIG
+        | LocalModes::IEXTEN;
+    t.input_modes -= InputModes::ICRNL | InputModes::IXON;
+    t.special_codes[SpecialCodeIndex::VMIN] = 1;
+    t.special_codes[SpecialCodeIndex::VTIME] = 0;
     t
 }
 
 /// Raw mode on a terminal, undone when dropped.
-struct RawMode {
+struct RawMode<'a> {
     /// The terminal.
-    fd: libc::c_int,
+    tty: BorrowedFd<'a>,
     /// What it was set to before.
-    saved: libc::termios,
+    saved: Termios,
 }
 
-impl RawMode {
-    /// Put `fd` in raw mode.
-    fn enter(fd: libc::c_int) -> std::io::Result<Self> {
-        // SAFETY: a zeroed termios is a valid value for tcgetattr to fill.
-        let mut saved: libc::termios = unsafe { std::mem::zeroed() };
-        // SAFETY: fd is an open descriptor, saved a valid termios.
-        if unsafe { libc::tcgetattr(fd, &mut saved) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let wanted = raw(saved);
-        // SAFETY: fd is an open terminal, wanted a termios built from its own.
-        if unsafe { libc::tcsetattr(fd, libc::TCSAFLUSH, &wanted) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(Self { fd, saved })
+impl<'a> RawMode<'a> {
+    /// Put `tty` in raw mode.
+    fn enter(tty: BorrowedFd<'a>) -> std::io::Result<Self> {
+        let saved = tcgetattr(tty)?;
+        tcsetattr(tty, OptionalActions::Flush, &raw(saved.clone()))?;
+        Ok(Self { tty, saved })
     }
 }
 
-impl Drop for RawMode {
+impl Drop for RawMode<'_> {
     fn drop(&mut self) {
-        // SAFETY: fd is the terminal `enter` read `saved` from.
-        unsafe {
-            libc::tcsetattr(self.fd, libc::TCSAFLUSH, &self.saved);
-        }
+        let _ = tcsetattr(self.tty, OptionalActions::Flush, &self.saved);
     }
 }
 
@@ -173,11 +168,12 @@ impl TtyPrompter {
     /// Raw mode goes on BEFORE the prompt is shown. Entering it discards
     /// typeahead, as `getpass` does, and anything typed once the prompt is
     /// visible must survive that.
-    fn read_line(&mut self, prompt: &str) -> std::io::Result<(Zeroizing<Vec<u8>>, Key, bool)> {
-        let fd = self.tty.as_raw_fd();
-        let _raw = RawMode::enter(fd)?;
-        self.tty.write_all(prompt.as_bytes())?;
-        self.tty.flush()?;
+    fn read_line(&self, prompt: &str) -> std::io::Result<(Zeroizing<Vec<u8>>, Key, bool)> {
+        use std::io::Read as _;
+        let mut tty = &self.tty;
+        let _raw = RawMode::enter(tty.as_fd())?;
+        tty.write_all(prompt.as_bytes())?;
+        tty.flush()?;
         let mut line = Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_BYTES));
         let mut too_long = false;
         let mut byte = Zeroizing::new([0u8; 1]);
@@ -186,21 +182,15 @@ impl TtyPrompter {
                 return Ok((line, Key::Stopped, too_long));
             }
             // Nothing within the interval, or a signal: check the flag again.
-            if crate::input_wait::poll_one(fd, libc::POLLIN, crate::input_wait::POLL_INTERVAL)? == 0
-            {
+            let wait = crate::input_wait::POLL_INTERVAL;
+            if crate::input_wait::poll_one(tty.as_fd(), libc::POLLIN, wait)? == 0 {
                 continue;
             }
-            // SAFETY: byte is one writable byte.
-            let n = unsafe { libc::read(fd, byte.as_mut_ptr().cast(), 1) };
-            if n < 0 {
-                let e = std::io::Error::last_os_error();
-                if e.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e);
-            }
-            if n == 0 {
-                return Ok((line, Key::Eof, too_long));
+            match tty.read(&mut byte[..]) {
+                Ok(0) => return Ok((line, Key::Eof, too_long)),
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
             }
             match feed(&mut line, &mut too_long, byte[0]) {
                 Key::More => {}
@@ -332,15 +322,47 @@ mod tests {
         assert!(too_long, "the overflow is reported, not silently cut");
     }
 
+    /// A new pty's master side: a terminal of the test's own to read settings
+    /// from. Linux answers for it before its slave side is opened; that other
+    /// systems do is not known.
+    #[cfg(target_os = "linux")]
+    fn own_terminal() -> std::io::Result<std::fs::File> {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/ptmx")
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
-    fn raw_mode_turns_off_echo_line_mode_and_keyboard_signals() {
-        // SAFETY: a zeroed termios is a valid value to build from.
-        let mut t: libc::termios = unsafe { std::mem::zeroed() };
-        t.c_lflag = libc::ECHO | libc::ICANON | libc::ISIG | libc::IEXTEN | libc::ECHOE;
+    fn raw_mode_turns_off_echo_line_mode_and_keyboard_signals() -> std::io::Result<()> {
+        let pty = own_terminal()?;
+        let off = LocalModes::ECHO | LocalModes::ICANON | LocalModes::ISIG | LocalModes::IEXTEN;
+        let mut t = tcgetattr(&pty)?;
+        t.local_modes = off | LocalModes::ECHOE;
         let r = raw(t);
-        assert_eq!(r.c_lflag & (libc::ECHO | libc::ICANON | libc::ISIG), 0);
-        assert_ne!(r.c_lflag & libc::ECHOE, 0, "unrelated flags are kept");
-        assert_eq!(r.c_cc[libc::VMIN], 1);
+        assert_eq!(r.local_modes, LocalModes::ECHOE, "unrelated flags are kept");
+        assert_eq!(
+            r.special_codes[SpecialCodeIndex::VMIN],
+            1,
+            "a read waits for one byte"
+        );
+        Ok(())
+    }
+
+    /// Raw mode holds while its guard lives, and the terminal then has the
+    /// settings it had before, in every field.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_terminal_gets_its_own_settings_back() -> std::io::Result<()> {
+        let pty = own_terminal()?;
+        let shown = |t: &Termios| format!("{t:?}");
+        let before = shown(&tcgetattr(&pty)?);
+        let guard = RawMode::enter(pty.as_fd())?;
+        assert!(!tcgetattr(&pty)?.local_modes.contains(LocalModes::ECHO));
+        drop(guard);
+        assert_eq!(shown(&tcgetattr(&pty)?), before);
+        Ok(())
     }
 
     #[test]

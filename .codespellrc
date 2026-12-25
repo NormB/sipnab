@@ -91,7 +91,9 @@ skip = */target/*,*/.git/*,*.lock,website/public/*,*/website/public/*,*/js/*,*.m
 #                (docs/install.md, release.yml). codespell wants "into"; the
 #                suffix is the name Scorecard matches, so no other spelling
 #                is the same file.
-ignore-words-list = ratatui,unparseable,statics,ans,hel,nd,caf,requestor,Sourc,medias,nam,sme,thirdparty,yse,FO,parm,exten,intoto
+#   WRONLY       rustix's name for the open(2) flag O_WRONLY, `OFlags::WRONLY` in
+#                src/no_links.rs. codespell wants "wrongly".
+ignore-words-list = ratatui,unparseable,statics,ans,hel,nd,caf,requestor,Sourc,medias,nam,sme,thirdparty,yse,FO,parm,exten,intoto,WRONLY
 #
 # Deliberately NOT ignored: "cappable", which codespell wanted to make "capable".
 # It appeared in "both are small, and both are cappable", where the meaning is

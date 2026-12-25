@@ -165,9 +165,7 @@ fn create_report_dir(dir: &Path) -> std::io::Result<()> {
         // Re-lstat the leaf and reject a symlink or foreign-owned directory that
         // appeared during the create — the TOCTOU/symlink-swap guard.
         let meta = std::fs::symlink_metadata(dir)?;
-        // SAFETY: geteuid() takes no arguments, never fails, and only reads the
-        // caller's effective UID — it has no preconditions.
-        let euid = unsafe { libc::geteuid() };
+        let euid = crate::app::run_provenance::effective_uid();
         classify_report_dir(meta.file_type().is_symlink(), meta.uid(), euid, meta.mode()).map_err(
             |reason| {
                 std::io::Error::new(
@@ -261,9 +259,7 @@ fn ensure_safe_report_dir(dir: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e),
     };
-    // SAFETY: geteuid() takes no arguments, never fails, and only reads
-    // the caller's effective UID — it has no preconditions.
-    let euid = unsafe { libc::geteuid() };
+    let euid = crate::app::run_provenance::effective_uid();
     classify_report_dir(meta.file_type().is_symlink(), meta.uid(), euid, meta.mode()).map_err(
         |reason| {
             std::io::Error::new(
@@ -541,10 +537,11 @@ pub fn restore_terminal() {
 /// same rule crossterm uses for the terminal it puts in raw mode.
 #[cfg(all(feature = "tui", unix))]
 fn discard_pending_input() {
-    use std::os::fd::AsRawFd as _;
+    use std::io::IsTerminal as _;
+    use std::os::fd::AsFd as _;
     use std::time::{Duration, Instant};
-    // SAFETY: isatty(3) only inspects the descriptor.
-    let tty = if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+    let stdin = rustix::stdio::stdin();
+    let tty = if stdin.is_terminal() {
         None
     } else {
         match std::fs::File::open("/dev/tty") {
@@ -552,30 +549,18 @@ fn discard_pending_input() {
             Err(_) => return,
         }
     };
-    let fd = tty.as_ref().map_or(libc::STDIN_FILENO, |f| f.as_raw_fd());
+    let fd = tty.as_ref().map_or(stdin, |f| f.as_fd());
     let deadline = Instant::now() + Duration::from_millis(300);
     let mut buf = [0u8; 1024];
     while Instant::now() < deadline {
-        let mut pfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd for the duration of the call.
-        let rc = unsafe { libc::poll(&mut pfd, 1, 50) };
-        if rc <= 0 || pfd.revents & libc::POLLIN == 0 {
-            break;
-        }
-        // SAFETY: reads at most `buf.len()` bytes into `buf`.
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) };
-        if n <= 0 {
+        let quiet = Duration::from_millis(50);
+        let readable = crate::input_wait::poll_one(fd, libc::POLLIN, quiet)
+            .is_ok_and(|revents| revents & libc::POLLIN != 0);
+        if !readable || !rustix::io::read(fd, &mut buf).is_ok_and(|n| n > 0) {
             break;
         }
     }
-    // SAFETY: tcflush(3) only acts on the descriptor's queues.
-    unsafe {
-        libc::tcflush(fd, libc::TCIFLUSH);
-    }
+    let _ = rustix::termios::tcflush(fd, rustix::termios::QueueSelector::IFlush);
 }
 
 #[cfg(not(feature = "tui"))]

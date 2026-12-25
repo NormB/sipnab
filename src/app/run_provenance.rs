@@ -180,52 +180,18 @@ impl RunProvenance {
 
 /// The effective uid of this process.
 pub(crate) fn effective_uid() -> u32 {
-    // SAFETY: `geteuid` takes no arguments, reads kernel state and is defined
-    // never to fail. There is no pointer and no error case.
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 
 /// The password-database name for `uid`, or an empty string when it has none.
-///
-/// Uses the reentrant `getpwuid_r` for the same reason
-/// `privilege::resolve_user` uses `getpwnam_r`: the non-reentrant form returns
-/// a pointer into a shared static buffer that a concurrent lookup on another
-/// thread can overwrite between the call and reading the fields.
 ///
 /// A uid with no entry is normal — a container, or a run under a uid the host
 /// does not name — so it returns empty rather than an error. The number is the
 /// authoritative field; this one is the courtesy.
 fn user_name(uid: u32) -> String {
-    // Initial scratch-buffer size for the string fields; grow on ERANGE.
-    // SAFETY: `sysconf` takes no pointers and only reads a system constant.
-    let mut buf_len: usize = match unsafe { libc::sysconf(libc::_SC_GETPW_R_SIZE_MAX) } {
-        n if n > 0 => n as usize,
-        _ => 16_384,
-    };
-    loop {
-        // SAFETY: `libc::passwd` is a plain-old-data C struct for which
-        // all-zero bytes is a valid (if meaningless) value; `getpwuid_r`
-        // overwrites it before any field is read.
-        let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-        let mut buf = vec![0 as libc::c_char; buf_len];
-        let mut result: *mut libc::passwd = std::ptr::null_mut();
-        // SAFETY: `getpwuid_r` writes the entry into our owned `pwd` and its
-        // string fields into our owned `buf`; on success `result` points at
-        // `pwd`. `pw_name` is read below only while both are still alive, and
-        // is copied out before either drops.
-        let ret =
-            unsafe { libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf_len, &mut result) };
-        if ret == libc::ERANGE && buf_len < (1 << 20) {
-            buf_len *= 2;
-            continue;
-        }
-        if ret != 0 || result.is_null() {
-            return String::new();
-        }
-        // SAFETY: `result` is non-null, so `pwd.pw_name` is a NUL-terminated
-        // C string living in `buf`, which is still owned and alive here.
-        let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
-        return name.to_string_lossy().into_owned();
+    match crate::privilege::account(crate::privilege::AccountKey::Uid(uid)) {
+        Ok(Some(account)) => account.name,
+        Ok(None) | Err(_) => String::new(),
     }
 }
 

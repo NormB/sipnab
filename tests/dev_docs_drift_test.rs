@@ -2205,7 +2205,11 @@ fn line_citations_point_at_the_code_they_name() -> Result<(), TestError> {
     // Attributed by measurement: with the page untracked the checker examines
     // 148 over 315 pages, with it staged 149 over 316; of its ten phrased line
     // citations one names a symbol this checker resolves.
-    let expected = 149;
+    // 149 -> 150 on 2026-12-25: docs/design/syscall-sandbox.md names
+    // `wait_readable` beside its citation of src/capture/live.rs, which
+    // defines it. Attributed by listing the citations the checker examines
+    // before and after; that is the one line that differs.
+    let expected = 150;
     assert_eq!(
         checked, expected,
         "the drift checker examined {checked} citations, not the {expected} \

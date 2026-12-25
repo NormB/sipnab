@@ -44,35 +44,11 @@ crash::frames::
 # _Unwind_Backtrace: no model.
 --skip=crash::frames::tests::the_unwinder_yields_frames_in_this_executable
 
-# src/crash.rs: the panic hook and the crash report.
-crash::tests::
-# The four below install the hook and panic; the report walks the stack with
-# dl_iterate_phdr(3) and _Unwind_Backtrace, which have no model.
---skip=crash::tests::a_panic_after_a_contained_one_is_still_reported
---skip=crash::tests::hook_respects_reports_disabled
---skip=crash::tests::hook_without_backtrace_records_identity_but_no_frames
---skip=crash::tests::hook_writes_report_and_decides_clean_exit
-# Miri's geteuid(2) answers 1000 whoever runs it, and each of the five
-# compares it with the owner of a directory the test made, which is the real
-# user. They pass only where that user is 1000, and CI's runner is not.
---skip=crash::tests::crash_report_created_mode_0600
---skip=crash::tests::create_report_dir_accepts_fresh_nested_dir
---skip=crash::tests::write_crash_report_accepts_owned_private_dir
---skip=crash::tests::write_report_creates_timestamped_file_in_dir
---skip=crash::tests::write_report_same_second_does_not_clobber
-
 # src/capture/next_ex.rs: the packet read over libpcap's out-pointers. The
 # tests call `read_with` with pointers they build.
 capture::next_ex::
 # pcap_open_offline: libpcap is C, and Miri runs no C.
 --skip=capture::next_ex::tests::the_reader_matches_the_crates_reads_on_a_real_capture
-
-# src/app/run_provenance.rs: who ran sipnab, for the run record.
-app::run_provenance::
-# getpwuid_r(3): no model.
---skip=app::run_provenance::tests::a_newline_in_argv_cannot_forge_a_second_record
---skip=app::run_provenance::tests::the_effective_uid_resolves_or_reports_nothing
---skip=app::run_provenance::tests::the_record_holds_argv_cwd_user_version_and_the_capture_instance
 
 # src/privilege.rs: the privilege drop.
 privilege::
@@ -114,10 +90,3 @@ input_wait::
 
 # src/signals.rs: the sigaction(2) call that installs the handlers.
 signals::
-
-# src/security/tfps.rs: kill(2) of an alert hook's process group.
-security::tfps::
-
-# src/output/stdout.rs: fcntl(2) on standard output, once from the
-# `.init_array` entry that runs before main.
-output::stdout::

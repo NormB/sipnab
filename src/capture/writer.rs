@@ -1755,7 +1755,9 @@ pub(crate) fn effective_access(path: &Path, wanted: AccessWanted) -> std::io::Re
         AccessWanted::ReadAndSearch => libc::R_OK | libc::X_OK,
     };
     // SAFETY: `c_path` is a valid NUL-terminated string that outlives the
-    // call, and faccessat only reads it.
+    // call, and faccessat only reads it. On libc: on a kernel older than 5.8
+    // the C library works the answer out for a process whose real and
+    // effective ids differ, where rustix fails with ENOSYS.
     let rc = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), mode, libc::AT_EACCESS) };
     if rc == 0 {
         Ok(())
@@ -1873,9 +1875,7 @@ mod tests {
     /// Whether this test process runs as root, for which mode bits grant
     /// everything and a permission refusal cannot be staged.
     fn running_as_root() -> bool {
-        // SAFETY: geteuid() takes no arguments, never fails, and only reads
-        // the calling process's credentials.
-        unsafe { libc::geteuid() == 0 }
+        crate::app::run_provenance::effective_uid() == 0
     }
 
     /// A writable directory accepts every kind of output and is left exactly

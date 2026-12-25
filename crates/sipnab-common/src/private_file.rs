@@ -36,8 +36,7 @@ pub fn permission_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Opti
 #[cfg(unix)]
 #[must_use]
 pub fn current_uid() -> u32 {
-    // SAFETY: getuid takes no arguments, cannot fail, and touches no memory.
-    unsafe { libc::getuid() }
+    rustix::process::getuid().as_raw()
 }
 
 /// Open a file that holds a secret, after [`permission_refusal`].

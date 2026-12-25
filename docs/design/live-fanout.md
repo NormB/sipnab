@@ -1,7 +1,7 @@
 # Making `PACKET_FANOUT` reachable
 
 **Status:** WIRED. `--cores N` on a live device now asks for N capture sockets
-([`bootstrap.rs:8560`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8560)<!-- "fanout_sockets: cli.limits_args.cores.max(1)" -->), so the "no caller" table
+([`bootstrap.rs:8557`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8557)<!-- "fanout_sockets: cli.limits_args.cores.max(1)" -->), so the "no caller" table
 row in [section 1, "What exists, and the one thing that does not"](#1-what-exists-and-the-one-thing-that-does-not)
 and the flag argument in [section 2, "The flag surface"](#2-the-flag-surface)
 are history rather than proposals. What remains open is
@@ -45,16 +45,16 @@ narrower and more interesting:
 | Piece | Where | State |
 |---|---|---|
 | `setsockopt(SOL_PACKET, PACKET_FANOUT, …)` | [`fanout.rs:86`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L86)<!-- "pub fn join_fanout_group(fd:" --> | written, unit-tested, and **verified against the running kernel** by an `#[ignore]`d root test |
-| Platform split | [`fanout.rs:111`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L111)<!-- "pub fn join_fanout_group(_fd:" --> | non-Linux returns `ErrorKind::Unsupported`; the call site is unconditional so it cannot go unused (`82eb8ff`) |
-| Plan / group id | [`live.rs:247`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L247)<!-- "pub(crate) fn plan_fanout(sockets:" -->, [`:306`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L306)<!-- "pub(crate) fn fanout_group_id()" --> | pure, tested without a device |
-| Kernel probe | [`live.rs:502`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L502)<!-- "fn probe_fanout(device:" --> | throwaway handle, so refusal is discovered once |
-| N-socket driver | `capture_live_fanout`, [`live.rs:315`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L315)<!-- "/// [`crate::capture::fanout`]" --> | complete, joins all threads, first error wins |
-| **A caller** | [`bootstrap.rs:8560`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8560)<!-- "fanout_sockets: cli.limits_args.cores.max(1)" -->, [`native.rs:516`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs#L516)<!-- "let sockets = config.fanout_sockets;" --> | **CT4 shipped it**: `--cores N` becomes `fanout_sockets`, and the `Live` arm calls `capture_live_fanout` |
+| Platform split | [`fanout.rs:113`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L113)<!-- "pub fn join_fanout_group(_fd:" --> | non-Linux returns `ErrorKind::Unsupported`; the call site is unconditional so it cannot go unused (`82eb8ff`) |
+| Plan / group id | [`live.rs:199`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L199)<!-- "pub(crate) fn plan_fanout(sockets:" -->, [`:258`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L258)<!-- "pub(crate) fn fanout_group_id()" --> | pure, tested without a device |
+| Kernel probe | [`live.rs:454`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L454)<!-- "fn probe_fanout(device:" --> | throwaway handle, so refusal is discovered once |
+| N-socket driver | `capture_live_fanout`, [`live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" --> | complete, joins all threads, first error wins |
+| **A caller** | [`bootstrap.rs:8557`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8557)<!-- "fanout_sockets: cli.limits_args.cores.max(1)" -->, [`native.rs:516`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs#L516)<!-- "let sockets = config.fanout_sockets;" --> | **CT4 shipped it**: `--cores N` becomes `fanout_sockets`, and the `Live` arm calls `capture_live_fanout` |
 
 That last row is the one thing this section got to change. When the page was
 written the `Live` arm spawned exactly one thread running `capture_live`, a
 one-line wrapper passing `None` for the group
-([`live.rs:221`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L221)<!-- "pub fn capture_live(" -->); CT4 replaced that call with
+([`live.rs:173`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L173)<!-- "pub fn capture_live(" -->); CT4 replaced that call with
 `capture_live_fanout` and gave it `config.fanout_sockets`. Confirmed by running
 it: `sipnab -d <veth> --cores 4` logs *"capturing on 4 sockets, fanout group
 …"*.
@@ -79,13 +79,13 @@ wrong at once, and one of them is a test that pins the *complement*:
   pcap reconstruction (`-I`) … Advanced features (live capture, per-message
   output ordering, security detectors, SRTP decrypt) use the single-threaded
   path regardless."*
-- `cores_ignored_warning` ([`bootstrap.rs:9260`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9260)<!-- "fn cores_ignored_warning(cli:" -->),
+- `cores_ignored_warning` ([`bootstrap.rs:9257`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9257)<!-- "fn cores_ignored_warning(cli:" -->),
   whose live-capture branch says *"this run captures live rather than reading a
   saved file … parallel reconstruction is offline-only — it shards a capture
   FILE by host pair, which needs the whole capture up front. This run continues
   on ONE core"*.
 - `cores_warning_is_the_exact_complement_of_the_paths_that_honor_it`
-  ([`bootstrap.rs:11961`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L11961)<!-- "fn cores_warning_is_the_exact_complement_of_the_paths_that_honor_it()" -->), which asserts the warning
+  ([`bootstrap.rs:11958`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L11958)<!-- "fn cores_warning_is_the_exact_complement_of_the_paths_that_honor_it()" -->), which asserts the warning
   fires for exactly the four input combinations the parallel path does not take.
 
 And the two meanings really are different resources. Offline, `--cores N` buys N
@@ -106,7 +106,7 @@ does nothing on this path — the rarest and cheapest kind of flag change.
 
 **The module already assumes it.** `capture_live_fanout`'s own fallback warning
 is written in terms of `--cores`
-([`live.rs:315`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L315)<!-- "/// [`crate::capture::fanout`]" -->): *"`--cores {sockets}` does not
+([`live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" -->): *"`--cores {sockets}` does not
 widen a live capture here."* Shipping a second flag would make that message
 wrong on the day it first becomes reachable.
 
@@ -123,13 +123,13 @@ that is a log line and a help-text sentence, not a second noun.
    thread either way, live".
 2. **`cores_ignored_warning` loses its live branch and keeps its
    `--multi-device` branch.** The `--multi-device` reason
-   ([`bootstrap.rs:9277`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9277)<!-- "--multi-device opens one capture per" -->) stays true; see [section 2.1, "The resource change nobody would expect"](#21-the-resource-change-nobody-would-expect).
+   ([`bootstrap.rs:9274`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L9274)<!-- "--multi-device opens one capture per" -->) stays true; see [section 2.1, "The resource change nobody would expect"](#21-the-resource-change-nobody-would-expect).
    `cores_warning_is_the_exact_complement_of_the_paths_that_honor_it` must be rewritten
    in the same commit, not after — it is currently the gate that would catch the
    two conditions drifting, and a half-updated complement is worse than none.
 3. **The run says what it bought.** `capture_live_fanout` already logs
    *"capturing on {sockets} sockets, fanout group {group}"*
-   ([`live.rs:400`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L400)<!-- ""'{device}': capturing on {sockets}" -->). That line must also say that
+   ([`live.rs:352`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L352)<!-- ""'{device}': capturing on {sockets}" -->). That line must also say that
    processing stays on one thread, or the log reads as "sipnab is now using 8
    cores".
 
@@ -150,7 +150,7 @@ flag that yesterday allocated nothing.
 That is not an argument against the feature; N rings is the entire point. It is
 an argument that the number must appear in the log line and in the docs, because
 an operator who read `--cores` as "CPU" has no reason to expect memory. The
-buffer ladder ([`live.rs:714`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L714)<!-- "for (attempt, mb)" -->) will step each
+buffer ladder ([`live.rs:659`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L659)<!-- "for (attempt, mb)" -->) will step each
 socket down rather than fail, which means the failure mode is *quiet*: eight
 sockets that each silently got less ring than asked.
 
@@ -167,14 +167,14 @@ coordinator thread and an aggregated readiness signal. That is the same topology
 `capture_live_fanout` builds — which is a good sign for the design and a problem
 for the combination: `--cores 4 -d eth0,eth1 --multi-device` would be eight
 capture threads and eight rings, and `fanout_group_id`
-([`live.rs:306`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L306)<!-- "pub(crate) fn fanout_group_id() -> u16 {" -->) derives **one group id per
+([`live.rs:258`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L258)<!-- "pub(crate) fn fanout_group_id() -> u16 {" -->) derives **one group id per
 process**, not per device.
 
 **Unverified:** whether the kernel permits sockets bound to two different
 interfaces in one fanout group, and what it does with the hash if it does. Until
 someone reads `fanout_add()` for the device check and confirms it against a
 running kernel — the same standard `fanout_applies_to_an_open_pcap_handle`
-([`fanout.rs:198`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L198)<!-- "/// Reading kernel" -->) already set for the single-device
+([`fanout.rs:204`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L204)<!-- "/// Reading kernel" -->) already set for the single-device
 claim — `--cores` with `--multi-device` must keep its existing refusal.
 
 ### 2.3 A grouped socket cannot number its own frames
@@ -202,7 +202,7 @@ speculated about.
 ## 3. What widening CAPTURE buys, exactly
 
 `capture_live_fanout` gives every socket the same `tx`
-([`live.rs:315`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L315)<!-- "/// [`crate::capture::fanout`]" -->), and there is one receiver: the
+([`live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" -->), and there is one receiver: the
 `rx.recv_timeout` at [`batch.rs:4757`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4757)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
 N producers, one consumer, one pair of stores, one sweep.
 
@@ -228,7 +228,7 @@ distinguishable by instruments that already exist:
 |---|---|
 | `kernel_dropped` rising, queue depth low, backpressure blocks ~0 | drainer-bound — fanout is the right fix |
 | `kernel_dropped` rising, queue at capacity, backpressure blocks climbing | processor-bound — fanout buys nothing and section 4 is the only path |
-| `interface_dropped` rising | neither; the NIC discarded before libpcap, and no userspace change recovers it ([`server.rs:4131-4132`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L4131-L4132)<!-- "/// Packets the NIC or its driver discarded before libpcap saw them." -->) |
+| `interface_dropped` rising | neither; the NIC discarded before libpcap, and no userspace change recovers it ([`server.rs:4129-4130`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L4129-L4130)<!-- "/// Packets the NIC or its driver discarded before libpcap saw them." -->) |
 
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total`
@@ -240,7 +240,7 @@ from a headless run — `start_servers` is called with `metrics: true` and the
 real meter from [`batch.rs:4215-4231`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4215-L4231)<!-- "let servers = crate::app::servers::start_servers(" -->.
 
 **One gap worth fixing before the experiment.** `CaptureCounters`, the
-`capture_health` MCP response ([`server.rs:10058`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L10058)<!-- "pub async fn capture_health(" -->),
+`capture_health` MCP response ([`server.rs:10054`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L10054)<!-- "pub async fn capture_health(" -->),
 carries `packets`, `kernel_dropped`, `interface_dropped`, `invalid_timestamps`
 and `undecodable_frames` — and **no queue depth and no backpressure count**. So
 the surface built for production field reports
@@ -307,7 +307,7 @@ to answer is what replaces the merge's replay of a schedule known only at EOF.
 ### Instruments
 
 `KERNEL_DROPPED` / `IFACE_DROPPED`
-([`live.rs:1526`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1526)<!-- "/// Packets dropped" -->) are the loss counters;
+([`live.rs:1461`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1461)<!-- "/// Packets dropped" -->) are the loss counters;
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total` are the regime discriminator
 ([section 3, "What widening CAPTURE buys, exactly"](#3-what-widening-capture-buys-exactly)).
@@ -326,7 +326,7 @@ any measurement, and either failing writes nothing:
 - **Drop-instrument calibration.** The top rung is run once with a 2 MiB ring and
   **both** `_quality_degraded == 1` and `kernel_dropped > 0` are required,
   because `pcap_stats` failure is swallowed at `debug!`
-  ([`live.rs:1123`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1123)<!-- "Err(e) => tracing::debug!("pcap_stats" -->) while the default level is `info`
+  ([`live.rs:1071`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1071)<!-- "Err(e) => tracing::debug!("pcap_stats" -->) while the default level is `info`
    — *"a broken stats path reports a flawless capture."* (The script cites
   `live.rs:344` for that swallow; the file has drifted and the current line is
   `:523`. The reasoning is unaffected.)
@@ -424,7 +424,7 @@ Two controls make that a measurement rather than a coincidence. Four sockets
 NOT in one group would each see every packet, so the `--cores 4` run would have
 reported 40 packets per stream rather than 10 and 28 messages per dialog rather
 than 7; it reported 10 and 7. And the log line naming the group and the socket
-count ([`live.rs:399`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L399)<!-- "tracing::info!( "'{device}':" -->) was present, so the fanout path
+count ([`live.rs:351`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L351)<!-- "tracing::info!( "'{device}':" -->) was present, so the fanout path
 ran rather than falling back.
 
 **This is the condition CT11 sets, and it fails.** Cross-worker correlation
@@ -484,7 +484,7 @@ Two older objections still stand:
 CT11 flags as unverified that `bpf_prog_create_from_user()` contains no
 capability check beyond `SOCK_FILTER_LOCKED`. It does not, and this was checked
 the way the sibling `fanout_add()` claim was
-([`fanout.rs:192-199`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L192-L199)<!-- "/// The claim this whole module rests on" -->) — by reading the source AND by
+([`fanout.rs:198-205`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L198-L205)<!-- "/// The claim this whole module rests on" -->) — by reading the source AND by
 running it, because those answer different questions.
 
 In v6.8 `net/core/filter.c`, `bpf_prog_create_from_user()` holds no `capable()`,
@@ -577,10 +577,10 @@ not mistake them for settled.
   ([`fanout.rs:77-78`](https://github.com/NormB/sipnab/blob/main/src/capture/fanout.rs#L77-L78)<!-- "/// * `ENOPROTOOPT`" -->) but marks it "on some
   kernels". The zero-argument default sniffs all interfaces via `any`
   ([`cli.rs:1110-1111`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L1110-L1111)<!-- "/// interface. Without" -->), so this is the *default* invocation,
-  not an edge case. The probe at [`live.rs:502`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L502)<!-- "fn probe_fanout(device:" --> will
+  not an edge case. The probe at [`live.rs:454`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L454)<!-- "fn probe_fanout(device:" --> will
   catch it and fall back — the open question is whether the most common
   invocation silently gets no benefit.
 - **Is `immediate_mode` right for N sockets?** `immediate_mode_for`
-  ([`bootstrap.rs:8591`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8591)<!-- "fn immediate_mode_for(mode:" -->) returns true only for the
+  ([`bootstrap.rs:8588`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L8588)<!-- "fn immediate_mode_for(mode:" -->) returns true only for the
   TUI. Whether the batched setting interacts with rollover or with N drainers is
   unexamined.

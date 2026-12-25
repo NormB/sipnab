@@ -490,7 +490,7 @@ pub(crate) fn refusal(sockets: &SendSockets) -> Option<&'static str> {
 ///
 /// `fd` is not an open socket.
 fn probe(fd: RawFd) -> std::io::Result<(i32, i32)> {
-    let mut addr: libc::sockaddr_storage = zeroed_storage();
+    let mut addr = std::mem::MaybeUninit::<libc::sockaddr_storage>::zeroed();
     let mut addr_len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
     let mut sock_type: libc::c_int = 0;
     let mut type_len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
@@ -498,10 +498,13 @@ fn probe(fd: RawFd) -> std::io::Result<(i32, i32)> {
     // `type_len` bytes into `addr` and `sock_type`, both of which live on this
     // frame for the duration of the calls and are sized by those lengths. A
     // descriptor that is not an open socket makes them fail with EBADF or
-    // ENOTSOCK rather than touch memory.
-    let (named, typed) = unsafe {
+    // ENOTSOCK rather than touch memory. All zeroes is a value of `addr`, a
+    // C struct of integers and byte arrays, so it is initialized either way.
+    // On libc: the safe forms take a descriptor known to be open, which is
+    // what this asks.
+    let (named, typed, family) = unsafe {
         (
-            libc::getsockname(fd, std::ptr::addr_of_mut!(addr).cast(), &mut addr_len),
+            libc::getsockname(fd, addr.as_mut_ptr().cast(), &mut addr_len),
             libc::getsockopt(
                 fd,
                 libc::SOL_SOCKET,
@@ -509,20 +512,13 @@ fn probe(fd: RawFd) -> std::io::Result<(i32, i32)> {
                 std::ptr::addr_of_mut!(sock_type).cast(),
                 &mut type_len,
             ),
+            addr.assume_init_ref().ss_family,
         )
     };
     if named != 0 || typed != 0 {
         return Err(std::io::Error::last_os_error());
     }
-    Ok((i32::from(addr.ss_family), sock_type))
-}
-
-/// An all-zero `sockaddr_storage`, the documented starting value for an out
-/// parameter the kernel fills.
-fn zeroed_storage() -> libc::sockaddr_storage {
-    // SAFETY: sockaddr_storage is a plain C struct of integers and byte
-    // arrays, for which the all-zero bit pattern is a valid value.
-    unsafe { std::mem::zeroed() }
+    Ok((i32::from(family), sock_type))
 }
 
 /// Take ownership of the descriptors `plan` says the parent placed, after
@@ -618,30 +614,8 @@ fn harden(run_as: &str) -> Result<(), String> {
 /// does not empty it.
 #[cfg(target_os = "linux")]
 fn clear_capabilities() -> Result<(), String> {
-    use crate::privilege::{CAP_VERSION_3, CapData, CapHeader};
-    let mut header = CapHeader {
-        version: CAP_VERSION_3,
-        pid: 0,
-    };
-    let data = [CapData::default(); 2];
-    // SAFETY: capset(2) reads one header and, for version 3, exactly two data
-    // structs, laid out here as the kernel declares them (repr(C), u32 and
-    // int fields). Both live on this frame for the duration of the call.
-    // Lowering every set to empty needs no privilege and cannot fail for lack
-    // of one.
-    let rc = unsafe {
-        libc::syscall(
-            libc::SYS_capset,
-            std::ptr::addr_of_mut!(header),
-            data.as_ptr(),
-        )
-    };
-    if rc != 0 {
-        return Err(format!(
-            "capset to empty failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+    crate::privilege::empty_capability_sets()
+        .map_err(|e| format!("capset to empty failed: {e}"))?;
     let status = std::fs::read_to_string("/proc/self/status")
         .map_err(|e| format!("cannot read /proc/self/status to confirm: {e}"))?;
     caps_all_clear(&status)

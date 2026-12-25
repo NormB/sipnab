@@ -21,7 +21,7 @@ operator has never been.
 **`--seccomp log` is not a control** and denies nothing. What sipnab *does* have
 besides is weaker and is not nothing — [section 0, "What is in place today"](#0-what-is-in-place-today) tabulates it.
 **Check:** `grep -c 'SECCOMP_RET_KILL_PROCESS' src/seccomp.rs` returns 7 — the killing action exists now, in one module, reached only by `--seccomp enforce`. The check moved from asserting its ABSENCE to counting its occurrences when step 4 shipped; an absence check left in place would have gone on passing by matching nothing, which is the failure this page's own history is full of.
-**Check:** `grep -c 'libc::prctl\|libc::setrlimit\|libc::chroot\|libc::setuid\|libc::setgroups' src/privilege.rs` returns 7 — the calls that [section 0, "What is in place today"](#0-what-is-in-place-today) tabulates; the gate running this line proves the set is non-empty, and the 7 was counted by hand. It was 6 until `set_no_new_privs` began reading its own flag back with `PR_GET_NO_NEW_PRIVS`.
+**Check:** `grep -c 'set_dumpable_behavior(\|setrlimit(\|thread::set_no_new_privs(\|process::chroot(\|libc::setuid(\|libc::setgroups(' src/privilege.rs` returns 6 — the calls that [section 0, "What is in place today"](#0-what-is-in-place-today) tabulates; the gate running this line proves the set is non-empty, and the 6 was counted by hand.
 The seccomp check was once written `grep -rn 'seccomp\|landlock\|unshare'`,
 which matched one hit — the prose "(unshared)" in the TUI, added months before
 this document. The verdict was right and the evidence was too broad, so the
@@ -71,10 +71,10 @@ Every row below was read at the SHA in the header.
 
 | In place | Where | Stops | Does not stop |
 |---|---|---|---|
-| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:145-163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L163)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1241`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1241)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
-| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1179`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1179)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
-| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:804`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L804)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4707-4713`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4707-L4713)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
-| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1211`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1211)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4149`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4149)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
+| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:145-163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L163)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1163)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
+| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1122`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1122)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1057`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1057)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
+| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:717`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L717)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4704-4710`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4704-L4710)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
+| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1147`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1147)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4146`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4146)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
 | WASM plugin host: no imports registered at all, plus fuel, memory and output caps | [`src/plugin/mod.rs:311`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L311)<!-- "let linker = wasmi::Linker::<StoreState>::new(&self.engine);" -->, caps at [`:75`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L75)<!-- "const FUEL_PER_DIALOG:" -->, [`:93`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L93)<!-- "const MAX_MEMORY_PAGES:" -->, [`:123`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L123)<!-- "const MAX_OUTPUT_BYTES:" --> | A third-party plugin doing anything but returning findings | Anything in the host process, libpcap included |
 
 The plugin row is the one most likely to be mistaken for this page's subject.
@@ -102,7 +102,7 @@ root at all — so on the recommended install the flag was never set, for the
 whole life of the run.
 
 It is now set from `block_privilege_escalation`
-([`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
+([`src/privilege.rs:1057`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1057)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
 [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, before any input is read and after `--setup-caps` (which
 runs `sudo setcap`, and sudo is a setuid binary the flag would break). The
 placement is the whole point: the control has no precondition, so it does not
@@ -132,7 +132,7 @@ asking to be spared, and cannot be undone once set.
 **Core dumps stay on unless decryption keys are loaded.**
 `disable_core_dumps` runs only when one of `--tls-key`, `--keylog`,
 `--srtp-keys` or `--dtls-keylog` is set and `--allow-coredump` is absent
-([`src/app/bootstrap.rs:4232-4235`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4232-L4235)<!-- "// 17. Disable core dumps if any decryption keys are loaded" -->). An ordinary capture
+([`src/app/bootstrap.rs:4229-4232`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4229-L4232)<!-- "// 17. Disable core dumps if any decryption keys are loaded" -->). An ordinary capture
 dumps core, and that core carries packet payloads.
 
 **Two of the four used to report success they did not achieve.** *Fixed
@@ -157,7 +157,7 @@ deliberately:
   is not, and `set_no_new_privs` reads the flag back with
   `PR_GET_NO_NEW_PRIVS` rather than trusting the return code.
 - `disable_core_dumps` is **fatal**, which is what its caller already assumed
-  ([`src/app/bootstrap.rs:4707-4713`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4707-L4713)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error). It runs only
+  ([`src/app/bootstrap.rs:4704-4710`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4704-L4710)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error). It runs only
   when TLS/SRTP/DTLS key material is resident AND the operator did not pass
   `--allow-coredump`; continuing past a refused `PR_SET_DUMPABLE` means a later
   crash writes those keys to disk. `--allow-coredump` is the escape hatch, and
@@ -221,20 +221,20 @@ configuration**. Enumerated from the code, everything below runs after
 | Post-drop activity | Where | What it needs |
 |---|---|---|
 | Ring drain | `cap.next_packet()`, [`src/capture/live.rs:599`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/capture/live.rs#L599) | libpcap ring reads |
-| Idle wait | `libc::poll`, [`src/capture/live.rs:133-146`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L133-L146)<!-- "let mut pfd = libc::pollfd" --> | `poll`/`ppoll` |
-| Drop stats | `cap.stats()`, [`src/capture/live.rs:1119`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1119)<!-- "match cap.stats()" -->; *"a `getsockopt` on Linux"*, [`:1540`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1540)<!-- "/// `pcap_stats`" --> | `getsockopt` |
-| Fanout join | [`src/capture/live.rs:849`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L849)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_raw_fd()," --> | `setsockopt` |
+| Idle wait | `libc::poll`, through `wait_readable` ([`src/capture/live.rs:122`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L122)<!-- "readiness(crate::input_wait::poll_one(fd," -->) | `poll`/`ppoll` |
+| Drop stats | `cap.stats()`, [`src/capture/live.rs:1067`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1067)<!-- "match cap.stats()" -->; *"a `getsockopt` on Linux"*, [`:1475`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1475)<!-- "/// `pcap_stats`" --> | `getsockopt` |
+| Fanout join | [`src/capture/live.rs:794`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L794)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_fd()," --> | `setsockopt` |
 | Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4804-4809`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4804-L4809)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:264-267`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L264-L267)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
 | `--split` rotation, mid-run | [`src/capture/writer.rs:1327-1344`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L1327-L1344)<!-- "// Close the old file by replacing its backend." --> | more file creates |
 | REST API listener bind | [`src/app/servers.rs:858`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L858)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:610`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L610)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
 | MCP over stdio | [`src/mcp/transport.rs:75-84`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L75-L84)<!-- "pub async fn serve_stdio(server:" --> | read/write on fds 0 and 1 |
 | MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1085-1090`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1085-L1090)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
-| Syslog, eight lines after the drop | [`src/app/bootstrap.rs:4219-4222`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4219-L4222)<!-- "// 16b. Initialize syslog if --syslog is set" --> → [`src/security/alerting.rs:1106-1117`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L1106-L1117)<!-- "pub fn init_syslog() {" --> | `AF_UNIX` connect to `/dev/log` |
+| Syslog, eight lines after the drop | [`src/app/bootstrap.rs:4216-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4216-L4219)<!-- "// 16b. Initialize syslog if --syslog is set" --> → [`src/security/alerting.rs:1106-1117`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L1106-L1117)<!-- "pub fn init_syslog() {" --> | `AF_UNIX` connect to `/dev/log` |
 | Signing keys read from files | [`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442) | file open, after the drop *and* after any chroot |
 | `--keylog-watch` re-reads the keylog repeatedly | [`src/capture/decrypt.rs:1130`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1130)<!-- "/// Poll the keylog" --> | file open + stat, for the life of the run |
 | Reverse DNS | [`src/names.rs:628`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L628)<!-- "/// Reverse-DNS (PTR)" --> | resolver sockets, `/etc/resolv.conf`, glibc NSS `dlopen` |
-| Audio playback plugin | `Library::new`, [`src/rtp/playback.rs:548`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L548)<!-- "match unsafe { Library::new(cand)" --> | `dlopen` of `libsipnab_audio.so`: openat, mmap, **mprotect with PROT_EXEC** |
+| Audio playback plugin | `Library::new`, [`src/rtp/playback.rs:544`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L544)<!-- "match unsafe { Library::new(cand)" --> | `dlopen` of `libsipnab_audio.so`: openat, mmap, **mprotect with PROT_EXEC** |
 | Event exec hooks | `Command::new("sh").spawn()`, [`src/output/event_exec.rs:726-732`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L726-L732)<!-- "let mut command =" --> | **clone + execve + wait4** |
 | Crash report write | [`src/crash.rs:137-138`](https://github.com/NormB/sipnab/blob/main/src/crash.rs#L137-L138)<!-- "fn open_new_report_file(path: &Path)" --> | file create with `O_EXCL` |
 | HEP listener / sender | [`src/capture/hep.rs:4021`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4021)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" --> | UDP bind |
@@ -259,7 +259,7 @@ permissive feature anyone might enable.
 [`src/privilege.rs:4-17`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L4-L17)<!-- "//! Privilege separation" --> lists the call sequence as
 *"3. Open key files, bind API/metrics ports; 4. Call `drop_privileges()`"*. The
 code does the opposite: `drop_privileges` is at
-[`src/app/bootstrap.rs:4169-4174`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4169-L4174)<!-- "// 16a. Drop privileges now that capture devices are open" --> and `start_servers` is reached
+[`src/app/bootstrap.rs:4166-4171`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4166-L4171)<!-- "// 16a. Drop privileges now that capture devices are open" --> and `start_servers` is reached
 only after `launch` returns, from
 [`src/app/batch.rs:4215`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4215)<!-- "let servers = crate::app::servers::start_servers(" --> or
 [`src/app/tui_mode.rs:1200`](https://github.com/NormB/sipnab/blob/main/src/app/tui_mode.rs#L1200)<!-- "crate::app::servers::start_servers(" -->. Anyone deriving an allowlist from
@@ -462,11 +462,11 @@ Verified ordering today:
 
 | Step | Site |
 |---|---|
-| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1114`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1114)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
-| `do_chroot` (needs root) | [`src/app/bootstrap.rs:4149`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4149)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> |
-| `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4169-4174`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4169-L4174)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:145-149`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L149)<!-- "drop_group_credentials(gid)?;" --> |
-| `init_syslog` | [`src/app/bootstrap.rs:4219-4222`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4219-L4222)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
-| `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4232-4235`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4232-L4235)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
+| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1057`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1057)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
+| `do_chroot` (needs root) | [`src/app/bootstrap.rs:4146`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4146)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> |
+| `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4166-4171`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4166-L4171)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:145-149`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L149)<!-- "drop_group_credentials(gid)?;" --> |
+| `init_syslog` | [`src/app/bootstrap.rs:4216-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4216-L4219)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
+| `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4229-4232`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4229-L4232)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
 | `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4215`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4215)<!-- "let servers = crate::app::servers::start_servers(" --> |
 | receive loop; writer created on first packet | [`src/app/batch.rs:4327-4331`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4327-L4331)<!-- "// 18. Main receive loop" -->, [`:4804`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4804)<!-- "// Lazily initialize the writer on first packet" --> |
 
@@ -489,7 +489,7 @@ The TUI path needs the same install after
 
 **`PR_SET_NO_NEW_PRIVS` must be verified, not assumed.** `seccomp(2)` without
 `CAP_SYS_ADMIN` requires it. `set_no_new_privs`
-([`src/privilege.rs:1179`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1179)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
+([`src/privilege.rs:1122`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1122)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
 `PR_GET_NO_NEW_PRIVS` and returns the failure, and its caller in [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs)
 warns and continues — so a filter installer cannot infer the flag from the
 absence of a message it never saw. The install path must still read the flag
@@ -497,7 +497,7 @@ itself and report "no filter, because no-new-privs is not set" rather than
 silently failing to install one: it runs later, in a different function, and a
 control asserted at a distance is a control assumed. This is the readback
 discipline `verify_dropped`
-([`src/privilege.rs:1241`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1241)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
+([`src/privilege.rs:1163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1163)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
 
 *Corrected 2026-08-14.* This paragraph used to continue: *"on a `--setup-caps`
 install the flag is never attempted... on the recommended install path it reads
@@ -544,7 +544,7 @@ Proposed ruleset, derived from what actually runs post-drop:
 | Access | Paths |
 |---|---|
 | Read | the `-I` input set; the keylog, which `--keylog-watch` re-reads for the life of the run ([`src/capture/decrypt.rs:1130`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1130)<!-- "/// Poll the keylog" -->); the signing-key files ([`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442)) |
-| Read + execute | the audio plugin path, only when `audio` is compiled and playback is reachable ([`src/rtp/playback.rs:548`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L548)<!-- "match unsafe { Library::new(cand)" -->) |
+| Read + execute | the audio plugin path, only when `audio` is compiled and playback is reachable ([`src/rtp/playback.rs:544`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L544)<!-- "match unsafe { Library::new(cand)" -->) |
 | Read, write, create | the `-O` output directory, including `--split` siblings; the crash-report directory ([`src/crash.rs:137-138`](https://github.com/NormB/sipnab/blob/main/src/crash.rs#L137-L138)<!-- "fn open_new_report_file(path: &Path)" -->) |
 | Read, only when reverse DNS is on | `/etc/resolv.conf`, `/etc/nsswitch.conf` and the NSS modules glibc `dlopen`s ([`src/names.rs:628`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L628)<!-- "/// Reverse-DNS (PTR)" -->) |
 
@@ -565,7 +565,7 @@ mis-derived seccomp list's degradation mode is a dead process.
 
 **Landlock and `--chroot` compose; neither replaces the other.** `do_chroot`
 runs before the drop because it needs root
-([`src/app/bootstrap.rs:4146-4150`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4146-L4150)<!-- "// 16. Chroot BEFORE dropping privileges" -->) and, once inside, the
+([`src/app/bootstrap.rs:4143-4147`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4143-L4147)<!-- "// 16. Chroot BEFORE dropping privileges" -->) and, once inside, the
 process can still reach everything in the new root. Landlock works after the
 drop, needs no privilege, and can be finer than a directory. G5's framing —
 Landlock for runs *without* `--chroot` — is right about the motivation and should
@@ -612,7 +612,7 @@ Reporting means three things:
    implemented".
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
-   ([`src/mcp/server.rs:3963-3973`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3963-L3973)<!-- "// That machine's traffic is confidential" -->).
+   ([`src/mcp/server.rs:3961-3971`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3961-L3971)<!-- "// That machine's traffic is confidential" -->).
 3. **`--require-sandbox`**, which turns degradation into a refusal. Opt-in,
    never the default, for the operator who would rather not capture than capture
    unsandboxed. Without this flag there is no way to express that preference; with
@@ -746,8 +746,8 @@ either.
   same containers that build them.
 - **Does the glibc NSS `dlopen` happen after the filter installs?**
   `drop_privileges` pre-loads NSS during `getpwnam_r`
-  ([`src/privilege.rs:923`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L923)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
-  pre-load at [`:1455`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1455)<!-- "static PRELOAD_NSS:" --> exists because of a related
+  ([`src/privilege.rs:842`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L842)<!-- "libc::getpwnam_r(name.as_ptr()," -->, and the `.init_array`
+  pre-load at [`:1375`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1375)<!-- "static PRELOAD_NSS:" --> exists because of a related
   deadlock), so the *drop* is covered. Reverse DNS runs on a background thread
   ([`src/names.rs:270`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L270)<!-- "let _ = std::thread::Builder::new()" -->) and may `dlopen` a different module
   later. Unverified which modules, and whether the first `getnameinfo` after the

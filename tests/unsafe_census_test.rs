@@ -612,16 +612,35 @@ fn the_census_brace_walk_is_lexical_and_this_is_its_boundary() -> Result<(), Tes
     Ok(())
 }
 
-/// Both pages quote the census, and the census is what the tree holds.
+/// The census reads `crates/sipnab-common` too, which is in the program and
+/// has no `unsafe` block of its own today.
 #[test]
-fn the_documented_unsafe_counts_match_the_tree() -> Result<(), TestError> {
-    let (raw, non_test, per_file) = shipped_census(repo())?;
+fn the_census_reads_every_shipped_root() -> Result<(), TestError> {
+    let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e}"))?;
+    for root in ["src", "crates/sipnab-common/src"] {
+        let src = dir.path().join(root);
+        std::fs::create_dir_all(&src).map_err(|e| format!("{root}: {e}"))?;
+        std::fs::write(
+            src.join("g.rs"),
+            "fn f() {\n    // SAFETY: fixture.\n    let _ = unsafe { 1 };\n}\n",
+        )
+        .map_err(|e| format!("write: {e}"))?;
+    }
+    let (_, non_test, per_file) = shipped_census(dir.path())?;
+    assert_eq!(non_test, 2, "one block under each root: {per_file:?}");
     assert!(
         per_file
             .keys()
             .any(|f| f.starts_with("crates/sipnab-common/src/")),
-        "the census does not see the code in crates/sipnab-common"
+        "the census does not see the code in crates/sipnab-common: {per_file:?}"
     );
+    Ok(())
+}
+
+/// Both pages quote the census, and the census is what the tree holds.
+#[test]
+fn the_documented_unsafe_counts_match_the_tree() -> Result<(), TestError> {
+    let (raw, non_test, per_file) = shipped_census(repo())?;
     assert!(
         raw > 0 && non_test > 0,
         "the census found nothing, so this test is validating nothing"

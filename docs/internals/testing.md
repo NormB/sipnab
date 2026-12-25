@@ -853,25 +853,21 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 |---|---|---|---|
 | `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
 | `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
-| `sandbox::` | The Landlock system calls, `uname` and `prctl`. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
-| `seccomp::` | The `prctl` and `seccomp` calls that install the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
+| `sandbox::` | The Landlock system calls. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
+| `seccomp::` | The `seccomp` call that installs the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
-| `crash::tests::` | `geteuid`, `isatty`, `poll` and `read` for the crash report. | 24 | 9: four install the panic hook, whose report walks the stack; five compare Miri's user ID with a directory's owner |
 | `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
-| `app::run_provenance::` | `geteuid`, `sysconf`, `getpwuid_r` and the name read out of its buffer. | 4 | 3: `getpwuid_r` |
-| `privilege::` | The privilege drop: the user lookup, the ID and capability changes, `chroot`, `prctl` and `mlockall`. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
+| `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
 | `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
 | `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
-| `input_wait::` | `poll` on the input descriptor. | 8 | 0 |
-| `signals::` | The `sigaction` call that installs the handlers. | 12 | 0 |
-| `security::tfps::` | `kill` of an alert hook's process group. | 2 | 0 |
-| `output::stdout::` | `fcntl` on standard output, once from the `.init_array` entry that runs before `main`. | 31 | 0 |
+| `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
+| `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 12 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-15: the job runs 278 unit tests and skips 34. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-24: the job runs 219 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
-A test that compares the two passes only where that user is 1000. The job skips the six that do: they passed at a desk and failed on the CI runner.
+A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.
 
 The run took 21 minutes at a desk and 26 minutes in CI, 14 and 17 of them before the first test.
 Miri interprets the test harness too, and the harness compares each of the library's 9,000 test names with every line of the list.
@@ -887,22 +883,19 @@ These modules have `unsafe` and stay out of the list, each for the first call th
 
 | Module | What stops its tests |
 |---|---|
-| `capture::file`, `capture::live`, `capture::libpcap`, `tui::controllers::file_open` | libpcap: `pcap_open_offline`, `pcap_create`, `pcap_lib_version`. |
+| `capture::file`, `capture::libpcap` | libpcap: `pcap_open_offline`, `pcap_lib_version`. |
 | `capture::writer` | `faccessat`, then `pcap_open_offline`. |
 | `capture::mapped`, `capture::uprobe::perf` | A file-backed `mmap`. `capture::uprobe::perf` also calls `perf_event_open`. |
-| `capture::atomic`, `names` | `fsync` of a directory. `capture::atomic` also calls `renameat2`. |
+| `names` | `fsync` of a directory. |
 | `capture::fanout` | `setsockopt` at the `SOL_PACKET` level. |
-| `no_links` | `openat2`. |
 | `clock` | `adjtimex`. |
-| `disk_floor` | `fstatvfs`. |
 | `privilege`, in part | 15 of the skipped tests above: Miri has no `getpwnam_r`, `getgid`, `chroot`, `mlockall`, `capset`, `prctl(PR_SET_DUMPABLE)` or `posix_spawn`. |
 | `process_isolation` | `prctl(PR_CAP_AMBIENT)`, a `SOCK_DGRAM` socket and `posix_spawn`. |
 | `process_isolation::worker_process` | Nothing stops 16 of its 17 tests, and they take about 20 minutes. The job leaves them out for the time. |
 | `rtp::playback` | `dlopen` of the audio plugin, and `getgid`. |
 | `security::alerting` | A `SOCK_SEQPACKET` socket pair. |
-| `tui::terminal_input` | `openpty` and `sigaction`. |
-| `capture::keylog_source`, `capture::archive::tty`, `capture::archive::password`, `capture::hep` | Nothing: the `tls`, `archive` and `hep` features gate them, and the job builds the default features. |
-| `app::bootstrap`, `mcp::server`, `output::cli_print` | Not tried. Their `unsafe` is `getrlimit` and `setrlimit`, `geteuid` and `isatty`, and the three have 657 unit tests between them. |
+| `capture::keylog_source` | Nothing: the `tls` feature gates it, and the job builds the default features. |
+| `app::bootstrap` | Not tried. Its `unsafe` is one `getrlimit`, and it has several hundred unit tests. |
 | `sipnab-audio` crate | Not tried. Its `unsafe` is the C interface the audio plugin exports over the sound library. |
 
 ThreadSanitizer and Valgrind cover part of that gap on the real binary: see [Build, CI and release](build-ci-release.md).

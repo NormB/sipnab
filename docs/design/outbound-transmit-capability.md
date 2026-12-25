@@ -47,9 +47,9 @@ it is not the same guarantee:
 2. **The permit is a parameter of every socket the kill path creates.**
    `RawKillSocket::open` in both the Linux and stub forms
    ([`process_isolation.rs:149`, `:177`](../../src/process_isolation.rs)) and
-   `KillUdpSocket::bind` ([`:335`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L335)<!-- "fn bind(_permit:" -->) take it by
+   `KillUdpSocket::bind` ([`:248`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L248)<!-- "fn bind(_permit:" -->) take it by
    reference, and `spawn_scanner_kill_worker`
-   ([`:1651`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1651)<!-- "pub fn spawn_scanner_kill_worker(" -->) and `BatchRunner::new`
+   ([`:1564`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1564)<!-- "pub fn spawn_scanner_kill_worker(" -->) and `BatchRunner::new`
    ([`batch.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4094)<!-- "fn new( cli: Cli, config: &Config, mut batch: BatchProcessing," -->) by value. The sends themselves
    take none, and that is the design rather than a gap: they happen in the
    scanner-kill worker, a process of its own, and a proof token cannot cross a

@@ -67,13 +67,13 @@ ENTRY_CALL = "privilege::block_privilege_escalation()"
 # (needle, human name, why it matters if it disappears)
 REQUIRED = [
     (
-        "libc::prctl(libc::PR_SET_DUMPABLE, 0",
+        "set_dumpable_behavior(DumpableBehavior::NotDumpable)",
         "PR_SET_DUMPABLE",
         "core dumps stay enabled, so a crash writes captured SIP -- credentials, "
         "DTMF digits, call contents -- to disk where any local user may read it",
     ),
     (
-        'libc::chdir(c"/".as_ptr())',
+        'rustix::process::chdir(c"/")',
         'chdir("/") after chroot',
         "chroot(2) does NOT move the working directory. Leaving it outside the "
         "new root lets the process walk back out with relative paths -- the "
@@ -94,10 +94,10 @@ REQUIRED = [
         "no root, no uid to drop) is the only escalation route there is",
     ),
     (
-        "libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1",
+        "rustix::thread::set_no_new_privs(true)",
         "prctl(PR_SET_NO_NEW_PRIVS, 1)",
         "the call would still be named and still be reached while setting "
-        "nothing -- the PR_GET_DUMPABLE mutation this gate already knows about, "
+        "nothing -- the DumpableBehavior mutation this gate already knows about, "
         "wearing the other flag's name",
     ),
 ]
@@ -109,6 +109,7 @@ NEUTRALISERS = [
     (r"\bfalse\s*&&", "`false &&` short-circuit"),
     (r"&&\s*false\b", "`&& false` short-circuit"),
     (r"\bPR_GET_DUMPABLE\b", "PR_GET_DUMPABLE (reads the flag instead of setting it)"),
+    (r"\bDumpableBehavior::Dumpable\b", "DumpableBehavior::Dumpable (allows core dumps)"),
     (r"cfg!\(any\(\)\)", "`cfg!(any())`, which is always false"),
 ]
 

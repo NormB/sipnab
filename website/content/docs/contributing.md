@@ -710,7 +710,7 @@ This project enforces consistent style through tooling and convention:
   - A site that no input can reach keeps the call only under
     `#[expect(clippy::<lint>, reason = "<why no input reaches it>")]`.
 - **Rustdoc on public types.** Every `pub fn`, `pub struct`, and `pub enum` must have a `///` doc comment.
-- **No `unsafe` without justification.** Where code needs `unsafe`, add a `// SAFETY:` comment explaining the invariant.
+- **No `unsafe` without justification.** Look for a safe form in `std`, `rustix` or `socket2` first. Where code needs `unsafe`, add a `// SAFETY:` comment that explains the invariant and says why no safe form does.
 
 ### Shell and `pipefail`
 

@@ -28,7 +28,7 @@ rather than `fork()`:
 |---|---|---|
 | [`src/output/event_exec.rs:608`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L608)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
 | [`src/security/alerting.rs:841`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L841)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
-| [`src/privilege.rs:533`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L533)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
+| [`src/privilege.rs:451`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L451)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
 | [`src/tui/clipboard.rs:107`](https://github.com/NormB/sipnab/blob/main/src/tui/clipboard.rs#L107)<!-- "let Some(mut child)" --> | `xclip`/`pbcopy` | Holds an X11 selection; must outlive the copy. |
 
 Both exec paths are already correct: non-blocking `spawn` (never `status`),
@@ -348,7 +348,7 @@ moves work *toward* the thing that is already the limit.
 
 **Hand-vectorizing is a dead end because the hot loop is not arithmetic.** The
 per-packet cost is dominated by a `memcpy` and an allocation
-([`capture/live.rs:1209`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1209)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
+([`capture/live.rs:1157`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1157)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
 hash lookup, and pointer chasing through the stores. There is no scalar inner
 loop for SIMD to widen.
 

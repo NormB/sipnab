@@ -818,9 +818,8 @@ pub fn install(mode: SeccompMode) -> SeccompStatus {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn in_filter_mode() -> bool {
-    // SAFETY: `PR_GET_SECCOMP` takes no pointers and returns the mode.
-    let mode = unsafe { libc::prctl(libc::PR_GET_SECCOMP) };
-    mode >= 0 && libc::c_uint::try_from(mode).is_ok_and(|m| m == libc::SECCOMP_MODE_FILTER)
+    use rustix::thread::{SecureComputingMode, secure_computing_mode};
+    secure_computing_mode() == Ok(SecureComputingMode::Filter)
 }
 
 /// Install the logging filter — not on this platform.
@@ -849,15 +848,12 @@ pub fn install(mode: SeccompMode) -> SeccompStatus {
 /// obvious mistake, and reading it as an `errno` is the next one.
 #[cfg(target_os = "linux")]
 pub fn load(prog: &[SockFilter], flags: libc::c_uint) -> Result<(), String> {
-    // SAFETY: `prctl` with `PR_SET_NO_NEW_PRIVS` takes an int and touches no
-    // memory this process owns.
-    let rc = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
-    if rc != 0 {
-        return Err(format!(
+    rustix::thread::set_no_new_privs(true).map_err(|e| {
+        format!(
             "prctl(PR_SET_NO_NEW_PRIVS) failed: {}",
-            std::io::Error::last_os_error()
-        ));
-    }
+            std::io::Error::from(e)
+        )
+    })?;
     let len = u16::try_from(prog.len())
         .map_err(|_| format!("{} instructions is more than a filter may hold", prog.len()))?;
     let fprog = libc::sock_fprog {
@@ -865,7 +861,8 @@ pub fn load(prog: &[SockFilter], flags: libc::c_uint) -> Result<(), String> {
         filter: prog.as_ptr().cast::<libc::sock_filter>().cast_mut(),
     };
     // SAFETY: `fprog` points at `prog`, which outlives the call, and `len` is
-    // its length. The kernel copies the program before returning.
+    // its length. The kernel copies the program before returning. On libc:
+    // rustix has no form of this call.
     let rc = unsafe {
         libc::syscall(
             libc::SYS_seccomp,

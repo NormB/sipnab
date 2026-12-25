@@ -816,15 +816,8 @@ fn stop_tree(child: &mut std::process::Child) {
     {
         // The child is its own group leader (see `run_bounded`), so its pid
         // names the group; a negative pid kills every member.
-        let pid = child.id();
-        if let Ok(pid) = i32::try_from(pid) {
-            // SAFETY: `kill(2)` with a negative pid signals a process group;
-            // the group is the one this call created, so it cannot name
-            // anything but the peer and its descendants.
-            unsafe {
-                libc::kill(-pid, libc::SIGKILL);
-            }
-        }
+        let group = rustix::process::Pid::from_child(child);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
     let _ = child.kill();
     let _ = child.wait();
