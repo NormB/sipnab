@@ -30896,9 +30896,9 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 ### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
 
-The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+The run has `--redact` and one or more outputs that `--redact` does not change. The message names each one: an option such as `--api`, `--json`, `--report`, `--output` or `--on-dialog-exec`, or the text of each message, which a run with `-N` prints on standard output unless another option takes its place. The log on standard error also gives real addresses, and the message does not name it.
 
-**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody. `--no-cli-print` turns the text of the messages off.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -34798,9 +34798,9 @@ sipnab adds this to the line above when you did not give `--report`. `{finding}`
 
 The summary at the end of a run gives how many connections one of sipnab's HTTP listeners closed before the client had its answer. The first `{}` is the listener: `api`, `mcp`, `fleet` or `metrics`. The second is the number. `{why}` is one of three reasons:
 
-- All of its connections were taken. The [fault model](fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
+- It had as many connections open as it keeps. The [fault model](fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
 - The client did not send its request in time.
-- The client did not read what was sent to it.
+- The client did not read what sipnab sent.
 
 **What to do:** For a few, nothing: a client that lost its network looks the same. For many, look for the client that opens them, and let only the clients you know reach the port. When the clients are your own, raise `--api-max-conn` or `--metrics-max-conn`, or the limit of open files (`ulimit -n`).
 

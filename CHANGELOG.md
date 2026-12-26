@@ -81,6 +81,18 @@ entry that carries them.
   - Effect: U+FFFD stands for each one, and for each character that changes the direction of text.
   - Do: use `--json` or `-O` where a script needs the exact bytes.
   - Docs: [Fault model](docs/fault-model.md)
+- **A 7z member that sipnab skips counts toward the decompression ceiling.**
+  - Was: sipnab decompressed such a member without counting it, so a small file could keep a run busy for a long time.
+  - Effect: the run stops reading the archive at `--max-gunzip-bytes` and says so.
+  - Docs: [Threat model](docs/threat-model.md)
+- **A tar header with a size near 2^64 is an error.**
+  - Was: the sum of size and padding could wrap around, and sipnab read the data of the member as further headers.
+  - Effect: sipnab reports the header as damaged and reads no further.
+  - Docs: [Read captures from archives](docs/archives.md)
+- **The `--redact` message names every output that gives the real values.**
+  - Was: it left out the text that `-N` prints by default, `--analyze`, `--lint`, the hook commands, the alert channels and others.
+  - Do: add `--no-cli-print` to a run whose standard output you send to somebody.
+  - Docs: [Error messages](docs/errors.md)
 
 ## [0.6.1] - 2026-12-25
 
