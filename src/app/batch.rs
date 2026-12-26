@@ -1290,7 +1290,10 @@ fn run_lint_stage(cli: &Cli, config: &Config, ds: &crate::sip::dialog_store::Dia
                 f.observed,
                 f.expected,
             );
-            outln!("{}", crate::text::terminal_line(&line));
+            outln!(
+                "{}",
+                crate::text::defuse_ban_marks(&crate::text::terminal_line(&line))
+            );
         }
     }
     let dialogs = ds.len();
@@ -6089,7 +6092,8 @@ fn replay_group_buffer<W: std::io::Write>(
         if let Some(h) = header
             && !machine_readable
         {
-            sink.write_str(&format!("\n── {} ──\n", crate::text::terminal_line(&h)));
+            let h = crate::text::terminal_line(&h);
+            sink.write_str(&format!("\n── {} ──\n", crate::text::defuse_ban_marks(&h)));
         }
         for chunk in chunks {
             sink.write_str(&chunk);
@@ -6183,7 +6187,9 @@ fn print_block_recommendations(
     } else {
         for a in accused {
             let rule = crate::security::recommend::recommend(a, dialect);
-            crate::output::stdout::emit_text(&rule);
+            // Not `emit_text`: a fail2ban filter has to say `src=`. A rule
+            // names the source and the operator's rules, no text of a packet.
+            out!("{}", crate::text::terminal_block(&rule));
         }
     }
 }
@@ -7640,7 +7646,7 @@ fn print_hep_senders(roster: Option<&crate::capture::hep_roster::HepRoster>, jso
             }
         }
     } else {
-        crate::text::terminal_block(&report.to_text()).into_owned()
+        crate::text::answer_text(&report.to_text()).into_owned()
     };
     write_stdout(&text)
 }
@@ -7676,9 +7682,15 @@ fn print_th_mappings(dialogs: &DialogStore, streams: &StreamStore, json: bool) -
     } else {
         let table =
             crate::output::query::th_mappings::render(&answer, crate::output::ReportFormat::Text);
-        crate::text::terminal_block(&table).into_owned()
+        crate::text::answer_text(&table).into_owned()
     };
     write_stdout(&text)
+}
+
+/// [`write_stdout`] for a text answer, which can hold captured text
+/// ([`crate::text::answer_text`]).
+pub(crate) fn write_text(text: &str) -> bool {
+    write_stdout(&crate::text::answer_text(text))
 }
 
 /// Write `text` to stdout, returning `false` if it could not be delivered.
@@ -7916,7 +7928,8 @@ fn report_tables_print(cli: &Cli) -> bool {
 /// The vCon container section of `--report`: every stored vCon container
 /// the run met, read or skipped, as rows and totals in the table format, or
 /// as one JSON line under `--json` / `--json-pretty`. Empty when the run met
-/// no container.
+/// no container. Ready for standard output: the table went through
+/// [`crate::text::answer_text`], and the JSON is as it was serialized.
 ///
 /// Not narrowed by `--filter`: a container is an input, like a capture file,
 /// not a dialog.
@@ -7937,7 +7950,11 @@ fn vcon_containers_section(cli: &Cli, dialogs: &DialogStore) -> String {
             cli.output_args.json_pretty,
         )
     } else {
-        crate::output::dialog_report::render_vcon_containers(&containers, table_report_format(cli))
+        let table = crate::output::dialog_report::render_vcon_containers(
+            &containers,
+            table_report_format(cli),
+        );
+        crate::text::answer_text(&table).into_owned()
     }
 }
 
@@ -8010,24 +8027,27 @@ impl EndOfRunReports<'_> {
         // `--markdown` was read, documented and IGNORED here: the output was
         // byte-identical with and without it while the help text said "Format
         // report output as Markdown" (#89).
-        let mut report = output::print_dialog_report_as(
+        let tables = output::print_dialog_report_as(
             &dialogs,
             &selection.streams,
             table_report_format(self.cli),
         );
+        // Each part on its own: the vCon section can be JSON, which a change
+        // to its text would break.
+        let mut report = crate::text::answer_text(&tables).into_owned();
         report.push_str(&vcon_containers_section(self.cli, self.read.dialogs));
         // A report drawn from a partial read must say so IN the report. The
         // exit status carries the same fact, but a reader looking at this
         // table has no `$?` in front of them, and the table itself looks
         // exactly like a whole one.
         if let Some(notice) = crate::output::run_integrity::report_notice() {
-            report.push_str(&notice);
+            report.push_str(&crate::text::answer_text(&notice));
         }
         // `print!` PANICS if stdout cannot be written, so `--report > /full/disk`
         // died with exit 101 and a Rust backtrace instead of an error. A closed
         // pipe stays fine — `sipnab --report | head` must not fail — but a real
         // write error makes the report incomplete, which is a failed report.
-        write_stdout(&crate::text::terminal_block(&report))
+        write_stdout(&report)
     }
 
     /// --json-dialogs: one NDJSON object per dialog
@@ -8100,10 +8120,10 @@ impl EndOfRunReports<'_> {
         let cli = self.cli;
         if cli.output_args.stun
             && cli.mode_args.no_tui
-            && !write_stdout(&crate::text::terminal_block(&output::print_stun_report_as(
+            && !write_text(&output::print_stun_report_as(
                 &crate::stun::report(),
                 table_report_format(cli),
-            )))
+            ))
         {
             return false;
         }
@@ -8137,8 +8157,9 @@ impl EndOfRunReports<'_> {
             self.read.frames_read,
         );
         (!args.analyze
-            || write_stdout(&crate::text::terminal_block(
-                &output::print_analysis_report_as(&analysis, table_report_format(self.cli)),
+            || write_text(&output::print_analysis_report_as(
+                &analysis,
+                table_report_format(self.cli),
             )))
             && (!args.json_analyze || write_json_analysis(&analysis))
             && (!args.yang_analyze || write_yang_analysis(&analysis))
@@ -8169,14 +8190,19 @@ impl EndOfRunReports<'_> {
             &dialog_streams,
             &crate::rtp::diagnosis::AsymmetryThresholds::default(),
         );
+        let format = call_report_format(self.cli);
         let report = output::generate_call_report(
             dialog,
             &dialog_streams,
             &diagnosis,
-            call_report_format(self.cli),
+            format,
             crate::rtp::quality::MosDelay::from_capture(stream_store),
         );
-        out!("{report}");
+        if matches!(format, ReportFormat::Json) {
+            out!("{report}");
+        } else {
+            crate::output::stdout::emit_text(&report);
+        }
         true
     }
 }

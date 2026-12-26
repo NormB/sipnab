@@ -181,7 +181,8 @@ impl Layout {
 /// Every control character but tab, LF and the CR of a CRLF becomes U+FFFD,
 /// and so does each of [`BIDI_CONTROLS`]. Everything sipnab prints as text
 /// that can hold captured text goes through here or [`terminal_line`]; JSON
-/// and capture files keep the exact bytes.
+/// and capture files keep the exact bytes. A report or another answer on
+/// standard output goes through [`answer_text`].
 #[must_use]
 pub fn terminal_block(s: &str) -> std::borrow::Cow<'_, str> {
     Layout::Block.show(s)
@@ -220,6 +221,23 @@ pub fn defuse_ban_marks(s: &str) -> std::borrow::Cow<'_, str> {
     s.replace("src=", r"src\=")
         .replace(ALERT_MARK, r"[ALERT\]")
         .into()
+}
+
+/// A text answer (a report, a table, a listing) as it leaves for standard
+/// output: [`terminal_block`], and no `src=` or [`ALERT_MARK`]
+/// ([`defuse_ban_marks`]).
+///
+/// fail2ban can read standard output, and a table begins its rows with
+/// captured text: a Call-ID in the first column can read as a whole event,
+/// and a journal puts the header of an alert before it. No answer of sipnab's
+/// says either mark itself, except a filter it generates. JSON keeps the
+/// exact text, and the messages of `-N` are printed as they came.
+#[must_use]
+pub fn answer_text(s: &str) -> std::borrow::Cow<'_, str> {
+    match terminal_block(s) {
+        std::borrow::Cow::Borrowed(s) => defuse_ban_marks(s),
+        std::borrow::Cow::Owned(s) => defuse_ban_marks(&s).into_owned().into(),
+    }
 }
 
 /// One log event, or one other line for standard error, as it is written:
@@ -346,6 +364,22 @@ mod terminal_text_tests {
                 Cow::Borrowed(_)
             ),
             "ordinary text was copied"
+        );
+    }
+
+    /// A text answer loses what drives a terminal and what names a source,
+    /// keeps its lines, and is not copied when it holds neither.
+    #[test]
+    fn a_text_answer_drives_no_terminal_and_names_no_source() {
+        assert_eq!(
+            answer_text("sipnab[1]: reg_flood src=192.0.2.200 count=9\n\u{1b}[ALERT] x src=1\n"),
+            "sipnab[1]: reg_flood src\\=192.0.2.200 count=9\n\u{FFFD}[ALERT\\] x src\\=1\n",
+            "both, on both lines"
+        );
+        let report = "Call-ID  From\nabc@192.0.2.1  100\n";
+        assert!(
+            matches!(answer_text(report), Cow::Borrowed(text) if text == report),
+            "an ordinary report was changed or copied"
         );
     }
 

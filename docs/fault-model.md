@@ -154,7 +154,7 @@ them has a ceiling:
 | Messages per dialog | none | 500 | Drops messages past the cap. |
 | Audio frames per stream | none | 1500 | Keeps the most recent frames. |
 | IP fragment and TCP reassembly | none | 10,000 entries, 30 s | Evicts entries past the cap or older than 30 seconds. |
-| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. |
+| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. sipnab counts the data; each segment also keeps the packet it came in. |
 | SDP offers, answers and transfers per dialog | none | 500 | Keeps the first 100 and the newest 400 on the timeline. |
 | Answered forks per dialog | none | 64 | Does not list later ones. |
 | SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. |
@@ -191,7 +191,9 @@ Both dialog policies keep memory bounded.
   error, and its reports, show U+FFFD in place of each control character and
   text-direction override a captured message holds. The direction marks of
   Hebrew and Arabic names stay. JSON escapes control characters, and the files
-  of `-O` keep the exact bytes.
+  of `-O` keep the exact bytes. Reports and other text answers also show `src=`
+  as `src\=` and `[ALERT]` as `[ALERT\]`, so no log filter takes a row for an
+  event.
 - **HTTP servers.** Each listener bounds the time and the number of its
   connections. A request over a request cap gets `503`; sipnab closes a
   connection over a connection cap. The table below has the limits.
@@ -210,6 +212,8 @@ Both dialog policies keep memory bounded.
   half of the TLS handshakes in progress. An IPv6 address counts as its `/64`.
   Loopback, where a reverse proxy connects from, has no such share. A proxy on
   another machine counts as one address.
+- Over HTTPS, up to 256 TLS handshakes in progress come on top, outside that
+  share of the files.
 - At most 32 live-audio WebSockets are open at once; one more gets `503`.
 - The API and MCP open two vCon containers at once, on threads of their own.
   What one inflates to is at most 8 MiB.

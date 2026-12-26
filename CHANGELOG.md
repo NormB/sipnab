@@ -32,6 +32,7 @@ entry that carries them.
 - **Data behind a missing TCP segment stays within `--max-tcp-buffer`.**
   - Was: the limit did not hold when a segment was missing, so one connection could use all memory.
   - Effect: at the limit, sipnab gives the missing segment up and reads the data behind it.
+  - Limit: sipnab counts the data; each segment also keeps the packet it came in.
   - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
 - **SRTP keys from SDP no longer pile up.**
   - Was: sipnab kept each key of each offer, repeated ones too, and tried all of them on each packet that none opened.
@@ -62,7 +63,7 @@ entry that carries them.
   - Docs: [HEP](docs/hep.md)
 - **The REST API, MCP over HTTP and the fleet center close slow and idle connections.**
   - Was: the header limit did not work over plain HTTP, and nothing limited idle connections. A client could use up the open files.
-  - Effect: 30 seconds for the headers, 30 without a byte taken; at most 256 connections (fleet center: 4096), half of them for one address.
+  - Effect: 30 seconds for the headers, 30 without a byte taken; 256 connections (fleet center: 4096), half for one address, plus 256 TLS handshakes in progress.
   - Do: update when others can reach one of these ports.
   - Limit: the API keeps at most 32 live-audio WebSockets open at once and answers one more with `503`.
   - Docs: [Fault model](docs/fault-model.md)
@@ -82,6 +83,7 @@ entry that carries them.
   - Was: the text of `-N`, the reports and some log lines printed them, so the sender of a SIP message could change what a terminal shows.
   - Effect: U+FFFD stands for each one, and for each override of the direction of text. The marks in Hebrew and Arabic names stay.
   - Do: use `--json` or `-O` where a script needs the exact bytes.
+  - Limit: a Call-ID that holds `src=` or `[ALERT]` has a backslash in reports and other text answers. JSON has it as sent.
   - Docs: [Fault model](docs/fault-model.md)
 - **A 7z member that sipnab skips counts toward the decompression ceiling.**
   - Was: sipnab decompressed such a member without counting it, so a small file could keep a run busy for a long time.
@@ -94,7 +96,7 @@ entry that carries them.
   - Docs: [Read captures from archives](docs/archives.md)
 - **Text in a packet could choose the address that fail2ban bans.**
   - Was: the filters from sipnab began with `^.*`, so a sender could write a second event into a header or a name and ban another address.
-  - Effect: the filters accept only what sipnab writes before an event, and captured text cannot hold `[ALERT]` or `src=` in any line on standard error.
+  - Effect: the filters accept only what sipnab writes before an event. Captured text cannot hold `[ALERT]` or `src=` on standard error or in text answers.
   - Do: replace your installed filter, or generate it again, and look for wrong bans. Give `--no-cli-print` where a jail reads standard output without `--fail2ban`.
   - Limit: a further line of a message begins with `|`. Messages on DTMF, impossible rates and IP fragments no longer say `ssrc=` or `src=`.
   - Docs: [Install sipnab's filter and jail](docs/fail2ban-sipnab.md#install-sipnabs-filter-and-jail)

@@ -935,7 +935,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             }
         }
     } else {
-        render_table(&report)
+        crate::text::answer_text(&render_table(&report)).into_owned()
     };
     if !super::batch::write_stdout(&text) {
         return 1;

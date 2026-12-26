@@ -229,24 +229,86 @@ fn stderr_handles(text: &str) -> usize {
         .count()
 }
 
-/// A new writer to stderr goes through `stderr_line!`, or is named above.
-#[test]
-fn every_use_of_the_stderr_handle_is_named() -> Result<(), TestError> {
+/// The files under `src/` in which `count` finds something, and how much.
+fn uses_in_src(count: fn(&str) -> usize) -> Result<Vec<(String, usize)>, TestError> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let listed = tracked::ls_files(root, &["--", "src/*.rs", "src/**/*.rs"])?;
     let mut found = Vec::new();
-    for rel in listed.iter().filter(|rel| !rel.is_empty()) {
-        let uses = stderr_handles(&std::fs::read_to_string(root.join(rel))?);
+    for rel in listed.into_iter().filter(|rel| !rel.is_empty()) {
+        let uses = count(&std::fs::read_to_string(root.join(&rel))?);
         if uses > 0 {
-            found.push((rel.as_str(), uses));
+            found.push((rel, uses));
         }
     }
     found.sort_unstable();
-    let mut named: Vec<_> = STDERR_HANDLES.iter().map(|&(f, n, _)| (f, n)).collect();
+    Ok(found)
+}
+
+/// The files and counts of a table of named uses, as [`uses_in_src`] has them.
+fn named_uses(table: &[(&str, usize, &str)]) -> Vec<(String, usize)> {
+    let mut named: Vec<_> = table.iter().map(|&(f, n, _)| (f.to_owned(), n)).collect();
     named.sort_unstable();
+    named
+}
+
+/// A new writer to stderr goes through `stderr_line!`, or is named above.
+#[test]
+fn every_use_of_the_stderr_handle_is_named() -> Result<(), TestError> {
     assert_eq!(
-        found, named,
+        uses_in_src(stderr_handles)?,
+        named_uses(STDERR_HANDLES),
         "write the line with stderr_line!, or name the file and its reason"
+    );
+    Ok(())
+}
+
+/// The files that clean a text with `terminal_block` alone, how often, and
+/// why. A jail can read standard output too, and a table begins its rows with
+/// captured text, so every other text answer goes through `answer_text`.
+const TEXT_WITH_BAN_MARKS: &[(&str, usize, &str)] = &[
+    ("src/lib.rs", 1, "`stderr_line!`: `one_log_event` follows"),
+    (
+        "src/crash.rs",
+        1,
+        "the panic message: `one_log_event` follows",
+    ),
+    (
+        "src/output/cli_print.rs",
+        1,
+        "the messages of `-N`, printed as they came",
+    ),
+    (
+        "src/output/call_report.rs",
+        1,
+        "also the answer of an MCP call; `--call-report` prints it with \
+         `emit_text`",
+    ),
+    (
+        "src/app/batch.rs",
+        3,
+        "`--text-dump`, whose messages are printed as they came, and \
+         `--recommend-block`, whose filter has to say `src=`",
+    ),
+];
+
+/// How often `text` calls `terminal_block`.
+fn terminal_blocks(text: &str) -> usize {
+    let tokens = code_tokens(text);
+    (0..tokens.len())
+        .filter(|&i| tokens_are(&tokens, i, &["terminal_block", "("]))
+        .count()
+}
+
+/// A new text answer goes through `answer_text`, or is named above.
+#[test]
+fn every_text_that_keeps_its_ban_marks_is_named() -> Result<(), TestError> {
+    let mut found = uses_in_src(terminal_blocks)?;
+    // Where the function lives, beside `answer_text` and its tests.
+    found.retain(|(file, _)| file != "src/text.rs");
+    assert_eq!(
+        found,
+        named_uses(TEXT_WITH_BAN_MARKS),
+        "clean the text with answer_text, or name the file and its reason"
     );
     Ok(())
 }

@@ -384,7 +384,8 @@ pub fn uprobe_list(cli: &Cli) -> i32 {
             ),
             UprobeListing::Discovered { rows, unreachable } => {
                 for row in rows {
-                    outln!("{row}");
+                    // The path of a library is the choice of who runs it.
+                    outln!("{}", crate::text::answer_text(row));
                 }
                 if *unreachable > 0 {
                     stderr_line!(
@@ -1352,7 +1353,7 @@ pub fn resolve_planned_inputs(
             if e.is::<crate::capture::input_set::NoReadableCaptures>() {
                 let report = super::batch::unread_input_report(cli);
                 if !report.is_empty() {
-                    super::batch::write_stdout(&crate::text::terminal_block(&report));
+                    super::batch::write_stdout(&report);
                 }
             }
             return Err(PlanError {

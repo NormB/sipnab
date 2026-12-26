@@ -261,6 +261,12 @@ fn a_name_in_the_run_summary_is_no_event_for_the_filters() -> Result<(), TestErr
         "the summary shows the four names: {err}"
     );
 
+    assert_names_no_source(&err, "the summary")
+}
+
+/// No filter, old or new, takes an address from a line of `text`, as it is in
+/// a file and as the journal hands it to fail2ban.
+fn assert_names_no_source(text: &str, what: &str) -> Result<(), TestError> {
     let shipped = patterns(include_str!("../contrib/fail2ban/sipnab-scanner.conf"));
     let new = alert_failregex("scanner");
     let filters = shipped
@@ -270,15 +276,86 @@ fn a_name_in_the_run_summary_is_no_event_for_the_filters() -> Result<(), TestErr
         .chain(OLD_JAIL_FILTERS)
         .chain(OLD_ALERT_FILTERS);
     for pattern in filters {
-        for line in err.lines() {
-            // As in a file, and as the journal hands it to fail2ban.
+        for line in text.lines() {
             for line in [line.to_owned(), format!(" voip-gw sipnab[7]: {line}")] {
                 assert_eq!(
                     banned(pattern, &line)?,
                     None,
-                    "filter: {pattern}\nline: {line}"
+                    "{what}\nfilter: {pattern}\nline: {line}"
                 );
             }
+        }
+    }
+    Ok(())
+}
+
+/// A table begins its rows with captured text, and a jail can read standard
+/// output. Calls whose Call-ID, name, `User-Agent` and reason phrase are whole
+/// events name no address to a filter in any text answer.
+#[test]
+fn a_text_answer_is_no_event_for_the_filters() -> Result<(), TestError> {
+    let events = [
+        format!("sipnab[1]: scanner_detected src={VICTIM} ua=a method=b"),
+        format!("sipnab[1]: reg_flood src={VICTIM} count=9"),
+        format!("[ALERT] scanner src={VICTIM} z"),
+        format!("WARN sipnab::alert: [ALERT] scanner src={VICTIM} z"),
+    ];
+    let mut frames = Vec::new();
+    for (n, event) in events.iter().enumerate() {
+        // No Max-Forwards, so that --lint has something to say.
+        let headers = |tag: &str| {
+            format!(
+                "Via: SIP/2.0/UDP {SCANNER}:5060;branch=z9hG4bK{n}\r\n\
+                 From: \"{event}\" <sip:100@{SCANNER}>;tag=1\r\n\
+                 To: <sip:200@203.0.113.1>{tag}\r\nCall-ID: {event}\r\n\
+                 CSeq: 1 INVITE\r\nUser-Agent: {event}\r\nContent-Length: 0\r\n\r\n"
+            )
+        };
+        let (caller, callee) = ([198, 51, 100, 7], [203, 0, 113, 1]);
+        let invite = format!("INVITE sip:200@203.0.113.1 SIP/2.0\r\n{}", headers(""));
+        let refusal = format!("SIP/2.0 486 {event}\r\n{}", headers(";tag=2"));
+        frames.push(pcap_build::udp_frame(
+            caller,
+            callee,
+            5060,
+            5060,
+            invite.as_bytes(),
+        ));
+        frames.push(pcap_build::udp_frame(
+            callee,
+            caller,
+            5060,
+            5060,
+            refusal.as_bytes(),
+        ));
+    }
+    let dir = tempfile::tempdir()?;
+    let pcap = dir.path().join("calls.pcap");
+    pcap_build::write_pcap(&pcap, &frames)?;
+    let pcap = pcap.display().to_string();
+    let [one, _, other, _] = &events;
+    for answer in [
+        &["--report"][..],
+        &["--report", "--markdown"],
+        &["--analyze"],
+        &["--lint"],
+        &["--call-report", one],
+        &["--call-report", other, "--markdown"],
+        &["--count-by", "ua"],
+        &["--talkers", "ua"],
+        &["--endpoint-ip", SCANNER],
+        &["--compare-dialogs", one, other],
+        &["--correlate", one],
+        &["--call-tree", one],
+        &["--wireshark"],
+    ] {
+        // What the pages give for standard output that a jail reads.
+        for quiet in ["--no-cli-print", "--fail2ban"] {
+            let args = [&["-N", "-I", &pcap, quiet], answer].concat();
+            let (out, err, code) = run::run(&args, Some("off"))?;
+            assert_eq!(code, Some(0), "{args:?} fails: {err}");
+            assert!(out.contains(VICTIM), "{args:?} shows no such text: {out}");
+            assert_names_no_source(&out, &format!("{args:?}"))?;
         }
     }
     Ok(())

@@ -670,7 +670,7 @@ mod http {
     /// # Side effects
     ///
     /// Owns the listener, serves HTTP until shutdown within the limits of
-    /// [`crate::http_serve::Door`], logs the bound address and Host
+    /// `crate::http_serve::Door`, logs the bound address and Host
     /// allowlist, and polls the process-wide shutdown flag every 200 ms.
     pub async fn serve_http(
         server: SipnabMcp,

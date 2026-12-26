@@ -729,7 +729,7 @@ fn shown(
     let text = if json {
         serde_json::to_string_pretty(answer).map_or_else(|e| e.to_string(), |t| t + "\n")
     } else {
-        render(answer)
+        crate::text::answer_text(&render(answer)).into_owned()
     };
     let complete = answer["complete"].as_bool() != Some(false);
     (text, i32::from(!complete || alarming))

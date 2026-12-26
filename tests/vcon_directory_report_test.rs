@@ -16,6 +16,9 @@
 #[path = "support/mcp.rs"]
 mod mcp;
 
+#[path = "support/pcap_build.rs"]
+mod pcap_build;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -515,6 +518,51 @@ fn a_directory_of_only_skipped_containers_is_reported_as_json() -> Result<(), Te
     );
     assert_eq!(t["calls"], 0);
     assert_skipped_rows(&compact)?;
+    Ok(())
+}
+
+/// The marks that a text answer takes out of captured text stay in JSON: the
+/// line parses, and gives the Call-ID and the file name as they are. This
+/// holds for a run that read containers and for one that read none. The table
+/// has neither mark.
+#[test]
+fn a_ban_mark_in_a_container_leaves_the_json_whole() -> Result<(), TestError> {
+    const CALL_ID: &str = "[ALERT] scanner src=192.0.2.200 z";
+    const FILE: &str = "src=[ALERT].vcon.json";
+    let home = tempfile::tempdir()?;
+    let pcap = home.path().join("call.pcap");
+    let frames = pcap_build::sip_call_frames(CALL_ID, "1", "100", "200");
+    pcap_build::write_pcap(&pcap, &frames)?;
+    let stored = home.path().join("stored");
+    std::fs::create_dir(&stored)?;
+    export(home.path(), utf8(&pcap)?, CALL_ID, &stored.join(FILE))?;
+    let stdout = report_text(home.path(), &stored, &["--json"])?;
+    let last = stdout.lines().last().ok_or("a report")?;
+    let line: serde_json::Value =
+        serde_json::from_str(last).map_err(|e| format!("no JSON: {e}: {last}"))?;
+    let row = json_row(&line["sipnab_vcon_containers"], FILE)?;
+    assert_eq!(row["call_ids"], serde_json::json!([CALL_ID]), "{last}");
+
+    let unread = home.path().join("unread");
+    std::fs::create_dir(&unread)?;
+    std::fs::write(unread.join(FILE), b"{\"vcon\": \"0.4.0\", \"parties\": [")?;
+    let json = json_report(&run_unreadable(
+        home.path(),
+        &unread,
+        &["--report", "--json"],
+    )?)?;
+    json_row(&json, FILE)?;
+
+    for table in [
+        report_text(home.path(), &stored, &[])?,
+        run_unreadable(home.path(), &unread, &["--report"])?,
+    ] {
+        assert!(table.contains(r"src\=[ALERT\].vcon.json"), "{table}");
+        assert!(
+            !table.contains("src=") && !table.contains("[ALERT]"),
+            "a mark is left: {table}"
+        );
+    }
     Ok(())
 }
 

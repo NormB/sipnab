@@ -591,7 +591,8 @@ sipnab also bounds the connections themselves:
 
 - It keeps at most 256 open at once, or `--api-max-conn` when that is more,
   and at most a quarter of the files the process may open. It closes a
-  connection past that.
+  connection past that. Over HTTPS, up to 256 TLS handshakes in progress come
+  on top, outside that share.
 - One client address holds at most half of them. An IPv6 address counts as its
   `/64`. Loopback has no such share, so a reverse proxy on the same machine can
   use them all. For a proxy on another machine that needs more than 128

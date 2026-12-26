@@ -242,7 +242,7 @@ pub fn render_answer<T: Serialize>(
         AnswerForm::Json => serde_json::to_string(answer),
         AnswerForm::JsonPretty => serde_json::to_string_pretty(answer),
         AnswerForm::Table(format) => {
-            return Ok(crate::text::terminal_block(&text(format)).into_owned());
+            return Ok(crate::text::answer_text(&text(format)).into_owned());
         }
     };
     json.map(|out| format!("{out}\n"))

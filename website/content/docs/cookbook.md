@@ -1821,8 +1821,11 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
 - From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
-  `[ALERT\]`. It does the same in every log message that is not an alert. So
-  a filter that looks for them finds only sipnab's own.
+  `[ALERT\]`. It does the same in every log message that is not an alert, and
+  in reports and other text answers such as those of `--report` and
+  `--count-by`. So a filter that looks for them finds only sipnab's own.
+  - A Call-ID that holds one of them has a backslash there too. Copy it from
+    JSON output when you give it to `--call-report`.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
@@ -1846,6 +1849,8 @@ Keep printed SIP messages out of a log that a jail reads.
 - Without `--fail2ban` or `--no-cli-print`, sipnab prints each message on
   standard output, line for line as the sender wrote it.
 - A line of it can read as an event of sipnab, and the jail bans the address in it.
+- JSON output keeps the text as sent, inside a line. The filters on this page
+  pass such a line over. A filter from 0.6.1 or older does not.
 - What a hook command prints, such as the one of `--alert-exec`, goes to the same
   place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
 

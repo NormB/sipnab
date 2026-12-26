@@ -41,10 +41,10 @@ pub fn emit(args: std::fmt::Arguments<'_>) {
     }
 }
 
-/// Write `text`, which can hold captured text, as a terminal may show it
-/// ([`crate::text::terminal_block`]).
+/// Write `text`, which can hold captured text, as a text answer
+/// ([`crate::text::answer_text`]).
 pub fn emit_text(text: &str) {
-    emit(format_args!("{}", crate::text::terminal_block(text)));
+    emit(format_args!("{}", crate::text::answer_text(text)));
 }
 
 /// Print the line [`emit`] prints for a failed write: `e` names the reason.

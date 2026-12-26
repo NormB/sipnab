@@ -1482,7 +1482,7 @@ fn api_tls_config(
 ///   concurrently in-flight requests, answering 503 once that many are being
 ///   handled at once. Despite the `max_conn` name, the permit is held for the
 ///   duration of a request (not a TCP connection), so it bounds in-flight
-///   requests, not open connections: [`crate::http_serve::Door`] bounds
+///   requests, not open connections: `crate::http_serve::Door` bounds
 ///   those. It applies over HTTPS exactly as over plain HTTP, since both
 ///   serve the same router.
 ///
