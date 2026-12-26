@@ -106,9 +106,9 @@ pub fn parse_tls_records(data: &[u8]) -> Vec<TlsRecord> {
 
 /// Same as [`parse_tls_records`], but also returns how many leading bytes of
 /// `data` were consumed by the complete records returned. `data[consumed..]`
-/// is either empty or the start of a record that hasn't fully arrived yet
-/// (or unparseable garbage) and should be held and prepended to the next
-/// call on the same stream — see [`TlsRecordReassembler`].
+/// is empty, the start of a record that hasn't fully arrived yet, which should
+/// be held and prepended to the next call on the same stream, or bytes that
+/// begin no record, which should not — see [`TlsRecordReassembler`].
 pub fn parse_tls_records_with_consumed(data: &[u8]) -> (Vec<TlsRecord>, usize) {
     let mut records = Vec::new();
     let mut offset = 0;
@@ -355,8 +355,11 @@ impl TlsRecordReassembler {
 
     /// Feed one more chunk of ciphertext for the `(src, dst)` direction,
     /// returning every complete TLS record now assembled (zero or more).
-    /// Any trailing incomplete bytes are held for the next call on the same
-    /// stream rather than discarded.
+    /// A trailing incomplete record is held for the next call on the same
+    /// stream rather than discarded, so what is held is never more than one
+    /// record. Trailing bytes that begin no record are dropped and counted:
+    /// nothing that follows could make one of them, and held, they kept every
+    /// later chunk of the direction from being read.
     pub fn insert(
         &mut self,
         src: std::net::SocketAddr,
@@ -369,7 +372,10 @@ impl TlsRecordReassembler {
 
         let (records, consumed) = parse_tls_records_with_consumed(&buf);
 
-        if consumed < buf.len() {
+        let rest = &buf[consumed..];
+        if rest.len() >= TLS_RECORD_HEADER_LEN && record_header_at(rest, 0).is_none() {
+            super::input_limits::InputLimit::TlsRemainder.note(1);
+        } else if !rest.is_empty() {
             buf.drain(..consumed);
             if !self.leftover.contains_key(&key) && self.leftover.len() >= self.max_sessions {
                 // Index 0 is the least-recently-updated held partial (map
@@ -814,6 +820,34 @@ mod tests {
             held <= usize::from(MAX_TLS_RECORD_LENGTH) * 4,
             "an unterminated message must not grow without bound: held {held} bytes"
         );
+        Ok(())
+    }
+
+    /// Bytes behind a record that begin no record are dropped and counted, and
+    /// the stream is read again from the next record.
+    #[test]
+    fn garbage_after_a_record_is_not_held() -> Result<(), TestError> {
+        use crate::capture::input_limits::InputLimit;
+
+        let mut r = TlsRecordReassembler::new(64);
+        let a: std::net::SocketAddr = "10.0.0.1:5061".parse()?;
+        let b: std::net::SocketAddr = "10.0.0.2:5061".parse()?;
+        let whole = make_tls_record(23, 0x0303, &[7; 40]);
+        let mut chunk = whole.clone();
+        chunk.extend_from_slice(&[0xEE; 1400]);
+
+        let dropped = InputLimit::TlsRemainder.counted_during(|| {
+            for _ in 0..50 {
+                assert_eq!(r.insert(a, b, &chunk).len(), 1, "each chunk's record");
+                let held = r.leftover.get(&(a, b)).map_or(0, Vec::len);
+                assert_eq!(held, 0, "bytes that begin no record are held");
+            }
+        });
+        assert_eq!(dropped, 50, "one drop for each chunk");
+
+        let (head, tail) = whole.split_at(3);
+        assert!(r.insert(a, b, head).is_empty(), "no whole header yet");
+        assert_eq!(r.insert(a, b, tail).len(), 1, "a split record is joined");
         Ok(())
     }
 
