@@ -378,9 +378,9 @@ pub fn uprobe_list(cli: &Cli) -> i32 {
         match &listing {
             UprobeListing::Refused(e) => stderr_line!("{e}"),
             UprobeListing::NothingVisible => stderr_line!(
-                "No TLS library is mapped by any process sipnab can see.\n\
-                 Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read\n\
-                 /proc/<pid>/maps — try again as root."
+                "No TLS library is mapped by any process sipnab can see. Either nothing here \
+                 uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again \
+                 as root."
             ),
             UprobeListing::Discovered { rows, unreachable } => {
                 for row in rows {
@@ -388,7 +388,7 @@ pub fn uprobe_list(cli: &Cli) -> i32 {
                 }
                 if *unreachable > 0 {
                     stderr_line!(
-                        "\n{unreachable} of these cannot be reached from sipnab's mount namespace \
+                        "{unreachable} of these cannot be reached from sipnab's mount namespace \
                          and would NOT be captured. They are most likely inside containers; run as root."
                     );
                 }
@@ -6449,8 +6449,8 @@ fn show_frame(cli: &Cli, pointer: &str) -> i32 {
         Ok(p) => p,
         Err(_) => {
             stderr_line!(
-                "not a frame pointer: {pointer}\n\
-                 expected <source>#<ordinal>, optionally #<ordinal>@<digest> — \
+                "not a frame pointer: {pointer} — \
+                 expected <source>#<ordinal>, optionally #<ordinal>@<digest>, \
                  the form the `frame` field of --json-dialogs, --report, REST \
                  and MCP emits"
             );

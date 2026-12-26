@@ -330,12 +330,17 @@
 /// `eprintln!` anywhere in `src/`.
 ///
 /// The line may quote captured text, so it is written as a terminal may show
-/// it (`text::terminal_block`).
+/// it (`text::terminal_block`), and as one event that names no address to ban
+/// (`text::one_log_event`): a jail can read standard error, and a name from
+/// the network can hold a line end and a whole event behind it.
+/// `tests/closed_stderr_test.rs` lists the few other writers to stderr.
 macro_rules! stderr_line {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
         let line = std::format!($($arg)*);
-        let _ = writeln!(std::io::stderr(), "{}", $crate::text::terminal_block(&line));
+        let line = $crate::text::terminal_block(&line);
+        let line = $crate::text::one_log_event(&line, false);
+        let _ = writeln!(std::io::stderr(), "{line}");
     }};
 }
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]

@@ -563,7 +563,7 @@ ls -t DIR/reports | tail -1
 
 ```text
 sipnab panicked at src/main.rs:455:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to DIR/reports/sipnab-crash-20261218-144321-3268135-0.log
 20
 sipnab-crash-20200101-000007-100-0.log

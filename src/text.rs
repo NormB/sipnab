@@ -222,30 +222,33 @@ pub fn defuse_ban_marks(s: &str) -> std::borrow::Cow<'_, str> {
         .into()
 }
 
-/// One log event as it is written: each further line of it begins with
-/// `  | `, and only an `alert` keeps an [`ALERT_MARK`].
+/// One log event, or one other line for standard error, as it is written:
+/// each further line of it begins with `  | `, and only an `alert` keeps an
+/// [`ALERT_MARK`] or a `src=` ([`defuse_ban_marks`]).
 ///
 /// An event may quote text of others. A line end in it must not begin a line
-/// that reads as an event of its own, and in an event that is no alert the
-/// mark can only have come from such text.
+/// that reads as an event of its own, and in an event that is no alert both
+/// marks can only have come from such text: no other event of sipnab's says
+/// `src=`, nor `ssrc=`, which holds it.
 ///
 /// # Arguments
 ///
 /// * `event` — the whole event, with its line end.
 /// * `alert` — whether it is one of sipnab's alerts.
-#[cfg(feature = "native")]
-pub(crate) fn one_log_event(event: &str, alert: bool) -> std::borrow::Cow<'_, str> {
+#[must_use]
+pub fn one_log_event(event: &str, alert: bool) -> std::borrow::Cow<'_, str> {
     let (body, end) = event
         .strip_suffix('\n')
         .map_or((event, ""), |body| (body, "\n"));
-    let marked = !alert && body.contains(ALERT_MARK);
-    if !marked && !body.contains('\n') {
+    let text: std::borrow::Cow<'_, str> = if alert {
+        body.into()
+    } else {
+        defuse_ban_marks(body)
+    };
+    if matches!(text, std::borrow::Cow::Borrowed(_)) && !text.contains('\n') {
         return event.into();
     }
-    let mut out = body.replace('\n', "\n  | ");
-    if marked {
-        out = out.replace(ALERT_MARK, r"[ALERT\]");
-    }
+    let mut out = text.replace('\n', "\n  | ");
     out.push_str(end);
     out.into()
 }
@@ -348,7 +351,6 @@ mod terminal_text_tests {
 
     /// A line end in an event begins no event of its own, and only an alert
     /// has the alert mark.
-    #[cfg(feature = "native")]
     #[test]
     fn a_log_event_cannot_hold_another_one() {
         assert_eq!(
@@ -356,8 +358,16 @@ mod terminal_text_tests {
                 "WARN sipnab::x: a\nWARN sipnab::alert: [ALERT] scanner src=192.0.2.200 b\n",
                 false
             ),
-            "WARN sipnab::x: a\n  | WARN sipnab::alert: [ALERT\\] scanner src=192.0.2.200 b\n",
+            "WARN sipnab::x: a\n  | WARN sipnab::alert: [ALERT\\] scanner src\\=192.0.2.200 b\n",
             "the second line is marked as a part of the first"
+        );
+        assert_eq!(
+            one_log_event(
+                "WARN sipnab::x: bad 'sipnab[2]: scanner_detected src=192.0.2.200 ua=a method=b'\n",
+                false
+            ),
+            "WARN sipnab::x: bad 'sipnab[2]: scanner_detected src\\=192.0.2.200 ua=a method=b'\n",
+            "text in an event of one line names no source either"
         );
         let alert = "WARN sipnab::alert: [ALERT] scanner src=198.51.100.7 d\n";
         assert!(

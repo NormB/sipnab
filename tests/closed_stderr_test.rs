@@ -147,6 +147,124 @@ fn no_source_file_uses_a_panicking_stderr_macro() -> Result<(), TestError> {
     Ok(())
 }
 
+// ── Every line on stderr is written as one event ────────────────────────
+//
+// A fail2ban jail can read sipnab's standard error, and a line there can
+// quote a name or a header from the network. `stderr_line!` and the log
+// writer put captured text where no filter takes it for an event
+// (`sipnab::text::one_log_event`); a line written straight to the handle does
+// not. So each use of the handle in `src/` is counted here, with its reason.
+
+/// The files that use the stderr handle, how often, and why each may.
+const STDERR_HANDLES: &[(&str, usize, &str)] = &[
+    (
+        "src/lib.rs",
+        1,
+        "the macro `stderr_line!`, which writes one event",
+    ),
+    (
+        "src/output/cli_print.rs",
+        3,
+        "a terminal check, and the log writer, which writes one event",
+    ),
+    (
+        "src/crash.rs",
+        2,
+        "the panic message as one event, and the image list and backtrace, \
+         which hold no captured text",
+    ),
+    (
+        "src/security/alerting.rs",
+        1,
+        "`--alert-json`: one JSON object a line, its values defused before",
+    ),
+    (
+        "src/app/bootstrap.rs",
+        8,
+        "fixed refusals of a flag this build lacks, and the result line of a \
+         command that ends before any capture",
+    ),
+    (
+        "src/app/queries/b3.rs",
+        1,
+        "a fixed refusal of a flag this build lacks",
+    ),
+    (
+        "src/app/recording_law.rs",
+        1,
+        "a fixed notice, which must know whether the write succeeded",
+    ),
+    ("src/app/cert.rs", 1, "`sipnab cert` captures nothing"),
+    ("src/app/fleet.rs", 4, "`sipnab fleet` captures nothing"),
+    (
+        "src/app/fleet_query.rs",
+        4,
+        "`sipnab fleet` captures nothing",
+    ),
+    (
+        "src/app/g729_install.rs",
+        3,
+        "`sipnab g729` captures nothing",
+    ),
+    (
+        "src/main.rs",
+        6,
+        "fixed texts of the binary, which cannot use the macro, and a \
+         terminal check",
+    ),
+    ("src/privilege.rs", 1, "a test's own notice"),
+    ("src/test_prereq.rs", 1, "a test's own notice"),
+];
+
+/// How often `text` takes the process's stderr: a call of `stderr()` that is
+/// no method (`child.stderr()` is one), or the name of its descriptor.
+fn stderr_handles(text: &str) -> usize {
+    let tokens = code_tokens(text);
+    (0..tokens.len())
+        .filter(|&i| {
+            let method = i > 0 && tokens_are(&tokens, i - 1, &["."]);
+            tokens_are(&tokens, i, &["STDERR_FILENO"])
+                || (tokens_are(&tokens, i, &["stderr", "(", ")"]) && !method)
+        })
+        .count()
+}
+
+/// A new writer to stderr goes through `stderr_line!`, or is named above.
+#[test]
+fn every_use_of_the_stderr_handle_is_named() -> Result<(), TestError> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = tracked::ls_files(root, &["--", "src/*.rs", "src/**/*.rs"])?;
+    let mut found = Vec::new();
+    for rel in listed.iter().filter(|rel| !rel.is_empty()) {
+        let uses = stderr_handles(&std::fs::read_to_string(root.join(rel))?);
+        if uses > 0 {
+            found.push((rel.as_str(), uses));
+        }
+    }
+    found.sort_unstable();
+    let mut named: Vec<_> = STDERR_HANDLES.iter().map(|&(f, n, _)| (f, n)).collect();
+    named.sort_unstable();
+    assert_eq!(
+        found, named,
+        "write the line with stderr_line!, or name the file and its reason"
+    );
+    Ok(())
+}
+
+/// The count sees each way to the handle and no other name.
+#[test]
+fn the_stderr_count_reads_code_only() {
+    let source = r#"
+        // std::io::stderr()
+        let _ = writeln!(std::io::stderr(), "std::io::stderr()");
+        let mut err = stderr();
+        dup2(fd, libc::STDERR_FILENO);
+        let pipe = child.stderr();
+        command.stderr(Stdio::null());
+    "#;
+    assert_eq!(stderr_handles(source), 3, "two calls and one descriptor");
+}
+
 // ── Every tracing fmt builder drops the lines it cannot write ───────────
 //
 // tracing-subscriber's `fmt()` builder (0.3.23) sets `log_internal_errors`

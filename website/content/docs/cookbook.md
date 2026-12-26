@@ -1821,15 +1821,16 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
 - From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
-  `[ALERT\]`. So a filter that looks for them finds only sipnab's own.
+  `[ALERT\]`. It does the same in every log message that is not an alert. So
+  a filter that looks for them finds only sipnab's own.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
 
 ```ini
 [Definition]
-failregex = ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
-            ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
+failregex = ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
+            ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
 ignoreregex =
 ```
 
@@ -1839,6 +1840,14 @@ Do not shorten the start of these patterns to `^.*`.
 - It then bans the address that text names.
 - Up to 0.6.1 this page and the shipped filter had it. If you installed one of
   them, replace the file and run `sudo fail2ban-client reload`.
+
+Keep printed SIP messages out of a log that a jail reads.
+
+- Without `--fail2ban` or `--no-cli-print`, sipnab prints each message on
+  standard output, line for line as the sender wrote it.
+- A line of it can read as an event of sipnab, and the jail bans the address in it.
+- What a hook command prints, such as the one of `--alert-exec`, goes to the same
+  place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
@@ -2816,13 +2825,13 @@ sipnab -N -t -I capture.pcap --no-cli-print 2>&1 | grep DTMF
 ```
 
 ```text
-2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
 ```
 
 No `DTMF digit` line means no `telephone-event` packet reached the capture point.
@@ -2868,20 +2877,20 @@ SIPNAB_LOG=debug sipnab -N -t --dtmf-cleartext -I capture.pcap --no-cli-print 2>
 ```
 
 ```text
-2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms SSRC 0x5711bf84
 ```
 
 Digits are often PINs and card numbers. Everyone who can read the log can read them.

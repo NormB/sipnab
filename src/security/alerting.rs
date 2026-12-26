@@ -1095,7 +1095,10 @@ pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) 
 /// into the detail, which holds text the sender of a packet wrote, and takes
 /// the banned address from it. One word, the host, stands before the
 /// `sipnab[123]:` of a header: with two, the text of another daemon's line
-/// (`host daemon[9]: sipnab[1]: [ALERT] ...`) would fit.
+/// (`host daemon[9]: sipnab[1]: [ALERT] ...`) would fit. The host and the time
+/// are spelled out by their characters, because `\S+` takes the `|` that
+/// begins a further line of an event (`crate::text::one_log_event`). A
+/// syslog-ng that keeps the chain of hosts writes `src@relay/host`.
 ///
 /// # Arguments
 ///
@@ -1104,7 +1107,7 @@ pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) 
 #[must_use]
 pub fn alert_failregex(rule: &str) -> String {
     format!(
-        r"^\s*(?:(?:\S+ sipnab\[\d+\]: )?(?:\S+\s+)?WARN {ALERT_TARGET}: |\S+ sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
+        r"^\s*(?:(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\w.:-]+\s+)?WARN {ALERT_TARGET}: |[\w.:@/-]+ sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
     )
 }
 

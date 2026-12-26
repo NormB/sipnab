@@ -1643,7 +1643,7 @@ fn report_impossible_rates(streams: &crate::rtp::stream_store::StreamStore) {
         if let Some(mult) = st.impossible_rate_multiple() {
             count += 1;
             let label = format!(
-                "{} ssrc={:08x} {} -> {}",
+                "{} SSRC {:08x} {} -> {}",
                 st.codec.as_deref().unwrap_or("?"),
                 st.key.ssrc,
                 st.key.src,
@@ -6989,6 +6989,9 @@ fn stream_key_of(
 }
 
 /// Log one decoded DTMF digit.
+///
+/// `SSRC 0x...` and not `ssrc=`: the log writer changes each `src=`, also as
+/// a part of a longer word (`crate::text::one_log_event`).
 fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // The always-on line is masked. A decoded digit is the
     // caller's secret — after answer these are voicemail PINs,
@@ -6998,7 +7001,7 @@ fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // operator diagnoses with (a digit arrived, when, how long,
     // on which SSRC) survives masking; only the value does not.
     tracing::info!(
-        "DTMF digit='{}' duration={}ms ssrc=0x{:08x}",
+        "DTMF digit='{}' duration={}ms SSRC 0x{:08x}",
         rtp::dtmf::MASKED_DIGIT,
         dtmf.duration_ms,
         ssrc
@@ -7012,7 +7015,7 @@ fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // the default level already gave you.
     if cleartext {
         tracing::debug!(
-            "DTMF cleartext digit='{}' duration={}ms ssrc=0x{:08x}",
+            "DTMF cleartext digit='{}' duration={}ms SSRC 0x{:08x}",
             dtmf.digit,
             dtmf.duration_ms,
             ssrc

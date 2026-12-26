@@ -3129,15 +3129,16 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
 - From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
-  `[ALERT\]`. So a filter that looks for them finds only sipnab's own.
+  `[ALERT\]`. It does the same in every log message that is not an alert. So
+  a filter that looks for them finds only sipnab's own.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
 
 ```ini
 [Definition]
-failregex = ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
-            ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
+failregex = ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
+            ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
 ignoreregex =
 ```
 
@@ -3147,6 +3148,14 @@ Do not shorten the start of these patterns to `^.*`.
 - It then bans the address that text names.
 - Up to 0.6.1 this page and the shipped filter had it. If you installed one of
   them, replace the file and run `sudo fail2ban-client reload`.
+
+Keep printed SIP messages out of a log that a jail reads.
+
+- Without `--fail2ban` or `--no-cli-print`, sipnab prints each message on
+  standard output, line for line as the sender wrote it.
+- A line of it can read as an event of sipnab, and the jail bans the address in it.
+- What a hook command prints, such as the one of `--alert-exec`, goes to the same
+  place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
@@ -4124,13 +4133,13 @@ sipnab -N -t -I capture.pcap --no-cli-print 2>&1 | grep DTMF
 ```
 
 ```text
-2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
 ```
 
 No `DTMF digit` line means no `telephone-event` packet reached the capture point.
@@ -4176,20 +4185,20 @@ SIPNAB_LOG=debug sipnab -N -t --dtmf-cleartext -I capture.pcap --no-cli-print 2>
 ```
 
 ```text
-2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms SSRC 0x5711bf84
 ```
 
 Digits are often PINs and card numbers. Everyone who can read the log can read them.
@@ -19101,7 +19110,7 @@ message, and the path of the report:
 
 ```text
 sipnab panicked at src/main.rs:152:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to /home/you/.local/state/sipnab/sipnab-crash-20260923-191230-2507858-0.log
 ```
 
@@ -19777,7 +19786,7 @@ only, gives that answer.
   held two copies of `sip-rtp-g711.pcap` logged:
 
   ```text
-  WARN sipnab::app::batch: IMPOSSIBLE RATE: 2 stream(s) carry more payload than their codec can produce — worst is PCMU ssrc=343da99b 10.0.2.15:27942 -> 10.0.2.20:6000 at 2.0x its ceiling. The most common cause is the same traffic read twice: a directory holding a capture and its backup, or one call captured at two hops. Counts and rates in this run are inflated by that factor. sipnab does not de-duplicate, because two vantage points on one call are a legitimate input.
+  WARN sipnab::app::batch: IMPOSSIBLE RATE: 2 stream(s) carry more payload than their codec can produce — worst is PCMU SSRC 343da99b 10.0.2.15:27942 -> 10.0.2.20:6000 at 2.0x its ceiling. The most common cause is the same traffic read twice: a directory holding a capture and its backup, or one call captured at two hops. Counts and rates in this run are inflated by that factor. sipnab does not de-duplicate, because two vantage points on one call are a legitimate input.
   ```
 - **`invalid value '0' for '--quality-interval <SECONDS>': 0 is not in
   1..=300`** and exit 2. The interval is 1 to 300 seconds.
@@ -23441,7 +23450,7 @@ digit value replaced by `x`:
 - its SSRC,
 - its timestamp.
 
-`DTMF digit='x' duration=200ms ssrc=0xdeadbeef`
+`DTMF digit='x' duration=200ms SSRC 0xdeadbeef`
 
 `--dtmf-cleartext` adds a second line carrying the value. It is not a display
 setting, and it needs `-t`: without `-t` nothing decodes the events, so neither
@@ -23465,8 +23474,8 @@ SIPNAB_LOG=debug sipnab --no-tui -I lab.pcap --telephone-event --dtmf-cleartext 
 Each event then logs two lines, the masked one and the cleartext one:
 
 ```text
-INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
+INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
 ```
 
 **Where the events go.** sipnab writes one masked line per decoded event and
@@ -29002,7 +29011,7 @@ A shorter form of the malformed frame pointer refusal. `{t}` is the text.
 
 **Exit code:** 2.
 
-### `` not a frame pointer: {pointer}\nexpected <source>#<ordinal>, optionally #<ordinal>@<digest> — the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
+### `` not a frame pointer: {pointer} — expected <source>#<ordinal>, optionally #<ordinal>@<digest>, the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
 
 The value given to `--show-frame` is not a frame pointer. `{pointer}` is the value. A frame pointer is `<source>#<ordinal>` (the capture and the zero-based frame number), optionally followed by `@<digest>`. It is the `frame` field that `--json-dialogs`, `--report`, the REST API and MCP print.
 
@@ -30548,7 +30557,7 @@ A warning: the run loads decryption keys, and sipnab could not lock its memory i
 
 **Exit code:** None. This is a warning, and the run continues.
 
-### `\n{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
+### `{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
 
 A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of the listed libraries at a path whose file matches the mapped library.
 
@@ -30568,7 +30577,7 @@ A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of
 
 **Exit code:** 1, after the table prints.
 
-### `No TLS library is mapped by any process sipnab can see.\nEither nothing here uses OpenSSL or wolfSSL, or sipnab cannot read\n/proc/<pid>/maps — try again as root.`
+### `No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.`
 
 `--uprobe-list` found no process mapping a TLS library sipnab can probe (OpenSSL or wolfSSL). It reads `/proc/<pid>/maps` for each process, and it does not see a process whose map it cannot read. When the command line includes `--uprobe-flavor`, sipnab counts only libraries of the named flavors.
 
@@ -42091,9 +42100,7 @@ There is no silent empty answer. When nothing matches, `--uprobe-list` says
 so and names both readings:
 
 ```text
-No TLS library is mapped by any process sipnab can see.
-Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read
-/proc/<pid>/maps — try again as root.
+No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.
 ```
 
 An unprivileged run sees only its own processes. So run it as root before
@@ -56471,7 +56478,7 @@ server started with `--digest-leak`:
     "src_ip": "203.0.113.101",
     "timestamp": "2016-05-17T08:01:35.432231+00:00"
   },
-  "filter_conf": "# Generated by sipnab from finding digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00\n[Definition]\nfailregex = ^\\s*(?:(?:\\S+ sipnab\\[\\d+\\]: )?(?:\\S+\\s+)?WARN sipnab::alert: |\\S+ sipnab\\[\\d+\\]: )\\[ALERT\\] digest src=<HOST> .*$\nignoreregex =\n",
+  "filter_conf": "# Generated by sipnab from finding digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00\n[Definition]\nfailregex = ^\\s*(?:(?:[\\w.:@/-]+ sipnab\\[\\d+\\]: )?(?:[\\w.:-]+\\s+)?WARN sipnab::alert: |[\\w.:@/-]+ sipnab\\[\\d+\\]: )\\[ALERT\\] digest src=<HOST> .*$\nignoreregex =\n",
   "filter_name": "sipnab-digest",
   "filter_path": "/etc/fail2ban/filter.d/sipnab-digest.conf",
   "finding_id": "digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00",
@@ -56493,6 +56500,10 @@ The start of the pattern lists what can stand before the alert: a syslog
 header, or the head of a sipnab log line. Up to 0.6.1 it was `^.*`, which could
 take the address from text in the detail. So generate the filter again if you
 installed one from such a version.
+
+Give `--no-cli-print` to a run whose standard output goes to the same log, as
+it does in a systemd journal. Without it, sipnab prints each SIP message there
+as the sender wrote it, and a line of it can read as an alert.
 
 In a syslog or journal line, the tag must be `sipnab[<pid>]`. A container's log
 driver or `SyslogIdentifier=` in a unit can write another tag, and then the
@@ -76879,7 +76890,7 @@ ls -t DIR/reports | tail -1
 
 ```text
 sipnab panicked at src/main.rs:455:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to DIR/reports/sipnab-crash-20261218-144321-3268135-0.log
 20
 sipnab-crash-20200101-000007-100-0.log

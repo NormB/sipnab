@@ -455,7 +455,7 @@ impl FragmentReassembler {
             FragmentOverlap::None => {}
             FragmentOverlap::Duplicate => {
                 tracing::debug!(
-                    "Duplicate IP fragment ignored (id={ip_id}, src={}, dst={}, offset={byte_offset})",
+                    "Duplicate IP fragment ignored (id={ip_id}, {} -> {}, offset={byte_offset})",
                     parsed.src_addr,
                     parsed.dst_addr,
                 );
@@ -463,7 +463,7 @@ impl FragmentReassembler {
             }
             FragmentOverlap::Conflict => {
                 tracing::warn!(
-                    "Overlapping IP fragment detected (id={ip_id}, src={}, dst={}); \
+                    "Overlapping IP fragment detected (id={ip_id}, {} -> {}); \
                      dropping all fragments for this datagram (possible evasion)",
                     parsed.src_addr,
                     parsed.dst_addr,
@@ -476,7 +476,7 @@ impl FragmentReassembler {
         if entry.fragments.len() >= MAX_FRAGMENTS_PER_DATAGRAM {
             tracing::debug!(
                 "IP datagram in more than {MAX_FRAGMENTS_PER_DATAGRAM} fragments (id={ip_id}, \
-                 src={}, dst={}); dropping it",
+                 {} -> {}); dropping it",
                 parsed.src_addr,
                 parsed.dst_addr,
             );
@@ -515,7 +515,7 @@ impl FragmentReassembler {
         if total_len > MAX_REASSEMBLED_SIZE {
             tracing::warn!(
                 "Oversized reassembled datagram ({total_len} bytes > {MAX_REASSEMBLED_SIZE}); \
-                 dropping (id={ip_id}, src={}, dst={})",
+                 dropping (id={ip_id}, {} -> {})",
                 parsed.src_addr,
                 parsed.dst_addr,
             );

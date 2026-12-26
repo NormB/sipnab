@@ -508,8 +508,8 @@ pub fn exit_notice() -> Option<String> {
 /// Every exit site that reads [`run_failed`] calls this before it exits, so
 /// the reason for exit 1 is on stderr at any log level.
 pub fn print_exit_notice() {
-    if let Some(notice) = exit_notice() {
-        stderr_line!("{}", notice.trim_end());
+    for line in exit_notice().iter().flat_map(|notice| notice.lines()) {
+        stderr_line!("{line}");
     }
 }
 

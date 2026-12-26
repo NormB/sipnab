@@ -43,7 +43,10 @@ pub fn run(cli: &Cli, config: &Config) -> Option<i32> {
     if code == 0 {
         outln!("{}", crate::text::terminal_block(&text));
     } else {
-        stderr_line!("{text}");
+        // One line for each thing done or not done, as on standard output.
+        for line in text.lines() {
+            stderr_line!("{line}");
+        }
     }
     Some(code)
 }

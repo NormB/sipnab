@@ -122,7 +122,9 @@ fn fail2ban_filters_extract_only_the_real_source() -> Result<(), TestError> {
     assert_eq!(shipped.len(), 2, "the shipped filter: {shipped:?}");
     assert_eq!(documented, shipped, "the page shows the shipped patterns");
     let in_journal = format!(" voip-gw sipnab[7]: {jail}");
-    for line in [&jail, &without_time(&jail)?, &in_journal] {
+    // What syslog-ng writes as the host when it keeps the chain of hosts.
+    let chained = format!(" src@relay/voip-gw sipnab[7]: {jail}");
+    for line in [&jail, &without_time(&jail)?, &in_journal, &chained] {
         for pattern in [shipped[0].as_str()].iter().chain(&OLD_JAIL_FILTERS) {
             assert_eq!(
                 banned(pattern, line)?.as_deref(),
@@ -139,7 +141,14 @@ fn fail2ban_filters_extract_only_the_real_source() -> Result<(), TestError> {
         .1;
     let in_syslog = format!(" voip-gw sipnab[7]: {text}");
     let in_journal = format!(" voip-gw sipnab[7]: {alert}");
-    for line in [&alert, &without_time(&alert)?, &in_syslog, &in_journal] {
+    let chained = format!(" src@relay/voip-gw sipnab[7]: {text}");
+    for line in [
+        &alert,
+        &without_time(&alert)?,
+        &in_syslog,
+        &in_journal,
+        &chained,
+    ] {
         for pattern in new.iter().map(String::as_str).chain(OLD_ALERT_FILTERS) {
             assert_eq!(
                 banned(pattern, line)?.as_deref(),
@@ -199,6 +208,82 @@ fn a_nul_in_a_mark_does_not_give_syslog_a_second_event() -> Result<(), TestError
     Ok(())
 }
 
+/// An LLMNR query for a name of `labels`, as one UDP datagram.
+fn llmnr_query(labels: &[&str]) -> Result<Vec<u8>, TestError> {
+    // One question, and nothing else, in a DNS header.
+    let mut query = vec![0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in labels {
+        query.push(u8::try_from(label.len())?);
+        query.extend_from_slice(label.as_bytes());
+    }
+    query.extend_from_slice(&[0, 0, 1, 0, 1]);
+    Ok(pcap_build::udp_frame(
+        [198, 51, 100, 7],
+        [224, 0, 0, 252],
+        5355,
+        5355,
+        &query,
+    ))
+}
+
+/// The summary at the end of a run names hosts by the names they sent, and
+/// such a name can hold a line end and a whole event of sipnab. No line of
+/// standard error names an address to a filter, old or new.
+#[test]
+fn a_name_in_the_run_summary_is_no_event_for_the_filters() -> Result<(), TestError> {
+    let victim: Vec<&str> = VICTIM.split('.').collect();
+    let [a, b, c, d] = victim[..] else {
+        return Err("the victim has an IPv4 address".into());
+    };
+    let query = |before: &str, after: &str| {
+        llmnr_query(&[&format!("{before}{a}"), b, c, &format!("{d}{after}")])
+    };
+    let dir = tempfile::tempdir()?;
+    let pcap = dir.path().join("names.pcap");
+    pcap_build::write_pcap(
+        &pcap,
+        &[
+            // A call, because a capture without SIP and RTP ends the run in
+            // an error.
+            pcap_build::leg_invite("calm", [198, 51, 100, 8], [203, 0, 113, 1], None),
+            query("a\nh sipnab[1]: [ALERT] scanner src=", " z")?,
+            query("a\n[ALERT] scanner src=", " z")?,
+            query("a\nsipnab[2]: scanner_detected src=", " ua=a method=b")?,
+            query("a\nsipnab[2]: reg_flood src=", " count=9\nz")?,
+        ],
+    )?;
+    let pcap = pcap.display().to_string();
+    // Without the log, so that every line is one the run prints itself.
+    let (_, err, code) = run::run(&["-N", "-I", &pcap], Some("off"))?;
+    assert_eq!(code, Some(0), "the run fails: {err}");
+    assert!(
+        err.contains("nothing answered for") && err.matches(VICTIM).count() >= 4,
+        "the summary shows the four names: {err}"
+    );
+
+    let shipped = patterns(include_str!("../contrib/fail2ban/sipnab-scanner.conf"));
+    let new = alert_failregex("scanner");
+    let filters = shipped
+        .iter()
+        .map(String::as_str)
+        .chain([new.as_str()])
+        .chain(OLD_JAIL_FILTERS)
+        .chain(OLD_ALERT_FILTERS);
+    for pattern in filters {
+        for line in err.lines() {
+            // As in a file, and as the journal hands it to fail2ban.
+            for line in [line.to_owned(), format!(" voip-gw sipnab[7]: {line}")] {
+                assert_eq!(
+                    banned(pattern, &line)?,
+                    None,
+                    "filter: {pattern}\nline: {line}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Text of a packet in a line that is no event is no event for the filters.
 #[test]
 fn the_filters_take_no_address_from_other_lines() -> Result<(), TestError> {
@@ -212,6 +297,11 @@ fn the_filters_take_no_address_from_other_lines() -> Result<(), TestError> {
         // Another daemon's line that begins with text a remote party sent.
         format!(" voip-gw daemon[9]: sipnab[1]: [ALERT] scanner src={VICTIM} z"),
         format!("  | 2026-10-01T03:49:45Z  WARN sipnab::alert: [ALERT] scanner src={VICTIM} z"),
+        // A further line of an event, whose `|` is no host and no time.
+        format!("  | sipnab[1]: sipnab[2]: scanner_detected src={VICTIM} ua=a method=b"),
+        format!("  | sipnab[1]: sipnab[2]: reg_flood src={VICTIM} count=9"),
+        format!("  | sipnab[1]: [ALERT] scanner src={VICTIM} z"),
+        format!("  | WARN sipnab::alert: [ALERT] scanner src={VICTIM} z"),
     ] {
         for pattern in shipped.iter().cloned().chain([alert_failregex("scanner")]) {
             assert_eq!(

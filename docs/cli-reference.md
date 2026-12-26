@@ -853,7 +853,7 @@ digit value replaced by `x`:
 - its SSRC,
 - its timestamp.
 
-`DTMF digit='x' duration=200ms ssrc=0xdeadbeef`
+`DTMF digit='x' duration=200ms SSRC 0xdeadbeef`
 
 `--dtmf-cleartext` adds a second line carrying the value. It is not a display
 setting, and it needs `-t`: without `-t` nothing decodes the events, so neither
@@ -877,8 +877,8 @@ SIPNAB_LOG=debug sipnab --no-tui -I lab.pcap --telephone-event --dtmf-cleartext 
 Each event then logs two lines, the masked one and the cleartext one:
 
 ```text
-INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
+INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
 ```
 
 **Where the events go.** sipnab writes one masked line per decoded event and
