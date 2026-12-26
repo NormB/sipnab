@@ -43,7 +43,7 @@ use aya::{Ebpf, EbpfLoader};
 use sipnab_bpf_types::{SockOffsets, TlsRecord};
 
 use super::bpf_record::{
-    RingEvent, aligned_copy, attach_failed, describe_targets, refuse_without_programs, take_event,
+    RingEvent, attach_failed, describe_targets, refuse_without_programs, take_event,
 };
 use super::bpf_rings::{RING_PAGES, open_rings};
 use super::btf::Btf;
@@ -55,7 +55,14 @@ use crate::capture::channel::PacketTx;
 /// Built from `bpf/` by [`build.rs`](https://github.com/NormB/sipnab/blob/main/build.rs)
 /// when the `bpf` feature is on, which is the only configuration that compiles
 /// this module.
-const PROGRAM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/sipnab-bpf"));
+///
+/// **`include_bytes!` yields alignment 1**, and the ELF parser underneath `aya`
+/// reads the header by casting it out of the buffer rather than copying it, so
+/// it refuses a byte-aligned buffer. The refusal is `error parsing ELF data`,
+/// which reads as a corrupt object and sends you looking at the build.
+/// Measured: the same bytes load from an aligned buffer and fail from one
+/// offset by a single byte. `aya`'s include gives them eight.
+const PROGRAM: &[u8] = aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/sipnab-bpf"));
 
 /// A loaded, attached BPF capture.
 ///
@@ -116,10 +123,6 @@ impl BpfReader {
                 ))
             })?;
 
-        let (aligned, len) = aligned_copy(program);
-        // SAFETY: `aligned` holds at least `len` initialized bytes, and a
-        // `u64` buffer is readable as bytes.
-        let program = unsafe { std::slice::from_raw_parts(aligned.as_ptr().cast::<u8>(), len) };
         let mut bpf = EbpfLoader::new()
             .load(program)
             .map_err(|e| io::Error::other(format!("loading the BPF programs failed: {e}")))?;

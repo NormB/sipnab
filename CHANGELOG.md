@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **sipnab reads eBPF records and clears captured text with no `unsafe` code of its own.**
+  - Effect: three `unsafe` blocks fewer, and what sipnab does is the same.
+  - Docs: [Fault model](docs/fault-model.md)
+
 ## [0.6.1] - 2026-12-25
 
 ### Changed

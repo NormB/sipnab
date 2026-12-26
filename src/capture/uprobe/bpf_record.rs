@@ -165,30 +165,6 @@ pub fn take_event(
     }
 }
 
-/// The program, copied into a buffer aligned for an ELF header.
-///
-/// **`include_bytes!` yields alignment 1**, and the ELF parser underneath `aya`
-/// reads the header by casting it out of the buffer rather than copying it —
-/// so a byte-aligned buffer is refused. The refusal is
-/// `error parsing ELF data`, which reads as a corrupt object and sends you
-/// looking at the build. Measured: the same bytes load from an aligned buffer
-/// and fail from one offset by a single byte.
-///
-/// Backed by a `Vec<u64>` so the alignment is guaranteed by the type rather
-/// than by whatever the allocator happens to return for a `Vec<u8>`.
-///
-/// Takes the object as an argument rather than reading the built `PROGRAM` so the copy
-/// is testable on a build whose object is empty.
-pub fn aligned_copy(program: &[u8]) -> (Vec<u64>, usize) {
-    let words = program.len().div_ceil(size_of::<u64>());
-    let mut buf = vec![0u64; words];
-    // SAFETY: `buf` owns `words * 8` initialized bytes, and a `u64` slice may
-    // be viewed as bytes — the reverse direction is the one that needs care.
-    let bytes = unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr().cast::<u8>(), words * 8) };
-    bytes[..program.len()].copy_from_slice(program);
-    (buf, program.len())
-}
-
 /// The refusal a build without kernel programs gives, or `Ok` when it has them.
 ///
 /// Built on a machine without `bpf-linker`: the feature is compiled, the
@@ -245,6 +221,7 @@ pub fn attach_failed(
 mod tests {
     use super::*;
     use sipnab_bpf_types::FLAG_HAS_TUPLE;
+    use std::mem::offset_of;
     use std::net::Ipv6Addr;
     type TestError = Box<dyn std::error::Error>;
 
@@ -255,7 +232,7 @@ mod tests {
     /// with each other and disagreed with the kernel, so a green suite sat on
     /// top of a capture that reported `0.0.0.0:0` for every message.
     fn record(flags: u32, family: u16, payload: &[u8]) -> Vec<u8> {
-        let mut rec = TlsRecord {
+        let rec = TlsRecord {
             pid: 4242,
             tid: 4243,
             len: payload.len() as u32,
@@ -269,29 +246,35 @@ mod tests {
             comm: [0; 16],
             data: [0; MAX_PAYLOAD],
         };
+        let mut raw = vec![0u8; size_of::<TlsRecord>()];
+        // Each field's place and width come from the type.
+        macro_rules! put {
+            ($($field:ident),+) => {$(
+                let at = offset_of!(TlsRecord, $field);
+                let bytes = rec.$field.to_ne_bytes();
+                raw[at..at + bytes.len()].copy_from_slice(&bytes);
+            )+};
+        }
+        put!(pid, tid, len, flags, sport, dport, family);
         // 203.0.113.5 -> 198.51.100.9, in the byte order the kernel stores.
-        rec.saddr[..4].copy_from_slice(&[203, 0, 113, 5]);
-        rec.daddr[..4].copy_from_slice(&[198, 51, 100, 9]);
-        rec.comm[..8].copy_from_slice(b"opensips");
-        rec.data[..payload.len()].copy_from_slice(payload);
-
-        // SAFETY: `TlsRecord` is `#[repr(C)]` plain data; viewing it as bytes
-        // is exactly what the perf ring does.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(
-                std::ptr::from_ref(&rec).cast::<u8>(),
-                size_of::<TlsRecord>(),
-            )
-        };
-        bytes[..TlsRecord::HEADER_LEN + payload.len()].to_vec()
+        for (at, bytes) in [
+            (offset_of!(TlsRecord, saddr), &[203, 0, 113, 5][..]),
+            (offset_of!(TlsRecord, daddr), &[198, 51, 100, 9]),
+            (offset_of!(TlsRecord, comm), b"opensips"),
+            (offset_of!(TlsRecord, data), payload),
+        ] {
+            raw[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        raw.truncate(TlsRecord::HEADER_LEN + payload.len());
+        raw
     }
 
     /// Set an IPv6 pair on an already-built record, through the same type.
     fn with_ipv6(payload: &[u8], s: Ipv6Addr, d: Ipv6Addr) -> Vec<u8> {
         let mut raw = record(FLAG_HAS_TUPLE, sipnab_bpf_types::FAMILY_IPV6, payload);
         // Offsets taken from the type, not counted by hand.
-        let base = std::mem::offset_of!(TlsRecord, saddr);
-        let dbase = std::mem::offset_of!(TlsRecord, daddr);
+        let base = offset_of!(TlsRecord, saddr);
+        let dbase = offset_of!(TlsRecord, daddr);
         raw[base..base + 16].copy_from_slice(&s.octets());
         raw[dbase..dbase + 16].copy_from_slice(&d.octets());
         raw
@@ -393,7 +376,7 @@ mod tests {
     fn a_length_larger_than_the_payload_is_clamped() -> Result<(), TestError> {
         let mut raw = record(FLAG_HAS_TUPLE, sipnab_bpf_types::FAMILY_IPV4, INVITE);
         // Claim a full 2 KiB write while carrying only the INVITE.
-        let at = std::mem::offset_of!(TlsRecord, len);
+        let at = offset_of!(TlsRecord, len);
         raw[at..at + 4].copy_from_slice(&(MAX_PAYLOAD as u32).to_ne_bytes());
         let pkt = decode(&raw, 0).ok_or("decodes what is actually there")?;
         assert_eq!(
@@ -475,8 +458,8 @@ mod loader_tests {
     //! with `bpf-linker`; the development host has none of the three and CI's
     //! coverage run has neither of the first two. So what is pinned here is
     //! everything around the load: the refusal a program-less build must give,
-    //! the failure contract when attaching fails, the aligned copy the ELF
-    //! parser needs, and what one ring event turns into.
+    //! the failure contract when attaching fails, and what one ring event
+    //! turns into.
     use super::*;
     use crate::capture::channel::packet_channel;
     use sipnab_bpf_types::FLAG_HAS_TUPLE;
@@ -571,31 +554,6 @@ mod loader_tests {
         let refusal = refuse_without_programs(&[]).err().ok_or("no programs")?;
         let err = attach_failed("", &refusal, None).to_string();
         assert!(err.contains("no kernel programs"), "{err}");
-        Ok(())
-    }
-
-    /// The copy handed to the ELF parser is the object byte for byte, whole
-    /// words long, zero-padded, and reports the object's own length -- for
-    /// lengths on, off and either side of a word boundary.
-    #[test]
-    fn the_aligned_copy_is_the_object_byte_for_byte_on_a_word_boundary() -> Result<(), TestError> {
-        for len in [0usize, 1, 7, 8, 9, 1001] {
-            let object: Vec<u8> = (0..len).map(|i| (i % 251) as u8 + 1).collect();
-            let (words, n) = aligned_copy(&object);
-            assert_eq!(n, len, "the object's length, not the buffer's");
-            assert_eq!(words.len(), len.div_ceil(8), "whole words, no more");
-            assert_eq!(
-                words.as_ptr() as usize % align_of::<u64>(),
-                0,
-                "the parser casts the header out of this buffer"
-            );
-            let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
-            assert_eq!(&bytes[..len], &object[..], "len {len}");
-            assert!(
-                bytes[len..].iter().all(|&b| b == 0),
-                "the tail of the last word is padding, not garbage: len {len}"
-            );
-        }
         Ok(())
     }
 

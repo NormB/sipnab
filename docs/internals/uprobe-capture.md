@@ -297,7 +297,7 @@ They pair **by thread, and only by thread**.
   - That reads as a corrupt object and sends you to the build.
 - The same bytes load from an aligned buffer.
   - They fail from one offset by a single byte.
-- sipnab copies the program into a `Vec<u64>` before loading it.
+- sipnab embeds the program with `aya::include_bytes_aligned!`, which aligns it to eight bytes.
 
 **Hand-counted field offsets were wrong, and the tests were wrong the same
 way.**

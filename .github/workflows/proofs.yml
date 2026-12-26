@@ -23,7 +23,6 @@ on:
       - 'ops/miri/**'
       - 'crates/sipnab-bpf-types/**'
       - 'src/capture/next_ex.rs'
-      - 'src/capture/uprobe/**'
       - 'src/crash/frames.rs'
       - 'src/input_wait.rs'
       - 'src/mcp/login_throttle.rs'

@@ -1105,8 +1105,9 @@ pub fn alert_json_line(
 #[cfg(feature = "native")]
 pub fn init_syslog() {
     // SAFETY: openlog with a static string is safe. We use a string literal
-    // that lives for the entire program lifetime. On libc: the syslog
-    // connection belongs to the C library.
+    // that lives for the entire program lifetime. On libc: on macOS
+    // syslog(3) hands the line to the unified log, which no socket does, and
+    // elsewhere the C library connects again when the log daemon restarts.
     unsafe {
         libc::openlog(
             c"sipnab".as_ptr(),

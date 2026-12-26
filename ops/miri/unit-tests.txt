@@ -78,13 +78,6 @@ privilege::
 # owner of a file the test made.
 --skip=privilege::tests::an_own_group_readable_secret_file_is_refused_and_a_private_one_opens
 
-# src/capture/uprobe/bpf_record.rs: the perf record and the eBPF object,
-# each viewed as bytes through a raw pointer.
-capture::uprobe::bpf_record::
-
-# src/capture/uprobe/mod.rs: the volatile wipe of key material.
-capture::uprobe::tests::
-
 # src/input_wait.rs: poll(2) on the input descriptor.
 input_wait::
 
