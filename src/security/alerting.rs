@@ -769,11 +769,11 @@ impl AlertEngine {
 
         // Structured machine channel: one JSON object per line on STDERR (the
         // MCP/`--json` wire is stdout, so stderr is safe even mid-session).
+        // Written exactly, not as text for a terminal.
         if self.json_output {
-            stderr_line!(
-                "{}",
-                alert_json_line(alert_type, src_ip, &sanitized_detail, fired_at)
-            );
+            use std::io::Write as _;
+            let line = alert_json_line(alert_type, src_ip, &sanitized_detail, fired_at);
+            let _ = writeln!(std::io::stderr(), "{line}");
         }
 
         // Send to syslog if enabled (native only — requires libc)

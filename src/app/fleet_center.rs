@@ -3336,10 +3336,10 @@ async fn serve_through_the_rebuild<O>(
 where
     O: FnOnce(&dyn Fn() -> bool) -> Result<Option<CenterState>, String> + Send + 'static,
 {
-    let served = crate::output::api::serve_router_timed(
+    let served = crate::output::api::serve_router(
         listener,
         front,
-        super::fleet_gate::HEADER_READ_TIMEOUT,
+        crate::http_serve::Door::of(crate::listener_drops::Listener::Fleet, 0),
     );
     tokio::pin!(served);
     tokio::pin!(stop);
@@ -3631,6 +3631,10 @@ async fn metrics(
             .collect()
     };
     let hook_dropped = state.watch.hook.lock().as_ref().map_or(0, |h| h.dropped);
+    let dropped: Vec<(Vec<(&str, String)>, f64)> = crate::listener_drops::rows()
+        .into_iter()
+        .map(|d| (vec![("reason", d.reason.to_string())], d.count as f64))
+        .collect();
     let one = |v: f64| vec![(Vec::new(), v)];
     let text = super::fleet_watch::exposition(&[
         Series {
@@ -3728,6 +3732,12 @@ async fn metrics(
             kind: "counter",
             help: "Alert changes --alert-exec was not run for.",
             samples: one(hook_dropped as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_connections_dropped_total",
+            kind: "counter",
+            help: "Connections the center closed: it was full, or the client was too slow.",
+            samples: dropped,
         },
         Series {
             name: "sipnab_fleet_center_start_time_seconds",

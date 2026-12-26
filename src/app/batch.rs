@@ -1130,10 +1130,12 @@ impl RelayStatsPoll {
                 )
             );
         } else {
-            out!(
-                "{}",
-                format_relay_statistics(wire, label, chrono::Utc::now(), origin)
-            );
+            crate::output::stdout::emit_text(&format_relay_statistics(
+                wire,
+                label,
+                chrono::Utc::now(),
+                origin,
+            ));
         }
     }
 }
@@ -1276,7 +1278,8 @@ fn run_lint_stage(cli: &Cli, config: &Config, ds: &crate::sip::dialog_store::Dia
             if threshold.is_some_and(|t| f.severity >= t) {
                 tripped = true;
             }
-            outln!(
+            // One finding a line, whatever the message it quotes holds.
+            let line = format!(
                 "{}: {} [{}] {} (RFC {} §{}) observed={} expected={}",
                 f.severity.as_str(),
                 f.rule_id,
@@ -1287,6 +1290,7 @@ fn run_lint_stage(cli: &Cli, config: &Config, ds: &crate::sip::dialog_store::Dia
                 f.observed,
                 f.expected,
             );
+            outln!("{}", crate::text::terminal_line(&line));
         }
     }
     let dialogs = ds.len();
@@ -5537,6 +5541,8 @@ impl BatchRunner {
         }
 
         report_port_skips();
+        #[cfg(any(feature = "api", feature = "metrics"))]
+        report_listener_drops();
 
         // What sipnab could not decode, beside the totals that hide it.
         // Read once so the notice and the no-SIP guidance below cannot
@@ -6083,7 +6089,7 @@ fn replay_group_buffer<W: std::io::Write>(
         if let Some(h) = header
             && !machine_readable
         {
-            sink.write_str(&format!("\n── {h} ──\n"));
+            sink.write_str(&format!("\n── {} ──\n", crate::text::terminal_line(&h)));
         }
         for chunk in chunks {
             sink.write_str(&chunk);
@@ -6176,7 +6182,8 @@ fn print_block_recommendations(
         out!("{}", crate::security::recommend::nothing_to_recommend());
     } else {
         for a in accused {
-            out!("{}", crate::security::recommend::recommend(a, dialect));
+            let rule = crate::security::recommend::recommend(a, dialect);
+            crate::output::stdout::emit_text(&rule);
         }
     }
 }
@@ -6221,6 +6228,24 @@ fn busiest_skipped_ports(ports: &[crate::pipeline::SkippedPort]) -> String {
         .map(|p| format!("{} ({})", p.port, p.messages))
         .collect();
     top.join(", ")
+}
+
+/// The connections this run's HTTP listeners closed on their own account.
+/// Their clients got no answer, so no other line tells of them.
+#[cfg(any(feature = "api", feature = "metrics"))]
+fn report_listener_drops() {
+    for d in crate::listener_drops::rows() {
+        let why = match d.reason {
+            "full" => "all of its connections were taken",
+            "slow" => "the client did not send its request in time",
+            _ => "the client did not read what was sent to it",
+        };
+        tracing::warn!(
+            "sipnab: the {} listener closed {} connection(s): {why}",
+            d.listener,
+            d.count
+        );
+    }
 }
 
 /// What `--portrange` and the WebSocket port set discarded, beside the totals
@@ -7529,9 +7554,7 @@ fn dispatch_sip_output(
         // is to ban what it is handed. The branch stays so `--fail2ban` still
         // suppresses ordinary per-message output.
     } else if cli.output_args.text_dump {
-        // Raw SIP message text dump
-        let raw = String::from_utf8_lossy(&msg.raw);
-        out.write_str(&raw);
+        out.write_str(&dumped(msg));
         out.write_str("\n");
     } else {
         let text = output::cli_print::format_sip_message(msg, opts, prev_timestamp);
@@ -7541,6 +7564,15 @@ fn dispatch_sip_output(
     // Records the boundary --line-buffer flushes on; the flush itself happens
     // when the buffer reaches the sink.
     out.end_message();
+}
+
+/// The whole of `msg` as `--text-dump` prints it: its text, as a terminal may
+/// show it.
+fn dumped(msg: &sip::SipMessage) -> std::borrow::Cow<'_, str> {
+    match String::from_utf8_lossy(&msg.raw) {
+        std::borrow::Cow::Borrowed(raw) => crate::text::terminal_block(raw),
+        std::borrow::Cow::Owned(raw) => crate::text::terminal_block(&raw).into_owned().into(),
+    }
 }
 
 /// Render one message exactly as `dispatch_sip_output` would have written it,
@@ -7567,7 +7599,7 @@ fn render_sip_output(
         // detection, and this is the `--group-by` twin of the same defect.
         None
     } else if cli.output_args.text_dump {
-        Some(format!("{}\n", String::from_utf8_lossy(&msg.raw)))
+        Some(format!("{}\n", dumped(msg)))
     } else {
         Some(output::cli_print::format_sip_message(
             msg,
@@ -7605,7 +7637,7 @@ fn print_hep_senders(roster: Option<&crate::capture::hep_roster::HepRoster>, jso
             }
         }
     } else {
-        report.to_text()
+        crate::text::terminal_block(&report.to_text()).into_owned()
     };
     write_stdout(&text)
 }
@@ -7639,7 +7671,9 @@ fn print_th_mappings(dialogs: &DialogStore, streams: &StreamStore, json: bool) -
             }
         }
     } else {
-        crate::output::query::th_mappings::render(&answer, crate::output::ReportFormat::Text)
+        let table =
+            crate::output::query::th_mappings::render(&answer, crate::output::ReportFormat::Text);
+        crate::text::terminal_block(&table).into_owned()
     };
     write_stdout(&text)
 }
@@ -7990,7 +8024,7 @@ impl EndOfRunReports<'_> {
         // died with exit 101 and a Rust backtrace instead of an error. A closed
         // pipe stays fine — `sipnab --report | head` must not fail — but a real
         // write error makes the report incomplete, which is a failed report.
-        write_stdout(&report)
+        write_stdout(&crate::text::terminal_block(&report))
     }
 
     /// --json-dialogs: one NDJSON object per dialog
@@ -8063,10 +8097,10 @@ impl EndOfRunReports<'_> {
         let cli = self.cli;
         if cli.output_args.stun
             && cli.mode_args.no_tui
-            && !write_stdout(&output::print_stun_report_as(
+            && !write_stdout(&crate::text::terminal_block(&output::print_stun_report_as(
                 &crate::stun::report(),
                 table_report_format(cli),
-            ))
+            )))
         {
             return false;
         }
@@ -8100,9 +8134,8 @@ impl EndOfRunReports<'_> {
             self.read.frames_read,
         );
         (!args.analyze
-            || write_stdout(&output::print_analysis_report_as(
-                &analysis,
-                table_report_format(self.cli),
+            || write_stdout(&crate::text::terminal_block(
+                &output::print_analysis_report_as(&analysis, table_report_format(self.cli)),
             )))
             && (!args.json_analyze || write_json_analysis(&analysis))
             && (!args.yang_analyze || write_yang_analysis(&analysis))

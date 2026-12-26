@@ -78,8 +78,8 @@ impl Contents {
     /// says nothing without its key.
     #[must_use]
     pub fn read(bytes: &[u8]) -> Option<Self> {
-        use crate::capture::vcon_input::{Opened, open_bytes_reporting};
-        match open_bytes_reporting(bytes).ok()? {
+        use crate::capture::vcon_input::{MAX_CONTAINER_BYTES, Opened, open_bytes_reporting};
+        match open_bytes_reporting(bytes, MAX_CONTAINER_BYTES).ok()? {
             Opened::Vcon { value, .. } if value.is_object() => Some(Self::of(&value)),
             _ => None,
         }

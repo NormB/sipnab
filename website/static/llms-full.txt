@@ -7203,6 +7203,7 @@ The metric families:
 | `sipnab_hep_export_queue_depth` | gauge | Packets queued for the collector now, neither sent nor dropped. Near zero while the collector keeps up; it climbs through an outage and falls as the queue replays. Present only on a run that exports. |
 | `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](post-quantum-tls.md#the-coming-default). |
 | `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
+| `sipnab_listener_connections_dropped_total{listener,reason}` | counter | From 0.6.2 on: connections a listener of sipnab closed before it answered them, or while it did. `listener` is `api`, `mcp` or `metrics`. `reason` is `full` (as many connections as the listener keeps were open), `slow` (the handshake or the request took too long) or `stalled` (the client took none of the answer). Only pairs that have happened appear. The summary at the end of a run gives the same counts. |
 | `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
 | `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
@@ -7248,6 +7249,7 @@ These count events since the process started and only ever climb:
   - `sipnab_th_mapping_events_total`
   - `sipnab_th_mappings_expired_total`
 - `sipnab_security_alerts_total`
+- `sipnab_listener_connections_dropped_total`
 - the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
 
 So `rate()` and `increase()` over them mean what they say.
@@ -7418,8 +7420,11 @@ or `--metrics-auth-file`: sipnab does not start without them.
 [Secure every listener](auth.md#secure-every-listener) has the two options
 that allow plain HTTP for a TLS proxy.
 
-Each read and each write on a scrape connection times out after 5 seconds, as
-on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`
+A scrape has 5 seconds in total for its TLS handshake and its request, and 30
+seconds to read the answer. sipnab then closes the connection. The same holds
+on plain HTTP, without the handshake.
+
+The `--metrics-max-conn`
 limit counts HTTPS connections the same way. sipnab closes a connection over
 that limit without a reply, because a plain-text `503` would be unreadable
 inside TLS.
@@ -8042,6 +8047,17 @@ The base URL is whatever you pass to `--api` (e.g., `https://127.0.0.1:8080`).
 `--api-max-conn` (default `100`) caps the API requests handled at once. A
 request past it gets `503`. `0` removes the cap.
 
+sipnab also bounds the connections themselves:
+
+- It keeps at most 256 open at once, or `--api-max-conn` when that is more,
+  and at most a quarter of the files the process may open. It closes a
+  connection past that.
+- It closes a connection whose request line and headers take longer than 30
+  seconds, and one whose client takes no byte of an answer for 30 seconds. The
+  second holds for an event stream and a live-audio WebSocket too.
+
+`sipnab_listener_connections_dropped_total` counts these.
+
 The API refuses a request body larger than 1 MiB with HTTP 413. This applies on every route that reads one:
 
 - `POST /v1/persistence`
@@ -8050,6 +8066,8 @@ The API refuses a request body larger than 1 MiB with HTTP 413. This applies on 
 - `POST /v1/actions/revert`
 - `POST /v1/vcon/validate`
 - `POST /v1/vcon/analyze`
+
+On the two vCon routes a gzip container may also inflate to at most 8 MiB.
 
 A body over the limit, here 1.1 MB sent to `POST /v1/persistence`, answers:
 
@@ -9676,7 +9694,8 @@ The server answers:
 
 A Call-ID no
 `live_audio` rule matches, or that `--content-deny-header` withholds, is a
-`404`.
+`404`. sipnab keeps at most 32 of these sockets open at once, and answers one
+more with `503`.
 
 The handshake, with `curl`:
 
@@ -10722,7 +10741,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 68 Prometheus metrics. The listener that serves them is off
+sipnab exports 69 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -23684,7 +23703,7 @@ Multiple diagnostic flags combine with OR.
 | `--sngrep-mode` | | off | 0.5.269 | sngrep's keys and colors in the TUI: on the call list, call flow, raw message and message compare screens every sngrep key does what it does in sngrep; sipnab commands whose keys sngrep uses move to free keys, listed at the top of the F1 help. Config: `[display] sngrep_mode` |
 | `--no-sngrep-mode` | | off | 0.5.269 | sipnab's own keys and colors even when `[display] sngrep_mode = true`. The last of `--sngrep-mode` / `--no-sngrep-mode` typed wins. Config: `[display] sngrep_mode` |
 | `--payload-limit` | `<BYTES>` | -- | 0.3.0 | Maximum payload bytes the per-message text printout shows for each message, with `--show-empty` and `--hexdump` too. It does not shorten `--json`, `--json-pretty` or `-T`/`--text-dump` output. Config: `[display] payload_limit` |
-| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`) |
+| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`). From 0.6.2 on, U+FFFD stands for each control character other than a tab or a line end, and for each character that changes the direction of text. Use `--json` or `-O` for the exact message |
 | `--no-cli-print` | -- | off | 0.3.2 | Suppress per-message CLI output (useful with `--report` / `--call-report` so only the post-capture summary reaches stdout). Implied by `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given |
 | `--wireshark` | -- | off | 0.3.0 | Print a display filter for the current capture to paste into Wireshark; use with `-N` |
 | `--tshark-filter` | `<EXPR>` | -- | 0.3.0 | Generate a tshark-compatible display filter string |
@@ -34774,6 +34793,18 @@ sipnab adds this to the line above when you did not give `--report`. `{finding}`
 **What to do:** Add `--report` to see the stream details.
 
 **Exit code:** None. This is a warning, and the run continues.
+
+### `sipnab: the {} listener closed {} connection(s): {why}`
+
+The summary at the end of a run gives how many connections one of sipnab's HTTP listeners closed before the client had its answer. The first `{}` is the listener: `api`, `mcp`, `fleet` or `metrics`. The second is the number. `{why}` is one of three reasons:
+
+- All of its connections were taken. The [fault model](fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
+- The client did not send its request in time.
+- The client did not read what was sent to it.
+
+**What to do:** For a few, nothing: a client that lost its network looks the same. For many, look for the client that opens them, and let only the clients you know reach the port. When the clients are your own, raise `--api-max-conn` or `--metrics-max-conn`, or the limit of open files (`ulimit -n`).
+
+**Exit code:** None. This is a warning.
 
 ## Library and parser errors
 
@@ -46701,9 +46732,14 @@ the run used.
     (`MEMBER_WINDOW`), gets `503` with `Retry-After` until the 10 seconds
     end.
 
-  A request's line and headers must arrive within 30 seconds
-  (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
-  (`BODY_READ_TIMEOUT`, `408` past it). The center reads at most 4 MiB of
+  The center keeps at most 4096 connections open (`MAX_FLEET_CONNECTIONS`),
+  and at most three quarters of the files the process may open. It closes a
+  connection past that. A request's line and headers must arrive within 30
+  seconds (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
+  (`BODY_READ_TIMEOUT`, `408` past it). The center closes a connection whose
+  peer takes no byte of an answer for 30 seconds (`WRITE_STALL_TIMEOUT`).
+
+  The center reads at most 4 MiB of
   one request (`MAX_INGEST_BYTES`) and answers `413` past it. It refuses a
   heartbeat whose `inventory` is over 64 KiB of JSON (`MAX_INVENTORY_BYTES`),
   and a call record whose `call` is over 256 KiB (`MAX_CALL_BYTES`), with
@@ -49970,6 +50006,7 @@ Name the center in a `sipnab fleet inventory` hosts file with an
 | `sipnab_fleet_center_filings_failed_total` | counter | Filings into the history store that failed |
 | `sipnab_fleet_center_alerts_firing{rule}` | gauge | Alerts that fire, by rule, at the last evaluation; one series per rule |
 | `sipnab_fleet_center_alert_exec_dropped_total` | counter | Alert changes `--alert-exec` was not run for |
+| `sipnab_fleet_center_connections_dropped_total{reason}` | counter | From 0.6.2 on: connections the center closed. `reason` is `full` (it had as many open as it keeps), `slow` (the TLS handshake or the headers took too long) or `stalled` (the peer took none of the answer) |
 | `sipnab_fleet_center_start_time_seconds` | gauge | When the center started serving, as Unix time |
 
 The center evaluates its [alert rules](#steps-to-send-rollups) every
@@ -57688,7 +57725,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 68 Prometheus metrics, and the listener that serves them is off by
+exports 69 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 

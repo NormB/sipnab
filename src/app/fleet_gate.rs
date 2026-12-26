@@ -36,7 +36,7 @@
 //!    `Retry-After` until the window ends, before its body is read.
 //!
 //! Requests' headers are bounded in time by the server
-//! ([`HEADER_READ_TIMEOUT`]); the ingest bounds the time its body takes
+//! (`crate::http_serve::HEADER_READ_TIMEOUT`); the ingest bounds the time its body takes
 //! ([`BODY_READ_TIMEOUT`]).
 
 use std::net::IpAddr;
@@ -50,10 +50,6 @@ use axum::response::IntoResponse as _;
 
 /// The most requests the center handles at once.
 pub const MAX_IN_FLIGHT: usize = 256;
-
-/// How long a connection may take to send a request's line and headers,
-/// and may stay idle between requests.
-pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long the ingest waits for a request's body: a member sends at most
 /// 2 MiB in one delivery.

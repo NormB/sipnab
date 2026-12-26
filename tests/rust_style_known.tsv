@@ -148,7 +148,7 @@ AssertWithoutMessage	src/mermaid.rs	14
 AssertWithoutMessage	src/names.rs	69
 AssertWithoutMessage	src/net.rs	12
 AssertWithoutMessage	src/new_file.rs	7
-AssertWithoutMessage	src/output/api.rs	418
+AssertWithoutMessage	src/output/api.rs	417
 AssertWithoutMessage	src/output/call_report.rs	7
 AssertWithoutMessage	src/output/dialog_report.rs	26
 AssertWithoutMessage	src/output/event_exec.rs	27

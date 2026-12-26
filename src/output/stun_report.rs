@@ -469,8 +469,12 @@ fn response_str(tx: &StunTransaction) -> String {
 
 /// One table row, rendered for the requested format. Mirrors
 /// [`crate::output::dialog_report`]: markdown carries values in full, text pads
-/// to fixed columns.
+/// to fixed columns, and a cell is one value a terminal may show.
 fn row(md: bool, widths: &[usize], cells: &[String]) -> String {
+    let cells: Vec<_> = cells
+        .iter()
+        .map(|c| crate::text::terminal_line(c))
+        .collect();
     if md {
         format!("| {} |\n", cells.join(" | "))
     } else {

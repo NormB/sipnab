@@ -3903,9 +3903,9 @@ fn probe_reassembly_ttl_secs() -> Result<(String, String), TestError> {
 fn probe_metrics_max_conn() -> Result<(String, String), TestError> {
     use std::io::{BufRead, BufReader, Read, Write};
 
-    /// What `handle_metrics_connection` gives a client to send its request
-    /// line, and therefore how long a parked connection holds its slot.
-    /// Mirrors the `set_read_timeout` in `src/output/prometheus_server.rs`.
+    /// What `handle_metrics_connection` gives a client to send its request,
+    /// and therefore how long a parked connection holds its slot. Mirrors
+    /// `REQUEST_DEADLINE` in `src/output/prometheus_server.rs`.
     const METRICS_HANDLER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
     /// Scrapes in a row whose parked connection may give its slot back before

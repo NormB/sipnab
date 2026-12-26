@@ -328,10 +328,14 @@
 /// line nobody will read is not worth a crash, so every stderr line in this
 /// crate goes through here. `tests/closed_stderr_test.rs` refuses an
 /// `eprintln!` anywhere in `src/`.
+///
+/// The line may quote captured text, so it is written as a terminal may show
+/// it (`text::terminal_block`).
 macro_rules! stderr_line {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
-        let _ = writeln!(std::io::stderr(), $($arg)*);
+        let line = std::format!($($arg)*);
+        let _ = writeln!(std::io::stderr(), "{}", $crate::text::terminal_block(&line));
     }};
 }
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
@@ -457,6 +461,13 @@ pub(crate) mod secret_files;
 // HTTP (which needs `api`).
 #[cfg(feature = "api")]
 pub(crate) mod tls_listener;
+// The serve loop of the axum servers: the REST API, MCP over HTTP and the
+// fleet center.
+#[cfg(feature = "api")]
+pub(crate) mod http_serve;
+// The connections those servers and the metrics endpoint closed themselves.
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub(crate) mod listener_drops;
 // What follows an HTTP answer given before the request body was read: the
 // axum servers' middleware (`api`) and the metrics endpoint's close.
 #[cfg(any(feature = "api", feature = "metrics"))]

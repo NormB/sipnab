@@ -303,8 +303,8 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 # The live audio route's WebSocket: hyper's upgrade of the request, and
 # hyper-util's adapter from the upgraded connection to tokio I/O. The events
 # route's body is a futures-core Stream. All three are already built under
-# `api`, through axum; named here because the route uses them directly. The
-# fleet center serves its connections with hyper's HTTP/1 server itself
+# `api`, through axum; named here because the route uses them directly. Every
+# HTTP listener serves its connections with hyper's HTTP/1 server itself
 # (`server`, `http1`) to bound how long a request's headers may take, which
 # axum::serve does not; axum builds the same features.
 hyper = { version = "1", features = ["server", "http1"], optional = true }

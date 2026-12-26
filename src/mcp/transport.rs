@@ -659,21 +659,19 @@ mod http {
     ///   `Some` mounts the RFC 9728 metadata document and adds
     ///   `resource_metadata` to every challenge; `None` leaves both off.
     /// * `tls` — from [`mcp_tls_config`]: `Some` serves HTTPS only on the
-    ///   listener, through the accept loop the REST API uses
-    ///   (`crate::tls_listener::TlsListener`); `None` serves plain HTTP.
+    ///   listener, as the REST API does; `None` serves plain HTTP.
     /// * `max_tracked_peers` — `[limits] max_tracked_peers`: how many client
     ///   addresses the failed-login lockout tracks.
     ///
     /// # Errors
     ///
-    /// Fails when the listener cannot join the tokio runtime, or when axum's
-    /// serve loop errors.
+    /// Fails when the listener cannot join the tokio runtime.
     ///
     /// # Side effects
     ///
-    /// Owns the listener, serves HTTP until shutdown, logs the bound address
-    /// and Host allowlist, caps request bodies at 2 MiB, and polls the
-    /// process-wide shutdown flag every 200 ms.
+    /// Owns the listener, serves HTTP until shutdown within the limits of
+    /// [`crate::http_serve::Door`], logs the bound address and Host
+    /// allowlist, and polls the process-wide shutdown flag every 200 ms.
     pub async fn serve_http(
         server: SipnabMcp,
         listener: std::net::TcpListener,
@@ -694,11 +692,7 @@ mod http {
         // The bound address: the allowlist reads only its IP, which is the
         // one `--mcp-bind` named.
         let hosts = host_allowlist(actual, &extra_allowed_hosts);
-        // Outermost: an answer given before the body is read (the Host
-        // allowlist, the bearer guard, a method the route does not take)
-        // ends the connection cleanly, as on the REST API.
-        let mcp_router =
-            crate::early_answer::close_after_early_answers(mcp_router(server, state, hosts)?);
+        let mcp_router = mcp_router(server, state, hosts)?;
 
         if tls.is_some() {
             tracing::info!(
@@ -707,32 +701,14 @@ mod http {
             );
         }
         tracing::info!("MCP HTTP server listening on {actual}");
-        match tls {
-            None => {
-                let service = mcp_router.into_make_service_with_connect_info::<SocketAddr>();
-                axum::serve(listener, service)
-                    .with_graceful_shutdown(shutdown_requested())
-                    .await?;
-            }
-            // The peer address and the verified client certificate, if
-            // any, reach the handlers through `into_tls_service`, as in the
-            // REST API's `serve_router`.
-            Some(config) => {
-                let tls_listener = crate::tls_listener::TlsListener::new(
-                    "MCP TLS",
-                    listener,
-                    config,
-                    crate::tls_listener::HANDSHAKE_TIMEOUT,
-                    crate::tls_listener::MAX_HANDSHAKES,
-                )?;
-                axum::serve(
-                    tls_listener,
-                    crate::tls_listener::into_tls_service(mcp_router),
-                )
-                .with_graceful_shutdown(shutdown_requested())
-                .await?;
-            }
-        }
+        crate::http_serve::serve(
+            crate::http_serve::Door::of(crate::listener_drops::Listener::Mcp, 0),
+            listener,
+            tls,
+            mcp_router,
+            shutdown_requested(),
+        )
+        .await;
         Ok(())
     }
 
@@ -790,7 +766,7 @@ mod http {
 
     /// The whole MCP HTTP router: `/mcp` and `/health` behind the bearer
     /// guard, the protected-resource metadata document outside it, and the
-    /// Host check and body limit around everything.
+    /// Host check around everything. The guard also bounds the request body.
     ///
     /// # Errors
     ///
@@ -804,6 +780,9 @@ mod http {
         // "allow all" -- because sipnab's own runs as the outermost layer.
         let mut http_config = StreamableHttpServerConfig::default();
         http_config.allowed_hosts.clear();
+        // The body `read_whole_body` hands it is within the bound already;
+        // said here as well so the two cannot differ.
+        http_config.max_request_body_bytes = MAX_BODY_BYTES;
 
         let mcp_service: StreamableHttpService<SipnabMcp, LocalSessionManager> =
             StreamableHttpService::new(
@@ -815,6 +794,10 @@ mod http {
         let mcp_router = Router::new()
             .nest_service("/mcp", mcp_service)
             .route("/health", axum::routing::get(|| async { "ok" }))
+            // Inside the guard: only an admitted client's body is read.
+            .route_layer(middleware::from_fn(|req: Request, next: Next| {
+                read_whole_body(BODY_READ_TIMEOUT, req, next)
+            }))
             .route_layer(middleware::from_fn_with_state(state.clone(), auth_layer));
 
         // The metadata document is UNAUTHENTICATED by design — a client fetches
@@ -839,11 +822,55 @@ mod http {
                 let hosts = Arc::clone(&hosts);
                 async move { host_layer(&hosts, req, next).await }
             }))
-            // Cap the JSON-RPC request body so an oversized POST can't exhaust
-            // memory. No blanket request timeout here: the streamable-HTTP
-            // transport keeps long-lived connections for server-sent events.
-            .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
             .with_state(state))
+    }
+
+    /// The largest JSON-RPC request the endpoint reads. The longest ones
+    /// carry a vCon document or a list of Call-IDs, far below this.
+    const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+    /// How long a client may take to send a request's body: what the REST
+    /// API gives a whole request.
+    const BODY_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    /// Read the request's body within [`MAX_BODY_BYTES`] and `limit`, then
+    /// hand the request on: `413` for a longer body, before any of it is read
+    /// when `Content-Length` says so, and `408` for one that does not arrive.
+    ///
+    /// The body only, never the answer: the streamable HTTP transport keeps
+    /// answers open for server-sent events.
+    async fn read_whole_body(limit: std::time::Duration, req: Request, next: Next) -> Response {
+        let (parts, body) = req.into_parts();
+        let declared = parts
+            .headers
+            .get(axum::http::header::CONTENT_LENGTH)
+            .and_then(|v| crate::early_answer::content_length(v.as_bytes()));
+        if declared.is_some_and(|n| n > MAX_BODY_BYTES as u64) {
+            return too_large();
+        }
+        match tokio::time::timeout(limit, axum::body::to_bytes(body, MAX_BODY_BYTES)).await {
+            Ok(Ok(bytes)) => {
+                next.run(Request::from_parts(parts, axum::body::Body::from(bytes)))
+                    .await
+            }
+            // Past the bound, or a client that went away, which reads no
+            // answer.
+            Ok(Err(_)) => too_large(),
+            Err(_) => (
+                StatusCode::REQUEST_TIMEOUT,
+                "The request body did not arrive in time.\n",
+            )
+                .into_response(),
+        }
+    }
+
+    /// The answer to a body longer than [`MAX_BODY_BYTES`].
+    fn too_large() -> Response {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The request body is longer than {MAX_BODY_BYTES} bytes.\n"),
+        )
+            .into_response()
     }
 
     /// Mount the RFC 9728 protected-resource metadata document for `r` on
@@ -912,6 +939,64 @@ mod http {
 
         /// Any error a test can return; `?` converts into it.
         type TestError = Box<dyn std::error::Error>;
+
+        /// A body sent in this many halves of [`MAX_BODY_BYTES`]; `None` is
+        /// one that never arrives.
+        struct Halves(Option<usize>);
+
+        impl futures_core::Stream for Halves {
+            type Item = Result<Vec<u8>, std::io::Error>;
+            fn poll_next(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<Option<Self::Item>> {
+                use std::task::Poll;
+                match self.0 {
+                    None => Poll::Pending,
+                    Some(0) => Poll::Ready(None),
+                    Some(left) => {
+                        self.0 = Some(left - 1);
+                        Poll::Ready(Some(Ok(vec![b' '; MAX_BODY_BYTES / 2])))
+                    }
+                }
+            }
+        }
+
+        /// The body is read within its size and its time, whatever the
+        /// request says of it, and handed on whole.
+        #[tokio::test]
+        async fn a_request_body_is_bounded_in_size_and_time() -> Result<(), TestError> {
+            let router = Router::new()
+                .fallback(|body: axum::body::Bytes| async move { body.len().to_string() })
+                .layer(middleware::from_fn(|req: Request<Body>, next: Next| {
+                    read_whole_body(std::time::Duration::from_millis(100), req, next)
+                }));
+            for (what, length, halves, status) in [
+                ("at the limit", None, Some(2), StatusCode::OK),
+                (
+                    "chunked, past it",
+                    None,
+                    Some(3),
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                ),
+                (
+                    "declared, past it",
+                    Some(MAX_BODY_BYTES + 1),
+                    None,
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                ),
+                ("never sent", Some(10), None, StatusCode::REQUEST_TIMEOUT),
+            ] {
+                let body = Body::from_stream(Halves(halves));
+                let mut request = Request::builder().method("POST").uri("/");
+                if let Some(length) = length {
+                    request = request.header("content-length", length);
+                }
+                let answer = router.clone().oneshot(request.body(body)?).await?;
+                assert_eq!(answer.status(), status, "{what}");
+            }
+            Ok(())
+        }
 
         /// A library caller of `mcp_tls_config` gets the same refusal of
         /// client-certificate settings the startup check gives the binary.

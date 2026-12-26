@@ -11,9 +11,10 @@ use chrono::Local;
 /// Sanitize a value for safe inclusion in log lines.
 ///
 /// Replaces `\r` and `\n` with spaces to prevent CRLF log injection attacks
-/// where attacker-controlled SIP header values could forge log entries.
+/// where attacker-controlled SIP header values could forge log entries, and
+/// what would drive the terminal the log is read on with U+FFFD.
 fn sanitize_log_value(s: &str) -> String {
-    s.replace(['\r', '\n'], " ")
+    crate::text::terminal_line(&s.replace(['\r', '\n'], " ")).into_owned()
 }
 
 /// Render an optional, attacker-controlled header value as one log field.

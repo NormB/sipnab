@@ -186,10 +186,29 @@ Both dialog policies keep memory bounded.
 - **Logs and JSON.** JSON output escapes every value. Alert log values have
   carriage returns and line feeds removed, so packet data cannot forge a log
   line.
-- **HTTP servers.** The REST API and the Prometheus endpoint set read and
-  write timeouts and cap concurrent connections. A request over the cap gets
-  `503`.
+- **Text outputs.** The text sipnab prints on standard output and standard
+  error, and its reports, show U+FFFD in place of each control character and
+  text-direction override a captured message holds. JSON escapes them, and the
+  files of `-O` keep the exact bytes.
+- **HTTP servers.** Each listener bounds the time and the number of its
+  connections. A request over a request cap gets `503`; sipnab closes a
+  connection over a connection cap. The table below has the limits.
 - **Shutdown.** Ctrl-C stops the run cleanly.
+
+| Limit | REST API, console | MCP over HTTP | Fleet center | Metrics |
+|---|---|---|---|---|
+| Connections open at once | 256, or `--api-max-conn` when that is more | 256 | 4096 | `--metrics-max-conn` |
+| Request line and headers | 30 s | 30 s | 30 s | 5 s, the TLS handshake included |
+| Request body | 1 MiB, in the 30 s of the request | 2 MiB, in 30 s | 4 MiB, in 30 s | None |
+| A peer that takes none of the answer | Closed after 30 s | Closed after 30 s | Closed after 30 s | The answer has 30 s in total |
+
+- The first three keep to a share of the files the process may open: a quarter
+  for the API and for MCP, three quarters for a fleet center.
+- At most 32 live-audio WebSockets are open at once; one more gets `503`.
+- The API and MCP open two vCon containers at once, on threads of their own.
+  What one inflates to is at most 8 MiB.
+- `sipnab_listener_connections_dropped_total` and the summary at the end of a
+  run count what a listener closed.
 
 ## Known gaps
 

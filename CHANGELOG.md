@@ -59,6 +59,28 @@ entry that carries them.
   - Limit: one address can hold 128 silent connections.
   - Do: use `--hep-allow` or a key on a listener that others can reach.
   - Docs: [HEP](docs/hep.md)
+- **The REST API, MCP over HTTP and the fleet center close slow and idle connections.**
+  - Was: the header limit did not work over plain HTTP, and nothing limited idle connections. A client could use up the open files.
+  - Effect: 30 seconds for the headers, 30 seconds without a byte taken, and at most 256 connections (4096 on a fleet center).
+  - Do: update when others can reach one of these ports.
+  - Limit: the API keeps at most 32 live-audio WebSockets open at once and answers one more with `503`.
+  - Docs: [Fault model](docs/fault-model.md)
+- **MCP over HTTP limits a request body to 2 MiB and 30 seconds.**
+  - Was: the limit in the documentation had no effect: the limit was 4 MiB, and a slow body had no time limit.
+  - Effect: a larger body gets `413`, a slower one `408`.
+  - Docs: [Threat model](docs/threat-model.md)
+- **A vCon in a request no longer stops the server while sipnab opens it.**
+  - Was: a small gzip container could inflate to 64 MiB on the thread that answers all requests, so a caller could stall it.
+  - Effect: a container of a request inflates to at most 8 MiB, on a thread of its own.
+  - Docs: [Bind address and connection limits](docs/rest-api.md#bind-address--connection-limits)
+- **A metrics scrape has 5 seconds in total for its handshake and its request.**
+  - Was: each byte started the 5 seconds again, so a few slow clients could hold every scrape slot, before any password check.
+  - Docs: [Metrics](docs/prometheus-metrics.md)
+- **Text output passes no control characters of a captured message on.**
+  - Was: the text of `-N`, the reports and some log lines printed them, so the sender of a SIP message could change what a terminal shows.
+  - Effect: U+FFFD stands for each one, and for each character that changes the direction of text.
+  - Do: use `--json` or `-O` where a script needs the exact bytes.
+  - Docs: [Fault model](docs/fault-model.md)
 
 ## [0.6.1] - 2026-12-25
 

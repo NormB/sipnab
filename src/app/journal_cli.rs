@@ -34,13 +34,14 @@ pub fn run(cli: &Cli, config: &Config) -> Option<i32> {
     let now_unix = now_unix();
     if cli.security_args.journal_show {
         let dir = cli.journal_dir(config);
-        outln!("{}", show(&dir, &Journal::read(&dir), now_unix));
+        let shown = show(&dir, &Journal::read(&dir), now_unix);
+        outln!("{}", crate::text::terminal_block(&shown));
         return Some(0);
     }
     let target = cli.security_args.revert_actions.as_deref()?;
     let (text, code) = revert(cli, config, target, now_unix);
     if code == 0 {
-        outln!("{text}");
+        outln!("{}", crate::text::terminal_block(&text));
     } else {
         stderr_line!("{text}");
     }

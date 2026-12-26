@@ -40,12 +40,13 @@ mod audio_stream_tests;
 mod console;
 
 use crate::host_allowlist::HostAllowlist;
+#[cfg(test)]
 use crate::tls_listener::TlsListener;
 #[cfg(test)]
 use crate::tls_listener::is_connection_error;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{ConnectInfo, Path, State};
@@ -1323,17 +1324,6 @@ pub struct ApiServerConfig {
     pub plain_http: crate::plain_http::PlainHttp,
 }
 
-/// How long a connecting client has to finish its TLS handshake. The same
-/// figure for every listener that serves HTTPS: see
-/// `crate::tls_listener::HANDSHAKE_TIMEOUT`.
-pub const API_TLS_HANDSHAKE_TIMEOUT: Duration = crate::tls_listener::HANDSHAKE_TIMEOUT;
-
-/// TLS handshakes the API runs at once before it sheds new connections. See
-/// `crate::tls_listener::MAX_HANDSHAKES`. Separate from `--api-max-conn`,
-/// which caps requests in flight once a connection is established, over HTTPS
-/// as over plain HTTP.
-pub const API_TLS_MAX_HANDSHAKES: usize = crate::tls_listener::MAX_HANDSHAKES;
-
 /// A bound API listener from [`prepare_listener`], with the TLS
 /// configuration it serves when `--api-tls-cert`/`--api-tls-key` were given.
 #[derive(Debug)]
@@ -1492,8 +1482,9 @@ fn api_tls_config(
 ///   concurrently in-flight requests, answering 503 once that many are being
 ///   handled at once. Despite the `max_conn` name, the permit is held for the
 ///   duration of a request (not a TCP connection), so it bounds in-flight
-///   requests, not open connections. It applies over HTTPS exactly as over
-///   plain HTTP, since both serve the same router.
+///   requests, not open connections: [`crate::http_serve::Door`] bounds
+///   those. It applies over HTTPS exactly as over plain HTTP, since both
+///   serve the same router.
 ///
 /// # Errors
 ///
@@ -1526,7 +1517,7 @@ pub async fn serve_on(
 
     // Wrap with an in-flight-request limiter if the cap is enabled. The
     // semaphore permit is held for the whole request, so it bounds requests
-    // in flight, not open TCP connections.
+    // in flight; `http_serve` bounds the open TCP connections.
     let router = if max_inflight > 0 {
         let inflight_limiter = Arc::new(tokio::sync::Semaphore::new(max_inflight as usize));
         tracing::info!("API server max in-flight requests: {}", max_inflight);
@@ -1554,7 +1545,11 @@ pub async fn serve_on(
     // limiter, the in-flight cap or any handler sees it.
     let router = with_host_allowlist(router, hosts);
 
-    serve_router(listener, router).await
+    let door = crate::http_serve::Door::of(
+        crate::listener_drops::Listener::Api,
+        usize::try_from(max_inflight).unwrap_or(usize::MAX),
+    );
+    serve_router(listener, router, door).await
 }
 
 /// `router` behind the `Host` allowlist: a request whose `Host` is not on
@@ -1602,138 +1597,27 @@ pub fn with_host_allowlist(router: Router, hosts: HostAllowlist) -> Router {
 
 /// Serve `router` on `listener`, over TLS when the listener carries a TLS
 /// configuration, with the peer's `SocketAddr` as `ConnectInfo` either way —
-/// the rate limiter and the loopback checks key on it.
+/// the rate limiter and the loopback checks key on it. The REST API and the
+/// fleet center serve through here, within the limits of `door`.
 ///
 /// # Errors
 ///
-/// `crate::Error::Server` if the listener cannot be registered with tokio or
-/// the server fails.
+/// `crate::Error::Server` if the listener cannot be registered with tokio.
 ///
 /// # Side effects
 ///
-/// Logs the bound address, then serves until shutdown.
+/// Logs the bound address, then serves until the future is dropped.
 pub(crate) async fn serve_router(
     listener: ApiListener,
     router: Router,
+    door: crate::http_serve::Door,
 ) -> Result<(), crate::Error> {
     let ApiListener { tcp, tls } = listener;
-    // Outermost: an answer any layer or route gives before the body is read
-    // ends the connection cleanly (the REST API, its console, and the fleet
-    // center, which serves through here too).
-    let router = crate::early_answer::close_after_early_answers(router);
     let listener = tokio::net::TcpListener::from_std(tcp)
         .map_err(|e| crate::Error::Server(format!("failed to register the API listener: {e}")))?;
     log_listening(&listener, tls.is_some());
-
-    let served = match tls {
-        None => {
-            axum::serve(
-                listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .await
-        }
-        // The peer address and the verified client certificate, if any,
-        // reach handlers through `into_tls_service`.
-        Some(config) => {
-            let tls_listener = api_tls_listener(listener, config)?;
-            axum::serve(tls_listener, crate::tls_listener::into_tls_service(router)).await
-        }
-    };
-    served.map_err(|e| crate::Error::Server(format!("API server error: {e}")))
-}
-
-/// [`serve_router`] for a listener that must not wait on a slow client: a
-/// connection whose request line and headers have not all arrived within
-/// `header_timeout` is closed, while it is idle between requests too. The
-/// fleet center serves through here; `axum::serve` has no such bound.
-///
-/// Each request carries `ConnectInfo<SocketAddr>` and, over HTTPS with a
-/// verified client certificate, a [`crate::tls_listener::ClientIdentity`],
-/// as through [`serve_router`]. HTTP/1.1 only, as there.
-///
-/// # Errors
-///
-/// `crate::Error::Server` if the listener cannot be registered with tokio or
-/// the TLS listener cannot start.
-///
-/// # Side effects
-///
-/// Logs the bound address, then accepts until the future is dropped.
-pub(crate) async fn serve_router_timed(
-    listener: ApiListener,
-    router: Router,
-    header_timeout: std::time::Duration,
-) -> Result<(), crate::Error> {
-    let ApiListener { tcp, tls } = listener;
-    let router = crate::early_answer::close_after_early_answers(router);
-    let listener = tokio::net::TcpListener::from_std(tcp)
-        .map_err(|e| crate::Error::Server(format!("failed to register the API listener: {e}")))?;
-    log_listening(&listener, tls.is_some());
-    match tls {
-        None => loop {
-            match listener.accept().await {
-                Ok((io, addr)) => serve_timed_connection(io, addr, None, &router, header_timeout),
-                Err(e) => accept_failed(&e).await,
-            }
-        },
-        Some(config) => {
-            let mut tls_listener = api_tls_listener(listener, config)?;
-            loop {
-                let (io, addr) = axum::serve::Listener::accept(&mut tls_listener).await;
-                let client = crate::tls_listener::verified_client(&io);
-                serve_timed_connection(io, addr, client, &router, header_timeout);
-            }
-        }
-    }
-}
-
-/// After a failed `accept`: wait a second when the process is out of file
-/// descriptors or memory, as `axum::serve` does, so the loop does not spin;
-/// a failure of one connection is passed over.
-async fn accept_failed(e: &std::io::Error) {
-    use std::io::ErrorKind;
-    if !matches!(
-        e.kind(),
-        ErrorKind::ConnectionRefused | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
-    ) {
-        tracing::warn!("API listener: accept failed: {e}; trying again in a second");
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-}
-
-/// Serve one connection of [`serve_router_timed`] on a task of its own.
-fn serve_timed_connection<I>(
-    io: I,
-    addr: SocketAddr,
-    client: Option<crate::tls_listener::ClientIdentity>,
-    router: &Router,
-    header_timeout: std::time::Duration,
-) where
-    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let router = router.clone();
-    let service = hyper::service::service_fn(
-        move |mut request: axum::http::Request<hyper::body::Incoming>| {
-            request
-                .extensions_mut()
-                .insert(axum::extract::ConnectInfo(addr));
-            if let Some(client) = &client {
-                request.extensions_mut().insert(client.clone());
-            }
-            tower::ServiceExt::oneshot(router.clone(), request.map(axum::body::Body::new))
-        },
-    );
-    tokio::spawn(async move {
-        let served = hyper::server::conn::http1::Builder::new()
-            .timer(hyper_util::rt::TokioTimer::new())
-            .header_read_timeout(header_timeout)
-            .serve_connection(hyper_util::rt::TokioIo::new(io), service)
-            .await;
-        if let Err(e) = served {
-            tracing::debug!("API connection from {addr} ended: {e}");
-        }
-    });
+    crate::http_serve::serve(door, listener, tls, router, std::future::pending()).await;
+    Ok(())
 }
 
 /// Log what the REST API listener serves and the address it is bound to.
@@ -1751,25 +1635,6 @@ fn log_listening(listener: &tokio::net::TcpListener, serves_tls: bool) {
         Ok(addr) => tracing::info!("REST API listening on {}", addr),
         Err(_) => tracing::info!("REST API listening"),
     }
-}
-
-/// Wrap the REST API's TCP listener in the TLS accept loop.
-///
-/// # Errors
-///
-/// `crate::Error::Server` when the TLS listener cannot start.
-fn api_tls_listener(
-    listener: tokio::net::TcpListener,
-    config: Arc<rustls::ServerConfig>,
-) -> Result<TlsListener, crate::Error> {
-    TlsListener::new(
-        "API TLS",
-        listener,
-        config,
-        API_TLS_HANDSHAKE_TIMEOUT,
-        API_TLS_MAX_HANDSHAKES,
-    )
-    .map_err(|e| crate::Error::Server(format!("failed to start the API TLS listener: {e}")))
 }
 
 // ── Auth + rate-limit helpers ───────────────────────────────────────
@@ -3794,7 +3659,7 @@ async fn get_live_call_events(
         (status = 400, description = "Not a WebSocket upgrade request.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one without the `audio` scope.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 404, description = "No rule has `live_audio = true`, or none matches a call with that Call-ID.", body = schema::ProblemJson, content_type = "application/problem+json"),
-        (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second, or 32 live-audio WebSockets are open already.", body = schema::ProblemJson, content_type = "application/problem+json"),
     )
 )]
 async fn get_call_audio(
@@ -3842,8 +3707,15 @@ async fn get_call_audio(
                 .to_owned(),
         ));
     };
+    let Ok(place) = AUDIO_SOCKETS.try_acquire() else {
+        return Err(Problem::detailed(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{MAX_AUDIO_SOCKETS} clients listen already, the most sipnab serves at once."),
+        ));
+    };
     let on_upgrade = hyper::upgrade::on(&mut request);
     tokio::spawn(async move {
+        let _place = place;
         if let Ok(upgraded) = on_upgrade.await {
             serve_call_audio(hyper_util::rt::TokioIo::new(upgraded), &state, &call_id).await;
         }
@@ -3859,6 +3731,17 @@ async fn get_call_audio(
         .body(axum::body::Body::empty())
         .map_err(|e| Problem::detailed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
+
+/// The most live audio sockets open at once. Each looks at the call and
+/// decodes its audio many times a second on the servers' one thread, so
+/// without a bound the listeners slow every other request. More people than
+/// this do not listen to the calls of one instance.
+#[cfg(feature = "vcon")]
+const MAX_AUDIO_SOCKETS: usize = 32;
+
+/// The places of the live audio sockets.
+#[cfg(feature = "vcon")]
+static AUDIO_SOCKETS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_AUDIO_SOCKETS);
 
 #[cfg(feature = "vcon")]
 /// One stream the audio route follows.
@@ -3974,7 +3857,8 @@ fn audio_pass(
 
 #[cfg(feature = "vcon")]
 /// Send `call_id`'s audio on `socket` until the call ends or the client
-/// closes.
+/// closes. A client that takes none of it ends the socket too: the writes
+/// fail once [`crate::http_serve::WRITE_STALL_TIMEOUT`] has passed.
 async fn serve_call_audio<S>(mut socket: S, state: &ApiState, call_id: &str)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -4188,7 +4072,15 @@ async fn post_vcon_validate(
     // vcon feature, as this route is. The answer is the one
     // `--vcon-validate` prints.
     use crate::output::query::vcon_validate::{NotValidated, validate_bytes};
-    validate_bytes(&bytes).map(Json).map_err(|refusal| {
+    let checked = crate::output::vcon_analysis::off_the_server_thread(move || {
+        validate_bytes(
+            &bytes,
+            crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES,
+        )
+    })
+    .await
+    .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?;
+    checked.map(Json).map_err(|refusal| {
         let status = match refusal {
             NotValidated::NotJson | NotValidated::NotObject => StatusCode::BAD_REQUEST,
             NotValidated::Unopened(_) | NotValidated::Critical(_) => {
@@ -4248,8 +4140,12 @@ async fn post_vcon_analyze(
 
     let bytes = vcon_body(request).await?;
     let limit = resolve_page_limit(params.limit, state.max_rows);
-    let analysis = crate::output::vcon_analysis::analyze_bytes(&bytes, limit)
-        .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let analysis = crate::output::vcon_analysis::off_the_server_thread(move || {
+        crate::output::vcon_analysis::analyze_bytes(&bytes, limit)
+    })
+    .await
+    .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e.to_string()))?;
     Ok(Json(analysis))
 }
 
@@ -9119,6 +9015,7 @@ struct HepDoc;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// The audio socket announces a G.729.1 stream with what its audio is:
     /// the core layer decoded as G.729, at the bit rates of the frames
@@ -11113,6 +11010,68 @@ mod tests {
         Ok(())
     }
 
+    /// A small gzip that inflates past what a client may have sipnab open is
+    /// refused on both routes, before anything reads the JSON in it.
+    #[cfg(feature = "vcon")]
+    #[tokio::test]
+    async fn a_vcon_that_inflates_past_the_request_limit_is_refused() -> Result<(), TestError> {
+        use crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES;
+        use std::io::Write as _;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gzip.write_all(br#"{"vcon":"0.4.0","parties":[""#)?;
+        let filler = vec![b'a'; 64 * 1024];
+        for _ in 0..MAX_REQUEST_CONTAINER_BYTES / filler.len() as u64 {
+            gzip.write_all(&filler)?;
+        }
+        gzip.write_all(br#""]}"#)?;
+        let body = gzip.finish()?;
+        assert!(body.len() < 128 * 1024, "{} bytes", body.len());
+        for (uri, status) in [
+            ("/v1/vcon/validate", StatusCode::UNPROCESSABLE_ENTITY),
+            ("/v1/vcon/analyze", StatusCode::OK),
+        ] {
+            let mut request = test_post(uri, "")?;
+            *request.body_mut() = Body::from(body.clone());
+            request.headers_mut().insert(
+                "content-type",
+                axum::http::HeaderValue::from_static("application/vcon+gzip"),
+            );
+            let resp = build_router(make_state())
+                .oneshot(request)
+                .await
+                .map_err(|e| format!("oneshot: {e:?}"))?;
+            assert_eq!(resp.status(), status, "{uri}");
+            let answer = body_to_string(resp.into_body()).await?;
+            assert!(
+                answer.contains("inflates to more than 8388608 bytes"),
+                "{uri}: {answer}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The servers share one thread, so a container is opened on another: the
+    /// route gives the thread back before it has its answer.
+    #[cfg(feature = "vcon")]
+    #[tokio::test]
+    async fn a_vcon_is_opened_off_the_server_thread() -> Result<(), TestError> {
+        let filler = "[0,0],".repeat(100_000);
+        let container = format!(r#"{{"vcon":"0.4.0","parties":[],"x":[{filler}0]}}"#);
+        for uri in ["/v1/vcon/validate", "/v1/vcon/analyze"] {
+            let route = build_router(make_state()).oneshot(test_post(uri, &container)?);
+            tokio::pin!(route);
+            let answered_at_once = tokio::select! {
+                biased;
+                _ = route.as_mut() => true,
+                () = std::future::ready(()) => false,
+            };
+            assert!(!answered_at_once, "{uri} held the thread");
+            let resp = route.await.map_err(|e| format!("oneshot: {e:?}"))?;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        }
+        Ok(())
+    }
+
     /// `POST /v1/vcon/analyze` answers exactly what the shared analysis
     /// answers, which is what the MCP `analyze_vcon` tool answers too: one
     /// function behind both surfaces, held to it on each side.
@@ -12755,34 +12714,6 @@ mod tests {
         Ok(())
     }
 
-    /// `local_addr` reports the address the TLS listener actually bound, so a
-    /// port-0 bind can be discovered through axum like a plain TCP listener.
-    #[tokio::test]
-    async fn the_tls_listener_reports_the_address_it_bound() -> Result<(), TestError> {
-        use axum::serve::Listener as _;
-        let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
-        let (_ca, cert, key) = tls_pki(dir.path(), "addr")?;
-        let config = api_tls_config(&tls_server_config(Some(&cert), Some(&key)))
-            .map_err(|e| format!("a matching pair loads: {e:?}"))?
-            .ok_or("TLS is configured")?;
-        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .map_err(|e| format!("bind: {e:?}"))?;
-        let bound = tcp
-            .local_addr()
-            .map_err(|e| format!("bound address: {e:?}"))?;
-        let listener = TlsListener::new("API TLS", tcp, config, Duration::from_secs(1), 4)
-            .map_err(|e| format!("the listener starts: {e:?}"))?;
-        assert_eq!(
-            listener
-                .local_addr()
-                .map_err(|e| format!("local_addr: {e:?}"))?,
-            bound
-        );
-        assert_ne!(bound.port(), 0, "port 0 must resolve to the real port");
-        Ok(())
-    }
-
     #[test]
     fn api_tls_refuses_a_cert_without_a_key() -> Result<(), TestError> {
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
@@ -13029,7 +12960,8 @@ mod tests {
         // echo exists only in this test.
         let router = Router::new()
             .fallback(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.to_string() });
-        let server = tokio::spawn(serve_router(listener, router));
+        let door = crate::http_serve::Door::of(crate::listener_drops::Listener::Api, 0);
+        let server = tokio::spawn(serve_router(listener, router, door));
         let (status, body, me) =
             tokio::task::spawn_blocking(move || https_exchange(addr, "/peer", &ca))
                 .await
@@ -13053,7 +12985,8 @@ mod tests {
         let (listener, ca) = tls_listener_for_test(dir.path())?;
         let addr = listener.local_addr().map_err(|e| format!("bound: {e:?}"))?;
         let router = Router::new().fallback(|| async { "ok" });
-        let server = tokio::spawn(serve_router(listener, router));
+        let door = crate::http_serve::Door::of(crate::listener_drops::Listener::Api, 0);
+        let server = tokio::spawn(serve_router(listener, router, door));
         let (plain, (status, body, _)) =
             tokio::task::spawn_blocking(move || -> Result<_, String> {
                 use std::io::{Read, Write};
@@ -13087,20 +13020,18 @@ mod tests {
     /// handshake runs inside `accept`, where the silent peer holds it.
     #[tokio::test(flavor = "multi_thread")]
     async fn api_tls_a_silent_client_does_not_stall_the_listener() -> Result<(), TestError> {
-        use axum::serve::Listener as _;
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
         let (listener, ca) = tls_listener_for_test(dir.path())?;
         let addr = listener.local_addr().map_err(|e| format!("bound: {e:?}"))?;
         let ApiListener { tcp, tls } = listener;
         let tcp = tokio::net::TcpListener::from_std(tcp).map_err(|e| format!("register: {e:?}"))?;
         let mut tls_listener = TlsListener::new(
-            "API TLS",
+            crate::listener_drops::Listener::Api,
             tcp,
             tls.ok_or("TLS configured")?,
             Duration::from_secs(10),
-            API_TLS_MAX_HANDSHAKES,
-        )
-        .map_err(|e| format!("listener: {e:?}"))?;
+            crate::tls_listener::MAX_HANDSHAKES,
+        );
         let _silent =
             std::net::TcpStream::connect(addr).map_err(|e| format!("silent connect: {e:?}"))?;
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -13197,13 +13128,12 @@ mod tests {
         let ApiListener { tcp, tls } = listener;
         let tcp = tokio::net::TcpListener::from_std(tcp).map_err(|e| format!("register: {e:?}"))?;
         let _tls_listener = TlsListener::new(
-            "API TLS",
+            crate::listener_drops::Listener::Api,
             tcp,
             tls.ok_or("TLS configured")?,
             HANDSHAKE,
-            API_TLS_MAX_HANDSHAKES,
-        )
-        .map_err(|e| format!("listener: {e:?}"))?;
+            crate::tls_listener::MAX_HANDSHAKES,
+        );
         let (outcome, open_for) = silent_client(addr).await?;
         assert!(
             server_closed(&outcome),
@@ -13235,13 +13165,12 @@ mod tests {
         let ApiListener { tcp, tls } = listener;
         let tcp = tokio::net::TcpListener::from_std(tcp).map_err(|e| format!("register: {e:?}"))?;
         let _tls_listener = TlsListener::new(
-            "API TLS",
+            crate::listener_drops::Listener::Api,
             tcp,
             tls.ok_or("TLS configured")?,
             Duration::from_secs(3600),
             1,
-        )
-        .map_err(|e| format!("listener: {e:?}"))?;
+        );
         let holder =
             std::net::TcpStream::connect(addr).map_err(|e| format!("holder connect: {e:?}"))?;
         let (outcome, open_for) = silent_client(addr).await?;

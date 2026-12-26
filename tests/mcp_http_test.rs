@@ -57,6 +57,32 @@ fn http_mcp_loopback_no_auth_initialize_succeeds() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A request that declares a body past the documented 2 MiB gets its 413
+/// before it sends any of it.
+#[test]
+fn http_mcp_refuses_a_body_past_two_mebibytes() -> Result<(), TestError> {
+    use std::io::{Read as _, Write as _};
+    let (child, addr) =
+        spawn_http(&["--mcp-bind", "127.0.0.1:0"])?.ok_or("the server did not start")?;
+    let mut sock = std::net::TcpStream::connect(&addr)?;
+    sock.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    write!(
+        sock,
+        "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+         Accept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n",
+        2 * 1024 * 1024 + 1
+    )?;
+    let mut status = [0u8; 12];
+    sock.read_exact(&mut status)?;
+    assert_eq!(
+        std::str::from_utf8(&status)?,
+        "HTTP/1.1 413",
+        "one byte past the limit"
+    );
+    shutdown(child);
+    Ok(())
+}
+
 /// With `--mcp-token` set: missing and wrong bearer tokens get 401, the
 /// correct token gets 200 on `initialize`.
 #[test]

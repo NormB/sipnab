@@ -32,37 +32,6 @@ pub const UNTRUSTED_CLOSE: &str = "⟦/untrusted-capture-data⟧";
 /// fence cannot be forged.
 const FENCE_CHARS: [char; 2] = ['⟦', '⟧'];
 
-/// Unicode bidirectional formatting controls, removed from every fenced
-/// payload.
-///
-/// `char::is_control` does not cover these: they are general category `Cf`
-/// (format), not `Cc`. They are still a structure attack, and a worse-behaved
-/// one than a newline — U+202E RIGHT-TO-LEFT OVERRIDE reorders the glyphs
-/// AROUND it, so a sender can make a rendered transcript display the closing
-/// marker somewhere other than where it is, or make the fenced run read in an
-/// order the bytes do not have. That is the "Trojan Source" shape, applied to
-/// an agent transcript instead of to source code: what a human reviewer reads
-/// while auditing what the agent was told stops matching what the agent was
-/// told.
-///
-/// Nothing in SIP needs them. RFC 3261 header values are `UTF-8` text, and a
-/// display name that renders correctly without a directional override renders
-/// correctly with it removed.
-const BIDI_CONTROLS: [char; 12] = [
-    '\u{061C}', // ARABIC LETTER MARK
-    '\u{200E}', // LEFT-TO-RIGHT MARK
-    '\u{200F}', // RIGHT-TO-LEFT MARK
-    '\u{202A}', // LEFT-TO-RIGHT EMBEDDING
-    '\u{202B}', // RIGHT-TO-LEFT EMBEDDING
-    '\u{202C}', // POP DIRECTIONAL FORMATTING
-    '\u{202D}', // LEFT-TO-RIGHT OVERRIDE
-    '\u{202E}', // RIGHT-TO-LEFT OVERRIDE
-    '\u{2066}', // LEFT-TO-RIGHT ISOLATE
-    '\u{2067}', // RIGHT-TO-LEFT ISOLATE
-    '\u{2068}', // FIRST STRONG ISOLATE
-    '\u{2069}', // POP DIRECTIONAL ISOLATE
-];
-
 /// Longest a capture-derived FIELD may be once fenced, in bytes.
 ///
 /// # Why a field is capped at all
@@ -99,14 +68,15 @@ pub const MAX_FIELD_BYTES: usize = 256;
 /// spelling of "there was more" rather than two a reader has to learn.
 const TRUNCATION_MARKER: &str = "…[truncated]";
 
-/// True when `c` must not survive into a fenced payload under any mode.
-///
-/// Control characters and the bidi formatting set. Neither carries meaning in
-/// a SIP header value, and both let a payload act on the structure of the
-/// document it is quoted inside rather than merely sit in it.
-fn is_hostile_control(c: char) -> bool {
-    c.is_control() || BIDI_CONTROLS.contains(&c)
-}
+// What must not survive into a fenced payload under any mode: control
+// characters and the bidi formatting set. Neither carries meaning in a SIP
+// header value, and both let a payload act on the structure of the document it
+// is quoted inside rather than merely sit in it. A bidi override moves the
+// glyphs around it, so it can show the closing marker somewhere other than
+// where it is.
+#[cfg(test)]
+use crate::text::BIDI_CONTROLS;
+use crate::text::is_hostile_control;
 
 /// Flatten the two fence characters so a payload cannot forge a marker.
 fn flatten_fence_chars(c: char) -> char {

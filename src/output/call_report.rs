@@ -59,11 +59,15 @@ pub fn generate_call_report(
     format: ReportFormat,
     delay: crate::rtp::quality::MosDelay<'_>,
 ) -> String {
-    match format {
+    // The text forms quote captured headers, and are read on a terminal.
+    let text = match format {
+        ReportFormat::Json => {
+            return super::json::dialog_to_json(dialog, streams, diagnosis, delay);
+        }
         ReportFormat::Text => generate_text_report(dialog, streams, diagnosis, delay),
-        ReportFormat::Json => super::json::dialog_to_json(dialog, streams, diagnosis, delay),
         ReportFormat::Markdown => generate_markdown_report(dialog, streams, diagnosis, delay),
-    }
+    };
+    crate::text::terminal_block(&text).into_owned()
 }
 
 // ── Media quality rendering ──────────────────────────────────────────

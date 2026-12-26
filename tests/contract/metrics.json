@@ -176,6 +176,13 @@
       ],
       "type": "counter"
     },
+    "sipnab_listener_connections_dropped_total": {
+      "labels": [
+        "listener",
+        "reason"
+      ],
+      "type": "counter"
+    },
     "sipnab_loss_percent": {
       "labels": [],
       "type": "histogram"

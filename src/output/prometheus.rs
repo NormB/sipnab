@@ -438,8 +438,21 @@ pub struct PrometheusMetrics {
     /// `--tls-profile approved` does not offer. No series names a peer, for
     /// the reason [`Self::hep_listener`] gives; the log does.
     pub tls_unapproved: Vec<TlsUnapprovedUse>,
+    /// The connections this run's HTTP listeners closed on their own account.
+    pub listener_drops: Vec<ListenerDrops>,
     /// When the certificates of this run's TLS listeners expire.
     pub tls_certificates: Vec<TlsCertificateExpiry>,
+}
+
+/// The connections one listener closed on its own account for one reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListenerDrops {
+    /// `api`, `mcp`, `fleet` or `metrics`.
+    pub listener: &'static str,
+    /// `full`, `slow` or `stalled`.
+    pub reason: &'static str,
+    /// How many since the process started.
+    pub count: u64,
 }
 
 /// The end of what one TLS listener serves: of the certificate that expires
@@ -740,6 +753,8 @@ impl PrometheusMetrics {
                 feature = "g729"
             ))]
             tls_unapproved: crate::tls_files::unapproved::uses(),
+            #[cfg(any(feature = "api", feature = "metrics"))]
+            listener_drops: crate::listener_drops::rows(),
             #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
             tls_certificates: crate::tls_files::expiry::left(chrono::Utc::now()),
             ..Self::default()
@@ -1161,6 +1176,7 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     }
 
     write_tls_unapproved(&mut out, &metrics.tls_unapproved);
+    write_listener_drops(&mut out, &metrics.listener_drops);
     write_tls_certificates(&mut out, &metrics.tls_certificates);
 
     // The `--hep-send` exporter, when this run has one: what it delivered and
@@ -1630,6 +1646,29 @@ fn write_tls_unapproved(out: &mut String, uses: &[TlsUnapprovedUse]) {
             "sipnab_tls_unapproved_last_use_timestamp_seconds{{direction=\"{}\",\
              algorithm=\"{}\"}} {}",
             u.direction, u.algorithm, u.last_use
+        );
+    }
+    out.push('\n');
+}
+
+/// The connections the HTTP listeners closed on their own account. Nothing
+/// while there is none.
+fn write_listener_drops(out: &mut String, drops: &[ListenerDrops]) {
+    if drops.is_empty() {
+        return;
+    }
+    write_help_type(
+        out,
+        "sipnab_listener_connections_dropped_total",
+        "Connections an HTTP listener closed because it was full, or because the client was too \
+         slow to ask or to read the answer",
+        "counter",
+    );
+    for d in drops {
+        let _ = writeln!(
+            out,
+            "sipnab_listener_connections_dropped_total{{listener=\"{}\",reason=\"{}\"}} {}",
+            d.listener, d.reason, d.count
         );
     }
     out.push('\n');
@@ -2289,6 +2328,31 @@ mod tests {
             out.contains(&format!(
                 "# TYPE {NAME} gauge\n{NAME}{{direction=\"inbound\",algorithm=\"X25519\"}} \
                  1798012800\n"
+            )),
+            "{out}"
+        );
+    }
+
+    /// The counter of the connections the listeners closed: a series for each
+    /// listener and reason, and no family while there is none.
+    #[test]
+    fn a_connection_a_listener_closed_scrapes_its_reason() {
+        const NAME: &str = "sipnab_listener_connections_dropped_total";
+        assert!(
+            !format_metrics(&PrometheusMetrics::default()).contains(NAME),
+            "no series before a connection is dropped"
+        );
+        let out = format_metrics(&PrometheusMetrics {
+            listener_drops: vec![ListenerDrops {
+                listener: "api",
+                reason: "slow",
+                count: 3,
+            }],
+            ..PrometheusMetrics::default()
+        });
+        assert!(
+            out.contains(&format!(
+                "# TYPE {NAME} counter\n{NAME}{{listener=\"api\",reason=\"slow\"}} 3\n"
             )),
             "{out}"
         );

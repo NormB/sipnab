@@ -2599,3 +2599,78 @@ fn run_end_sighup_ends_a_serving_run_with_129() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+// ── Captured text on the terminal ──────────────────────────────────────────
+
+/// Escape sequences, C1 controls, lone CRs and bidi overrides that a sender
+/// put in a header, a reason phrase or a body reach no text output as they
+/// are: each would drive the terminal the output is read on.
+#[test]
+fn no_text_output_passes_a_senders_control_characters_on() -> Result<(), TestError> {
+    const CALLER: [u8; 4] = [192, 0, 2, 1];
+    const CALLEE: [u8; 4] = [192, 0, 2, 2];
+    /// Each character that acts on a terminal, among text that must survive.
+    const HOSTILE: &str = "p\u{1b}]0;q\u{7}r\u{9b}2Js\u{202e}t\ru\u{8}v";
+    let headers = |cseq: &str| {
+        format!(
+            "Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK1\r\n\
+             From: \"{HOSTILE}\" <sip:{HOSTILE}@example.com>;tag=1\r\n\
+             To: <sip:bob@example.com>;tag=2\r\nCall-ID: id-{HOSTILE}\r\n\
+             CSeq: 1 {cseq}\r\nUser-Agent: {HOSTILE}\r\n"
+        )
+    };
+    let body = format!("one {HOSTILE}\r\ntwo\r\n");
+    let invite = format!(
+        "INVITE sip:bob@example.com SIP/2.0\r\n{}Content-Type: text/plain\r\n\
+         Content-Length: {}\r\n\r\n{body}",
+        headers("INVITE"),
+        body.len()
+    );
+    let refusal = format!(
+        "SIP/2.0 486 {HOSTILE}\r\n{}Content-Length: 0\r\n\r\n",
+        headers("INVITE")
+    );
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hostile.pcap");
+    write_pcap(
+        &path,
+        &[
+            udp_frame(CALLER, CALLEE, 5060, 5060, invite.as_bytes()),
+            udp_frame(CALLEE, CALLER, 5060, 5060, refusal.as_bytes()),
+        ],
+    )?;
+    let path = path.to_str().ok_or("a UTF-8 path")?;
+    let call_id = format!("id-{HOSTILE}");
+    for args in [
+        &[][..],
+        &["--show-empty"],
+        &["--text-dump"],
+        &["--group-by", "call-id"],
+        &["--no-cli-print", "--report"],
+        &["--no-cli-print", "--report", "--markdown"],
+        &["--no-cli-print", "--analyze"],
+        &["--no-cli-print", "--lint"],
+        &["--call-report", &call_id],
+        &["--call-report", &call_id, "--markdown"],
+    ] {
+        let run = sipnab(&[&["-N", "-I", path], args].concat())?;
+        assert!(!run.stdout.is_empty(), "{args:?}: {}", run.dump());
+        for (stream, text) in [("stdout", &run.stdout), ("stderr", &run.stderr)] {
+            let shown = text.replace("\r\n", "\n");
+            let bad = shown
+                .chars()
+                .find(|c| (c.is_control() && !matches!(c, '\n' | '\t')) || *c == '\u{202e}');
+            assert_eq!(bad, None, "{args:?} on {stream}: {shown:?}");
+        }
+    }
+    // The text around them is kept, line ends of the message included.
+    let run = sipnab(&["-N", "-I", path])?;
+    assert!(
+        run.stdout.contains(
+            "one p\u{fffd}]0;q\u{fffd}r\u{fffd}2Js\u{fffd}t\u{fffd}u\u{fffd}v\r\ntwo\r\n"
+        ),
+        "{:?}",
+        run.stdout
+    );
+    Ok(())
+}

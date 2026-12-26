@@ -587,6 +587,17 @@ The base URL is whatever you pass to `--api` (e.g., `https://127.0.0.1:8080`).
 `--api-max-conn` (default `100`) caps the API requests handled at once. A
 request past it gets `503`. `0` removes the cap.
 
+sipnab also bounds the connections themselves:
+
+- It keeps at most 256 open at once, or `--api-max-conn` when that is more,
+  and at most a quarter of the files the process may open. It closes a
+  connection past that.
+- It closes a connection whose request line and headers take longer than 30
+  seconds, and one whose client takes no byte of an answer for 30 seconds. The
+  second holds for an event stream and a live-audio WebSocket too.
+
+`sipnab_listener_connections_dropped_total` counts these.
+
 The API refuses a request body larger than 1 MiB with HTTP 413. This applies on every route that reads one:
 
 - `POST /v1/persistence`
@@ -595,6 +606,8 @@ The API refuses a request body larger than 1 MiB with HTTP 413. This applies on 
 - `POST /v1/actions/revert`
 - `POST /v1/vcon/validate`
 - `POST /v1/vcon/analyze`
+
+On the two vCon routes a gzip container may also inflate to at most 8 MiB.
 
 A body over the limit, here 1.1 MB sent to `POST /v1/persistence`, answers:
 
@@ -2221,7 +2234,8 @@ The server answers:
 
 A Call-ID no
 `live_audio` rule matches, or that `--content-deny-header` withholds, is a
-`404`.
+`404`. sipnab keeps at most 32 of these sockets open at once, and answers one
+more with `503`.
 
 The handshake, with `curl`:
 
@@ -3267,7 +3281,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 68 Prometheus metrics. The listener that serves them is off
+sipnab exports 69 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.

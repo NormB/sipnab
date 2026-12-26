@@ -2504,7 +2504,7 @@ const MAX_NAMED_FAULTS: usize = 3;
 /// the store's to judge.
 fn own_check(bytes: &[u8]) -> Option<String> {
     use crate::output::query::vcon_validate::{NotValidated, validate_bytes};
-    let found = match validate_bytes(bytes) {
+    let found = match validate_bytes(bytes, crate::capture::vcon_input::MAX_CONTAINER_BYTES) {
         Ok(report) => report.errors,
         Err(e @ (NotValidated::NotJson | NotValidated::NotObject)) => {
             return Some(format!("it is not a vCon: {e}."));

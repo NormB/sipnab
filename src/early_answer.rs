@@ -14,7 +14,7 @@
 //! request fails (`SSLEOFError`, `RemoteDisconnected`).
 //!
 //! The REST API (its console included), the fleet center and MCP over HTTP
-//! run on hyper through `axum::serve`. hyper 1.x writes a server answer's
+//! run on hyper through `crate::http_serve`. hyper 1.x writes a server answer's
 //! head without `Connection: close` unless the service set that header
 //! (`proto/h1/role.rs`, `Server::encode`), and only after the head is
 //! written does its dispatcher see that the handler dropped the body: it

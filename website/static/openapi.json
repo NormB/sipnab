@@ -9857,7 +9857,7 @@
                 }
               }
             },
-            "description": "Over the per-source-IP rate limit of 100 requests per second."
+            "description": "Over the per-source-IP rate limit of 100 requests per second, or 32 live-audio WebSockets are open already."
           }
         },
         "security": [

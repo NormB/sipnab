@@ -17,7 +17,7 @@ use crate::capture::input_set::NamedSet;
 use crate::capture::{self, CaptureConfig, CaptureSource};
 use crate::cli::{self, Cli};
 use crate::config::{Config, LoadedConfig};
-use crate::output::stdout::{out, outln};
+use crate::output::stdout::{emit_text, out, outln};
 use crate::output::{ColorMode, EventExecEngine, OutputOptions};
 use crate::privilege;
 use crate::rtpengine::control::ControlClient;
@@ -1352,7 +1352,7 @@ pub fn resolve_planned_inputs(
             if e.is::<crate::capture::input_set::NoReadableCaptures>() {
                 let report = super::batch::unread_input_report(cli);
                 if !report.is_empty() {
-                    super::batch::write_stdout(&report);
+                    super::batch::write_stdout(&crate::text::terminal_block(&report));
                 }
             }
             return Err(PlanError {
@@ -2194,7 +2194,7 @@ fn reads_input_metadata_before_confinement(opened_up_front: bool, mode: &RunMode
 
 /// The soft and hard limits on open files for this process, or no limit
 /// when they cannot be read.
-fn open_file_limits() -> (u64, u64) {
+pub(crate) fn open_file_limits() -> (u64, u64) {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -3431,10 +3431,12 @@ fn print_relay_stat_names(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_stat_names(&names, src, r.label, r.obtained_at)
-        );
+        emit_text(&fmt::format_relay_stat_names(
+            &names,
+            src,
+            r.label,
+            r.obtained_at,
+        ));
     }
 }
 
@@ -3459,10 +3461,12 @@ fn print_relay_stat_values(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_statistics(&wire, r.label, r.obtained_at, fmt::FetchOrigin::Asked,)
-        );
+        emit_text(&fmt::format_relay_statistics(
+            &wire,
+            r.label,
+            r.obtained_at,
+            fmt::FetchOrigin::Asked,
+        ));
     }
 }
 
@@ -3791,10 +3795,12 @@ fn print_relay_comparison(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_comparison(comparison, r.call_id, r.label, r.obtained_at)
-        );
+        emit_text(&fmt::format_relay_comparison(
+            comparison,
+            r.call_id,
+            r.label,
+            r.obtained_at,
+        ));
     }
 }
 
