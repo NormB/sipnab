@@ -484,8 +484,9 @@ the run used.
     end.
 
   The center keeps at most 4096 connections open (`MAX_FLEET_CONNECTIONS`),
-  and at most three quarters of the files the process may open. It closes a
-  connection past that. A request's line and headers must arrive within 30
+  and at most three quarters of the files the process may open. One address,
+  loopback excepted, holds at most half of them. The center closes a
+  connection past either limit. A request's line and headers must arrive within 30
   seconds (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
   (`BODY_READ_TIMEOUT`, `408` past it). The center closes a connection whose
   peer takes no byte of an answer for 30 seconds (`WRITE_STALL_TIMEOUT`).
@@ -3757,7 +3758,7 @@ Name the center in a `sipnab fleet inventory` hosts file with an
 | `sipnab_fleet_center_filings_failed_total` | counter | Filings into the history store that failed |
 | `sipnab_fleet_center_alerts_firing{rule}` | gauge | Alerts that fire, by rule, at the last evaluation; one series per rule |
 | `sipnab_fleet_center_alert_exec_dropped_total` | counter | Alert changes `--alert-exec` was not run for |
-| `sipnab_fleet_center_connections_dropped_total{reason}` | counter | From 0.6.2 on: connections the center closed. `reason` is `full` (it had as many open as it keeps), `slow` (the TLS handshake or the headers took too long) or `stalled` (the peer took none of the answer) |
+| `sipnab_fleet_center_connections_dropped_total{reason}` | counter | From 0.6.2 on: connections the center closed. `reason` is `full` (it, or one address, had as many open as it keeps), `slow` (the TLS handshake or the headers took too long) or `stalled` (the peer took none of the answer) |
 | `sipnab_fleet_center_start_time_seconds` | gauge | When the center started serving, as Unix time |
 
 The center evaluates its [alert rules](#steps-to-send-rollups) every

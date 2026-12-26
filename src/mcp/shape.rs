@@ -76,7 +76,14 @@ const TRUNCATION_MARKER: &str = "…[truncated]";
 // where it is.
 #[cfg(test)]
 use crate::text::BIDI_CONTROLS;
-use crate::text::is_hostile_control;
+use crate::text::BIDI_MARKS;
+
+/// Whether `c` may not stand in a fenced payload: what a terminal does not
+/// show either, and the bidi marks. An agent needs none of them to read a
+/// name, and each moves the glyphs beside it, a marker's included.
+fn is_hostile_control(c: char) -> bool {
+    crate::text::is_hostile_control(c) || BIDI_MARKS.contains(&c)
+}
 
 /// Flatten the two fence characters so a payload cannot forge a marker.
 fn flatten_fence_chars(c: char) -> char {
@@ -790,7 +797,8 @@ mod injection_tests {
         ] {
             let out = fence_field(hostile);
             assert!(
-                !out.chars().any(|c| BIDI_CONTROLS.contains(&c)),
+                !out.chars()
+                    .any(|c| BIDI_CONTROLS.contains(&c) || BIDI_MARKS.contains(&c)),
                 "a bidi control survived, so what a reviewer SEES need not \
                  match what the agent was given: {out:?}"
             );

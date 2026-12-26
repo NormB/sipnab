@@ -81,11 +81,8 @@ pub fn truncate_columns(s: &str, max: usize) -> String {
 ///
 /// Nothing in SIP needs them. RFC 3261 header values are `UTF-8` text, and a
 /// display name that renders correctly without a directional override renders
-/// correctly with it removed.
-pub const BIDI_CONTROLS: [char; 12] = [
-    '\u{061C}', // ARABIC LETTER MARK
-    '\u{200E}', // LEFT-TO-RIGHT MARK
-    '\u{200F}', // RIGHT-TO-LEFT MARK
+/// correctly with it removed. [`BIDI_MARKS`] are not among them.
+pub const BIDI_CONTROLS: [char; 9] = [
     '\u{202A}', // LEFT-TO-RIGHT EMBEDDING
     '\u{202B}', // RIGHT-TO-LEFT EMBEDDING
     '\u{202C}', // POP DIRECTIONAL FORMATTING
@@ -95,6 +92,16 @@ pub const BIDI_CONTROLS: [char; 12] = [
     '\u{2067}', // RIGHT-TO-LEFT ISOLATE
     '\u{2068}', // FIRST STRONG ISOLATE
     '\u{2069}', // POP DIRECTIONAL ISOLATE
+];
+
+/// The Unicode bidirectional marks: each is a letter without a shape, of one
+/// direction. A Hebrew or Arabic name holds them in ordinary use, beside a
+/// digit or a parenthesis. They open nothing that text after them is in, so
+/// they cannot turn it round as [`BIDI_CONTROLS`] do.
+pub const BIDI_MARKS: [char; 3] = [
+    '\u{061C}', // ARABIC LETTER MARK
+    '\u{200E}', // LEFT-TO-RIGHT MARK
+    '\u{200F}', // RIGHT-TO-LEFT MARK
 ];
 
 /// Whether `c` acts on the text or the terminal around it instead of being
@@ -240,6 +247,20 @@ mod terminal_text_tests {
         assert!(
             matches!(terminal_line("Zoë <sip:z@x>"), Cow::Borrowed(_)),
             "a plain value was copied"
+        );
+    }
+
+    /// A Hebrew name with its marks is shown as it was sent; an override in
+    /// the same name is not.
+    #[test]
+    fn a_hebrew_or_arabic_name_keeps_its_marks() {
+        let name = "\u{200F}דנה (שיווק)\u{200F} \u{200E}12\u{200E} سارة\u{061C}";
+        assert_eq!(terminal_line(name), name, "a name is one value");
+        assert_eq!(terminal_block(name), name, "a name in a message");
+        assert_eq!(
+            terminal_line("\u{200F}דנה\u{202E}"),
+            "\u{200F}דנה\u{FFFD}",
+            "the override goes"
         );
     }
 

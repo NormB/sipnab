@@ -593,6 +593,10 @@ sipnab also bounds the connections themselves:
 - It keeps at most 256 open at once, or `--api-max-conn` when that is more,
   and at most a quarter of the files the process may open. It closes a
   connection past that.
+- One client address holds at most half of them. An IPv6 address counts as its
+  `/64`. Loopback has no such share, so a reverse proxy on the same machine can
+  use them all. For a proxy on another machine that needs more than 128
+  connections, set `--api-max-conn` to twice the number.
 - It closes a connection whose request line and headers take longer than 30
   seconds, and one whose client takes no byte of an answer for 30 seconds. The
   second holds for an event stream and a live-audio WebSocket too.

@@ -8437,7 +8437,7 @@ sipnab adds this to the line above when you did not give `--report`. `{finding}`
 
 The summary at the end of a run gives how many connections one of sipnab's HTTP listeners closed before the client had its answer. The first `{}` is the listener: `api`, `mcp`, `fleet` or `metrics`. The second is the number. `{why}` is one of three reasons:
 
-- It had as many connections open as it keeps. The [fault model](https://github.com/NormB/sipnab/blob/main/docs/fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
+- It had as many connections open as it keeps, or as it keeps for one address. The [fault model](https://github.com/NormB/sipnab/blob/main/docs/fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
 - The client did not send its request in time.
 - The client did not read what sipnab sent.
 

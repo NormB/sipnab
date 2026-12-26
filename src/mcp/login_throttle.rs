@@ -48,8 +48,10 @@
 //! takes `now`, so the tests step through a lockout without sleeping.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
+
+use crate::net::peer_key;
 
 /// Failed logins an address may make before its first lockout.
 ///
@@ -250,25 +252,16 @@ fn lockout_after(over: u32) -> Duration {
         .map_or(MAX_LOCKOUT, |d| d.min(MAX_LOCKOUT))
 }
 
-/// The address the throttle counts `ip` under: an IPv4-mapped address as
-/// IPv4, any other IPv6 address as its `/64` network address.
-fn peer_key(ip: IpAddr) -> IpAddr {
-    match ip.to_canonical() {
-        IpAddr::V4(v4) => IpAddr::V4(v4),
-        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
-    }
-}
-
 /// Kani proofs: the lockout arithmetic for every failure count, and the
 /// address reduction for every address. Run with `cargo kani --lib
 /// --features mcp-http`; see docs/internals/testing.md.
 #[cfg(kani)]
 mod proofs {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     use super::{
-        Duration, FIRST_LOCKOUT, FREE_FAILURES, IpAddr, Ipv6Addr, MAX_LOCKOUT, lockout_after,
-        lockout_for, peer_key,
+        Duration, FIRST_LOCKOUT, FREE_FAILURES, IpAddr, MAX_LOCKOUT, lockout_after, lockout_for,
+        peer_key,
     };
 
     /// For every failure count a `u32` holds: the first [`FREE_FAILURES`]
@@ -378,7 +371,7 @@ mod proofs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;

@@ -9,21 +9,22 @@
 //! every connection it is offered. A client that only opens connections then
 //! holds the file descriptors of the whole process, the capture's included.
 //! This loop bounds all three ([`HEADER_READ_TIMEOUT`],
-//! [`WRITE_STALL_TIMEOUT`], [`Door::connections`]) and counts what it closes
+//! [`WRITE_STALL_TIMEOUT`], [`Door::connections`]), lets one host hold half of
+//! the connections at most ([`Places`]), and counts what it closes
 //! ([`crate::listener_drops`]).
 //!
 //! HTTP/1.1 only, plain or over TLS through [`crate::tls_listener`].
 
-use std::future::Future;
-use std::net::SocketAddr;
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use parking_lot::Mutex;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::listener_drops::{Listener, Reason, note};
 use crate::tls_listener::{ClientIdentity, TlsListener, is_connection_error};
@@ -87,6 +88,85 @@ impl Door {
     }
 }
 
+/// The places of a listener: how many connections it has at once, and how
+/// many of them one host may hold.
+///
+/// Half of them for one host, so a client that takes all it can get leaves
+/// the other half to everyone else. A host is an address as
+/// [`crate::net::peer_key`] counts it. Loopback may hold them all: it
+/// is the reverse proxy on this machine, behind which every client has one
+/// address.
+pub(crate) struct Places {
+    /// Places there are.
+    most: usize,
+    /// Places in use.
+    taken: Mutex<Taken>,
+}
+
+/// The places in use, of [`Places`].
+#[derive(Default)]
+struct Taken {
+    /// All of them.
+    all: usize,
+    /// Those of each host that holds one, loopback left out.
+    by_host: HashMap<IpAddr, usize>,
+}
+
+/// One place of a listener, given back when it is dropped.
+pub(crate) struct Place {
+    /// Where it goes back to.
+    places: Arc<Places>,
+    /// The host it counts against; `None` for loopback.
+    host: Option<IpAddr>,
+}
+
+impl Places {
+    /// `most` places, all free.
+    pub(crate) fn new(most: usize) -> Arc<Self> {
+        Arc::new(Self {
+            most,
+            taken: Mutex::default(),
+        })
+    }
+
+    /// A place for `peer`, or `None` when none is free or its host holds
+    /// half of them.
+    pub(crate) fn take(self: &Arc<Self>, peer: IpAddr) -> Option<Place> {
+        let host = (!crate::net::is_loopback(peer)).then(|| crate::net::peer_key(peer));
+        let mut taken = self.taken.lock();
+        if taken.all >= self.most {
+            return None;
+        }
+        if let Some(host) = host {
+            let held = taken.by_host.get(&host).copied().unwrap_or(0);
+            if held >= (self.most / 2).max(1) {
+                return None;
+            }
+            taken.by_host.insert(host, held + 1);
+        }
+        taken.all += 1;
+        Some(Place {
+            places: Arc::clone(self),
+            host,
+        })
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut taken = self.places.taken.lock();
+        taken.all -= 1;
+        if let Some(host) = self.host
+            && let Some(held) = taken.by_host.get_mut(&host)
+        {
+            *held -= 1;
+            if *held == 0 {
+                taken.by_host.remove(&host);
+            }
+        }
+    }
+}
+
 /// A connection's byte stream, plain or TLS.
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
@@ -146,7 +226,7 @@ struct Held {
     /// Runs while a write waits for the client.
     stalled: Option<Pin<Box<tokio::time::Sleep>>>,
     /// The connection's place.
-    _place: OwnedSemaphorePermit,
+    _place: Place,
 }
 
 impl Held {
@@ -257,7 +337,7 @@ pub(crate) async fn serve(
         door.listener,
         door.connections
     );
-    let places = Arc::new(Semaphore::new(door.connections));
+    let places = Places::new(door.connections);
     let (stopping, stopped) = tokio::sync::watch::channel(false);
     // Closes when the last connection's task has ended.
     let (open, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
@@ -267,10 +347,11 @@ pub(crate) async fn serve(
             accepted = incoming.accept(door.listener) => accepted,
             () = stop.as_mut() => break,
         };
-        let Ok(place) = Arc::clone(&places).try_acquire_owned() else {
+        let Some(place) = places.take(peer.ip()) else {
             note(door.listener, Reason::Full);
             tracing::debug!(
-                "{:?} listener: {peer} closed, {} connections are open",
+                "{:?} listener: {peer} closed, no place is free for it: there are {}, \
+                 half of them for one address",
                 door.listener,
                 door.connections
             );
@@ -509,6 +590,48 @@ mod tests {
         assert!(closed("full") > before, "it is counted");
         drop(holder);
         served_in_the_end(addr).await
+    }
+
+    /// One host gets half of the places and no more, however it writes its
+    /// address, and the rest go to others. A place given back is free again.
+    #[test]
+    fn one_host_leaves_half_of_the_places_to_others() -> Result<(), TestError> {
+        let places = Places::new(4);
+        let take = |ip: &str| -> Result<_, TestError> { Ok(places.take(ip.parse()?)) };
+        let first = take("192.0.2.1")?.ok_or("a first place")?;
+        let _second = take("::ffff:192.0.2.1")?.ok_or("a second place")?;
+        assert!(take("192.0.2.1")?.is_none(), "one host holds its half");
+        let _other = take("2001:db8::1")?.ok_or("a place for another host")?;
+        let last = take("2001:db8::2")?.ok_or("the last place")?;
+        drop(first);
+        assert!(
+            take("2001:db8::3")?.is_none(),
+            "an IPv6 host is its /64, and it holds its half"
+        );
+        let back = take("192.0.2.1")?;
+        assert!(back.is_some(), "the place given back is free");
+        assert!(take("192.0.2.9")?.is_none(), "all places are taken");
+        drop((back, last));
+        assert!(take("192.0.2.9")?.is_some(), "a new host finds a place");
+        Ok(())
+    }
+
+    /// Loopback, where a reverse proxy brings every client, may take every
+    /// place. A listener with one place gives it to anybody.
+    #[test]
+    fn a_proxy_on_this_machine_may_take_every_place() -> Result<(), TestError> {
+        for ip in ["127.0.0.1", "::1", "::ffff:127.0.0.1"] {
+            let places = Places::new(4);
+            let held: Vec<_> = (0..5)
+                .map_while(|_| places.take(ip.parse().ok()?))
+                .collect();
+            assert_eq!(held.len(), 4, "{ip}");
+        }
+        assert!(
+            Places::new(1).take("192.0.2.1".parse()?).is_some(),
+            "half of one place is one place"
+        );
+        Ok(())
     }
 
     /// A client that asks for a large answer and reads none of it loses its

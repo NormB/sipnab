@@ -332,7 +332,7 @@ fails with "tool not found" in the middle of the workflow.
   the agent to distrust sipnab's own analysis too.
 - **Fence code points.** U+27E6 and U+27E7 carry no meaning in SIP, which makes
   rewriting them to ASCII `[` `]` before wrapping affordable.
-- **Bidi controls** (`BIDI_CONTROLS` in [`src/mcp/shape.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/shape.rs)) are Unicode category
+- **Bidi controls** (`BIDI_CONTROLS` and `BIDI_MARKS` in [`src/text.rs`](https://github.com/NormB/sipnab/blob/main/src/text.rs)) are Unicode category
   `Cf`, not `Cc`, so a control-only strip misses them. They are the "Trojan
   Source" shape aimed at an audit transcript.
 - **Bodies keep `\n` and `\t`.** An agent diagnosing one-way audio reads `a=`

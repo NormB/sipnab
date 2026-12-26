@@ -370,8 +370,9 @@ fn host_allowlist(bind: SocketAddr, extra_allowed_hosts: &[String]) -> Arc<HostA
 const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How long a client has to take its whole answer. A scrape is some hundred
-/// kilobytes, and Prometheus itself gives up after ten seconds by default.
-const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+/// kilobytes, and Prometheus itself gives up after ten seconds by default. A
+/// client that reads nothing holds a slot for this long.
+const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The most bytes of a request head, request line and header lines
 /// together, the endpoint reads. A scrape sends a few hundred. Without a

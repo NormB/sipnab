@@ -36,7 +36,9 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// Handshakes run off the accept path, one task each, so a silent client
 /// cannot stall anyone else's; this bounds how many such tasks a flood of
-/// connections can create. A connection arriving past it is closed at once.
+/// connections can create. A connection arriving past it is closed at once,
+/// and so is one of a host that has half of them
+/// ([`crate::http_serve::Places`]).
 pub const MAX_HANDSHAKES: usize = 256;
 
 /// The application protocols offered in the TLS handshake: `http/1.1` only.
@@ -95,7 +97,7 @@ impl TlsListener {
             tokio_rustls::TlsAcceptor::from(config),
             tx,
             handshake_timeout,
-            Arc::new(tokio::sync::Semaphore::new(max_handshakes)),
+            crate::http_serve::Places::new(max_handshakes),
         ));
         Self { ready, acceptor }
     }
@@ -461,7 +463,7 @@ async fn accept_tls(
         SocketAddr,
     )>,
     handshake_timeout: Duration,
-    slots: Arc<tokio::sync::Semaphore>,
+    slots: Arc<crate::http_serve::Places>,
 ) {
     let surface = listener.tls_surface();
     let mut look = tokio::time::interval(expiry::LOOK_EVERY);
@@ -486,9 +488,9 @@ async fn accept_tls(
                 continue;
             }
         };
-        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+        let Some(slot) = slots.take(peer.ip()) else {
             note(listener, Reason::Full);
-            tracing::debug!("{surface}: {peer} shed, handshake slots full");
+            tracing::debug!("{surface}: {peer} shed, no handshake slot is free for it");
             drop(socket);
             continue;
         };
