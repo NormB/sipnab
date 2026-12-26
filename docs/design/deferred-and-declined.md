@@ -615,10 +615,10 @@ the *action* — a `Finding` has no field saying whether a kill went out. The on
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
 ([`process_isolation.rs:299-311`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L299-L311)<!-- "/// The process-global send counters behind" -->,
-[`prometheus.rs:1395-1410`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1395-L1410)<!-- "let (raw, ephemeral)" -->), which count sends
+[`prometheus.rs:1419-1434`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1419-L1434)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
-([`prometheus.rs:385`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L385)<!-- "pub security_alerts_total:" -->) and formatted
-([`:1384-1388`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1384-L1388)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
+([`prometheus.rs:390`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L390)<!-- "pub security_alerts_total:" -->) and formatted
+([`:1408-1412`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1408-L1412)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
 own tests, so it renders empty in a live process.
 
 ### Why the ledger is deferred, which is not the same as "not now"

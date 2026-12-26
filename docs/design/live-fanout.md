@@ -232,8 +232,8 @@ distinguishable by instruments that already exist:
 
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total`
-([`prometheus.rs:1066`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1066)<!-- ""sipnab_capture_queue_depth_packets"," -->,
-[`:1078`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1078)<!-- ""sipnab_capture_backpressure_blocks_total"," -->) are the second and third rows'
+([`prometheus.rs:1090`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1090)<!-- ""sipnab_capture_queue_depth_packets"," -->,
+[`:1102`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1102)<!-- ""sipnab_capture_backpressure_blocks_total"," -->) are the second and third rows'
 instrument, fed from `CaptureMeter`
 ([`channel.rs:242-260`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L242-L260)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
 from a headless run — `start_servers` is called with `metrics: true` and the

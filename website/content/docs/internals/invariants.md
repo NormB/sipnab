@@ -320,8 +320,30 @@ The dialog store offers both policies explicitly:
 Other stores:
 
 - The stream store evicts oldest-out at `max_streams`.
-- TCP/IP reassembly caps entries, per-datagram size
-  and per-stream buffered bytes in [`reassembly.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/reassembly.rs).
+- TCP/IP reassembly caps entries, per-datagram size and fragments,
+  and per-stream buffered bytes and segments in [`reassembly.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/reassembly.rs).
+  - A stream at its ceiling behind a hole gives the hole up. A flush of the
+    data in order alone releases nothing there, and the ceiling did not hold.
+- A list inside one entry needs a cap as much as the table does. The table
+  bounds how many dialogs, sessions or fragments there are, and one peer can
+  feed one of them for as long as it likes.
+- Each fixed limit counts what it drops in `InputLimit`
+  ([`input_limits.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/input_limits.rs)), which the metric and
+  the capture quality line read.
+- The names of these limits, by file:
+  - `reassembly.rs`: `MAX_HELD_SEGMENTS` (1024) and
+    `MAX_FRAGMENTS_PER_DATAGRAM` (1366).
+  - `srtp.rs`: `MAX_LEARNED_SRTP_KEYS` (16384), `MAX_KEYS_PER_MEDIA` (8),
+    `MAX_TRACKED_SRTP_SSRCS` (16384), `KEY_TRIALS_PER_PACKET` (16) and
+    `KEY_TRIAL_RESERVE` (2 million for a run).
+  - `decrypt.rs`: `MAX_LOCKON_PAIRS` (64), `MAX_LOCKON_SPENDERS` (1024) and
+    `LOCKON_TRIAL_BUDGET` (8 million for a run).
+  - `sdp_timeline.rs`: `MAX_SDP_EXCHANGES_PER_DIALOG` (500) and
+    `MAX_CODECS_PER_EXCHANGE` (128).
+  - `dialog.rs`: `MAX_FORKED_ANSWERS_PER_DIALOG` (64).
+  - `stun.rs`: `MAX_TEXT_CHARS` (127).
+  - `hep.rs`: `HEP_MAX_UNPROVEN_PER_PEER` (128) and
+    `HEP_FIRST_PACKET_TIMEOUT` (30 seconds).
 - The packet processor remembers at most `MAX_RESYNCED_STREAMS` (1024) TCP directions
   that resumed behind a gap, between two reads by the TLS layer. The oldest goes first.
 - Heuristic RTP discovery tracks at most `MAX_CANDIDATES` (8192) source and destination

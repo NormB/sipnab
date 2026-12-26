@@ -767,7 +767,12 @@ RTP CSRC / RTCP report counts (5-bit fields); all length-driven
 | `StreamStore` | same test (50k unique SSRCs) |
 | per-dialog messages | `dialog_store.rs` unit tests |
 | per-stream audio frames | `stream_store.rs` |
-| IP/TCP reassembly | `reassembly.rs` |
+| IP/TCP reassembly | `reassembly.rs` (`overflow_behind_a_hole_stays_bounded`, `held_segments_are_bounded`, `empty_fragments_are_not_stored`) |
+| nested ChannelData | `pipeline.rs` (`nested_channel_data_does_not_recurse`) |
+| SRTP keys and key tries | `srtp.rs` (`learned_srtp_keys_are_bounded_and_a_key_in_use_stays`, `srtp_key_trials_are_bounded_per_packet`) |
+| TLS leftovers and lock-on floors | `tls.rs` (`garbage_after_a_record_is_not_held`), `decrypt.rs` (`lockon_floor_is_bounded_across_address_pairs`) |
+| SDP timeline and forks of a dialog | `dialog.rs` (`sdp_timeline_and_forks_are_capped_per_dialog`) |
+| HEP stream connections | `hep.rs` (`silent_connections_release_their_slots`) |
 
 ### Capture, sink and concurrency audit
 

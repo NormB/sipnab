@@ -53,6 +53,7 @@ pub mod hep_roster;
 // from modules not behind `hep`.
 #[cfg(feature = "native")]
 pub mod hep_export;
+pub mod input_limits;
 #[cfg(feature = "native")]
 pub mod input_set;
 

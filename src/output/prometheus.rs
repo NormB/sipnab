@@ -13,6 +13,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
+use crate::capture::input_limits::InputLimit;
+
 // ── Public types ─────────────────────────────────────────────────────
 
 /// The `le` boundaries the four histogram families publish.
@@ -377,6 +379,9 @@ pub struct PrometheusMetrics {
     /// Total of [`Self::capture_undecodable_frames`], kept apart so the
     /// fraction stays exact even when the per-reason tally overflowed.
     pub capture_undecodable_total: u64,
+    /// What the input made sipnab refuse or drop at its fixed limits, indexed
+    /// by [`InputLimit::index`].
+    pub input_limit_drops: [u64; InputLimit::COUNT],
     /// Packets currently buffered in the capture→processing queue (gauge).
     pub capture_queue_depth_packets: u64,
     /// Times a capture send had to block because the queue cap was reached.
@@ -718,6 +723,7 @@ impl PrometheusMetrics {
         let mut m = Self {
             capture_packets_total: crate::capture::captured_packets(),
             capture_undecodable_total: undecodable.frames,
+            input_limit_drops: crate::capture::input_limits::input_limit_drops(),
             reassembly_timeouts_total: crate::capture::reassembly::reassembly_timeouts(),
             capture_quality: CaptureQuality::current(),
             capture_sources: crate::capture::packet::capture_source_counts(),
@@ -1058,6 +1064,24 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         "sipnab_capture_undecoded_fraction {}",
         metrics.undecoded_fraction()
     );
+    out.push('\n');
+
+    // Every limit on every scrape, at 0 until it acts: a rate over a series
+    // that first appears during an attack has no start to count from.
+    write_help_type(
+        &mut out,
+        "sipnab_input_limit_drops_total",
+        "What sipnab refused or dropped because the input reached one of its fixed limits, by limit",
+        "counter",
+    );
+    for limit in InputLimit::ALL {
+        let _ = writeln!(
+            out,
+            "sipnab_input_limit_drops_total{{limit=\"{}\"}} {}",
+            limit.label(),
+            metrics.input_limit_drops[limit.index()]
+        );
+    }
     out.push('\n');
 
     // Capture queue (the dynamic, capped capture→processing buffer)

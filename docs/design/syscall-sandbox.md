@@ -237,7 +237,7 @@ configuration**. Enumerated from the code, everything below runs after
 | Audio playback plugin | `Library::new`, [`src/rtp/playback.rs:544`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L544)<!-- "match unsafe { Library::new(cand)" --> | `dlopen` of `libsipnab_audio.so`: openat, mmap, **mprotect with PROT_EXEC** |
 | Event exec hooks | `Command::new("sh").spawn()`, [`src/output/event_exec.rs:726-732`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L726-L732)<!-- "let mut command =" --> | **clone + execve + wait4** |
 | Crash report write | [`src/crash.rs:137-138`](https://github.com/NormB/sipnab/blob/main/src/crash.rs#L137-L138)<!-- "fn open_new_report_file(path: &Path)" --> | file create with `O_EXCL` |
-| HEP listener / sender | [`src/capture/hep.rs:4021`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4021)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" --> | UDP bind |
+| HEP listener / sender | [`src/capture/hep.rs:4136`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4136)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" --> | UDP bind |
 
 Two rows deserve to be read twice.
 
@@ -444,7 +444,7 @@ in it. Those are **confident wrong answers** — the exact failure this codebase
 has already had to fix once at the capture layer, where an unreadable
 encapsulation produced *"49 packets captured, 0 SIP messages … exit 0 — output
 textually IDENTICAL to a capture that was read perfectly"*
-([`src/capture/mod.rs:440-447`](https://github.com/NormB/sipnab/blob/main/src/capture/mod.rs#L440-L447)<!-- "// sipnab's failure mode for an encapsulation it cannot read" -->).
+([`src/capture/mod.rs:441-448`](https://github.com/NormB/sipnab/blob/main/src/capture/mod.rs#L441-L448)<!-- "// sipnab's failure mode for an encapsulation it cannot read" -->).
 
 `SECCOMP_RET_KILL_PROCESS` produces a death with a syscall number attached. That
 is diagnosable, it is loud, and it is the only action that makes the proof in [section 7.2, "The behavioral proof, which is the one that matters"](#72-the-behavioral-proof-which-is-the-one-that-matters)
@@ -550,7 +550,7 @@ Proposed ruleset, derived from what actually runs post-drop:
 
 **Landlock does not bound the network in the way an operator might assume.**
 Network rules arrived at ABI 4 and cover TCP bind/connect only. They do not cover
-the HEP UDP listener ([`src/capture/hep.rs:4021`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4021)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" -->) and they do not
+the HEP UDP listener ([`src/capture/hep.rs:4136`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4136)<!-- "HepSocketSource::Address => UdpSocket::bind(bind_addr)" -->) and they do not
 cover the pre-drop `CAP_NET_RAW` socket, which is not a Landlock-governed object
 at all. Saying so plainly is better than letting "sandboxed" imply a guarantee it
 does not make — the same rule

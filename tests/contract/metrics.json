@@ -160,6 +160,12 @@
       "labels": [],
       "type": "gauge"
     },
+    "sipnab_input_limit_drops_total": {
+      "labels": [
+        "limit"
+      ],
+      "type": "counter"
+    },
     "sipnab_jitter_ms": {
       "labels": [],
       "type": "histogram"

@@ -717,7 +717,10 @@ mod tests {
             b"dtls-srtp media payload",
         )?;
         let mut ctx = SrtpContext::new(vec![c2s], backend());
-        let out = ctx.decrypt(&packet, 12).ok_or("exported key decrypts")?;
+        let ends = [std::net::SocketAddr::from(([192, 0, 2, 1], 4000)); 2];
+        let out = ctx
+            .decrypt(&packet, 12, ends)
+            .ok_or("exported key decrypts")?;
         assert_eq!(&out[12..], b"dtls-srtp media payload");
         Ok(())
     }

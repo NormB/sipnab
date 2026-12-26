@@ -275,9 +275,10 @@ version:
     - Raising it costs nothing on a connection captured from its handshake.
       The search widens only as records fail to open.
     - So raise it for a carrier trunk held open for days.
-  - A separate per-run trial budget — four full windows — limits one case.
+  - A separate per-run trial budget — eight full windows — limits one case.
     It stops one session whose keys belong to some other connection from
-    spending a window on every record it gets offered.
+    spending a window on every record it gets offered. One pair of addresses
+    can spend at most half of what the others left.
 - **TLS 1.2** ([RFC 5246](https://www.rfc-editor.org/rfc/rfc5246.html)) is worse.
   - A `CLIENT_RANDOM` line gives the master secret.
   - The server random and cipher suite that expand it into record keys are in
@@ -331,6 +332,8 @@ SRTP keys arrive two ways, and sipnab reads both:
 - **SDES** — keys travel in the SDP.
   - So decrypting the signaling decrypts the media with it.
   - There is nothing extra to do.
+  - From 0.6.2, sipnab holds 16,384 of these keys. Past that, it drops the one
+    longest without use.
 - **DTLS-SRTP** — a DTLS handshake carries the keys.
   - Point `--dtls-keylog` at an NSS-format key log.
   - sipnab runs the [RFC 5764](https://www.rfc-editor.org/rfc/rfc5764.html) exporter over it to reach the SRTP keys.

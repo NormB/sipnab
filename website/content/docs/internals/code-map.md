@@ -144,6 +144,7 @@ src/
 │   ├── channel.rs        # capped packet channel (capture → processing)
 │   ├── parse.rs          # link/IP/transport decap → ParsedPacket
 │   ├── reassembly.rs     # IPv4/IPv6 fragments + TCP segments (RFC-annotated)
+│   ├── input_limits.rs   # the fixed limits on what input can make sipnab hold or do, and their counts
 │   ├── hep.rs            # HEP v1/v2/v3 in, v3 out (Homer)
 │   ├── tls.rs / decrypt.rs / dtls.rs   # TLS record decryption (tls feature)
 │   ├── websocket.rs      # WS frame unwrap (SIP over WebSocket)

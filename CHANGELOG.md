@@ -10,11 +10,55 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **`sipnab_input_limit_drops_total{limit}` counts what sipnab drops at its fixed limits.**
+  - Effect: each limit has a series on every scrape, and the `capture quality:` line says when a drop left something out of the analysis.
+  - Docs: [Prometheus metrics](docs/prometheus-metrics.md), [Fault model](docs/fault-model.md#memory-bounds-class-3), [Scrape sipnab](docs/prometheus-sipnab.md#scrape-sipnab)
+
 ### Changed
 
 - **sipnab reads eBPF records and clears captured text with no `unsafe` code of its own.**
   - Effect: three `unsafe` blocks fewer, and what sipnab does is the same.
   - Docs: [Fault model](docs/fault-model.md)
+
+### Security
+
+- **One UDP datagram could stop sipnab.**
+  - Was: 0.5.109 to 0.6.1 followed TURN ChannelData inside ChannelData to any depth, and a deep nesting used up the stack.
+  - Effect: sipnab reads one frame, and refuses and counts a second one inside it.
+  - Do: update when sipnab reads traffic or files from people you do not trust.
+  - Docs: [Fault model](docs/fault-model.md)
+- **Data behind a missing TCP segment stays within `--max-tcp-buffer`.**
+  - Was: the limit did not hold when a segment was missing, so one connection could use all memory.
+  - Effect: at the limit, sipnab gives the missing segment up and reads the data behind it.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **SRTP keys from SDP no longer pile up.**
+  - Was: sipnab kept each key of each offer, repeated ones too, and tried all of them on each packet that none opened.
+  - Effect: it holds each key once, at most 16,384, and tries the key of the stream first.
+  - Limit: a packet that no key opens tries 16 keys of other addresses once a run has spent its reserve of 2 million tries.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **A TLS connection with bytes that are no TLS record no longer grows in memory.**
+  - Effect: sipnab drops such bytes and reads on at the next record.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **A STUN message with many `FINGERPRINT` attributes no longer takes seconds.**
+  - Effect: sipnab reads a STUN message up to its first `FINGERPRINT`, which [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html) makes the last attribute, and keeps 127 characters of `SOFTWARE` and `REALM`.
+  - Docs: [Fault model](docs/fault-model.md)
+- **One dialog no longer grows with each new SDP or answer.**
+  - Effect: the timeline of a dialog holds 500 entries, and its list of answered forks 64.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **IP fragments without data no longer fill the memory of a run.**
+  - Effect: sipnab drops them, and drops a datagram that comes in more than 1366 fragments.
+  - Docs: [Fault model](docs/fault-model.md)
+- **TLS records from many addresses no longer grow the state of one session.**
+  - Effect: a session remembers 64 address pairs, and one pair can spend at most half of the tries that the others left.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **Silent connections no longer keep HEP agents out.**
+  - Was: 256 TCP or TLS connections that sent nothing held every place of `--hep-listen` for as long as they liked.
+  - Effect: one that sent nothing for 30 seconds gives way when another needs its place.
+  - Limit: one address can hold 128 silent connections.
+  - Do: use `--hep-allow` or a key on a listener that others can reach.
+  - Docs: [HEP](docs/hep.md)
 
 ## [0.6.1] - 2026-12-25
 

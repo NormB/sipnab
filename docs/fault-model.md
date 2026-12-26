@@ -48,6 +48,11 @@ Each parser has fixed upper bounds on what it reads:
 | WebSocket payload | 64 KB |
 | TLS record length | 18432 octets |
 | Nested IP or GRE encapsulation | 5 layers |
+| Nested TURN ChannelData | 1 frame |
+| Fragments of one IP datagram | 1366 |
+| STUN message | read up to its first `FINGERPRINT` attribute |
+| STUN `SOFTWARE` and `REALM` text | 127 characters |
+| Codec names of one SDP body | 128 |
 
 ### Check that a run read the whole capture
 
@@ -149,6 +154,19 @@ them has a ceiling:
 | Messages per dialog | none | 500 | Drops messages past the cap. |
 | Audio frames per stream | none | 1500 | Keeps the most recent frames. |
 | IP fragment and TCP reassembly | none | 10,000 entries, 30 s | Evicts entries past the cap or older than 30 seconds. |
+| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. |
+| SDP offers, answers and transfers per dialog | none | 500 | Drops later ones from the timeline. |
+| Answered forks per dialog | none | 64 | Does not list later ones. |
+| SRTP keys learned from SDP | none | 16,384 | Drops the key longest without use. A key in use stays. |
+| SRTP key tries per packet | none | 16, and a reserve of 2 million for the run | Goes on with the next keys at the next packet. |
+| Incomplete TLS record per direction | none | one record | Drops bytes that begin no record. |
+| Address pairs per TLS session that joined late | none | 64 | Forgets the pair longest without a record. |
+| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes the oldest connection that delivered nothing for 30 seconds, or refuses the new one. |
+
+sipnab counts what it drops at the fixed limits in
+`sipnab_input_limit_drops_total{limit}` on `/metrics`. When such a drop leaves
+something out of the analysis, the
+[capture quality line](errors.md#the-parts-of-the-capture-quality-line) says so.
 
 Both dialog policies keep memory bounded.
 
