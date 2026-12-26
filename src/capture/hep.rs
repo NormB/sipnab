@@ -2253,8 +2253,8 @@ const HEP_MAX_UNPROVEN_PER_PEER: usize = HEP_MAX_STREAM_CONNECTIONS / 2;
 ///
 /// It is not closed for being silent: an exporter connects when it starts and
 /// may have nothing to say for hours. Only when the listener is full, or the
-/// address has [`HEP_MAX_UNPROVEN_PER_PEER`], does the oldest of them past this
-/// age give way. Three TLS handshakes fit into it.
+/// address has [`HEP_MAX_UNPROVEN_PER_PEER`], does one of them past this age
+/// give way. Three TLS handshakes fit into it.
 const HEP_FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One stream connection a listener serves.
@@ -2916,8 +2916,14 @@ impl HepStreamShared<'_, '_> {
     /// `None` when [`HEP_MAX_STREAM_CONNECTIONS`] are served, or
     /// [`HEP_MAX_UNPROVEN_PER_PEER`] from this address have delivered nothing,
     /// and none of those that delivered nothing is older than
-    /// [`HEP_FIRST_PACKET_TIMEOUT`]. When one is, the oldest gives its place
-    /// up. A connection that has delivered an admitted packet never does.
+    /// [`HEP_FIRST_PACKET_TIMEOUT`]. When one is, the address that holds the
+    /// most of them gives its oldest up, so a standby proxy with nothing to
+    /// say yet is not the first to go when others fill the listener. A
+    /// connection that has delivered an admitted packet never gives way.
+    ///
+    /// The age is required of every one. A reader looks at `closing` only
+    /// between two steps, so a rule that closes new connections as fast as
+    /// others come would leave more threads and sockets behind than the limit.
     ///
     /// # Side effects
     ///
@@ -2931,10 +2937,14 @@ impl HepStreamShared<'_, '_> {
         let crowded =
             silent.clone().filter(|c| c.peer == peer).count() >= HEP_MAX_UNPROVEN_PER_PEER;
         if full || crowded {
-            let oldest = silent
+            let mut held = std::collections::HashMap::new();
+            for c in silent.clone() {
+                *held.entry(c.peer).or_insert(0_usize) += 1;
+            }
+            let given_up = silent
                 .filter(|c| !crowded || c.peer == peer)
                 .filter(|c| now.saturating_duration_since(c.since) >= HEP_FIRST_PACKET_TIMEOUT)
-                .min_by_key(|c| c.since);
+                .min_by_key(|c| (std::cmp::Reverse(held.get(&c.peer)), c.since));
             if let Some(total) = super::input_limits::InputLimit::HepConnections.note_warning_due()
             {
                 tracing::warn!(
@@ -2945,7 +2955,7 @@ impl HepStreamShared<'_, '_> {
                     self.bind_addr
                 );
             }
-            oldest?
+            given_up?
                 .closing
                 .store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -13589,6 +13599,38 @@ mod tests {
             let (mut sock, _client) = loopback_pair()?;
             sock.set_read_timeout(Some(HEP_STREAM_READ_TIMEOUT))?;
             serve_hep_stream(&mut sock, given_up, &shared, &tx);
+            Ok(())
+        }
+
+        /// When others fill the listener, the agent that connected first and
+        /// has nothing to say yet keeps its place: the address with the most
+        /// silent connections gives one up.
+        #[test]
+        fn a_quiet_agent_outlasts_the_address_that_fills_the_listener() -> Result<(), TestError> {
+            let opts = opts(&[], None);
+            let config = limits(None, None);
+            let shared = shared(&opts, &config);
+            let start = Instant::now();
+            let soon = start + Duration::from_secs(1);
+            let standby = shared.claim_place(host(1), start).ok_or("a free place")?;
+            let mut flood = Vec::new();
+            for n in 1..HEP_MAX_STREAM_CONNECTIONS {
+                let from = host(2 + n % 2);
+                flood.push(shared.claim_place(from, soon).ok_or("a free place")?);
+            }
+            let later = soon + HEP_FIRST_PACKET_TIMEOUT;
+            for newcomers in 1..=3 {
+                assert!(
+                    shared.claim_place(host(100 + newcomers), later).is_some(),
+                    "a silent connection gives its place up"
+                );
+                assert!(!standby.is_closing(), "its address holds only this one");
+                assert_eq!(
+                    flood.iter().filter(|c| c.is_closing()).count(),
+                    newcomers,
+                    "one place needed, one connection closed"
+                );
+            }
             Ok(())
         }
 

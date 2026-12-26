@@ -14,7 +14,8 @@
 //! `crate::capture::unread`.
 //!
 //! None of these is an operator setting. Ordinary traffic does not come near
-//! them.
+//! them, except that a busy site with SRTP may learn more keys in a few hours
+//! than are held; what goes then is the key longest without use.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -28,9 +29,13 @@ pub enum InputLimit {
     HeldTcpData,
     /// An SDES key past `crate::rtp::srtp::MAX_LEARNED_SRTP_KEYS`.
     SrtpKeys,
+    /// A packet that came before `crate::rtp::srtp::SrtpContext` could afford
+    /// to try the key that opens its stream.
+    SrtpKeyTries,
     /// Bytes after a TLS record that begin no record.
     TlsRemainder,
-    /// An exchange past `crate::sip::sdp_timeline::MAX_SDP_EXCHANGES_PER_DIALOG`.
+    /// An exchange that left a timeline at
+    /// `crate::sip::sdp_timeline::MAX_SDP_EXCHANGES_PER_DIALOG`.
     SdpExchanges,
     /// A fork past `crate::sip::dialog::MAX_FORKED_ANSWERS_PER_DIALOG`.
     ForkedAnswers,
@@ -56,10 +61,11 @@ impl InputLimit {
     pub const COUNT: usize = Self::ALL.len();
 
     /// Every limit, in the order of [`Self::index`].
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::NestedChannelData,
         Self::HeldTcpData,
         Self::SrtpKeys,
+        Self::SrtpKeyTries,
         Self::TlsRemainder,
         Self::SdpExchanges,
         Self::ForkedAnswers,
@@ -82,6 +88,7 @@ impl InputLimit {
             Self::NestedChannelData => "nested_channel_data",
             Self::HeldTcpData => "held_tcp_data",
             Self::SrtpKeys => "srtp_keys",
+            Self::SrtpKeyTries => "srtp_key_tries",
             Self::TlsRemainder => "tls_remainder",
             Self::SdpExchanges => "sdp_exchanges",
             Self::ForkedAnswers => "forked_answers",
@@ -102,17 +109,17 @@ impl InputLimit {
                 "{count} datagram(s) held TURN ChannelData inside ChannelData, which no relay \
                  sends, and were not read further"
             )),
-            Self::SrtpKeys => Some(format!(
-                "{count} SRTP key(s) from SDP were dropped, oldest first, because the run held \
-                 its most, so media under them was not decrypted"
+            Self::SrtpKeyTries => Some(format!(
+                "{count} SRTP packet(s) came before sipnab had tried the key that opens their \
+                 stream, so their audio was not decrypted"
             )),
             Self::TlsRemainder => Some(format!(
                 "{count} time(s) the bytes after a TLS record began no record and were dropped, \
                  so what they held was not decrypted"
             )),
             Self::SdpExchanges => Some(format!(
-                "{count} SDP offer(s), answer(s) or transfer(s) came after a dialog's timeline \
-                 was full and are not on it"
+                "{count} SDP offer(s), answer(s) or transfer(s) are not on the timeline of their \
+                 dialog, which was full and keeps the first and the newest"
             )),
             Self::ForkedAnswers => Some(format!(
                 "{count} answer(s) from further forks of a call came after its list of forks \
@@ -128,10 +135,15 @@ impl InputLimit {
                 "{count} hole(s) in TCP streams were given up because the data held behind them \
                  was at its limit, and reading resumed where that data begins"
             )),
-            // A TLS record that never opens is counted as one, an empty
+            // The SRTP key dropped is the one longest without use, so as a rule
+            // that of a call that ended, and no media is known to be lost with
+            // it. A TLS record that never opens is counted as one, an empty
             // fragment held nothing, and a HEP connection is no part of the
             // captured traffic.
-            Self::EmptyIpFragments | Self::TlsLockonPairs | Self::HepConnections => None,
+            Self::SrtpKeys
+            | Self::EmptyIpFragments
+            | Self::TlsLockonPairs
+            | Self::HepConnections => None,
         }
     }
 

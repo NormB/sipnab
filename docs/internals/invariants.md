@@ -326,12 +326,13 @@ Other stores:
   - `reassembly.rs`: `MAX_HELD_SEGMENTS` (1024) and
     `MAX_FRAGMENTS_PER_DATAGRAM` (1366).
   - `srtp.rs`: `MAX_LEARNED_SRTP_KEYS` (16384), `MAX_KEYS_PER_MEDIA` (8),
-    `MAX_TRACKED_SRTP_SSRCS` (16384), `KEY_TRIALS_PER_PACKET` (16) and
-    `KEY_TRIAL_RESERVE` (2 million for a run).
+    `MAX_TRACKED_SRTP_SSRCS` (16384), `KEY_TRIALS_PER_PACKET` (16),
+    `KEY_RETRIES_PER_PACKET` (8), `KEY_TRIAL_RESERVE` (2 million) and
+    `KEY_IDLE_RELEASE` (4 hours).
   - `decrypt.rs`: `MAX_LOCKON_PAIRS` (64), `MAX_LOCKON_SPENDERS` (1024) and
     `LOCKON_TRIAL_BUDGET` (8 million for a run).
-  - `sdp_timeline.rs`: `MAX_SDP_EXCHANGES_PER_DIALOG` (500) and
-    `MAX_CODECS_PER_EXCHANGE` (128).
+  - `sdp_timeline.rs`: `MAX_SDP_EXCHANGES_PER_DIALOG` (500), of which
+    `FIRST_SDP_EXCHANGES_KEPT` (100), and `MAX_CODECS_PER_EXCHANGE` (128).
   - `dialog.rs`: `MAX_FORKED_ANSWERS_PER_DIALOG` (64).
   - `stun.rs`: `MAX_TEXT_CHARS` (127).
   - `hep.rs`: `HEP_MAX_UNPROVEN_PER_PEER` (128) and

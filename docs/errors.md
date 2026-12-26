@@ -8083,9 +8083,9 @@ From 0.5.304, `--analyze` gives the same sentences, under
 | `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present) |
 | `N datagram(s) held TURN ChannelData inside ChannelData` | From 0.6.2. No TURN relay sends this. Look at who sent the datagrams |
 | `N hole(s) in TCP streams were given up because the data held behind them was at its limit` | From 0.6.2. sipnab missed a segment and held as much behind it as `--max-tcp-buffer` allows. It then read on where that data begins, so a message can be missing. Capture closer to the traffic |
-| `N SRTP key(s) from SDP were dropped, oldest first` | From 0.6.2. The run held 16,384 keys. sipnab did not decrypt media under a dropped key |
+| `N SRTP packet(s) came before sipnab had tried the key that opens their stream` | From 0.6.2. Many streams that no key opens used up the key tries of the run, so sipnab found the key of another stream late, and did not decrypt these packets |
 | `N time(s) the bytes after a TLS record began no record and were dropped` | From 0.6.2. The capture missed part of the connection, or the bytes are not TLS. sipnab reads on at the next record |
-| `N SDP offer(s), answer(s) or transfer(s) came after a dialog's timeline was full` | From 0.6.2. The timeline of a dialog holds its first 500 |
+| `N SDP offer(s), answer(s) or transfer(s) are not on the timeline of their dialog` | From 0.6.2. The timeline of a dialog holds its first 100 and its newest 400 |
 | `N answer(s) from further forks of a call came after its list of forks was full` | From 0.6.2. sipnab lists the first 64 forks of a call that answered |
 | `N IP datagram(s) came in more fragments than sipnab holds for one and were dropped` | From 0.6.2. One datagram can come in at most 1366 fragments. No ordinary link makes more |
 | `at least N TLS application-data record(s) were not decrypted because this run was given no TLS key` | From 0.5.304. SIP in them is in no count. Pass the key log with `--keylog`. See [Capture SIP over TLS](tls-capture.md) |

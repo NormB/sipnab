@@ -35,8 +35,8 @@ entry that carries them.
   - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
 - **SRTP keys from SDP no longer pile up.**
   - Was: sipnab kept each key of each offer, repeated ones too, and tried all of them on each packet that none opened.
-  - Effect: it holds each key once, at most 16,384, and tries the key of the stream first.
-  - Limit: a packet that no key opens tries 16 keys of other addresses once a run has spent its reserve of 2 million tries.
+  - Effect: it holds each key once, at most 16,384, releases one unused for 4 hours, and tries all of them once for each stream.
+  - Limit: a flood of new streams that no key opens can delay the key of another stream, and sipnab counts the packets it missed.
   - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
 - **A TLS connection with bytes that are no TLS record no longer grows in memory.**
   - Effect: sipnab drops such bytes and reads on at the next record.
@@ -45,9 +45,10 @@ entry that carries them.
   - Effect: sipnab reads a STUN message up to its first `FINGERPRINT`, which [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html) makes the last attribute, and keeps 127 characters of `SOFTWARE` and `REALM`.
   - Docs: [Fault model](docs/fault-model.md)
 - **One dialog no longer grows with each new SDP or answer.**
-  - Effect: the timeline of a dialog holds 500 entries, and its list of answered forks 64.
+  - Effect: the timeline of a dialog holds its first 100 and newest 400 entries, and its list of answered forks 64.
   - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
-- **IP fragments without data no longer fill the memory of a run.**
+- **IP fragments without data no longer slow sipnab down.**
+  - Was: sipnab held them for 30 seconds, and compared each new one with all of them.
   - Effect: sipnab drops them, and drops a datagram that comes in more than 1366 fragments.
   - Docs: [Fault model](docs/fault-model.md)
 - **TLS records from many addresses no longer grow the state of one session.**
@@ -55,8 +56,8 @@ entry that carries them.
   - Docs: [Capture SIP over TLS](docs/tls-capture.md)
 - **Silent connections no longer keep HEP agents out.**
   - Was: 256 TCP or TLS connections that sent nothing held every place of `--hep-listen` for as long as they liked.
-  - Effect: one that sent nothing for 30 seconds gives way when another needs its place.
-  - Limit: one address can hold 128 silent connections.
+  - Effect: when another needs its place, one that is 30 seconds old and has delivered no accepted packet gives way.
+  - Limit: one address can hold 128 silent connections, and hosts that renew theirs all the time can still fill the listener.
   - Do: use `--hep-allow` or a key on a listener that others can reach.
   - Docs: [HEP](docs/hep.md)
 - **The REST API, MCP over HTTP and the fleet center close slow and idle connections.**

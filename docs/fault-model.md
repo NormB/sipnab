@@ -155,13 +155,14 @@ them has a ceiling:
 | Audio frames per stream | none | 1500 | Keeps the most recent frames. |
 | IP fragment and TCP reassembly | none | 10,000 entries, 30 s | Evicts entries past the cap or older than 30 seconds. |
 | Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. |
-| SDP offers, answers and transfers per dialog | none | 500 | Drops later ones from the timeline. |
+| SDP offers, answers and transfers per dialog | none | 500 | Keeps the first 100 and the newest 400 on the timeline. |
 | Answered forks per dialog | none | 64 | Does not list later ones. |
-| SRTP keys learned from SDP | none | 16,384 | Drops the key longest without use. A key in use stays. |
-| SRTP key tries per packet | none | 16, and a reserve of 2 million for the run | Goes on with the next keys at the next packet. |
+| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. |
+| SRTP key tries | none | 16 for each packet, saved up to 2 million | A new stream tries every key at its first packet. Without saved tries, it goes on with the next keys at its next packet. |
 | Incomplete TLS record per direction | none | one record | Drops bytes that begin no record. |
 | Address pairs per TLS session that joined late | none | 64 | Forgets the pair longest without a record. |
-| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes the oldest connection that delivered nothing for 30 seconds, or refuses the new one. |
+| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain, so about two dozen forged pairs can use up all of it. |
+| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. Without one, refuses the new connection, so hosts that renew theirs all the time can keep the listener full. |
 
 sipnab counts what it drops at the fixed limits in
 `sipnab_input_limit_drops_total{limit}` on `/metrics`. When such a drop leaves

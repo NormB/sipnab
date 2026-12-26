@@ -1486,7 +1486,18 @@ mod tests {
         assert_eq!(
             unrecorded,
             (sent - MAX_SDP_EXCHANGES_PER_DIALOG) as u64,
-            "each answer past the limit is counted"
+            "each answer that left the timeline is counted"
+        );
+        let port = |place: usize| {
+            dialog
+                .sdp_timeline
+                .get(place)
+                .and_then(|exchange| exchange.media_port)
+        };
+        assert_eq!(
+            [port(0), port(99), port(100), port(499)],
+            [Some(4000), Some(4099), Some(4300), Some(4699)],
+            "the first 100 and the newest 400 stay"
         );
         Ok(())
     }

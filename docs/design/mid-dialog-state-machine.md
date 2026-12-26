@@ -364,8 +364,8 @@ arrival = Request(method)
         | Response(cseq_method, code)
 ```
 
-with 14 methods ([`dialog.rs:2240-2255`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2240-L2255)<!-- "const METHODS: [&str;" -->), 75 codes
-([`:2262-2268`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2262-L2268)<!-- "const CODES: [u16;" -->), 7 response classes
+with 14 methods ([`dialog.rs:2251-2266`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2251-L2266)<!-- "const METHODS: [&str;" -->), 75 codes
+([`:2273-2279`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2273-L2279)<!-- "const CODES: [u16;" -->), 7 response classes
 ([`response_codes.rs:27-43`](https://github.com/NormB/sipnab/blob/main/src/sip/response_codes.rs#L27-L43)<!-- "pub enum ResponseClass" -->) and 13 dialog
 states ([`dialog.rs:24-59`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L24-L59)<!-- "pub enum DialogState" -->).
 

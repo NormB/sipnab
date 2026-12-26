@@ -18,11 +18,16 @@ use super::sdp::{self, SdpDirection as MediaDirection, SdpSession};
 ///
 /// The messages of a dialog are capped, and the timeline was not: a peer that
 /// sends one re-INVITE after another in a dialog grew it for as long as it
-/// liked, and each entry is compared with those before it. A call that
-/// refreshes its session every half hour reaches 500 after ten days. What
-/// comes later is counted and not recorded, so the setup and the first changes
-/// of the call stay.
+/// liked, and each entry is compared with those before it. A refresh puts an
+/// offer and an answer on it, so a call that refreshes its session every half
+/// hour reaches 500 after five days, and one that does every 90 seconds after
+/// six hours. From then on each new entry takes the place of the oldest one
+/// past [`FIRST_SDP_EXCHANGES_KEPT`], and is counted.
 pub(crate) const MAX_SDP_EXCHANGES_PER_DIALOG: usize = 500;
+
+/// Entries a full timeline keeps from its start, so the setup and the first
+/// changes of the call stay beside the newest.
+const FIRST_SDP_EXCHANGES_KEPT: usize = 100;
 
 /// Most codec names kept of one SDP body. RTP has 128 payload types, so an
 /// offer that names more describes no session. The list then ends in `…`.
@@ -202,8 +207,8 @@ impl From<&MediaDirection> for MediaMode {
 /// # Side effects
 ///
 /// Appends one `SdpExchange` to `timeline` when `msg` carries a parseable
-/// `application/sdp` body and the timeline is not full; otherwise leaves it
-/// untouched.
+/// `application/sdp` body, in place of an earlier one when the timeline is
+/// full; otherwise leaves it untouched.
 pub fn track_sdp(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
     track_sdp_read(timeline, msg, &sdp::SdpRead::Unread);
 }
@@ -230,9 +235,6 @@ pub(crate) fn track_sdp_read(
         },
     };
 
-    if is_full(timeline) {
-        return;
-    }
     let direction = determine_offer_answer(timeline, msg);
     let (codecs, media_addr, media_port, mode, is_t38) = extract_media_info(sdp);
 
@@ -249,17 +251,17 @@ pub(crate) fn track_sdp_read(
         event: None,
     };
     exchange.event = detect_event(timeline, &exchange);
-    timeline.push(exchange);
+    record(timeline, exchange);
 }
 
-/// Whether `timeline` holds its [`MAX_SDP_EXCHANGES_PER_DIALOG`], counting the
-/// entry that is dropped for it.
-fn is_full(timeline: &[SdpExchange]) -> bool {
-    let full = timeline.len() >= MAX_SDP_EXCHANGES_PER_DIALOG;
-    if full {
+/// Append `exchange`. At [`MAX_SDP_EXCHANGES_PER_DIALOG`] the oldest entry past
+/// [`FIRST_SDP_EXCHANGES_KEPT`] makes room, and is counted.
+fn record(timeline: &mut Vec<SdpExchange>, exchange: SdpExchange) {
+    if timeline.len() >= MAX_SDP_EXCHANGES_PER_DIALOG {
+        timeline.remove(FIRST_SDP_EXCHANGES_KEPT);
         crate::capture::input_limits::InputLimit::SdpExchanges.note(1);
     }
-    full
+    timeline.push(exchange);
 }
 
 /// Track REFER-based transfer events.
@@ -279,14 +281,11 @@ fn is_full(timeline: &[SdpExchange]) -> bool {
 /// the transfer target, or `None` when the header is absent — a REFER without
 /// one is malformed, and saying so beats inventing a target for it.
 pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
-    if !msg.is_request
-        || msg.method.as_ref() != Some(&super::method::SipMethod::Refer)
-        || is_full(timeline)
-    {
+    if !msg.is_request || msg.method.as_ref() != Some(&super::method::SipMethod::Refer) {
         return;
     }
     let target = msg.header("Refer-To").map(str::to_string);
-    timeline.push(SdpExchange {
+    let transfer = SdpExchange {
         timestamp: msg.timestamp,
         direction: OfferAnswer::Offer,
         from_request: true,
@@ -297,7 +296,8 @@ pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
         mode: MediaMode::Transfer.as_str().to_string(),
         is_t38: false,
         event: Some(SdpEvent::Transfer { target }),
-    });
+    };
+    record(timeline, transfer);
 }
 
 /// Determine whether an SDP body is an offer or answer, using both the SIP

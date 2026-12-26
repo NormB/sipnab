@@ -204,13 +204,6 @@ impl<K: Hash + Eq + Clone, V> LruMap<K, V> {
         }
     }
 
-    /// The entry in `slot`, for a caller that walks the map a part at a time.
-    /// Slots run from zero to [`Self::len`] in no useful order, and an eviction
-    /// moves entries between them.
-    pub fn at(&self, slot: usize) -> Option<(&K, &V)> {
-        self.entries.get(slot).map(|e| (&e.key, &e.value))
-    }
-
     /// The entries from least to most recently used, without touching them.
     pub fn iter(&self) -> Iter<'_, K, V> {
         Iter {

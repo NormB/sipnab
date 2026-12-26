@@ -10,11 +10,13 @@
 //! HMAC-SHA1 computation is deferred to a `crate::analysis_crypto::CryptoBackend`
 //! implementation.
 
+use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use base64::Engine;
@@ -39,23 +41,42 @@ pub(crate) const MAX_LEARNED_SRTP_KEYS: usize = 16_384;
 /// suites are supported.
 const MAX_KEYS_PER_MEDIA: usize = 8;
 
-/// Learned keys every packet may try, besides those of its own addresses.
+/// How long a learned key is held without use before it is released.
+///
+/// The SDP does not say here that its call ended, so time does. Media uses its
+/// key many times a second, and a call on hold offers its key again when it
+/// resumes or refreshes its session timer (RFC 4028 suggests half an hour).
+/// Measured on the clock of the host and not on that of the packets, which a
+/// HEP sender could set to release the keys of others.
+const KEY_IDLE_RELEASE: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// Tries of learned keys that each packet adds to the run's account, besides
+/// those of its own addresses, which cost nothing there.
 ///
 /// A try is one HMAC over the packet. Trying each held key on each packet that
 /// none of them opens made one offered key cost every such packet of the run.
 const KEY_TRIALS_PER_PACKET: usize = 16;
 
-/// Tries the run holds in reserve above [`KEY_TRIALS_PER_PACKET`].
+/// Most tries the account holds, and what it holds at the start.
 ///
-/// While it lasts, a packet tries every key held, which is what finds the key
-/// of a call whose media does not come from the address its SDP names (NAT).
-/// Two million HMACs are one to two seconds of work, once. After it the packets
-/// of such a call go through the keys 16 at a time.
+/// While there are enough, the first packet of a stream tries every key held,
+/// which is what finds the key of a call whose media does not come from the
+/// address its SDP names (NAT). Two million HMACs are one to two seconds of
+/// work. A sender of ever new streams can spend them; the packets then go
+/// through the keys 16 at a time, newest first.
 const KEY_TRIAL_RESERVE: usize = 1 << 21;
+
+/// Keys a packet tries again on a stream that no key opened.
+///
+/// A damaged first packet must not leave a stream closed for good. Half of
+/// what the packet adds, so that plain RTP, which no key ever opens, gives the
+/// other half back to the account.
+const KEY_RETRIES_PER_PACKET: usize = KEY_TRIALS_PER_PACKET / 2;
 
 /// Most SSRCs whose rollover counter and last key are remembered. Each took an
 /// authenticated packet, which whoever offered the key can send with any SSRC.
-/// The least recently used goes first.
+/// As many streams that no key opened are remembered, too. The least recently
+/// used goes first.
 const MAX_TRACKED_SRTP_SSRCS: usize = 16_384;
 
 /// SRTP key material extracted from an SDP `a=crypto` line or manual key file.
@@ -1122,6 +1143,95 @@ impl Candidate {
     }
 }
 
+/// A key an SDP offered.
+struct LearnedKey {
+    /// The key.
+    candidate: Candidate,
+    /// Its place in the order the keys were learned in, never used twice.
+    serial: u64,
+    /// When it last opened a packet or was last offered.
+    used: Instant,
+}
+
+/// How far a stream that no key opened has come through the learned keys.
+///
+/// Without it every packet of a plain RTP stream tried every key again, and
+/// the account was empty when a stream came that one of them opens.
+struct UnopenedStream {
+    /// The keys learned since the walk began are tried up to this serial.
+    seen: u64,
+    /// The walk goes on below this serial.
+    next: u64,
+    /// Whether one walk tried every key.
+    walked: bool,
+    /// Packets that came while keys were left to try and none to pay for them.
+    cut: u64,
+}
+
+impl UnopenedStream {
+    /// A stream that tried none of the keys in `by_age`.
+    fn new(by_age: &BTreeMap<u64, u64>) -> Self {
+        let end = Self::end(by_age);
+        Self {
+            seen: end,
+            next: end,
+            walked: false,
+            cut: 0,
+        }
+    }
+
+    /// The serial after that of the newest key.
+    fn end(by_age: &BTreeMap<u64, u64>) -> u64 {
+        by_age.last_key_value().map_or(0, |(serial, _)| serial + 1)
+    }
+
+    /// Try the keys this stream has not tried, as far as `trials` goes, and
+    /// return what `try_key` finds: first those learned since its walk began,
+    /// then the rest, newest first. A stream that tried them all tries
+    /// [`KEY_RETRIES_PER_PACKET`] of them again.
+    ///
+    /// `by_age` has the fingerprint of each key under its serial.
+    fn walk<T>(
+        &mut self,
+        by_age: &BTreeMap<u64, u64>,
+        trials: &mut usize,
+        mut try_key: impl FnMut(u64) -> Option<T>,
+    ) -> Option<T> {
+        for (&serial, &id) in by_age.range(self.seen..) {
+            if *trials == 0 {
+                self.seen = serial;
+                self.cut += 1;
+                return None;
+            }
+            *trials -= 1;
+            if let Some(found) = try_key(id) {
+                return Some(found);
+            }
+        }
+        self.seen = self.seen.max(Self::end(by_age));
+        let mut left = if self.walked {
+            KEY_RETRIES_PER_PACKET.min(*trials)
+        } else {
+            *trials
+        };
+        for (&serial, &id) in by_age.range(..self.next).rev() {
+            if left == 0 {
+                self.next = serial + 1;
+                self.cut += u64::from(!self.walked);
+                return None;
+            }
+            left -= 1;
+            *trials -= 1;
+            if let Some(found) = try_key(id) {
+                return Some(found);
+            }
+        }
+        self.next = self.seen;
+        self.walked = true;
+        None
+    }
+}
+
 /// Where a [`Candidate`] of [`SrtpContext`] is held.
 #[derive(Clone, Copy)]
 enum KeyId {
@@ -1148,7 +1258,11 @@ pub struct SrtpContext {
     given: Vec<Candidate>,
     /// Keys from SDP, by the fingerprint that tells a repeated offer. At most
     /// [`MAX_LEARNED_SRTP_KEYS`].
-    learned: LruMap<u64, Candidate>,
+    learned: LruMap<u64, LearnedKey>,
+    /// The fingerprints of `learned` by serial, in the order they were learned.
+    by_age: BTreeMap<u64, u64>,
+    /// The serial of the next key.
+    next_serial: u64,
     /// The keys the latest offer named for a media address.
     by_media: LruMap<SocketAddr, Vec<u64>>,
     /// The key that authenticated an SSRC's last packet, tried first.
@@ -1156,10 +1270,10 @@ pub struct SrtpContext {
     /// Hashes a key into its fingerprint, seeded per context so a sender
     /// cannot choose two keys with one fingerprint.
     fingerprints: RandomState,
+    /// The streams no key opened, by SSRC and addresses.
+    unopened: LruMap<(u32, [SocketAddr; 2]), UnopenedStream>,
     /// Tries left: [`KEY_TRIAL_RESERVE`] and what each packet adds.
     trials: usize,
-    /// The slot of `learned` the next walk starts at.
-    next_trial: usize,
     /// Per-SSRC rollover-counter state shared across all candidate keys.
     tracker: SrtpRocTracker,
     /// Backend used for HMAC-SHA1 auth-tag verification.
@@ -1177,11 +1291,13 @@ impl SrtpContext {
         Self {
             given: keys.into_iter().map(Candidate::new).collect(),
             learned: LruMap::new(MAX_LEARNED_SRTP_KEYS),
+            by_age: BTreeMap::new(),
+            next_serial: 0,
             by_media: LruMap::new(MAX_LEARNED_SRTP_KEYS),
             last_key: LruMap::new(MAX_TRACKED_SRTP_SSRCS),
             fingerprints: RandomState::new(),
+            unopened: LruMap::new(MAX_TRACKED_SRTP_SSRCS),
             trials: KEY_TRIAL_RESERVE,
-            next_trial: 0,
             tracker: SrtpRocTracker::new(),
             crypto,
             decrypted_count: 0,
@@ -1226,14 +1342,17 @@ impl SrtpContext {
     ///
     /// # Side effects
     ///
-    /// At `MAX_LEARNED_SRTP_KEYS` each new key drops the one longest without
-    /// use, and counts it.
+    /// Releases the keys unused for `KEY_IDLE_RELEASE`. At
+    /// `MAX_LEARNED_SRTP_KEYS` each new key drops the one longest without use,
+    /// and counts it.
     pub fn add_sdes(
         &mut self,
         media_addr: Option<String>,
         media_port: Option<u16>,
         cryptos: &[SdpCrypto],
     ) -> usize {
+        let now = Instant::now();
+        self.release_idle(now);
         let mut added = 0;
         let mut offered = Vec::new();
         for material in cryptos.iter().filter_map(|c| extract_srtp_keys(c).ok()) {
@@ -1245,13 +1364,25 @@ impl SrtpContext {
             if offered.len() < MAX_KEYS_PER_MEDIA {
                 offered.push(id);
             }
-            if self.learned.get_mut(&id).is_some() {
+            if let Some(held) = self.learned.get_mut(&id) {
+                held.used = now;
                 continue;
             }
             if self.learned.len() >= self.learned.capacity() {
                 InputLimit::SrtpKeys.note(1);
+                self.forget_oldest();
             }
-            self.learned.insert(id, Candidate::new(material));
+            let serial = self.next_serial;
+            self.next_serial += 1;
+            self.by_age.insert(serial, id);
+            self.learned.insert(
+                id,
+                LearnedKey {
+                    candidate: Candidate::new(material),
+                    serial,
+                    used: now,
+                },
+            );
             added += 1;
         }
         let media = media_addr
@@ -1265,12 +1396,33 @@ impl SrtpContext {
         added
     }
 
+    /// Release the learned keys that `now` finds unused for
+    /// [`KEY_IDLE_RELEASE`]. Looks at one key more than it releases.
+    fn release_idle(&mut self, now: Instant) {
+        while self.learned.iter().next().is_some_and(|(_, oldest)| {
+            now.saturating_duration_since(oldest.used) >= KEY_IDLE_RELEASE
+        }) {
+            self.forget_oldest();
+        }
+    }
+
+    /// Drop the learned key longest without use.
+    fn forget_oldest(&mut self) {
+        if let Some((_, key)) = self.learned.pop_lru() {
+            self.by_age.remove(&key.serial);
+        }
+    }
+
     /// The key `packet` authenticates under, and its rollover counter.
     ///
     /// Tried in order: the key of the SSRC's last packet, the given keys (those
     /// pinned to this SSRC first), the keys offered for either of its
-    /// addresses, and then the learned keys from where the last walk stopped,
-    /// as many as [`Self::trials`] allows.
+    /// addresses, and then the learned keys as [`UnopenedStream::walk`] does.
+    ///
+    /// # Side effects
+    ///
+    /// Counts the packets of a stream that came before its key was tried, once
+    /// the key is found.
     fn authenticating_key(
         &mut self,
         packet: &[u8],
@@ -1280,6 +1432,10 @@ impl SrtpContext {
         let Self {
             given,
             learned,
+            by_age,
+            by_media,
+            unopened,
+            trials,
             tracker,
             crypto,
             ..
@@ -1292,7 +1448,7 @@ impl SrtpContext {
         if let Some(&id) = self.last_key.peek(&ssrc) {
             let candidate = match id {
                 KeyId::Given(i) => given.get(i),
-                KeyId::Learned(id) => learned.peek(&id),
+                KeyId::Learned(id) => learned.peek(&id).map(|key| &key.candidate),
             };
             if let Some(found) = try_key(id, candidate) {
                 return Some(found);
@@ -1307,25 +1463,25 @@ impl SrtpContext {
                 }
             }
         }
-        for id in ends
+        let mut try_learned = |id: u64| {
+            let key = learned.peek(&id)?;
+            try_key(KeyId::Learned(id), Some(&key.candidate))
+        };
+        let stream = (ssrc, ends);
+        let found = ends
             .iter()
-            .filter_map(|end| self.by_media.peek(end))
+            .filter_map(|end| by_media.peek(end))
             .flatten()
-        {
-            if let Some(found) = try_key(KeyId::Learned(*id), learned.peek(id)) {
-                return Some(found);
-            }
+            .find_map(|&id| try_learned(id))
+            .or_else(|| {
+                unopened
+                    .get_or_insert_with(stream, || UnopenedStream::new(by_age))
+                    .walk(by_age, trials, try_learned)
+            })?;
+        if let Some(late) = unopened.remove(&stream) {
+            InputLimit::SrtpKeyTries.note(late.cut);
         }
-        for _ in 0..learned.len().min(self.trials) {
-            self.trials -= 1;
-            self.next_trial = (self.next_trial + 1) % learned.len();
-            if let Some((id, candidate)) = learned.at(self.next_trial)
-                && let Some(found) = try_key(KeyId::Learned(*id), Some(candidate))
-            {
-                return Some(found);
-            }
-        }
-        None
+        Some(found)
     }
 
     /// Try to decrypt one SRTP packet. Returns `Some(plaintext_packet)` — the
@@ -1360,7 +1516,10 @@ impl SrtpContext {
         let candidate = match id {
             KeyId::Given(i) => self.given.get(i),
             // Marks the key as used, so the offers of others do not drop it.
-            KeyId::Learned(id) => self.learned.get_mut(&id).map(|c| &*c),
+            KeyId::Learned(id) => self.learned.get_mut(&id).map(|key| {
+                key.used = Instant::now();
+                &key.candidate
+            }),
         }?;
         let session = candidate.session()?;
         match decrypt_srtp_payload_with_session(
@@ -2150,9 +2309,141 @@ mod tests {
         Ok(())
     }
 
+    /// Half of a site speaks plain RTP and the key list is full. The first
+    /// packet of a call behind a NAT still opens, whichever key is its own, and
+    /// so does the first one under a key offered later.
+    #[test]
+    fn plain_rtp_does_not_spend_the_tries_of_a_new_stream() -> Result<(), TestError> {
+        let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut ctx = SrtpContext::new(Vec::new(), Box::new(Counting(tries.clone())));
+        offer(&mut ctx, 0..MAX_LEARNED_SRTP_KEYS);
+        let (streams, packets) = (4_u32, 1000_u16);
+        for seq in 1..=packets {
+            for ssrc in 0..streams {
+                let mut plain = vec![0x80, 0];
+                plain.extend_from_slice(&seq.to_be_bytes());
+                plain.extend_from_slice(&u32::from(seq).to_be_bytes());
+                plain.extend_from_slice(&ssrc.to_be_bytes());
+                plain.resize(172, 0xd5);
+                assert!(
+                    ctx.decrypt(&plain, 12, ENDS).is_none(),
+                    "plain RTP opens under no key"
+                );
+            }
+        }
+        let spent = tries.load(std::sync::atomic::Ordering::Relaxed);
+        let whole_walks = streams as usize * MAX_LEARNED_SRTP_KEYS;
+        let again = streams as usize * usize::from(packets) * KEY_RETRIES_PER_PACKET;
+        assert!(
+            spent <= whole_walks + again,
+            "{spent} HMACs, and one walk for each stream is {whole_walks}"
+        );
+
+        for (n, ssrc) in [(1, 100), (MAX_LEARNED_SRTP_KEYS / 2, 101)] {
+            assert!(
+                ctx.decrypt(&packet_under(n, ssrc, 1)?, 12, ENDS).is_some(),
+                "the first packet under key {n}"
+            );
+        }
+        offer(&mut ctx, MAX_LEARNED_SRTP_KEYS..MAX_LEARNED_SRTP_KEYS + 1);
+        assert!(
+            ctx.decrypt(&packet_under(MAX_LEARNED_SRTP_KEYS, 101, 2)?, 12, ENDS)
+                .is_some(),
+            "the first packet after a new offer in the same stream"
+        );
+        Ok(())
+    }
+
+    /// A stream whose first packet was damaged is opened by a later one, and a
+    /// stream that began before its offer by the first one after it.
+    #[test]
+    fn a_stream_that_no_key_opened_is_tried_again() -> Result<(), TestError> {
+        let mut ctx = SrtpContext::new(
+            Vec::new(),
+            Box::new(crate::analysis_crypto::AwsLcCryptoBackend),
+        );
+        let held = 100;
+        offer(&mut ctx, 0..held);
+        let mut damaged = packet_under(1, 7, 1)?;
+        damaged[12] ^= 1;
+        assert!(
+            ctx.decrypt(&damaged, 12, ENDS).is_none(),
+            "a damaged packet opens under no key"
+        );
+        let whole = packet_under(1, 7, 2)?;
+        assert!(
+            (0..=held / KEY_RETRIES_PER_PACKET).any(|_| ctx.decrypt(&whole, 12, ENDS).is_some()),
+            "one more pass over the keys opens the stream"
+        );
+
+        let early = packet_under(held, 8, 1)?;
+        assert!(
+            ctx.decrypt(&early, 12, ENDS).is_none(),
+            "its key is not offered yet"
+        );
+        offer(&mut ctx, held..held + 1);
+        assert!(
+            ctx.decrypt(&early, 12, ENDS).is_some(),
+            "a key learned since is tried at once"
+        );
+        Ok(())
+    }
+
+    /// A stream that tried every key goes through the ones learned since, and
+    /// not through all of them again, when the account runs out on the way.
+    #[test]
+    fn a_walk_that_ended_does_not_begin_again() -> Result<(), TestError> {
+        let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut ctx = SrtpContext::new(Vec::new(), Box::new(Counting(tries.clone())));
+        let (held, since) = (2000, 100);
+        offer(&mut ctx, 0..held);
+        let stray = packet_under(held + since, 9, 1)?;
+        assert!(
+            ctx.decrypt(&stray, 12, ENDS).is_none(),
+            "no held key opens it"
+        );
+        offer(&mut ctx, held..held + since);
+        ctx.trials = 0;
+        let before = tries.load(std::sync::atomic::Ordering::Relaxed);
+        let packets = 100;
+        for _ in 0..packets {
+            assert!(
+                ctx.decrypt(&stray, 12, ENDS).is_none(),
+                "no held key opens it"
+            );
+        }
+        let spent = tries.load(std::sync::atomic::Ordering::Relaxed) - before;
+        assert!(
+            spent <= since + packets * KEY_RETRIES_PER_PACKET,
+            "{spent} HMACs for {since} new keys and {packets} packets"
+        );
+        assert!(ctx.trials > 0, "what is left goes to other streams");
+        Ok(())
+    }
+
+    /// Keys nothing used for the release time go, without counting as a drop,
+    /// and not a second before it.
+    #[test]
+    fn idle_srtp_keys_are_released() {
+        let mut ctx = SrtpContext::new(
+            Vec::new(),
+            Box::new(crate::analysis_crypto::AwsLcCryptoBackend),
+        );
+        offer(&mut ctx, 0..10);
+        let now = Instant::now();
+        let dropped = InputLimit::SrtpKeys.counted_during(|| {
+            ctx.release_idle(now + KEY_IDLE_RELEASE - Duration::from_secs(60));
+            assert_eq!(ctx.key_count(), 10, "each may still be in use");
+            ctx.release_idle(now + KEY_IDLE_RELEASE);
+        });
+        assert_eq!(ctx.key_count(), 0, "all were idle that long");
+        assert!(ctx.by_age.is_empty(), "nothing is left to walk");
+        assert_eq!(dropped, 0, "a release reaches no limit");
+    }
+
     /// Packets no key opens stop costing a try of every held key, and a call
     /// whose media comes from the address its offer names is still opened by
-    /// its first packet.
+    /// its first packet. What a call lost before its key was tried is counted.
     #[test]
     fn srtp_key_trials_are_bounded_per_packet() -> Result<(), TestError> {
         let tries = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2182,12 +2473,16 @@ mod tests {
             "the key offered for this packet's source"
         );
         let elsewhere = packet_under(77, 11, 1)?;
-        let waited = (0..=held / KEY_TRIALS_PER_PACKET)
-            .position(|_| ctx.decrypt(&elsewhere, 12, ENDS).is_some());
-        assert!(
-            waited.is_some(),
-            "media from another address is opened within one pass over the keys"
-        );
+        ctx.trials = 0;
+        let mut waited = None;
+        let late = InputLimit::SrtpKeyTries.counted_during(|| {
+            waited = (0..=held / KEY_TRIALS_PER_PACKET)
+                .position(|_| ctx.decrypt(&elsewhere, 12, ENDS).is_some());
+        });
+        let waited =
+            waited.ok_or("media from another address is opened within one pass over the keys")?;
+        assert!(waited > 0, "the tries of one packet do not reach the key");
+        assert_eq!(late, waited as u64, "each packet that waited is counted");
         Ok(())
     }
 
