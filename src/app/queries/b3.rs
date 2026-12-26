@@ -242,7 +242,8 @@ fn vcon_validate(cli: &Cli) -> Option<i32> {
         };
         // The bytes are parsed only once the run is confined.
         let validated = |_: &crate::early_exit::Confined, bytes: Vec<u8>| {
-            validate_bytes(&bytes).map_err(|why| why.to_string())
+            let cap = crate::capture::vcon_input::MAX_CONTAINER_BYTES;
+            validate_bytes(&bytes, cap).map_err(|why| why.to_string())
         };
         let checked = read.and_then(|bytes| validated(&confined, bytes));
         let answer = match checked {

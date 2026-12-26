@@ -181,6 +181,7 @@ The metric families:
 | `sipnab_nat_ice_role_conflicts` | gauge | Candidate pairs where both ICE agents claimed the same role, or where one answered `487 Role Conflict` ([RFC 8445 section 7.3.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.1)). ICE usually resolves a conflict itself, at the cost of repeated checks; a steady rate points at two endpoints configured with the same role, or a B2BUA relaying one side's role attribute to the other. Where no pair between the two was ever nominated, the conflict is a candidate cause of media that never started. A gauge: a later nomination on the same pair lowers it. |
 | `sipnab_capture_undecoded_fraction` | gauge | Share of captured frames sipnab could not decode, `0` to `1`, on every scrape. It separates "this capture holds no SIP" from "sipnab could not read this capture", which otherwise both show `sipnab_messages_total` at zero. At `1`, nothing else in the scrape describes traffic sipnab read. A small non-zero value is normal on Ethernet, where ARP and other non-IP traffic is undecodable. |
 | `sipnab_capture_quality_degraded` | gauge | `1` when any of the four loss counters (kernel drops, interface drops, unwritten packets, invalid timestamps) is above zero, `0` otherwise. Undecodable frames are not included; use `sipnab_capture_undecoded_fraction` with a threshold for those. `0` means nothing surfaced as wrong. Loss upstream of the capture point, such as an oversubscribed SPAN port, a tap mirroring one direction, or a filter that excluded the traffic, does not appear in any of them. |
+| `sipnab_input_limit_drops_total{limit}` | counter | From 0.6.2. What sipnab refused or dropped because the input reached one of its fixed limits. Every `limit` is on every scrape: `nested_channel_data` (datagrams with TURN ChannelData inside ChannelData), `held_tcp_data` (holes in TCP streams given up because the data behind them was at its limit), `srtp_keys` (SRTP keys from SDP, the ones longest without use), `srtp_key_tries` (SRTP packets that came before sipnab had tried their key), `tls_remainder` (times that bytes after a TLS record began no record), `sdp_exchanges` and `forked_answers` (entries past the limits of a dialog), `ip_fragments` (datagrams in too many fragments), `empty_ip_fragments` (fragments without data), `tls_lockon_pairs` (address pairs of a TLS session) and `hep_connections` (HEP connections refused, or closed before their first packet). Normal traffic keeps them at `0`, or close to it. Only `srtp_keys` can climb on a busy site with SRTP, where most keys it counts are those of calls that ended. Another value that climbs means that someone sends input made to use up memory or time, or that a sender has a fault. The [fault model](https://github.com/NormB/sipnab/blob/main/docs/fault-model.md#memory-bounds-class-3) lists the limits. |
 | `sipnab_capture_queue_depth_packets` | gauge | Packets currently queued between the capture reader and the processing thread. |
 | `sipnab_capture_backpressure_blocks_total` | counter | Times the capture reader blocked on a full queue. |
 | `sipnab_capture_sources` | gauge | Capture sources held in the source table: input files, the device, HEP senders, traced processes. Both servers fill it. |
@@ -198,6 +199,7 @@ The metric families:
 | `sipnab_hep_export_queue_depth` | gauge | Packets queued for the collector now, neither sent nor dropped. Near zero while the collector keeps up; it climbs through an outage and falls as the queue replays. Present only on a run that exports. |
 | `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](@/docs/post-quantum-tls.md#the-coming-default). |
 | `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
+| `sipnab_listener_connections_dropped_total{listener,reason}` | counter | From 0.6.2 on: connections a listener of sipnab closed before it answered them, or while it did. `listener` is `api`, `mcp` or `metrics`. `reason` is `full` (as many connections as the listener keeps, or keeps for one address, were open), `slow` (the handshake or the request took too long) or `stalled` (the client took none of the answer). Only pairs that have happened appear. The summary at the end of a run gives the same counts. |
 | `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
 | `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
@@ -221,6 +223,7 @@ These count events since the process started and only ever climb:
 - `sipnab_capture_undecodable_frames_total`
 - `sipnab_capture_snapped_frames_total`
 - `sipnab_capture_incomplete_ip_datagrams_total`
+- `sipnab_input_limit_drops_total`
 - the two MCP counters:
   - `sipnab_mcp_tool_calls_total`
   - `sipnab_mcp_tool_response_bytes_total`
@@ -242,6 +245,7 @@ These count events since the process started and only ever climb:
   - `sipnab_th_mapping_events_total`
   - `sipnab_th_mappings_expired_total`
 - `sipnab_security_alerts_total`
+- `sipnab_listener_connections_dropped_total`
 - the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
 
 So `rate()` and `increase()` over them mean what they say.
@@ -412,8 +416,11 @@ or `--metrics-auth-file`: sipnab does not start without them.
 [Secure every listener](@/docs/auth.md#secure-every-listener) has the two options
 that allow plain HTTP for a TLS proxy.
 
-Each read and each write on a scrape connection times out after 5 seconds, as
-on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`
+A scrape has 5 seconds in total for its TLS handshake and its request, and 10
+seconds to read the answer. sipnab then closes the connection. The same holds
+on plain HTTP, without the handshake.
+
+The `--metrics-max-conn`
 limit counts HTTPS connections the same way. sipnab closes a connection over
 that limit without a reply, because a plain-text `503` would be unreadable
 inside TLS.

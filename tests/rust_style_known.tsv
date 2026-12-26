@@ -54,7 +54,7 @@ AssertWithoutMessage	src/capture/device.rs	14
 AssertWithoutMessage	src/capture/dtls.rs	21
 AssertWithoutMessage	src/capture/fanout.rs	1
 AssertWithoutMessage	src/capture/file.rs	30
-AssertWithoutMessage	src/capture/hep.rs	265
+AssertWithoutMessage	src/capture/hep.rs	261
 AssertWithoutMessage	src/capture/hep_delivery.rs	15
 AssertWithoutMessage	src/capture/hep_export.rs	5
 AssertWithoutMessage	src/capture/hep_roster.rs	59
@@ -148,7 +148,7 @@ AssertWithoutMessage	src/mermaid.rs	14
 AssertWithoutMessage	src/names.rs	69
 AssertWithoutMessage	src/net.rs	12
 AssertWithoutMessage	src/new_file.rs	7
-AssertWithoutMessage	src/output/api.rs	418
+AssertWithoutMessage	src/output/api.rs	417
 AssertWithoutMessage	src/output/call_report.rs	7
 AssertWithoutMessage	src/output/dialog_report.rs	26
 AssertWithoutMessage	src/output/event_exec.rs	27

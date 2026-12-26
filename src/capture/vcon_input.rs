@@ -78,6 +78,16 @@ pub const REQUEST_URI_NOT_STORED: &str = "sip:request-uri-not-stored.invalid";
 /// budget is still far below it.
 pub const MAX_CONTAINER_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The largest vCon a network client may have sipnab open, in bytes: what
+/// the gzip and signed layers of one request may inflate to.
+///
+/// Far below [`MAX_CONTAINER_BYTES`], which is for a file the operator named.
+/// Zeros deflate a thousandfold, and a parsed document takes up to thirty
+/// times its text in memory, so a 64 KiB request inflated to that bound cost
+/// more than 1 GiB. This is eight times the largest request body the REST API
+/// takes, a ratio the text of a real vCon stays under.
+pub const MAX_REQUEST_CONTAINER_BYTES: u64 = 8 * 1024 * 1024;
+
 /// Whether bytes at the start of a file make it a vCon container to read.
 ///
 /// The one detection rule; see the module docs.
@@ -612,15 +622,11 @@ mod reader {
         if bytes.starts_with(&super::GZIP_MAGIC) {
             return ContainerForm::Gzip;
         }
-        let Ok(members) = serde_json::from_slice::<
-            std::collections::BTreeMap<String, serde::de::IgnoredAny>,
-        >(bytes) else {
-            return ContainerForm::Unknown;
-        };
-        match crate::output::vcon_jose::form_of_members(|k| members.contains_key(k)) {
-            Form::Encrypted => ContainerForm::Encrypted,
-            Form::Signed => ContainerForm::Signed,
-            Form::Unsigned | Form::Unknown => ContainerForm::Unsigned,
+        match crate::output::vcon_jose::form_of_object(bytes) {
+            None => ContainerForm::Unknown,
+            Some(Form::Encrypted) => ContainerForm::Encrypted,
+            Some(Form::Signed) => ContainerForm::Signed,
+            Some(Form::Unsigned | Form::Unknown) => ContainerForm::Unsigned,
         }
     }
 
@@ -779,7 +785,9 @@ mod reader {
         file.seek(std::io::SeekFrom::Start(0)).map_err(unreadable)?;
         let mut bytes = Vec::with_capacity(usize::try_from(len).unwrap_or(0));
         file.read_to_end(&mut bytes).map_err(unreadable)?;
-        rebuild_bytes_with(&bytes, source, open_bytes)
+        rebuild_bytes_with(&bytes, source, |bytes| {
+            open_bytes(bytes, MAX_CONTAINER_BYTES)
+        })
     }
 
     /// Open and rebuild the container in `bytes`, the half of
@@ -1018,16 +1026,18 @@ mod reader {
     /// and `validate_vcon` tools, `POST /v1/vcon/analyze` and
     /// `POST /v1/vcon/validate`). The gzip format is inflated, the encrypted
     /// form decrypted with the reader's key, the signed form verified and
-    /// its signer checked ([`Opener::unwrap`]), all within
-    /// [`MAX_CONTAINER_BYTES`]. Returns the container and a description of
-    /// each layer taken off, outermost first.
+    /// its signer checked ([`Opener::unwrap`]), all within `cap` bytes:
+    /// [`MAX_CONTAINER_BYTES`] for a file, and
+    /// [`super::MAX_REQUEST_CONTAINER_BYTES`] for what a client sent. Returns
+    /// the container and a description of each layer taken off, outermost
+    /// first.
     ///
     /// # Errors
     ///
     /// [`ContainerError::Unopened`] when a layer does not open, and
     /// [`ContainerError::NotJson`] when what is inside is not JSON.
-    pub fn open_bytes(bytes: &[u8]) -> Result<(Value, Vec<String>), ContainerError> {
-        let cap = usize::try_from(MAX_CONTAINER_BYTES).unwrap_or(usize::MAX);
+    pub fn open_bytes(bytes: &[u8], cap: u64) -> Result<(Value, Vec<String>), ContainerError> {
+        let cap = usize::try_from(cap).unwrap_or(usize::MAX);
         let unwrapped = opener()
             .and_then(|opener| opener.unwrap(bytes, cap))
             .map_err(ContainerError::Unopened)?;
@@ -1064,9 +1074,9 @@ mod reader {
     /// # Errors
     ///
     /// As [`open_bytes`].
-    pub fn open_bytes_reporting(bytes: &[u8]) -> Result<Opened, ContainerError> {
+    pub fn open_bytes_reporting(bytes: &[u8], cap: u64) -> Result<Opened, ContainerError> {
         use crate::output::vcon_jose::Reported;
-        let cap = usize::try_from(MAX_CONTAINER_BYTES).unwrap_or(usize::MAX);
+        let cap = usize::try_from(cap).unwrap_or(usize::MAX);
         let reported = opener()
             .and_then(|opener| opener.unwrap_reporting(bytes, cap))
             .map_err(ContainerError::Unopened)?;

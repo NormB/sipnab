@@ -50,7 +50,7 @@ workspace = true
 
 [package]
 name = "sipnab"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Norm Brandinger"]
@@ -215,8 +215,11 @@ unicode-width = { version = "0.2", optional = true }
 # Phase 5: STIR/SHAKEN & analysis
 base64 = { version = "0.23", optional = true }
 
+# Clears key material and captured plaintext. In every build: the uprobe reader
+# wipes what a probe read past the message, and it needs no feature.
+zeroize = { version = "1", features = ["derive"] }
+
 # Phase 5: TLS/Crypto (feature-gated)
-zeroize = { version = "1", features = ["derive"], optional = true }
 # The one crypto library of the shipped build. It is the TLS provider below,
 # the library rustls-webpki checks certificates with, and the crypto sipnab
 # calls directly: src/crypto.rs for its own data (tokens, HEP authentication,
@@ -300,8 +303,8 @@ rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "
 # The live audio route's WebSocket: hyper's upgrade of the request, and
 # hyper-util's adapter from the upgraded connection to tokio I/O. The events
 # route's body is a futures-core Stream. All three are already built under
-# `api`, through axum; named here because the route uses them directly. The
-# fleet center serves its connections with hyper's HTTP/1 server itself
+# `api`, through axum; named here because the route uses them directly. Every
+# HTTP listener serves its connections with hyper's HTTP/1 server itself
 # (`server`, `http1`) to bound how long a request's headers may take, which
 # axum::serve does not; axum builds the same features.
 hyper = { version = "1", features = ["server", "http1"], optional = true }
@@ -453,7 +456,7 @@ default = ["native", "tui", "audio", "metrics"]
 # Native platform deps (not available in WASM)
 native = ["dep:sipnab-common", "dep:pcap", "dep:clap", "dep:clap_complete", "dep:env_logger", "dep:crossbeam-channel", "dep:libc", "dep:rustix", "dep:socket2", "dep:pcap-file", "dep:memmap2", "dep:tracing-subscriber", "dep:tracing-log", "dep:tempfile"]
 tui = ["native", "dep:ratatui", "dep:crossterm", "dep:signal-hook", "dep:unicode-width", "dep:base64"]
-tls = ["dep:zeroize", "dep:aws-lc-rs", "dep:rustls", "dep:aes", "dep:cbc", "dep:base64", "dep:rsa", "dep:libc", "dep:rustix"]
+tls = ["dep:aws-lc-rs", "dep:rustls", "dep:aes", "dep:cbc", "dep:base64", "dep:rsa", "dep:libc", "dep:rustix"]
 # `rustls` and `base64` arrived with `--hep-send-transport tls` /
 # `--hep-listen-transport tls`: the TLS session itself, and the base64 a
 # PEM certificate or key is wrapped in. Both were already in the tree under
@@ -465,7 +468,7 @@ hep = ["native", "dep:rustls", "dep:base64", "dep:aws-lc-rs"]
 # so it is independent of the `api` feature). Needs base64 for Basic-auth and
 # rustls for HTTPS (`--metrics-tls-cert`), served with rustls's blocking
 # stream on the same threads.
-metrics = ["native", "dep:base64", "dep:rustls", "dep:rcgen", "dep:zeroize"]
+metrics = ["native", "dep:base64", "dep:rustls", "dep:rcgen"]
 audio = ["dep:libloading", "dep:libc", "dep:rustix"]
 # `rustls` and `tokio-rustls` are HTTPS for the API (`--api-tls-cert`). Not
 # `tls`: that feature is capture-side decryption and would drag rsa/aes/cbc in.
@@ -473,7 +476,7 @@ audio = ["dep:libloading", "dep:libc", "dep:rustix"]
 # (src/output/websocket.rs); rustls already builds it, so it adds no crate.
 # `webpki` reads a verified client certificate's names
 # (`--api-tls-client-ca`); rustls already builds it too.
-api = ["native", "dep:rcgen", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
+api = ["native", "dep:rcgen", "sipnab-common/fleet", "dep:axum", "dep:tokio", "dep:base64", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki"]
 mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:aws-lc-rs"]
 mcp-http = ["mcp", "api", "rmcp/transport-streamable-http-server"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:console_error_panic_hook"]
@@ -501,13 +504,13 @@ bpf = ["native", "dep:aya", "sipnab-bpf-types/pod"]
 # `rustls` is HTTPS for the forwarder (`--vcon-forward`), the separate process
 # that delivers the spool to a vCon store; the capture process never connects
 # anywhere for a container.
-vcon = ["native", "dep:base64", "dep:rustls", "dep:aws-lc-rs", "dep:webpki", "dep:zeroize"]
+vcon = ["native", "dep:base64", "dep:rustls", "dep:aws-lc-rs", "dep:webpki"]
 # Password-protected capture archives: ZIP (none, ZipCrypto, WinZip AES)
 # opened in memory with a password the operator supplies. NON-DEFAULT, and IN
 # `full`, so the pre-commit hook's `cargo test --features full` covers it.
 # `zeroize` is what clears a password when it is dropped; `unicode-normalization`
 # produces the NFC and NFD spellings a password may have been typed in.
-archive = ["native", "dep:zip", "dep:zeroize", "dep:unicode-normalization", "dep:sevenz-rust2"]
+archive = ["native", "dep:zip", "dep:unicode-normalization", "dep:sevenz-rust2"]
 # Ogg Opus recordings in vCon containers (`audio_format = "opus"` on a
 # `[[vcon.rule]]`). Its own feature because it is C: libopus, compiled from
 # vendored source with cmake. IN `full`, so the gnu, macOS and Docker builds

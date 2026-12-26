@@ -762,18 +762,18 @@ impl AlertEngine {
         // (stderr by default). Phase 8.0b: bare eprintln! would corrupt
         // stdio MCP if it ever fired during a session.
         tracing::warn!(
-            target: "sipnab::alert",
+            target: ALERT_TARGET,
             alert_type, %src_ip, %sanitized_detail,
             "{}", alert_log_line(alert_type, src_ip, &sanitized_detail)
         );
 
         // Structured machine channel: one JSON object per line on STDERR (the
         // MCP/`--json` wire is stdout, so stderr is safe even mid-session).
+        // Written exactly, not as text for a terminal.
         if self.json_output {
-            stderr_line!(
-                "{}",
-                alert_json_line(alert_type, src_ip, &sanitized_detail, fired_at)
-            );
+            use std::io::Write as _;
+            let line = alert_json_line(alert_type, src_ip, &sanitized_detail, fired_at);
+            let _ = writeln!(std::io::stderr(), "{line}");
         }
 
         // Send to syslog if enabled (native only — requires libc)
@@ -1046,12 +1046,19 @@ fn migrate_alert_template(template: &str) -> String {
     crate::security::exec_placeholders::quote_placeholders(template, ALERT_PLACEHOLDERS)
 }
 
-/// Sanitize attacker-controlled values for log output (CRLF injection prevention).
+/// Sanitize attacker-controlled values for log output.
 ///
-/// Replaces `\r` and `\n` with spaces to prevent log injection attacks.
+/// Replaces `\r`, `\n` and NUL with spaces, so a value cannot begin a line of
+/// its own or end one early, and then breaks the marks a fail2ban filter finds
+/// the banned address by ([`crate::text::defuse_ban_marks`]). The marks come
+/// last: a character taken out after that could join two halves into one.
 pub fn sanitize_log_value(s: &str) -> String {
-    s.replace(['\r', '\n'], " ")
+    crate::text::defuse_ban_marks(&s.replace(['\r', '\n', '\0'], " ")).into_owned()
 }
+
+/// The log target of the `[ALERT]` lines. [`alert_failregex`] looks for it,
+/// and the log writer lets no other target write the mark.
+pub const ALERT_TARGET: &str = "sipnab::alert";
 
 /// The one spelling of the human `[ALERT]` line.
 ///
@@ -1073,7 +1080,35 @@ pub fn sanitize_log_value(s: &str) -> String {
 ///   that forgot.
 #[must_use]
 pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) -> String {
-    format!("[ALERT] {alert_type} src={src_ip} {detail}")
+    format!(
+        "{} {alert_type} src={src_ip} {detail}",
+        crate::text::ALERT_MARK
+    )
+}
+
+/// The fail2ban `failregex` that matches [`alert_log_line`] for `rule`.
+///
+/// It spells out all that may stand before the alert: a syslog or journal
+/// header (`host sipnab[123]: `), the head of a log line on standard error
+/// (`2026-10-18T16:12:53.945702Z  WARN sipnab::alert: `, whose time fail2ban
+/// cuts out before it matches), or one after the other. A `.*` there runs on
+/// into the detail, which holds text the sender of a packet wrote, and takes
+/// the banned address from it. One word, the host, stands before the
+/// `sipnab[123]:` of a header: with two, the text of another daemon's line
+/// (`host daemon[9]: sipnab[1]: [ALERT] ...`) would fit. The host and the time
+/// are spelled out by their characters, because `\S+` takes the `|` that
+/// begins a further line of an event (`crate::text::one_log_event`). A
+/// syslog-ng that keeps the chain of hosts writes `src@relay/host`.
+///
+/// # Arguments
+///
+/// * `rule` — the rule name, or an alternation of rule names in a group. The
+///   caller has checked that each is a bare identifier.
+#[must_use]
+pub fn alert_failregex(rule: &str) -> String {
+    format!(
+        r"^\s*(?:(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\w.:-]+\s+)?WARN {ALERT_TARGET}: |[\w.:@/-]+ sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
+    )
 }
 
 /// Format one alert as a single JSON line for the `--alert-json` machine channel.
@@ -1105,8 +1140,9 @@ pub fn alert_json_line(
 #[cfg(feature = "native")]
 pub fn init_syslog() {
     // SAFETY: openlog with a static string is safe. We use a string literal
-    // that lives for the entire program lifetime. On libc: the syslog
-    // connection belongs to the C library.
+    // that lives for the entire program lifetime. On libc: on macOS
+    // syslog(3) hands the line to the unified log, which no socket does, and
+    // elsewhere the C library connects again when the log daemon restarts.
     unsafe {
         libc::openlog(
             c"sipnab".as_ptr(),
@@ -1117,14 +1153,19 @@ pub fn init_syslog() {
     tracing::info!("Syslog output enabled (facility=LOCAL0)");
 }
 
-/// Send a message to syslog at LOG_WARNING priority.
-///
-/// The message is sanitized to remove null bytes before sending.
+/// `message` as syslog can hold it: a NUL would end it early, so each one
+/// becomes a space. Never removed: that would join `s` and `rc=` on its two
+/// sides into the mark [`crate::text::defuse_ban_marks`] looked for before.
+#[must_use]
+pub fn syslog_text(message: &str) -> String {
+    message.replace('\0', " ")
+}
+
+/// Send a message to syslog at LOG_WARNING priority, as [`syslog_text`] has
+/// it.
 #[cfg(feature = "native")]
 pub fn send_to_syslog(message: &str) {
-    // Remove null bytes from message to prevent truncation
-    let clean = message.replace('\0', "");
-    if let Ok(msg) = std::ffi::CString::new(clean) {
+    if let Ok(msg) = std::ffi::CString::new(syslog_text(message)) {
         // SAFETY: syslog with a valid CString and %s format is safe.
         // We use "%s" as the format string to prevent format string attacks.
         unsafe {

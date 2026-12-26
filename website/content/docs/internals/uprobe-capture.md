@@ -302,7 +302,7 @@ They pair **by thread, and only by thread**.
   - That reads as a corrupt object and sends you to the build.
 - The same bytes load from an aligned buffer.
   - They fail from one offset by a single byte.
-- sipnab copies the program into a `Vec<u64>` before loading it.
+- sipnab embeds the program with `aya::include_bytes_aligned!`, which aligns it to eight bytes.
 
 **Hand-counted field offsets were wrong, and the tests were wrong the same
 way.**
@@ -548,6 +548,7 @@ Each successful run gets a row here.
 | 0.5.303 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.304 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.0 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-25 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.1 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-26 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

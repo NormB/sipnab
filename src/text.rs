@@ -71,6 +71,206 @@ pub fn truncate_columns(s: &str, max: usize) -> String {
     format!("{}...", take_columns(max - 3))
 }
 
+/// Unicode bidirectional formatting controls: they change the order the text
+/// around them is shown in.
+///
+/// `char::is_control` does not cover these: they are general category `Cf`
+/// (format), not `Cc`. U+202E RIGHT-TO-LEFT OVERRIDE and its like make a
+/// reader see an order the bytes do not have (the "Trojan Source" shape), so
+/// a sender can make a transcript show something other than what was sent.
+///
+/// Nothing in SIP needs them. RFC 3261 header values are `UTF-8` text, and a
+/// display name that renders correctly without a directional override renders
+/// correctly with it removed. [`BIDI_MARKS`] are not among them.
+pub const BIDI_CONTROLS: [char; 9] = [
+    '\u{202A}', // LEFT-TO-RIGHT EMBEDDING
+    '\u{202B}', // RIGHT-TO-LEFT EMBEDDING
+    '\u{202C}', // POP DIRECTIONAL FORMATTING
+    '\u{202D}', // LEFT-TO-RIGHT OVERRIDE
+    '\u{202E}', // RIGHT-TO-LEFT OVERRIDE
+    '\u{2066}', // LEFT-TO-RIGHT ISOLATE
+    '\u{2067}', // RIGHT-TO-LEFT ISOLATE
+    '\u{2068}', // FIRST STRONG ISOLATE
+    '\u{2069}', // POP DIRECTIONAL ISOLATE
+];
+
+/// The Unicode bidirectional marks: each is a letter without a shape, of one
+/// direction. A Hebrew or Arabic name holds them in ordinary use, beside a
+/// digit or a parenthesis. They open nothing that text after them is in, so
+/// they cannot turn it round as [`BIDI_CONTROLS`] do.
+pub const BIDI_MARKS: [char; 3] = [
+    '\u{061C}', // ARABIC LETTER MARK
+    '\u{200E}', // LEFT-TO-RIGHT MARK
+    '\u{200F}', // RIGHT-TO-LEFT MARK
+];
+
+/// Whether `c` acts on the text or the terminal around it instead of being
+/// shown: a control character (C0, DEL, C1) or one of [`BIDI_CONTROLS`].
+#[must_use]
+pub fn is_hostile_control(c: char) -> bool {
+    c.is_control() || BIDI_CONTROLS.contains(&c)
+}
+
+/// The line structure a text for the terminal keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    /// None: one value.
+    Line,
+    /// Line ends and tabs.
+    Block,
+    /// As a block, and ESC: a log line, whose own colors are escape
+    /// sequences. The log library writes an ESC inside a value as text.
+    #[cfg(feature = "native")]
+    Log,
+}
+
+impl Layout {
+    /// Whether `c` is kept, `next` being the byte after it. A CR is kept as
+    /// half of a line end only: alone it has the terminal write over the line
+    /// it just showed.
+    fn keeps(self, c: char, next: Option<&u8>) -> bool {
+        match c {
+            '\n' | '\t' => self != Self::Line,
+            '\r' => self != Self::Line && next == Some(&b'\n'),
+            #[cfg(feature = "native")]
+            '\u{1b}' => self == Self::Log,
+            c => !is_hostile_control(c),
+        }
+    }
+
+    /// `s` with U+FFFD for every character this layout does not keep;
+    /// borrowed when it keeps them all, as it does for ordinary text.
+    fn show(self, s: &str) -> std::borrow::Cow<'_, str> {
+        let bytes = s.as_bytes();
+        let mut at = 0;
+        let first = loop {
+            match bytes.get(at) {
+                None => return std::borrow::Cow::Borrowed(s),
+                Some(0x20..=0x7e) => at += 1,
+                Some(_) => {
+                    // `at` moves by whole characters, so it is on a boundary.
+                    let Some(c) = s.get(at..).and_then(|rest| rest.chars().next()) else {
+                        return std::borrow::Cow::Borrowed(s);
+                    };
+                    let end = at + c.len_utf8();
+                    if !self.keeps(c, bytes.get(end)) {
+                        break at;
+                    }
+                    at = end;
+                }
+            }
+        };
+        let (kept, rest) = s.split_at(first);
+        let mut out = String::with_capacity(s.len() + 16);
+        out.push_str(kept);
+        out.extend(rest.char_indices().map(|(i, c)| {
+            if self.keeps(c, bytes.get(first + i + c.len_utf8())) {
+                c
+            } else {
+                char::REPLACEMENT_CHARACTER
+            }
+        }));
+        std::borrow::Cow::Owned(out)
+    }
+}
+
+/// Text of several lines as a terminal may show it: whoever sent the packets
+/// wrote part of it, and an escape sequence in it would drive the reader's
+/// terminal (hide lines, forge them, set the title, write the clipboard).
+///
+/// Every control character but tab, LF and the CR of a CRLF becomes U+FFFD,
+/// and so does each of [`BIDI_CONTROLS`]. Everything sipnab prints as text
+/// that can hold captured text goes through here or [`terminal_line`]; JSON
+/// and capture files keep the exact bytes. A report or another answer on
+/// standard output goes through [`answer_text`].
+#[must_use]
+pub fn terminal_block(s: &str) -> std::borrow::Cow<'_, str> {
+    Layout::Block.show(s)
+}
+
+/// One value as a terminal may show it: [`terminal_block`], and no line end
+/// or tab either, so a value cannot begin a line of its own.
+#[must_use]
+pub fn terminal_line(s: &str) -> std::borrow::Cow<'_, str> {
+    Layout::Line.show(s)
+}
+
+/// A whole log line as a terminal may show it: [`terminal_block`], with the
+/// escape sequences of its own colors kept.
+#[cfg(feature = "native")]
+pub(crate) fn terminal_log(s: &str) -> std::borrow::Cow<'_, str> {
+    Layout::Log.show(s)
+}
+
+/// What begins sipnab's own alert line, and what an alert filter looks for.
+pub const ALERT_MARK: &str = "[ALERT]";
+
+/// `s` with a backslash put into each `src=` and [`ALERT_MARK`], so that text
+/// a sender wrote cannot name the address a log filter bans.
+///
+/// A filter finds the source of an event by these marks, and one whose
+/// pattern begins with a greedy `^.*`, as sipnab's own did up to 0.6.1, takes
+/// the LAST place that fits: a `User-Agent` holding a second event chose the
+/// address. A reader that knows backslash escapes reads the text as sent.
+/// Borrowed when there is nothing to change, as in ordinary text.
+#[must_use]
+pub fn defuse_ban_marks(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains("src=") && !s.contains(ALERT_MARK) {
+        return s.into();
+    }
+    s.replace("src=", r"src\=")
+        .replace(ALERT_MARK, r"[ALERT\]")
+        .into()
+}
+
+/// A text answer (a report, a table, a listing) as it leaves for standard
+/// output: [`terminal_block`], and no `src=` or [`ALERT_MARK`]
+/// ([`defuse_ban_marks`]).
+///
+/// fail2ban can read standard output, and a table begins its rows with
+/// captured text: a Call-ID in the first column can read as a whole event,
+/// and a journal puts the header of an alert before it. No answer of sipnab's
+/// says either mark itself, except a filter it generates. JSON keeps the
+/// exact text, and the messages of `-N` are printed as they came.
+#[must_use]
+pub fn answer_text(s: &str) -> std::borrow::Cow<'_, str> {
+    match terminal_block(s) {
+        std::borrow::Cow::Borrowed(s) => defuse_ban_marks(s),
+        std::borrow::Cow::Owned(s) => defuse_ban_marks(&s).into_owned().into(),
+    }
+}
+
+/// One log event, or one other line for standard error, as it is written:
+/// each further line of it begins with `  | `, and only an `alert` keeps an
+/// [`ALERT_MARK`] or a `src=` ([`defuse_ban_marks`]).
+///
+/// An event may quote text of others. A line end in it must not begin a line
+/// that reads as an event of its own, and in an event that is no alert both
+/// marks can only have come from such text: no other event of sipnab's says
+/// `src=`, nor `ssrc=`, which holds it.
+///
+/// # Arguments
+///
+/// * `event` — the whole event, with its line end.
+/// * `alert` — whether it is one of sipnab's alerts.
+#[must_use]
+pub fn one_log_event(event: &str, alert: bool) -> std::borrow::Cow<'_, str> {
+    let (body, end) = event
+        .strip_suffix('\n')
+        .map_or((event, ""), |body| (body, "\n"));
+    let text: std::borrow::Cow<'_, str> = if alert {
+        body.into()
+    } else {
+        defuse_ban_marks(body)
+    };
+    if matches!(text, std::borrow::Cow::Borrowed(_)) && !text.contains('\n') {
+        return event.into();
+    }
+    let mut out = text.replace('\n', "\n  | ");
+    out.push_str(end);
+    out.into()
+}
+
 /// `bytes` as lowercase hexadecimal, two digits a byte.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -99,6 +299,141 @@ pub fn shell_quote(word: &str) -> String {
 /// and every other punctuation mark are left to the quoted form.
 fn is_plain_shell_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
+}
+
+#[cfg(test)]
+mod terminal_text_tests {
+    use super::*;
+    use std::borrow::Cow;
+
+    #[test]
+    fn ordinary_text_is_kept_and_not_copied() {
+        for text in ["", "a\tb\r\nc\n", "Ünïcode 日本 🎉\n"] {
+            assert!(
+                matches!(terminal_block(text), Cow::Borrowed(t) if t == text),
+                "{text:?} was copied or changed"
+            );
+        }
+        assert!(
+            matches!(terminal_line("Zoë <sip:z@x>"), Cow::Borrowed(_)),
+            "a plain value was copied"
+        );
+    }
+
+    /// A Hebrew name with its marks is shown as it was sent; an override in
+    /// the same name is not.
+    #[test]
+    fn a_hebrew_or_arabic_name_keeps_its_marks() {
+        let name = "\u{200F}דנה (שיווק)\u{200F} \u{200E}12\u{200E} سارة\u{061C}";
+        assert_eq!(terminal_line(name), name, "a name is one value");
+        assert_eq!(terminal_block(name), name, "a name in a message");
+        assert_eq!(
+            terminal_line("\u{200F}דנה\u{202E}"),
+            "\u{200F}דנה\u{FFFD}",
+            "the override goes"
+        );
+    }
+
+    #[test]
+    fn what_drives_a_terminal_becomes_a_replacement_character() {
+        for c in (0u32..0x20)
+            .chain(0x7f..0xa0)
+            .filter_map(char::from_u32)
+            .chain(BIDI_CONTROLS)
+        {
+            let text = format!("é{c}x");
+            assert_eq!(terminal_line(&text), "é\u{FFFD}x", "{c:?}");
+            if c != '\n' && c != '\t' {
+                assert_eq!(terminal_block(&text), "é\u{FFFD}x", "{c:?}");
+            }
+        }
+    }
+
+    /// Text that names a source or an alert is changed, other text is not
+    /// even copied.
+    #[test]
+    fn ban_marks_in_text_are_defused() {
+        assert_eq!(
+            defuse_ban_marks("a [ALERT] scanner src=192.0.2.200 b"),
+            r"a [ALERT\] scanner src\=192.0.2.200 b",
+            "both marks are broken"
+        );
+        assert!(
+            matches!(
+                defuse_ban_marks("Asterisk PBX 20.1 (dst=1)"),
+                Cow::Borrowed(_)
+            ),
+            "ordinary text was copied"
+        );
+    }
+
+    /// A text answer loses what drives a terminal and what names a source,
+    /// keeps its lines, and is not copied when it holds neither.
+    #[test]
+    fn a_text_answer_drives_no_terminal_and_names_no_source() {
+        assert_eq!(
+            answer_text("sipnab[1]: reg_flood src=192.0.2.200 count=9\n\u{1b}[ALERT] x src=1\n"),
+            "sipnab[1]: reg_flood src\\=192.0.2.200 count=9\n\u{FFFD}[ALERT\\] x src\\=1\n",
+            "both, on both lines"
+        );
+        let report = "Call-ID  From\nabc@192.0.2.1  100\n";
+        assert!(
+            matches!(answer_text(report), Cow::Borrowed(text) if text == report),
+            "an ordinary report was changed or copied"
+        );
+    }
+
+    /// A line end in an event begins no event of its own, and only an alert
+    /// has the alert mark.
+    #[test]
+    fn a_log_event_cannot_hold_another_one() {
+        assert_eq!(
+            one_log_event(
+                "WARN sipnab::x: a\nWARN sipnab::alert: [ALERT] scanner src=192.0.2.200 b\n",
+                false
+            ),
+            "WARN sipnab::x: a\n  | WARN sipnab::alert: [ALERT\\] scanner src\\=192.0.2.200 b\n",
+            "the second line is marked as a part of the first"
+        );
+        assert_eq!(
+            one_log_event(
+                "WARN sipnab::x: bad 'sipnab[2]: scanner_detected src=192.0.2.200 ua=a method=b'\n",
+                false
+            ),
+            "WARN sipnab::x: bad 'sipnab[2]: scanner_detected src\\=192.0.2.200 ua=a method=b'\n",
+            "text in an event of one line names no source either"
+        );
+        let alert = "WARN sipnab::alert: [ALERT] scanner src=198.51.100.7 d\n";
+        assert!(
+            matches!(one_log_event(alert, true), Cow::Borrowed(line) if line == alert),
+            "an alert is written as it is"
+        );
+    }
+
+    /// A CR is kept before an LF only, one at the very end included.
+    #[test]
+    fn a_lone_carriage_return_is_replaced() {
+        assert_eq!(
+            terminal_block("a\r\nb\rc\r"),
+            "a\r\nb\u{FFFD}c\u{FFFD}",
+            "a lone CR goes"
+        );
+        assert_eq!(
+            terminal_line("a\r\nb"),
+            "a\u{FFFD}\u{FFFD}b",
+            "one value has no line end"
+        );
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_log_line_keeps_its_colors() {
+        assert_eq!(
+            terminal_log("\x1b[33mWARN\x1b[0m a\u{202E}b\x07\n"),
+            "\x1b[33mWARN\x1b[0m a\u{FFFD}b\u{FFFD}\n",
+            "only the colors of the log itself stay"
+        );
+    }
 }
 
 #[cfg(test)]

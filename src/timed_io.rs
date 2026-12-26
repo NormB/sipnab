@@ -65,6 +65,102 @@ pub(crate) fn send_within(
     retry_until(now() + limit, now, send)
 }
 
+/// The time left until `deadline`.
+///
+/// # Errors
+///
+/// None is left.
+#[cfg(any(
+    feature = "vcon",
+    feature = "g729",
+    feature = "api",
+    feature = "metrics"
+))]
+pub(crate) fn left_until(deadline: Instant) -> std::io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "no whole answer in the time allowed",
+        ));
+    }
+    Ok(left)
+}
+
+/// A TCP connection under the timeouts set on it or, with a deadline, one
+/// whose every read and write ends by it.
+///
+/// A socket timeout alone bounds one read, so a peer that sends a byte in
+/// each keeps the connection for as long as it likes. The deadline bounds
+/// them all together. The HTTPS client's exchanges and the metrics endpoint
+/// run over this one type.
+#[cfg(any(
+    feature = "vcon",
+    feature = "g729",
+    feature = "api",
+    feature = "metrics"
+))]
+pub(crate) struct Socket {
+    /// The connection.
+    pub(crate) sock: std::net::TcpStream,
+    /// When it may no longer be used.
+    pub(crate) deadline: Option<Instant>,
+}
+
+#[cfg(any(
+    feature = "vcon",
+    feature = "g729",
+    feature = "api",
+    feature = "metrics"
+))]
+impl Socket {
+    /// `done`, with the socket timeout's `WouldBlock` as the deadline it is.
+    fn ended<T>(&self, done: std::io::Result<T>) -> std::io::Result<T> {
+        match (done, self.deadline) {
+            (Err(e), Some(deadline)) if e.kind() == ErrorKind::WouldBlock => {
+                left_until(deadline).and(Err(e))
+            }
+            (done, _) => done,
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "vcon",
+    feature = "g729",
+    feature = "api",
+    feature = "metrics"
+))]
+impl std::io::Read for Socket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.sock.set_read_timeout(Some(left_until(deadline)?))?;
+        }
+        let got = self.sock.read(buf);
+        self.ended(got)
+    }
+}
+
+#[cfg(any(
+    feature = "vcon",
+    feature = "g729",
+    feature = "api",
+    feature = "metrics"
+))]
+impl std::io::Write for Socket {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.sock.set_write_timeout(Some(left_until(deadline)?))?;
+        }
+        let put = self.sock.write(buf);
+        self.ended(put)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sock.flush()
+    }
+}
+
 /// [`retry_until`]: a call a signal interrupts is retried with what is left
 /// of its timeout, and nothing else is.
 #[cfg(test)]
@@ -73,6 +169,46 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     type TestError = Box<dyn std::error::Error>;
+
+    /// A deadline ends the reads of a peer that sends a byte again and again.
+    /// Each read succeeds in time, so a time-out on each would never end.
+    #[cfg(any(
+        feature = "vcon",
+        feature = "g729",
+        feature = "api",
+        feature = "metrics"
+    ))]
+    #[test]
+    fn a_deadline_ends_the_reads_of_a_trickling_peer() -> Result<(), TestError> {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let mut peer = std::net::TcpStream::connect(listener.local_addr()?)?;
+        let (sock, _) = listener.accept()?;
+        // Ends by itself well past the deadline, should that not work.
+        let trickle = std::thread::spawn(move || {
+            for _ in 0..400 {
+                if peer.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+        let mut sock = Socket {
+            sock,
+            deadline: Some(Instant::now() + Duration::from_millis(300)),
+        };
+        let mut read = Vec::new();
+        let ended = sock.read_to_end(&mut read);
+        drop(sock);
+        trickle.join().map_err(|_| "the peer's thread")?;
+        assert_eq!(
+            ended.map_err(|e| e.kind()),
+            Err(ErrorKind::TimedOut),
+            "the read ends at the deadline"
+        );
+        assert!(!read.is_empty(), "the bytes before the deadline were read");
+        Ok(())
+    }
 
     /// A clock that moves `step` each time it is read.
     fn stepping(start: Instant, step: Duration) -> impl Fn() -> Instant {

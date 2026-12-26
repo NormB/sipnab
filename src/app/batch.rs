@@ -1130,10 +1130,12 @@ impl RelayStatsPoll {
                 )
             );
         } else {
-            out!(
-                "{}",
-                format_relay_statistics(wire, label, chrono::Utc::now(), origin)
-            );
+            crate::output::stdout::emit_text(&format_relay_statistics(
+                wire,
+                label,
+                chrono::Utc::now(),
+                origin,
+            ));
         }
     }
 }
@@ -1276,7 +1278,8 @@ fn run_lint_stage(cli: &Cli, config: &Config, ds: &crate::sip::dialog_store::Dia
             if threshold.is_some_and(|t| f.severity >= t) {
                 tripped = true;
             }
-            outln!(
+            // One finding a line, whatever the message it quotes holds.
+            let line = format!(
                 "{}: {} [{}] {} (RFC {} §{}) observed={} expected={}",
                 f.severity.as_str(),
                 f.rule_id,
@@ -1286,6 +1289,10 @@ fn run_lint_stage(cli: &Cli, config: &Config, ds: &crate::sip::dialog_store::Dia
                 f.section,
                 f.observed,
                 f.expected,
+            );
+            outln!(
+                "{}",
+                crate::text::defuse_ban_marks(&crate::text::terminal_line(&line))
             );
         }
     }
@@ -1639,7 +1646,7 @@ fn report_impossible_rates(streams: &crate::rtp::stream_store::StreamStore) {
         if let Some(mult) = st.impossible_rate_multiple() {
             count += 1;
             let label = format!(
-                "{} ssrc={:08x} {} -> {}",
+                "{} SSRC {:08x} {} -> {}",
                 st.codec.as_deref().unwrap_or("?"),
                 st.key.ssrc,
                 st.key.src,
@@ -5537,6 +5544,8 @@ impl BatchRunner {
         }
 
         report_port_skips();
+        #[cfg(any(feature = "api", feature = "metrics"))]
+        report_listener_drops();
 
         // What sipnab could not decode, beside the totals that hide it.
         // Read once so the notice and the no-SIP guidance below cannot
@@ -6083,7 +6092,8 @@ fn replay_group_buffer<W: std::io::Write>(
         if let Some(h) = header
             && !machine_readable
         {
-            sink.write_str(&format!("\n── {h} ──\n"));
+            let h = crate::text::terminal_line(&h);
+            sink.write_str(&format!("\n── {} ──\n", crate::text::defuse_ban_marks(&h)));
         }
         for chunk in chunks {
             sink.write_str(&chunk);
@@ -6176,7 +6186,10 @@ fn print_block_recommendations(
         out!("{}", crate::security::recommend::nothing_to_recommend());
     } else {
         for a in accused {
-            out!("{}", crate::security::recommend::recommend(a, dialect));
+            let rule = crate::security::recommend::recommend(a, dialect);
+            // Not `emit_text`: a fail2ban filter has to say `src=`. A rule
+            // names the source and the operator's rules, no text of a packet.
+            out!("{}", crate::text::terminal_block(&rule));
         }
     }
 }
@@ -6221,6 +6234,24 @@ fn busiest_skipped_ports(ports: &[crate::pipeline::SkippedPort]) -> String {
         .map(|p| format!("{} ({})", p.port, p.messages))
         .collect();
     top.join(", ")
+}
+
+/// The connections this run's HTTP listeners closed on their own account.
+/// Their clients got no answer, so no other line tells of them.
+#[cfg(any(feature = "api", feature = "metrics"))]
+fn report_listener_drops() {
+    for d in crate::listener_drops::rows() {
+        let why = match d.reason {
+            "full" => "all of its connections were taken",
+            "slow" => "the client did not send its request in time",
+            _ => "the client did not read what was sent to it",
+        };
+        tracing::warn!(
+            "sipnab: the {} listener closed {} connection(s): {why}",
+            d.listener,
+            d.count
+        );
+    }
 }
 
 /// What `--portrange` and the WebSocket port set discarded, beside the totals
@@ -6964,6 +6995,9 @@ fn stream_key_of(
 }
 
 /// Log one decoded DTMF digit.
+///
+/// `SSRC 0x...` and not `ssrc=`: the log writer changes each `src=`, also as
+/// a part of a longer word (`crate::text::one_log_event`).
 fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // The always-on line is masked. A decoded digit is the
     // caller's secret — after answer these are voicemail PINs,
@@ -6973,7 +7007,7 @@ fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // operator diagnoses with (a digit arrived, when, how long,
     // on which SSRC) survives masking; only the value does not.
     tracing::info!(
-        "DTMF digit='{}' duration={}ms ssrc=0x{:08x}",
+        "DTMF digit='{}' duration={}ms SSRC 0x{:08x}",
         rtp::dtmf::MASKED_DIGIT,
         dtmf.duration_ms,
         ssrc
@@ -6987,7 +7021,7 @@ fn log_dtmf_digit(dtmf: &rtp::dtmf::DtmfEvent, ssrc: u32, cleartext: bool) {
     // the default level already gave you.
     if cleartext {
         tracing::debug!(
-            "DTMF cleartext digit='{}' duration={}ms ssrc=0x{:08x}",
+            "DTMF cleartext digit='{}' duration={}ms SSRC 0x{:08x}",
             dtmf.digit,
             dtmf.duration_ms,
             ssrc
@@ -7529,9 +7563,7 @@ fn dispatch_sip_output(
         // is to ban what it is handed. The branch stays so `--fail2ban` still
         // suppresses ordinary per-message output.
     } else if cli.output_args.text_dump {
-        // Raw SIP message text dump
-        let raw = String::from_utf8_lossy(&msg.raw);
-        out.write_str(&raw);
+        out.write_str(&dumped(msg));
         out.write_str("\n");
     } else {
         let text = output::cli_print::format_sip_message(msg, opts, prev_timestamp);
@@ -7541,6 +7573,15 @@ fn dispatch_sip_output(
     // Records the boundary --line-buffer flushes on; the flush itself happens
     // when the buffer reaches the sink.
     out.end_message();
+}
+
+/// The whole of `msg` as `--text-dump` prints it: its text, as a terminal may
+/// show it.
+fn dumped(msg: &sip::SipMessage) -> std::borrow::Cow<'_, str> {
+    match String::from_utf8_lossy(&msg.raw) {
+        std::borrow::Cow::Borrowed(raw) => crate::text::terminal_block(raw),
+        std::borrow::Cow::Owned(raw) => crate::text::terminal_block(&raw).into_owned().into(),
+    }
 }
 
 /// Render one message exactly as `dispatch_sip_output` would have written it,
@@ -7567,7 +7608,7 @@ fn render_sip_output(
         // detection, and this is the `--group-by` twin of the same defect.
         None
     } else if cli.output_args.text_dump {
-        Some(format!("{}\n", String::from_utf8_lossy(&msg.raw)))
+        Some(format!("{}\n", dumped(msg)))
     } else {
         Some(output::cli_print::format_sip_message(
             msg,
@@ -7605,7 +7646,7 @@ fn print_hep_senders(roster: Option<&crate::capture::hep_roster::HepRoster>, jso
             }
         }
     } else {
-        report.to_text()
+        crate::text::answer_text(&report.to_text()).into_owned()
     };
     write_stdout(&text)
 }
@@ -7639,9 +7680,17 @@ fn print_th_mappings(dialogs: &DialogStore, streams: &StreamStore, json: bool) -
             }
         }
     } else {
-        crate::output::query::th_mappings::render(&answer, crate::output::ReportFormat::Text)
+        let table =
+            crate::output::query::th_mappings::render(&answer, crate::output::ReportFormat::Text);
+        crate::text::answer_text(&table).into_owned()
     };
     write_stdout(&text)
+}
+
+/// [`write_stdout`] for a text answer, which can hold captured text
+/// ([`crate::text::answer_text`]).
+pub(crate) fn write_text(text: &str) -> bool {
+    write_stdout(&crate::text::answer_text(text))
 }
 
 /// Write `text` to stdout, returning `false` if it could not be delivered.
@@ -7879,7 +7928,8 @@ fn report_tables_print(cli: &Cli) -> bool {
 /// The vCon container section of `--report`: every stored vCon container
 /// the run met, read or skipped, as rows and totals in the table format, or
 /// as one JSON line under `--json` / `--json-pretty`. Empty when the run met
-/// no container.
+/// no container. Ready for standard output: the table went through
+/// [`crate::text::answer_text`], and the JSON is as it was serialized.
 ///
 /// Not narrowed by `--filter`: a container is an input, like a capture file,
 /// not a dialog.
@@ -7900,7 +7950,11 @@ fn vcon_containers_section(cli: &Cli, dialogs: &DialogStore) -> String {
             cli.output_args.json_pretty,
         )
     } else {
-        crate::output::dialog_report::render_vcon_containers(&containers, table_report_format(cli))
+        let table = crate::output::dialog_report::render_vcon_containers(
+            &containers,
+            table_report_format(cli),
+        );
+        crate::text::answer_text(&table).into_owned()
     }
 }
 
@@ -7973,18 +8027,21 @@ impl EndOfRunReports<'_> {
         // `--markdown` was read, documented and IGNORED here: the output was
         // byte-identical with and without it while the help text said "Format
         // report output as Markdown" (#89).
-        let mut report = output::print_dialog_report_as(
+        let tables = output::print_dialog_report_as(
             &dialogs,
             &selection.streams,
             table_report_format(self.cli),
         );
+        // Each part on its own: the vCon section can be JSON, which a change
+        // to its text would break.
+        let mut report = crate::text::answer_text(&tables).into_owned();
         report.push_str(&vcon_containers_section(self.cli, self.read.dialogs));
         // A report drawn from a partial read must say so IN the report. The
         // exit status carries the same fact, but a reader looking at this
         // table has no `$?` in front of them, and the table itself looks
         // exactly like a whole one.
         if let Some(notice) = crate::output::run_integrity::report_notice() {
-            report.push_str(&notice);
+            report.push_str(&crate::text::answer_text(&notice));
         }
         // `print!` PANICS if stdout cannot be written, so `--report > /full/disk`
         // died with exit 101 and a Rust backtrace instead of an error. A closed
@@ -8063,7 +8120,7 @@ impl EndOfRunReports<'_> {
         let cli = self.cli;
         if cli.output_args.stun
             && cli.mode_args.no_tui
-            && !write_stdout(&output::print_stun_report_as(
+            && !write_text(&output::print_stun_report_as(
                 &crate::stun::report(),
                 table_report_format(cli),
             ))
@@ -8100,7 +8157,7 @@ impl EndOfRunReports<'_> {
             self.read.frames_read,
         );
         (!args.analyze
-            || write_stdout(&output::print_analysis_report_as(
+            || write_text(&output::print_analysis_report_as(
                 &analysis,
                 table_report_format(self.cli),
             )))
@@ -8133,14 +8190,19 @@ impl EndOfRunReports<'_> {
             &dialog_streams,
             &crate::rtp::diagnosis::AsymmetryThresholds::default(),
         );
+        let format = call_report_format(self.cli);
         let report = output::generate_call_report(
             dialog,
             &dialog_streams,
             &diagnosis,
-            call_report_format(self.cli),
+            format,
             crate::rtp::quality::MosDelay::from_capture(stream_store),
         );
-        out!("{report}");
+        if matches!(format, ReportFormat::Json) {
+            out!("{report}");
+        } else {
+            crate::output::stdout::emit_text(&report);
+        }
         true
     }
 }

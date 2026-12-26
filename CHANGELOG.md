@@ -8,6 +8,103 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [0.6.2] - 2026-12-26
+
+### Added
+
+- **`sipnab_input_limit_drops_total{limit}` counts what sipnab drops at its fixed limits.**
+  - Effect: each limit has a series on every scrape, and the `capture quality:` line says when a drop left something out of the analysis.
+  - Docs: [Prometheus metrics](docs/prometheus-metrics.md), [Fault model](docs/fault-model.md#memory-bounds-class-3), [Scrape sipnab](docs/prometheus-sipnab.md#scrape-sipnab)
+
+### Changed
+
+- **sipnab reads eBPF records and clears captured text with no `unsafe` code of its own.**
+  - Effect: three `unsafe` blocks fewer, and what sipnab does is the same.
+  - Docs: [Fault model](docs/fault-model.md)
+
+### Security
+
+- **One UDP datagram could stop sipnab.**
+  - Was: 0.5.109 to 0.6.1 followed TURN ChannelData inside ChannelData to any depth, and a deep nesting used up the stack.
+  - Effect: sipnab reads one frame, and refuses and counts a second one inside it.
+  - Do: update when sipnab reads traffic or files from people you do not trust.
+  - Docs: [Fault model](docs/fault-model.md)
+- **Data behind a missing TCP segment stays within `--max-tcp-buffer`.**
+  - Was: the limit did not hold when a segment was missing, so one connection could use all memory.
+  - Effect: at the limit, sipnab gives the missing segment up and reads the data behind it.
+  - Limit: sipnab counts the data; each segment also keeps the packet it came in.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **SRTP keys from SDP no longer pile up.**
+  - Was: sipnab kept each key of each offer, repeated ones too, and tried all of them on each packet that none opened.
+  - Effect: it holds each key once, at most 16,384, releases one unused for 4 hours, and tries all of them once for each stream.
+  - Limit: a flood of new streams that no key opens can delay the key of another stream, and sipnab counts the packets it missed.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **A TLS connection with bytes that are no TLS record no longer grows in memory.**
+  - Effect: sipnab drops such bytes and reads on at the next record.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **A STUN message with many `FINGERPRINT` attributes no longer takes seconds.**
+  - Effect: sipnab reads a STUN message up to its first `FINGERPRINT`, which [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html) makes the last attribute, and keeps 127 characters of `SOFTWARE` and `REALM`.
+  - Docs: [Fault model](docs/fault-model.md)
+- **One dialog no longer grows with each new SDP or answer.**
+  - Effect: the timeline of a dialog holds its first 100 and newest 400 entries, and its list of answered forks 64.
+  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
+- **IP fragments without data no longer slow sipnab down.**
+  - Was: sipnab held them for 30 seconds, and compared each new one with all of them.
+  - Effect: sipnab drops them, and drops a datagram that comes in more than 1366 fragments.
+  - Docs: [Fault model](docs/fault-model.md)
+- **TLS records from many addresses no longer grow the state of one session.**
+  - Effect: a session remembers 64 address pairs, and one pair can spend at most half of the tries that the others left.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **Silent connections no longer keep HEP agents out.**
+  - Was: 256 TCP or TLS connections that sent nothing held every place of `--hep-listen` for as long as they liked.
+  - Effect: when another needs its place, one that is 30 seconds old and has delivered no accepted packet gives way.
+  - Limit: one address can hold 128 silent connections, and hosts that renew theirs all the time can still fill the listener.
+  - Do: use `--hep-allow` or a key on a listener that others can reach.
+  - Docs: [HEP](docs/hep.md)
+- **The REST API, MCP over HTTP and the fleet center close slow and idle connections.**
+  - Was: the header limit did not work over plain HTTP, and nothing limited idle connections. A client could use up the open files.
+  - Effect: 30 seconds for the headers, 30 without a byte taken; 256 connections (fleet center: 4096), half for one address, plus 256 TLS handshakes in progress.
+  - Do: update when others can reach one of these ports.
+  - Limit: the API keeps at most 32 live-audio WebSockets open at once and answers one more with `503`.
+  - Docs: [Fault model](docs/fault-model.md)
+- **MCP over HTTP limits a request body to 2 MiB and 30 seconds.**
+  - Was: the limit in the documentation had no effect: the limit was 4 MiB, and a slow body had no time limit.
+  - Effect: a larger body gets `413`, a slower one `408`.
+  - Docs: [Threat model](docs/threat-model.md)
+- **A vCon in a request no longer stops the server while sipnab opens it.**
+  - Was: a small gzip container could inflate to 64 MiB on the thread that answers all requests, so a caller could stall it.
+  - Effect: a container of a request inflates to at most 8 MiB, on a thread of its own.
+  - Docs: [Bind address and connection limits](docs/rest-api.md#bind-address--connection-limits)
+- **A metrics scrape has 5 seconds in total for its handshake and its request.**
+  - Was: each byte started the 5 seconds again, so a few slow clients could hold every scrape slot, before any password check.
+  - Effect: the client then has 10 seconds to read the answer.
+  - Docs: [Metrics](docs/prometheus-metrics.md)
+- **Text output passes no control characters of a captured message on.**
+  - Was: the text of `-N`, the reports and some log lines printed them, so the sender of a SIP message could change what a terminal shows.
+  - Effect: U+FFFD stands for each one, and for each override of the direction of text. The marks in Hebrew and Arabic names stay.
+  - Do: use `--json` or `-O` where a script needs the exact bytes.
+  - Limit: a Call-ID that holds `src=` or `[ALERT]` has a backslash in reports and other text answers. JSON has it as sent.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A 7z member that sipnab skips counts toward the decompression ceiling.**
+  - Was: sipnab decompressed such a member without counting it, so a small file could keep a run busy for a long time.
+  - Effect: the run stops reading the archive at `--max-gunzip-bytes` and says so.
+  - Do: raise `--max-gunzip-bytes` for a 7z you trust with large members that are not captures: it can reach the ceiling now.
+  - Docs: [Threat model](docs/threat-model.md)
+- **A tar header with a size near 2^64 is an error.**
+  - Was: the sum of size and padding could wrap around, and sipnab read the data of the member as further headers.
+  - Effect: sipnab reports the header as damaged and reads no further.
+  - Docs: [Read captures from archives](docs/archives.md)
+- **Text in a packet could choose the address that fail2ban bans.**
+  - Was: the filters from sipnab began with `^.*`, so a sender could write a second event into a header or a name and ban another address.
+  - Effect: the filters accept only what sipnab writes before an event. Captured text cannot hold `[ALERT]` or `src=` on standard error or in text answers.
+  - Do: replace your installed filter, or generate it again, and look for wrong bans. Give `--no-cli-print` where a jail reads standard output without `--fail2ban`.
+  - Limit: a further line of a message begins with `|`. Messages on DTMF, impossible rates and IP fragments no longer say `ssrc=` or `src=`.
+  - Docs: [Install sipnab's filter and jail](docs/fail2ban-sipnab.md#install-sipnabs-filter-and-jail)
+- **The `--redact` message names every output that gives the real values.**
+  - Was: it left out the text that `-N` prints by default, `--analyze`, `--lint`, the hook commands, the alert channels and others.
+  - Do: add `--no-cli-print` to a run whose standard output you send to somebody.
+  - Docs: [Error messages](docs/errors.md)
+
 ## [0.6.1] - 2026-12-25
 
 ### Changed

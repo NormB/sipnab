@@ -767,7 +767,12 @@ RTP CSRC / RTCP report counts (5-bit fields); all length-driven
 | `StreamStore` | same test (50k unique SSRCs) |
 | per-dialog messages | `dialog_store.rs` unit tests |
 | per-stream audio frames | `stream_store.rs` |
-| IP/TCP reassembly | `reassembly.rs` |
+| IP/TCP reassembly | `reassembly.rs` (`overflow_behind_a_hole_stays_bounded`, `held_segments_are_bounded`, `empty_fragments_are_not_stored`) |
+| nested ChannelData | `pipeline.rs` (`nested_channel_data_does_not_recurse`) |
+| SRTP keys and key tries | `srtp.rs` (`learned_srtp_keys_are_bounded_and_a_key_in_use_stays`, `srtp_key_trials_are_bounded_per_packet`, `plain_rtp_does_not_spend_the_tries_of_a_new_stream`) |
+| TLS leftovers and lock-on floors | `tls.rs` (`garbage_after_a_record_is_not_held`), `decrypt.rs` (`lockon_floor_is_bounded_across_address_pairs`) |
+| SDP timeline and forks of a dialog | `dialog.rs` (`sdp_timeline_and_forks_are_capped_per_dialog`) |
+| HEP stream connections | `hep.rs` (`silent_connections_release_their_slots`) |
 
 ### Capture, sink and concurrency audit
 
@@ -858,13 +863,11 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
 | `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 5 | 1: `pcap_open_offline` |
 | `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
-| `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 25 | 0 |
 | `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
 | `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 16 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-25: the job runs 227 unit tests and skips 22. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-25: the job runs 183 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
 A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.

@@ -144,7 +144,7 @@ pub fn form_of(value: &serde_json::Value) -> Form {
 
 /// The form a container whose top-level members `has` answers for is in:
 /// the rule [`form_of`] applies, for a reader that holds only the member
-/// names, such as [`crate::capture::vcon_input::form_of_bytes`].
+/// names, such as [`form_of_object`].
 pub fn form_of_members(has: impl Fn(&str) -> bool) -> Form {
     if has("ciphertext") && has("recipients") {
         Form::Encrypted
@@ -155,6 +155,16 @@ pub fn form_of_members(has: impl Fn(&str) -> bool) -> Form {
     } else {
         Form::Unknown
     }
+}
+
+/// The form of the JSON object in `bytes`; `None` when they are not one.
+///
+/// Reads the names of the top-level members and keeps no value, so a large
+/// document costs one scan and not many times its size in memory.
+pub fn form_of_object(bytes: &[u8]) -> Option<Form> {
+    let members: std::collections::BTreeMap<std::borrow::Cow<'_, str>, serde::de::IgnoredAny> =
+        serde_json::from_slice(bytes).ok()?;
+    Some(form_of_members(|key| members.contains_key(key)))
 }
 
 /// Whether the vCon inside a signed container is compressed: core-05
@@ -2653,11 +2663,9 @@ impl Opener {
         } else {
             bytes.to_vec()
         };
-        let form = |bytes: &[u8]| {
-            serde_json::from_slice::<serde_json::Value>(bytes)
-                .map_or(Form::Unknown, |value| form_of(&value))
-        };
-        if form(&current) == Form::Encrypted {
+        let form_of = |bytes: &[u8]| form_of_object(bytes).unwrap_or(Form::Unknown);
+        let mut form = form_of(&current);
+        if form == Form::Encrypted {
             if reporting && self.key_pem.is_none() {
                 return Ok(Reported::Sealed(encrypted_layout(&current)));
             }
@@ -2669,7 +2677,8 @@ impl Opener {
             if gzipped {
                 layers.push(Layer::Gzip);
             }
-            if form(&current) != Form::Signed {
+            form = form_of(&current);
+            if form != Form::Signed {
                 return Err(
                     "the encrypted container does not hold the signed form, which \
                      draft-ietf-vcon-vcon-core-05 section 6.3 requires"
@@ -2677,7 +2686,7 @@ impl Opener {
                 );
             }
         }
-        if form(&current) != Form::Signed && self.trust.is_active() {
+        if form != Form::Signed && self.trust.is_active() {
             return Err(NOT_SIGNED.into());
         }
         // core-05 section 6.2.3: a signed vCon re-signed for an archive is
@@ -2686,7 +2695,7 @@ impl Opener {
         // ones are "assumed to have valid integrity".
         let mut depth = 0usize;
         let mut named: Vec<String> = Vec::new();
-        while form(&current) == Form::Signed {
+        while form == Form::Signed {
             depth += 1;
             if depth > MAX_SIGNED_LAYERS {
                 return Err(format!(
@@ -2730,6 +2739,7 @@ impl Opener {
                 algorithm,
             });
             current = unsigned;
+            form = form_of(&current);
         }
         // Every layer verified, so the vCon is the one the signers signed:
         // each uuid a layer named must be its uuid.

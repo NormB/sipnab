@@ -80,15 +80,12 @@ pub(crate) fn plural(n: u64, noun: &str) -> String {
     }
 }
 
-/// `s` with every control character (a terminal escape sequence carried in a
-/// captured header) replaced by U+FFFD, so a value read off the wire cannot
-/// drive the reader's terminal. Every cell [`table`] prints goes through it,
-/// and so must any wire text an answer prints outside a table.
+/// `s` as one value a terminal may show ([`crate::text::terminal_line`]).
+/// Every cell [`table`] prints goes through it, and so must any wire text an
+/// answer prints outside a table.
 #[must_use]
 pub fn clean(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
-        .collect()
+    crate::text::terminal_line(s).into_owned()
 }
 
 /// Render `rows` under `headers` as a table in `format`.

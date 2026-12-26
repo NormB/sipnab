@@ -271,6 +271,21 @@ pub const fn is_loopback(ip: IpAddr) -> bool {
     ip.to_canonical().is_loopback()
 }
 
+/// The address a limit for each client counts `ip` under: an IPv4-mapped
+/// address as IPv4, any other IPv6 address as its `/64` network address,
+/// since one host usually holds a whole `/64`.
+///
+/// Loopback `::1` becomes `::`, so ask [`is_loopback`] about `ip` itself.
+#[must_use]
+pub const fn peer_key(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from_bits(
+            v6.to_bits() & !(u64::MAX as u128),
+        )),
+    }
+}
+
 /// Format an endpoint so it can be read back as an address.
 ///
 /// `{ip}:{port}` is ambiguous for IPv6: an endpoint renders as

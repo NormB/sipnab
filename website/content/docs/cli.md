@@ -854,7 +854,7 @@ digit value replaced by `x`:
 - its SSRC,
 - its timestamp.
 
-`DTMF digit='x' duration=200ms ssrc=0xdeadbeef`
+`DTMF digit='x' duration=200ms SSRC 0xdeadbeef`
 
 `--dtmf-cleartext` adds a second line carrying the value. It is not a display
 setting, and it needs `-t`: without `-t` nothing decodes the events, so neither
@@ -878,8 +878,8 @@ SIPNAB_LOG=debug sipnab --no-tui -I lab.pcap --telephone-event --dtmf-cleartext 
 Each event then logs two lines, the masked one and the cleartext one:
 
 ```text
-INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
+INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
 ```
 
 **Where the events go.** sipnab writes one masked line per decoded event and
@@ -1129,7 +1129,7 @@ Multiple diagnostic flags combine with OR.
 | `--sngrep-mode` | | off | 0.5.269 | sngrep's keys and colors in the TUI: on the call list, call flow, raw message and message compare screens every sngrep key does what it does in sngrep; sipnab commands whose keys sngrep uses move to free keys, listed at the top of the F1 help. Config: `[display] sngrep_mode` |
 | `--no-sngrep-mode` | | off | 0.5.269 | sipnab's own keys and colors even when `[display] sngrep_mode = true`. The last of `--sngrep-mode` / `--no-sngrep-mode` typed wins. Config: `[display] sngrep_mode` |
 | `--payload-limit` | `<BYTES>` | -- | 0.3.0 | Maximum payload bytes the per-message text printout shows for each message, with `--show-empty` and `--hexdump` too. It does not shorten `--json`, `--json-pretty` or `-T`/`--text-dump` output. Config: `[display] payload_limit` |
-| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`) |
+| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`). From 0.6.2 on, U+FFFD stands for each control character other than a tab or a line end, and for each override of the direction of text. Use `--json` or `-O` for the exact message |
 | `--no-cli-print` | -- | off | 0.3.2 | Suppress per-message CLI output (useful with `--report` / `--call-report` so only the post-capture summary reaches stdout). Implied by `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given |
 | `--wireshark` | -- | off | 0.3.0 | Print a display filter for the current capture to paste into Wireshark; use with `-N` |
 | `--tshark-filter` | `<EXPR>` | -- | 0.3.0 | Generate a tshark-compatible display filter string |

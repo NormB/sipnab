@@ -12,6 +12,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::timed_io::Socket;
+#[cfg(feature = "api")]
+use crate::timed_io::left_until;
+
 /// Where the forwarder sends a container: scheme, host, port and the path
 /// with its query.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -345,70 +349,6 @@ pub(crate) fn exchange_at<T>(
         }
     }
     Err(last)
-}
-
-/// The time left until `deadline`.
-///
-/// # Errors
-///
-/// None is left.
-fn left_until(deadline: std::time::Instant) -> std::io::Result<Duration> {
-    let left = deadline.saturating_duration_since(std::time::Instant::now());
-    if left.is_zero() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "no whole answer in the time allowed",
-        ));
-    }
-    Ok(left)
-}
-
-/// A TCP connection under the timeouts set on it or, with a deadline, one
-/// whose every read and write ends by it.
-///
-/// Every exchange runs over this one type, so the binary holds one copy of
-/// the TLS and buffered-read code and not one for each kind of connection.
-struct Socket {
-    /// The connection.
-    sock: std::net::TcpStream,
-    /// When it may no longer be used.
-    deadline: Option<std::time::Instant>,
-}
-
-impl Socket {
-    /// `done`, with the socket timeout's `WouldBlock` as the deadline it is.
-    fn ended<T>(&self, done: std::io::Result<T>) -> std::io::Result<T> {
-        match (done, self.deadline) {
-            (Err(e), Some(deadline)) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                left_until(deadline).and(Err(e))
-            }
-            (done, _) => done,
-        }
-    }
-}
-
-impl Read for Socket {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if let Some(deadline) = self.deadline {
-            self.sock.set_read_timeout(Some(left_until(deadline)?))?;
-        }
-        let got = self.sock.read(buf);
-        self.ended(got)
-    }
-}
-
-impl Write for Socket {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Some(deadline) = self.deadline {
-            self.sock.set_write_timeout(Some(left_until(deadline)?))?;
-        }
-        let put = self.sock.write(buf);
-        self.ended(put)
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.sock.flush()
-    }
 }
 
 /// A connection a caller keeps between requests: plain TCP or TLS over it.

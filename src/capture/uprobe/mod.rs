@@ -161,15 +161,12 @@ pub struct Delivered {
 
 /// Overwrite a buffer's tail so the fetch padding cannot outlive this call.
 ///
-/// `write_volatile` rather than a plain loop or `fill`: the compiler is
-/// entitled to delete stores to memory it can prove is never read again, which
-/// is exactly this memory, and a wipe the optimiser removed is a wipe that
-/// never happened.
+/// `zeroize` rather than a plain loop or `fill`: the compiler is entitled to
+/// delete stores to memory it can prove is never read again, which is exactly
+/// this memory, and a wipe the optimiser removed is a wipe that never
+/// happened. `zeroize` writes each byte as volatile.
 fn wipe(buf: &mut [u8]) {
-    for b in buf {
-        // SAFETY: `b` is a valid, uniquely borrowed, writable byte.
-        unsafe { std::ptr::write_volatile(b, 0) };
-    }
+    zeroize::Zeroize::zeroize(buf);
 }
 
 /// Reduce one delivered event to the bytes that may be used, or reject it.

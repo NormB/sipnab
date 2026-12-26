@@ -530,7 +530,7 @@ claim: the pure builders `build_ipv4_udp` / `build_ipv6_udp`
 socket opened in the privileged window and handed to the worker
 (`RawKillSocket::open`, [`process_isolation.rs:109`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L109)<!-- "/// Open the raw IPv4 and IPv6 send sockets." -->),
 `--kill-spoof {auto|raw|ephemeral}` with a loud failure for `raw`
-([`bootstrap.rs:5443-5451`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5443-L5451)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
+([`bootstrap.rs:5450-5458`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5450-L5458)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
 matters most — the forged source is never a parameter. It is always the sniffed
 packet's own destination ([`batch.rs:1775-1776`, `:1816-1817`](../../src/app/batch.rs)),
 so `-K` is a targeted transaction reply and not a general spoofer.
@@ -552,7 +552,7 @@ default and a test pins that it stays off
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
-`render_absent` ([`fail2ban.rs:51`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L51)<!-- "/// `-` for absent" -->) quotes and
+`render_absent` ([`fail2ban.rs:56`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L56)<!-- "/// `-` for absent" -->) quotes and
 escapes every attacker-controlled field, and its doc comment records the exact
 attack it closes: a `User-Agent` of `evil method=REGISTER src=1.2.3.4` produced a
 line with *"two `src=` values, one of them attacker-chosen, in the output that
@@ -608,17 +608,17 @@ whether the ban it asked for happened.
 
 Nothing persists. `fail2ban.rs`'s own doc says *"the caller is responsible for
 emitting it — nothing is written here"*
-([`fail2ban.rs:100-101`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L100-L101)<!-- "/// The formatted log line (local-time timestamp); the" -->); the alert engine's
+([`fail2ban.rs:105-106`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L105-L106)<!-- "/// The formatted log line (local-time timestamp); the" -->); the alert engine's
 findings ring buffer is annotated *"In-memory only"*
 ([`alerting.rs:393`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L393)<!-- "#[derive(Debug, Clone, serde::Serialize)]" -->) and holds the *alert*, not
 the *action* — a `Finding` has no field saying whether a kill went out. The only
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
 ([`process_isolation.rs:299-311`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L299-L311)<!-- "/// The process-global send counters behind" -->,
-[`prometheus.rs:1395-1410`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1395-L1410)<!-- "let (raw, ephemeral)" -->), which count sends
+[`prometheus.rs:1435-1450`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1435-L1450)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
-([`prometheus.rs:385`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L385)<!-- "pub security_alerts_total:" -->) and formatted
-([`:1384-1388`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1384-L1388)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
+([`prometheus.rs:390`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L390)<!-- "pub security_alerts_total:" -->) and formatted
+([`:1424-1428`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1424-L1428)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
 own tests, so it renders empty in a live process.
 
 ### Why the ledger is deferred, which is not the same as "not now"
@@ -745,7 +745,7 @@ to MCP — the real cost of the feature, and it is not small.
 **The server's own idea of what it is holding is per-session and immutable.**
 `SipnabMcp` is cloned per HTTP session — [`transport.rs:652`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L652)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:809-810`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L809-L810)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:788-789`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L788-L789)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:663-688`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L663-L688)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
@@ -865,7 +865,7 @@ rather than `primary_input()`'s first element, with each file's first-packet
 timestamp. `input_set::resolve` already computes that timestamp into
 `ResolvedInput.first_packet` ([`input_set.rs:131-147`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L131-L147)<!-- "pub struct ResolvedInput" -->)
 and `bootstrap` then throws it away —
-[`bootstrap.rs:1530`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L1530)<!-- "let (paths, handed) = resolve_planned_inputs(cli, config, named)?" --> keeps
+[`bootstrap.rs:1531`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L1531)<!-- "let (paths, handed) = resolve_planned_inputs(cli, config, named)?" --> keeps
 only the paths of the judged set. An agent's actual complaint in
 the persistent case is usually *"I do not know what I am holding"*, and that is
 the tool for it. It is Tier 1 by the roadmap's own criterion — *"the agent

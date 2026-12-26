@@ -1820,16 +1820,39 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
+- From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
+  `[ALERT\]`. It does the same in every log message that is not an alert, and
+  in reports and other text answers such as those of `--report` and
+  `--count-by`. So a filter that looks for them finds only sipnab's own.
+  - A Call-ID that holds one of them has a backslash there too. Copy it from
+    JSON output when you give it to `--call-report`.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
 
 ```ini
 [Definition]
-failregex = ^.*sipnab\[\d+\]: scanner_detected src=<HOST>.*$
-            ^.*sipnab\[\d+\]: reg_flood src=<HOST>.*$
+failregex = ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
+            ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
 ignoreregex =
 ```
+
+Do not shorten the start of these patterns to `^.*`.
+
+- Such a pattern runs on into the `User-Agent`, which the sender wrote.
+- It then bans the address that text names.
+- Up to 0.6.1 this page and the shipped filter had it. If you installed one of
+  them, replace the file and run `sudo fail2ban-client reload`.
+
+Keep printed SIP messages out of a log that a jail reads.
+
+- Without `--fail2ban` or `--no-cli-print`, sipnab prints each message on
+  standard output, line for line as the sender wrote it.
+- A line of it can read as an event of sipnab, and the jail bans the address in it.
+- JSON output keeps the text as sent, inside a line. The filters on this page
+  pass such a line over. A filter from 0.6.1 or older does not.
+- What a hook command prints, such as the one of `--alert-exec`, goes to the same
+  place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
@@ -2807,13 +2830,13 @@ sipnab -N -t -I capture.pcap --no-cli-print 2>&1 | grep DTMF
 ```
 
 ```text
-2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
 ```
 
 No `DTMF digit` line means no `telephone-event` packet reached the capture point.
@@ -2859,20 +2882,20 @@ SIPNAB_LOG=debug sipnab -N -t --dtmf-cleartext -I capture.pcap --no-cli-print 2>
 ```
 
 ```text
-2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms SSRC 0x5711bf84
 ```
 
 Digits are often PINs and card numbers. Everyone who can read the log can read them.
@@ -3353,6 +3376,8 @@ Or export those dialogs with the identifiers taken out.
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "from.user == '1001'" --export-vcon-dir ./out --redact
 ```
+
+`-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off.
 
 **What to look for:**
 
@@ -4372,6 +4397,8 @@ This run does three more things:
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "response_code >= 400" --export-vcon-dir ./vcons --redact --redact-map ./redact-map.json --redact-keep-prefix 3 --vcon-max-inline-media 2
 ```
+
+Only the containers change. `-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off. The first command prints no messages, because `--vcon-digest` takes their place.
 
 `--vcon-digest` prints one `sha256sum`-format line per container written to `--export-vcon-dir`.
 Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), the first command above prints one line for each of its four failed calls:

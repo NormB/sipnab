@@ -316,7 +316,8 @@ pub fn run_confined(
         Some(bytes) => bytes,
         None => read_container()?,
     };
-    let (container, _) = crate::capture::vcon_input::open_bytes(&bytes)
+    let cap = crate::capture::vcon_input::MAX_CONTAINER_BYTES;
+    let (container, _) = crate::capture::vcon_input::open_bytes(&bytes, cap)
         .map_err(|e| one(REFUSED, format!("'{shown}': {e}")))?;
     let uuid = container
         .get("uuid")

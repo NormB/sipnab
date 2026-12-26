@@ -2465,6 +2465,28 @@ pub(crate) fn classify_packet_read(
     opts: &PipelineOptions,
     decrypt: &mut MediaDecrypt<'_>,
 ) -> ClassifiedPacket {
+    classify_carried(pp, rtp_heuristic, opts, decrypt, Carriage::Direct)
+}
+
+/// Whether a packet came as it is, or out of the TURN ChannelData frame that
+/// carried it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Carriage {
+    /// As captured.
+    Direct,
+    /// Unwrapped from a ChannelData frame, so a second frame inside is refused.
+    Relayed,
+}
+
+/// The one classifier, for a packet as captured and for what a relay carried
+/// in it.
+fn classify_carried(
+    pp: &ParsedPacket,
+    rtp_heuristic: &mut rtp::heuristic::RtpHeuristic,
+    opts: &PipelineOptions,
+    decrypt: &mut MediaDecrypt<'_>,
+    carriage: Carriage,
+) -> ClassifiedPacket {
     if let Some(action) = claim_th_mapping(pp) {
         return action.into();
     }
@@ -2496,7 +2518,7 @@ pub(crate) fn classify_packet_read(
     if opts.no_rtp || pp.transport != TransportProto::Udp {
         return PacketAction::None.into();
     }
-    classify_media(pp, rtp_heuristic, opts, decrypt).into()
+    classify_media(pp, rtp_heuristic, opts, decrypt, carriage).into()
 }
 
 /// An OpenSIPS `E_SIPNAB_TH_MAP` event, claimed before anything else looks
@@ -3170,6 +3192,7 @@ fn classify_media(
     rtp_heuristic: &mut rtp::heuristic::RtpHeuristic,
     opts: &PipelineOptions,
     decrypt: &mut MediaDecrypt<'_>,
+    carriage: Carriage,
 ) -> PacketAction {
     // DTLS-SRTP: recover SRTP keys from DTLS handshakes and hand them to the
     // SRTP context. DTLS packets are not RTP, so consume and stop.
@@ -3185,11 +3208,17 @@ fn classify_media(
     // sipnab gives for a call that genuinely carried nothing, which are
     // opposite conclusions rendered identically (backlog NAT4).
     //
-    // Recursion terminates because the inner payload is strictly shorter than
-    // the wrapper that carried it.
+    // One level only. A relay puts a client's application data in a frame, and
+    // no TURN client sends a frame as that data. Following each further frame
+    // let one 64 KB datagram nest 16,374 of them, each a call and a copy of
+    // the rest, and that many calls overflow the stack.
     if let Some(inner) =
         crate::stun::channel_data_payload_on_port(&pp.payload, pp.src_port, pp.dst_port)
     {
+        if carriage == Carriage::Relayed {
+            crate::capture::input_limits::InputLimit::NestedChannelData.note(1);
+            return PacketAction::None;
+        }
         // Recorded before the recursion, and only against an allocation that
         // was actually granted: relayed media IS the traffic that kept flowing
         // past an allocation's expiry, and an activity clock that only ever
@@ -3209,7 +3238,8 @@ fn classify_media(
         );
         let mut unwrapped = pp.clone();
         unwrapped.payload = bytes::Bytes::copy_from_slice(inner);
-        return classify_packet(&unwrapped, rtp_heuristic, opts, decrypt);
+        return classify_carried(&unwrapped, rtp_heuristic, opts, decrypt, Carriage::Relayed)
+            .action;
     }
 
     // STUN: the endpoint asking the network who it is. Checked BEFORE RTP/RTCP
@@ -3292,7 +3322,13 @@ fn classify_rtp(
         let decrypted_payload = decrypt
             .srtp
             .as_deref_mut()
-            .and_then(|ctx| ctx.decrypt(&pp.payload, rtp_hdr.payload_offset))
+            .and_then(|ctx| {
+                let ends = [
+                    std::net::SocketAddr::new(pp.src_addr, pp.src_port),
+                    std::net::SocketAddr::new(pp.dst_addr, pp.dst_port),
+                ];
+                ctx.decrypt(&pp.payload, rtp_hdr.payload_offset, ends)
+            })
             .map(bytes::Bytes::from);
         #[cfg(not(feature = "tls"))]
         let decrypted_payload = None;
@@ -3828,6 +3864,39 @@ mod quiet_bad_parse_tests {
             "the queried name belongs in the roster: {report:?}"
         );
         crate::llmnr::store::reset_llmnr();
+        Ok(())
+    }
+
+    /// A datagram full of ChannelData frames inside each other is unwrapped
+    /// once, refused at the second frame and counted, on the 2 MiB stack a test
+    /// thread gets.
+    #[test]
+    fn nested_channel_data_does_not_recurse() -> Result<(), TestError> {
+        use crate::capture::input_limits::InputLimit;
+
+        // The largest payload a UDP datagram over IPv4 carries.
+        let mut nested = vec![0u8; 65_507];
+        let whole = nested.len();
+        let mut at = 0;
+        while at + 4 < whole {
+            nested[at..at + 2].copy_from_slice(&[0x40, 0x01]);
+            let inner = u16::try_from(whole - at - 4)?;
+            nested[at + 2..at + 4].copy_from_slice(&inner.to_be_bytes());
+            at += 4;
+        }
+        let mut datagram = packet(&nested);
+        datagram.src_port = 40000;
+        datagram.dst_port = 40002;
+
+        let mut action = None;
+        let refused = InputLimit::NestedChannelData.counted_during(|| {
+            action = Some(classify(&datagram, &PipelineOptions::default()));
+        });
+        assert!(
+            matches!(action, Some(PacketAction::None)),
+            "a frame in a frame is no media"
+        );
+        assert_eq!(refused, 1, "one refusal for the datagram");
         Ok(())
     }
 

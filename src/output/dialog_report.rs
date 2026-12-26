@@ -10,6 +10,7 @@ use std::fmt::Write;
 
 use crate::rtp::stream::RtpStream;
 use crate::sip::dialog::{DialogState, SipDialog};
+use crate::text::terminal_line;
 
 /// The SIPREC block for one recorded dialog, or `None` for a dialog no
 /// recorder described.
@@ -23,16 +24,17 @@ use crate::sip::dialog::{DialogState, SipDialog};
 pub(crate) fn siprec_block(d: &SipDialog) -> Option<String> {
     let md = d.siprec_metadata.as_ref()?;
     let mut out = String::new();
+    // Each value as one line: XML text may hold line ends.
     let _ = writeln!(
         out,
         "SIPREC recording ({}): session {}, {}",
-        d.call_id,
-        md.session_id.as_deref().unwrap_or("id not stated"),
-        md.mode.as_deref().unwrap_or("mode not stated")
+        terminal_line(&d.call_id),
+        terminal_line(md.session_id.as_deref().unwrap_or("id not stated")),
+        terminal_line(md.mode.as_deref().unwrap_or("mode not stated"))
     );
     for p in &md.participants {
-        let aor = p.aor.as_deref().unwrap_or("aor not stated");
-        match p.name.as_deref() {
+        let aor = terminal_line(p.aor.as_deref().unwrap_or("aor not stated"));
+        match p.name.as_deref().map(terminal_line) {
             Some(n) => {
                 let _ = writeln!(out, "  participant {aor} ({n})");
             }
@@ -54,8 +56,9 @@ pub(crate) fn siprec_block(d: &SipDialog) -> Option<String> {
         );
         let _ = writeln!(
             out,
-            "  stream label {} -> {owner}",
-            st.label.as_deref().unwrap_or("?")
+            "  stream label {} -> {}",
+            terminal_line(st.label.as_deref().unwrap_or("?")),
+            terminal_line(&owner)
         );
     }
     Some(out)
@@ -94,7 +97,10 @@ pub fn print_dialog_report(dialogs: &[&SipDialog], streams: &[&RtpStream]) -> St
 /// also answers the OTHER half of #89: long From/To values overflowed the
 /// fixed-width columns and corrupted the alignment, breaking anything parsing
 /// the table. A pipe-delimited row cannot be corrupted that way.
+///
+/// A cell can hold captured text, so each is one value a terminal may show.
 fn row(md: bool, widths: &[usize], cells: &[String]) -> String {
+    let cells: Vec<_> = cells.iter().map(|c| terminal_line(c)).collect();
     if md {
         format!("| {} |\n", cells.join(" | "))
     } else {

@@ -3128,16 +3128,39 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
+- From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
+  `[ALERT\]`. It does the same in every log message that is not an alert, and
+  in reports and other text answers such as those of `--report` and
+  `--count-by`. So a filter that looks for them finds only sipnab's own.
+  - A Call-ID that holds one of them has a backslash there too. Copy it from
+    JSON output when you give it to `--call-report`.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
 
 ```ini
 [Definition]
-failregex = ^.*sipnab\[\d+\]: scanner_detected src=<HOST>.*$
-            ^.*sipnab\[\d+\]: reg_flood src=<HOST>.*$
+failregex = ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
+            ^\s*(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
 ignoreregex =
 ```
+
+Do not shorten the start of these patterns to `^.*`.
+
+- Such a pattern runs on into the `User-Agent`, which the sender wrote.
+- It then bans the address that text names.
+- Up to 0.6.1 this page and the shipped filter had it. If you installed one of
+  them, replace the file and run `sudo fail2ban-client reload`.
+
+Keep printed SIP messages out of a log that a jail reads.
+
+- Without `--fail2ban` or `--no-cli-print`, sipnab prints each message on
+  standard output, line for line as the sender wrote it.
+- A line of it can read as an event of sipnab, and the jail bans the address in it.
+- JSON output keeps the text as sent, inside a line. The filters on this page
+  pass such a line over. A filter from 0.6.1 or older does not.
+- What a hook command prints, such as the one of `--alert-exec`, goes to the same
+  place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
@@ -4115,13 +4138,13 @@ sipnab -N -t -I capture.pcap --no-cli-print 2>&1 | grep DTMF
 ```
 
 ```text
-2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:47.738695Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739635Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.739860Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740061Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740330Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740555Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:47.740806Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
 ```
 
 No `DTMF digit` line means no `telephone-event` packet reached the capture point.
@@ -4167,20 +4190,20 @@ SIPNAB_LOG=debug sipnab -N -t --dtmf-cleartext -I capture.pcap --no-cli-print 2>
 ```
 
 ```text
-2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms ssrc=0x5711bf84
+2026-10-18T15:32:49.233270Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.233324Z DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234066Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234080Z DEBUG sipnab::app::batch: DTMF cleartext digit='7' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234294Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234300Z DEBUG sipnab::app::batch: DTMF cleartext digit='8' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234498Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234504Z DEBUG sipnab::app::batch: DTMF cleartext digit='9' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234773Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.234778Z DEBUG sipnab::app::batch: DTMF cleartext digit='1' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235005Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235010Z DEBUG sipnab::app::batch: DTMF cleartext digit='2' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235262Z  INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+2026-10-18T15:32:49.235267Z DEBUG sipnab::app::batch: DTMF cleartext digit='3' duration=120ms SSRC 0x5711bf84
 ```
 
 Digits are often PINs and card numbers. Everyone who can read the log can read them.
@@ -4661,6 +4684,8 @@ Or export those dialogs with the identifiers taken out.
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "from.user == '1001'" --export-vcon-dir ./out --redact
 ```
+
+`-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off.
 
 **What to look for:**
 
@@ -5680,6 +5705,8 @@ This run does three more things:
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "response_code >= 400" --export-vcon-dir ./vcons --redact --redact-map ./redact-map.json --redact-keep-prefix 3 --vcon-max-inline-media 2
 ```
+
+Only the containers change. `-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off. The first command prints no messages, because `--vcon-digest` takes their place.
 
 `--vcon-digest` prints one `sha256sum`-format line per container written to `--export-vcon-dir`.
 Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), the first command above prints one line for each of its four failed calls:
@@ -7185,6 +7212,7 @@ The metric families:
 | `sipnab_nat_ice_role_conflicts` | gauge | Candidate pairs where both ICE agents claimed the same role, or where one answered `487 Role Conflict` ([RFC 8445 section 7.3.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.1)). ICE usually resolves a conflict itself, at the cost of repeated checks; a steady rate points at two endpoints configured with the same role, or a B2BUA relaying one side's role attribute to the other. Where no pair between the two was ever nominated, the conflict is a candidate cause of media that never started. A gauge: a later nomination on the same pair lowers it. |
 | `sipnab_capture_undecoded_fraction` | gauge | Share of captured frames sipnab could not decode, `0` to `1`, on every scrape. It separates "this capture holds no SIP" from "sipnab could not read this capture", which otherwise both show `sipnab_messages_total` at zero. At `1`, nothing else in the scrape describes traffic sipnab read. A small non-zero value is normal on Ethernet, where ARP and other non-IP traffic is undecodable. |
 | `sipnab_capture_quality_degraded` | gauge | `1` when any of the four loss counters (kernel drops, interface drops, unwritten packets, invalid timestamps) is above zero, `0` otherwise. Undecodable frames are not included; use `sipnab_capture_undecoded_fraction` with a threshold for those. `0` means nothing surfaced as wrong. Loss upstream of the capture point, such as an oversubscribed SPAN port, a tap mirroring one direction, or a filter that excluded the traffic, does not appear in any of them. |
+| `sipnab_input_limit_drops_total{limit}` | counter | From 0.6.2. What sipnab refused or dropped because the input reached one of its fixed limits. Every `limit` is on every scrape: `nested_channel_data` (datagrams with TURN ChannelData inside ChannelData), `held_tcp_data` (holes in TCP streams given up because the data behind them was at its limit), `srtp_keys` (SRTP keys from SDP, the ones longest without use), `srtp_key_tries` (SRTP packets that came before sipnab had tried their key), `tls_remainder` (times that bytes after a TLS record began no record), `sdp_exchanges` and `forked_answers` (entries past the limits of a dialog), `ip_fragments` (datagrams in too many fragments), `empty_ip_fragments` (fragments without data), `tls_lockon_pairs` (address pairs of a TLS session) and `hep_connections` (HEP connections refused, or closed before their first packet). Normal traffic keeps them at `0`, or close to it. Only `srtp_keys` can climb on a busy site with SRTP, where most keys it counts are those of calls that ended. Another value that climbs means that someone sends input made to use up memory or time, or that a sender has a fault. The [fault model](fault-model.md#memory-bounds-class-3) lists the limits. |
 | `sipnab_capture_queue_depth_packets` | gauge | Packets currently queued between the capture reader and the processing thread. |
 | `sipnab_capture_backpressure_blocks_total` | counter | Times the capture reader blocked on a full queue. |
 | `sipnab_capture_sources` | gauge | Capture sources held in the source table: input files, the device, HEP senders, traced processes. Both servers fill it. |
@@ -7202,6 +7230,7 @@ The metric families:
 | `sipnab_hep_export_queue_depth` | gauge | Packets queued for the collector now, neither sent nor dropped. Near zero while the collector keeps up; it climbs through an outage and falls as the queue replays. Present only on a run that exports. |
 | `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](post-quantum-tls.md#the-coming-default). |
 | `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
+| `sipnab_listener_connections_dropped_total{listener,reason}` | counter | From 0.6.2 on: connections a listener of sipnab closed before it answered them, or while it did. `listener` is `api`, `mcp` or `metrics`. `reason` is `full` (as many connections as the listener keeps, or keeps for one address, were open), `slow` (the handshake or the request took too long) or `stalled` (the client took none of the answer). Only pairs that have happened appear. The summary at the end of a run gives the same counts. |
 | `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
 | `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
@@ -7225,6 +7254,7 @@ These count events since the process started and only ever climb:
 - `sipnab_capture_undecodable_frames_total`
 - `sipnab_capture_snapped_frames_total`
 - `sipnab_capture_incomplete_ip_datagrams_total`
+- `sipnab_input_limit_drops_total`
 - the two MCP counters:
   - `sipnab_mcp_tool_calls_total`
   - `sipnab_mcp_tool_response_bytes_total`
@@ -7246,6 +7276,7 @@ These count events since the process started and only ever climb:
   - `sipnab_th_mapping_events_total`
   - `sipnab_th_mappings_expired_total`
 - `sipnab_security_alerts_total`
+- `sipnab_listener_connections_dropped_total`
 - the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
 
 So `rate()` and `increase()` over them mean what they say.
@@ -7416,8 +7447,11 @@ or `--metrics-auth-file`: sipnab does not start without them.
 [Secure every listener](auth.md#secure-every-listener) has the two options
 that allow plain HTTP for a TLS proxy.
 
-Each read and each write on a scrape connection times out after 5 seconds, as
-on plain HTTP. That includes the TLS handshake's. The `--metrics-max-conn`
+A scrape has 5 seconds in total for its TLS handshake and its request, and 10
+seconds to read the answer. sipnab then closes the connection. The same holds
+on plain HTTP, without the handshake.
+
+The `--metrics-max-conn`
 limit counts HTTPS connections the same way. sipnab closes a connection over
 that limit without a reply, because a plain-text `503` would be unreadable
 inside TLS.
@@ -8040,6 +8074,22 @@ The base URL is whatever you pass to `--api` (e.g., `https://127.0.0.1:8080`).
 `--api-max-conn` (default `100`) caps the API requests handled at once. A
 request past it gets `503`. `0` removes the cap.
 
+sipnab also bounds the connections themselves:
+
+- It keeps at most 256 open at once, or `--api-max-conn` when that is more,
+  and at most a quarter of the files the process may open. It closes a
+  connection past that. Over HTTPS, up to 256 TLS handshakes in progress come
+  on top, outside that share.
+- One client address holds at most half of them. An IPv6 address counts as its
+  `/64`. Loopback has no such share, so a reverse proxy on the same machine can
+  use them all. For a proxy on another machine that needs more than 128
+  connections, set `--api-max-conn` to twice the number.
+- It closes a connection whose request line and headers take longer than 30
+  seconds, and one whose client takes no byte of an answer for 30 seconds. The
+  second holds for an event stream and a live-audio WebSocket too.
+
+`sipnab_listener_connections_dropped_total` counts these.
+
 The API refuses a request body larger than 1 MiB with HTTP 413. This applies on every route that reads one:
 
 - `POST /v1/persistence`
@@ -8048,6 +8098,8 @@ The API refuses a request body larger than 1 MiB with HTTP 413. This applies on 
 - `POST /v1/actions/revert`
 - `POST /v1/vcon/validate`
 - `POST /v1/vcon/analyze`
+
+On the two vCon routes a gzip container may also inflate to at most 8 MiB.
 
 A body over the limit, here 1.1 MB sent to `POST /v1/persistence`, answers:
 
@@ -9674,7 +9726,8 @@ The server answers:
 
 A Call-ID no
 `live_audio` rule matches, or that `--content-deny-header` withholds, is a
-`404`.
+`404`. sipnab keeps at most 32 of these sockets open at once, and answers one
+more with `503`.
 
 The handshake, with `curl`:
 
@@ -10720,7 +10773,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 67 Prometheus metrics. The listener that serves them is off
+sipnab exports 69 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -14492,7 +14545,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.0 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.1 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14515,7 +14568,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.0` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.1` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14748,7 +14801,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.6.0) | Plugin | `Recommends` |
+| Artifact (0.6.1) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14788,11 +14841,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.6.0 for the
+it first, in the same shell, to the release you want, e.g. 0.6.1 for the
 latest:
 
 ```bash
-VERSION=0.6.0
+VERSION=0.6.1
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14933,13 +14986,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.6.0, as in
+you want, e.g. 0.6.1, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.6.0
+   VERSION=0.6.1
    ```
 
 - Download the package:
@@ -15060,25 +15113,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.0-1.x86_64.rpm
+sudo dnf install ./sipnab-0.6.1-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.6.0-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.1-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.0-1.aarch64.rpm
+sudo dnf install ./sipnab-0.6.1-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.6.0-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.1-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15452,17 +15505,17 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 | `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `rustix`, `socket2`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc`, `rustix` (plugin: `rodio`) |
-| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc`, `rustix` |
+| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `base64`, `libc`, `rustix` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `rustls`, `base64`, `aws-lc-rs` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize`, `rcgen`, `sipnab-common/fleet` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `rcgen`, `sipnab-common/fleet` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `aws-lc-rs` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
-| `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls`, `rcgen`, `zeroize` |
+| `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls`, `rcgen` |
 | `plugins` | WASM plugin host (`--plugin`): runs third-party dialog detections in a sandbox that has no access to the sipnab process. | `native`, `wasmi` |
 | `bpf` | eBPF TLS capture (`--uprobe-backend bpf`): reads SIP plaintext **and the peer addresses** with no key material. Needs a nightly toolchain and `bpf-linker` to build, and a kernel with `CONFIG_DEBUG_INFO_BTF` to run — without the linker the binary still builds, and `--uprobe-backend bpf` refuses at run time. | `native`, `aya`, `sipnab-bpf-types/pod` |
-| `vcon` | vCon export: one observed dialog as an IETF conversation container, with the audio inline when the run retained it, or signed and encrypted when a `[[vcon.rule]]` sets `encrypt_to`. Not in the default build. Adds `--export-vcon`/`--vcon-out`, the `export_vcon` MCP tool and `GET /v1/dialogs/{call_id}/vcon`. | `native`, `base64`, `rustls`, `aws-lc-rs`, `webpki`, `zeroize` |
+| `vcon` | vCon export: one observed dialog as an IETF conversation container, with the audio inline when the run retained it, or signed and encrypted when a `[[vcon.rule]]` sets `encrypt_to`. Not in the default build. Adds `--export-vcon`/`--vcon-out`, the `export_vcon` MCP tool and `GET /v1/dialogs/{call_id}/vcon`. | `native`, `base64`, `rustls`, `aws-lc-rs`, `webpki` |
 | `opus` | Ogg Opus recordings in vCon containers (`audio_format = "opus"` on a `[[vcon.rule]]`). Compiles libopus from the source `opusic-sys` vendors and links it statically, so building it needs `cmake` and a C compiler; the binary needs no system libopus. In `full`; not in the static musl builds, which have no vCon export. | `vcon`, `opus` |
-| `archive` | Password-protected ZIP and 7z input: `-I evidence.zip` reads the captures inside, stored, deflated, WinZip AES or ZipCrypto, and `-I evidence.7z` reads LZMA or LZMA2, AES-256 or not, without leaving a decrypted copy on disk. Adds `--archive-password-file`, `--archive-password-command`, `--archive-password-stdin`, `--archive-password` and `--archive-password-encoding`, and reads `SIPNAB_ARCHIVE_PASSWORD` and the systemd credential `archive-password`. | `native`, `zip`, `sevenz-rust2`, `zeroize`, `unicode-normalization` |
+| `archive` | Password-protected ZIP and 7z input: `-I evidence.zip` reads the captures inside, stored, deflated, WinZip AES or ZipCrypto, and `-I evidence.7z` reads LZMA or LZMA2, AES-256 or not, without leaving a decrypted copy on disk. Adds `--archive-password-file`, `--archive-password-command`, `--archive-password-stdin`, `--archive-password` and `--archive-password-encoding`, and reads `SIPNAB_ARCHIVE_PASSWORD` and the systemd credential `archive-password`. | `native`, `zip`, `sevenz-rust2`, `unicode-normalization` |
 | `g729` | G.729 Annex A decoding, with Annex B comfort noise, for WAV export, vCon recordings, the live audio route and the dead-air measurement. Adds `--g729-tables`, `[g729]`, and the `sipnab g729 install` and `sipnab g729 status` commands. sipnab ships no ITU-T table values: each host installs them with `sipnab g729 install`, described on the G.729 decoding page. Pure Rust, so in `full` and in the static musl builds. | `native`, `g729` (crates/g729), `aws-lc-rs`, `rustls`, `base64` |
 | `fleet-store` | The history store of a fleet center (`sipnab fleet serve`): the call records members push, kept in sealed Parquet files, and `GET /v1/fleet/calls`. Adds nothing to a capture run. In `full`; not in the static musl builds or the `-noaudio` packages, where the `parquet` crate does not fit under the binary's size limit. "Keep call history at the center" on the fleet page is the how-to. | `api`, `parquet` |
 | `full` | Everything: `native` + `tui` + `audio` + `tls` + `hep` + `api` + `mcp` + `mcp-http` + `metrics` + `plugins` + `vcon` + `opus` + `archive` + `g729` + `fleet-store` | all |
@@ -15569,14 +15622,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.0
+docker pull ghcr.io/normb/sipnab:0.6.1
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.6.0` | That release |
+| `0.6.1` | That release |
 | `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15613,7 +15666,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.6.0 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.6.1 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15626,11 +15679,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.6.0 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.6.1 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.6.0` that is
-`.github/workflows/docker.yml@refs/tags/v0.6.0`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.6.1` that is
+`.github/workflows/docker.yml@refs/tags/v0.6.1`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15832,7 +15885,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.6.1 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.6.2 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -16056,7 +16109,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.0
+docker pull ghcr.io/normb/sipnab:0.6.1
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -19067,7 +19120,7 @@ message, and the path of the report:
 
 ```text
 sipnab panicked at src/main.rs:152:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to /home/you/.local/state/sipnab/sipnab-crash-20260923-191230-2507858-0.log
 ```
 
@@ -19743,7 +19796,7 @@ only, gives that answer.
   held two copies of `sip-rtp-g711.pcap` logged:
 
   ```text
-  WARN sipnab::app::batch: IMPOSSIBLE RATE: 2 stream(s) carry more payload than their codec can produce — worst is PCMU ssrc=343da99b 10.0.2.15:27942 -> 10.0.2.20:6000 at 2.0x its ceiling. The most common cause is the same traffic read twice: a directory holding a capture and its backup, or one call captured at two hops. Counts and rates in this run are inflated by that factor. sipnab does not de-duplicate, because two vantage points on one call are a legitimate input.
+  WARN sipnab::app::batch: IMPOSSIBLE RATE: 2 stream(s) carry more payload than their codec can produce — worst is PCMU SSRC 343da99b 10.0.2.15:27942 -> 10.0.2.20:6000 at 2.0x its ceiling. The most common cause is the same traffic read twice: a directory holding a capture and its backup, or one call captured at two hops. Counts and rates in this run are inflated by that factor. sipnab does not de-duplicate, because two vantage points on one call are a legitimate input.
   ```
 - **`invalid value '0' for '--quality-interval <SECONDS>': 0 is not in
   1..=300`** and exit 2. The interval is 1 to 300 seconds.
@@ -23407,7 +23460,7 @@ digit value replaced by `x`:
 - its SSRC,
 - its timestamp.
 
-`DTMF digit='x' duration=200ms ssrc=0xdeadbeef`
+`DTMF digit='x' duration=200ms SSRC 0xdeadbeef`
 
 `--dtmf-cleartext` adds a second line carrying the value. It is not a display
 setting, and it needs `-t`: without `-t` nothing decodes the events, so neither
@@ -23431,8 +23484,8 @@ SIPNAB_LOG=debug sipnab --no-tui -I lab.pcap --telephone-event --dtmf-cleartext 
 Each event then logs two lines, the masked one and the cleartext one:
 
 ```text
-INFO sipnab::app::batch: DTMF digit='x' duration=120ms ssrc=0x5711bf84
-DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms ssrc=0x5711bf84
+INFO sipnab::app::batch: DTMF digit='x' duration=120ms SSRC 0x5711bf84
+DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf84
 ```
 
 **Where the events go.** sipnab writes one masked line per decoded event and
@@ -23682,7 +23735,7 @@ Multiple diagnostic flags combine with OR.
 | `--sngrep-mode` | | off | 0.5.269 | sngrep's keys and colors in the TUI: on the call list, call flow, raw message and message compare screens every sngrep key does what it does in sngrep; sipnab commands whose keys sngrep uses move to free keys, listed at the top of the F1 help. Config: `[display] sngrep_mode` |
 | `--no-sngrep-mode` | | off | 0.5.269 | sipnab's own keys and colors even when `[display] sngrep_mode = true`. The last of `--sngrep-mode` / `--no-sngrep-mode` typed wins. Config: `[display] sngrep_mode` |
 | `--payload-limit` | `<BYTES>` | -- | 0.3.0 | Maximum payload bytes the per-message text printout shows for each message, with `--show-empty` and `--hexdump` too. It does not shorten `--json`, `--json-pretty` or `-T`/`--text-dump` output. Config: `[display] payload_limit` |
-| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`) |
+| `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`). From 0.6.2 on, U+FFFD stands for each control character other than a tab or a line end, and for each override of the direction of text. Use `--json` or `-O` for the exact message |
 | `--no-cli-print` | -- | off | 0.3.2 | Suppress per-message CLI output (useful with `--report` / `--call-report` so only the post-capture summary reaches stdout). Implied by `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given |
 | `--wireshark` | -- | off | 0.3.0 | Print a display filter for the current capture to paste into Wireshark; use with `-N` |
 | `--tshark-filter` | `<EXPR>` | -- | 0.3.0 | Generate a tshark-compatible display filter string |
@@ -28968,7 +29021,7 @@ A shorter form of the malformed frame pointer refusal. `{t}` is the text.
 
 **Exit code:** 2.
 
-### `` not a frame pointer: {pointer}\nexpected <source>#<ordinal>, optionally #<ordinal>@<digest> — the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
+### `` not a frame pointer: {pointer} — expected <source>#<ordinal>, optionally #<ordinal>@<digest>, the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
 
 The value given to `--show-frame` is not a frame pointer. `{pointer}` is the value. A frame pointer is `<source>#<ordinal>` (the capture and the zero-based frame number), optionally followed by `@<digest>`. It is the `frame` field that `--json-dialogs`, `--report`, the REST API and MCP print.
 
@@ -29762,7 +29815,7 @@ sipnab could not set up HTTPS for the metrics endpoint. `{e:#}` gives the reason
 
 ### `server error: {0}`
 
-The REST API server (`--api`) could not start, or stopped with an error.
+The REST API server (`--api`) could not start.
 
 - `{0}` says why:
   - sipnab could not bind the address;
@@ -29771,7 +29824,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
   - the bind is not loopback, and no `--api-key` or `--api-signing-key` exists;
   - sipnab could not set up the listener.
 - At startup this stops the run before the TUI or capture begins.
-- After startup, sipnab logs the error as `API server error:` followed by the reason. The API stops serving.
+- After startup, a connection that the system does not hand over, for example because no file descriptor is free, does not stop the API. sipnab logs `listener: accept failed:` with the reason and tries again in a second.
 
 **What to do:** Act on the reason in `{0}`:
 
@@ -29780,7 +29833,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
 - bind `127.0.0.1`;
 - or, for a bind that is not loopback, configure `--api-key` (`SIPNAB_API_KEY`) or `--api-signing-key` (`SIPNAB_API_SIGNING_KEY`).
 
-**Exit code:** 2 at startup. None for an error after startup: sipnab logs it, and the run continues.
+**Exit code:** 2.
 
 ### `{name} server error: {e}`
 
@@ -30514,7 +30567,7 @@ A warning: the run loads decryption keys, and sipnab could not lock its memory i
 
 **Exit code:** None. This is a warning, and the run continues.
 
-### `\n{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
+### `{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
 
 A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of the listed libraries at a path whose file matches the mapped library.
 
@@ -30534,7 +30587,7 @@ A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of
 
 **Exit code:** 1, after the table prints.
 
-### `No TLS library is mapped by any process sipnab can see.\nEither nothing here uses OpenSSL or wolfSSL, or sipnab cannot read\n/proc/<pid>/maps — try again as root.`
+### `No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.`
 
 `--uprobe-list` found no process mapping a TLS library sipnab can probe (OpenSSL or wolfSSL). It reads `/proc/<pid>/maps` for each process, and it does not see a process whose map it cannot read. When the command line includes `--uprobe-flavor`, sipnab counts only libraries of the named flavors.
 
@@ -30875,9 +30928,9 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 ### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
 
-The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+The run has `--redact` and one or more outputs that `--redact` does not change. The message names each one: an option such as `--api`, `--json`, `--report`, `--output` or `--on-dialog-exec`, or the text of each message, which a run with `-N` prints on standard output unless another option takes its place. The log on standard error also gives real addresses, and the message does not name it.
 
-**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody. `--no-cli-print` turns the text of the messages off.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -34426,6 +34479,13 @@ From 0.5.304, `--analyze` gives the same sentences, under
 | `N SIP/TCP message(s) longer than the reassembly ceiling were dropped` | Raise `--max-tcp-buffer` |
 | `N WebSocket frame(s) longer than the 65536-byte frame limit were dropped` | sipnab did not analyze the SIP in them. No setting changes the limit |
 | `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present) |
+| `N datagram(s) held TURN ChannelData inside ChannelData` | From 0.6.2. No TURN relay sends this. Look at who sent the datagrams |
+| `N hole(s) in TCP streams were given up because the data held behind them was at its limit` | From 0.6.2. sipnab missed a segment and held as much behind it as `--max-tcp-buffer` allows. It then read on where that data begins, so a message can be missing. Capture closer to the traffic |
+| `N SRTP packet(s) came before sipnab had tried the key that opens their stream` | From 0.6.2. Many streams that no key opens used up the key tries of the run, so sipnab found the key of another stream late, and did not decrypt these packets |
+| `N time(s) the bytes after a TLS record began no record and were dropped` | From 0.6.2. The capture missed part of the connection, or the bytes are not TLS. sipnab reads on at the next record |
+| `N SDP offer(s), answer(s) or transfer(s) are not on the timeline of their dialog` | From 0.6.2. The timeline of a dialog holds its first 100 and its newest 400 |
+| `N answer(s) from further forks of a call came after its list of forks was full` | From 0.6.2. sipnab lists the first 64 forks of a call that answered |
+| `N IP datagram(s) came in more fragments than sipnab holds for one and were dropped` | From 0.6.2. One datagram can come in at most 1366 fragments. No ordinary link makes more |
 | `at least N TLS application-data record(s) were not decrypted because this run was given no TLS key` | From 0.5.304. SIP in them is in no count. Pass the key log with `--keylog`. See [Capture SIP over TLS](tls-capture.md) |
 | `N TLS application-data record(s) could not be decrypted with the keys this run was given` | From 0.5.304. The other TLS lines of the run say why |
 | `a capture file was not read to its end` | From 0.5.304. Copy the file again from its source |
@@ -34765,6 +34825,18 @@ sipnab adds this to the line above when you did not give `--report`. `{finding}`
 **What to do:** Add `--report` to see the stream details.
 
 **Exit code:** None. This is a warning, and the run continues.
+
+### `sipnab: the {} listener closed {} connection(s): {why}`
+
+The summary at the end of a run gives how many connections one of sipnab's HTTP listeners closed before the client had its answer. The first `{}` is the listener: `api`, `mcp`, `fleet` or `metrics`. The second is the number. `{why}` is one of three reasons:
+
+- It had as many connections open as it keeps, or as it keeps for one address. The [fault model](fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
+- The client did not send its request in time.
+- The client did not read what sipnab sent.
+
+**What to do:** For a few, nothing: a client that lost its network looks the same. For many, look for the client that opens them, and let only the clients you know reach the port. When the clients are your own, raise `--api-max-conn` or `--metrics-max-conn`, or the limit of open files (`ulimit -n`).
+
+**Exit code:** None. This is a warning.
 
 ## Library and parser errors
 
@@ -42038,9 +42110,7 @@ There is no silent empty answer. When nothing matches, `--uprobe-list` says
 so and names both readings:
 
 ```text
-No TLS library is mapped by any process sipnab can see.
-Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read
-/proc/<pid>/maps — try again as root.
+No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.
 ```
 
 An unprivileged run sees only its own processes. So run it as root before
@@ -42537,7 +42607,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.6.1 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.2 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -43284,7 +43354,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.1"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.2"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -43980,7 +44050,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -44937,7 +45007,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.1"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.2"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -46692,9 +46762,15 @@ the run used.
     (`MEMBER_WINDOW`), gets `503` with `Retry-After` until the 10 seconds
     end.
 
-  A request's line and headers must arrive within 30 seconds
-  (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
-  (`BODY_READ_TIMEOUT`, `408` past it). The center reads at most 4 MiB of
+  The center keeps at most 4096 connections open (`MAX_FLEET_CONNECTIONS`),
+  and at most three quarters of the files the process may open. One address,
+  loopback excepted, holds at most half of them. The center closes a
+  connection past either limit. A request's line and headers must arrive within 30
+  seconds (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
+  (`BODY_READ_TIMEOUT`, `408` past it). The center closes a connection whose
+  peer takes no byte of an answer for 30 seconds (`WRITE_STALL_TIMEOUT`).
+
+  The center reads at most 4 MiB of
   one request (`MAX_INGEST_BYTES`) and answers `413` past it. It refuses a
   heartbeat whose `inventory` is over 64 KiB of JSON (`MAX_INVENTORY_BYTES`),
   and a call record whose `call` is over 256 KiB (`MAX_CALL_BYTES`), with
@@ -49961,6 +50037,7 @@ Name the center in a `sipnab fleet inventory` hosts file with an
 | `sipnab_fleet_center_filings_failed_total` | counter | Filings into the history store that failed |
 | `sipnab_fleet_center_alerts_firing{rule}` | gauge | Alerts that fire, by rule, at the last evaluation; one series per rule |
 | `sipnab_fleet_center_alert_exec_dropped_total` | counter | Alert changes `--alert-exec` was not run for |
+| `sipnab_fleet_center_connections_dropped_total{reason}` | counter | From 0.6.2 on: connections the center closed. `reason` is `full` (it, or one address, had as many open as it keeps), `slow` (the TLS handshake or the headers took too long) or `stalled` (the peer took none of the answer) |
 | `sipnab_fleet_center_start_time_seconds` | gauge | When the center started serving, as Unix time |
 
 The center evaluates its [alert rules](#steps-to-send-rollups) every
@@ -56411,7 +56488,7 @@ server started with `--digest-leak`:
     "src_ip": "203.0.113.101",
     "timestamp": "2016-05-17T08:01:35.432231+00:00"
   },
-  "filter_conf": "# Generated by sipnab from finding digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00\n[Definition]\nfailregex = ^.*\\[ALERT\\] digest src=<HOST> .*$\nignoreregex =\n",
+  "filter_conf": "# Generated by sipnab from finding digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00\n[Definition]\nfailregex = ^\\s*(?:(?:[\\w.:@/-]+ sipnab\\[\\d+\\]: )?(?:[\\w.:-]+\\s+)?WARN sipnab::alert: |[\\w.:@/-]+ sipnab\\[\\d+\\]: )\\[ALERT\\] digest src=<HOST> .*$\nignoreregex =\n",
   "filter_name": "sipnab-digest",
   "filter_path": "/etc/fail2ban/filter.d/sipnab-digest.conf",
   "finding_id": "digest@203.0.113.101@2016-05-17T08:01:35.432231+00:00",
@@ -56428,6 +56505,19 @@ server started with `--digest-leak`:
 <detail>` form sipnab writes. So the jail sees nothing until sipnab runs with
 `--alert syslog`, or something captures its stderr to the `logpath`. That is the
 first caveat. Without it the jail never matches.
+
+The start of the pattern lists what can stand before the alert: a syslog
+header, or the head of a sipnab log line. Up to 0.6.1 it was `^.*`, which could
+take the address from text in the detail. So generate the filter again if you
+installed one from such a version.
+
+Give `--no-cli-print` to a run whose standard output goes to the same log, as
+it does in a systemd journal. Without it, sipnab prints each SIP message there
+as the sender wrote it, and a line of it can read as an alert.
+
+In a syslog or journal line, the tag must be `sipnab[<pid>]`. A container's log
+driver or `SyslogIdentifier=` in a unit can write another tag, and then the
+filter matches nothing. Check with `fail2ban-regex` on your own log.
 
 The other two caveats say what the numbers are not. `maxretry`, `findtime` and
 `bantime` are starting values sipnab chose (fail2ban's own defaults are 5, 10m
@@ -57679,7 +57769,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 67 Prometheus metrics, and the listener that serves them is off by
+exports 69 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -58272,7 +58362,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -63863,6 +63953,14 @@ The start of the run names the transport, as in `HEP listener started on
   they work over UDP only.
 - TLS proves the path is private, not who the sender is: sipnab asks senders
   for no certificate. Keep `--hep-allow`, a key, or both.
+- A TCP or TLS listener serves 256 connections at once. At most 128 from one
+  address may have delivered no accepted packet. At either limit, a new
+  connection takes the place of one that is 30 seconds old and has delivered
+  no accepted packet. sipnab closes the oldest of the address that holds the
+  most of them. When there is none, sipnab refuses the new one. A sender that
+  is quiet from its start keeps its connection while there is room. Hosts that
+  open new connections all the time can still keep the listener full, so list
+  your senders with `--hep-allow`.
 - Under the default TLS profile, `hybrid`, the key exchange prefers the
   hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical
@@ -76802,7 +76900,7 @@ ls -t DIR/reports | tail -1
 
 ```text
 sipnab panicked at src/main.rs:455:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to DIR/reports/sipnab-crash-20261218-144321-3268135-0.log
 20
 sipnab-crash-20200101-000007-100-0.log
@@ -91888,6 +91986,11 @@ sudo curl -fsSL "https://raw.githubusercontent.com/NormB/sipnab/v$V/contrib/fail
 cat /etc/fail2ban/jail.d/sipnab.conf
 ```
 
+From 0.6.2, the filter takes the address only from sipnab's own part of the
+line. With the filter of 0.6.1 or older, the text of a `User-Agent` could name
+the address to ban. So fetch the filter again when you update sipnab from such
+a version.
+
 The jail is `sipnab-scanner`.
 
 - It reads `/var/log/sipnab.log`.
@@ -93065,9 +93168,10 @@ version:
     - Raising it costs nothing on a connection captured from its handshake.
       The search widens only as records fail to open.
     - So raise it for a carrier trunk held open for days.
-  - A separate per-run trial budget — four full windows — limits one case.
+  - A separate per-run trial budget — eight full windows — limits one case.
     It stops one session whose keys belong to some other connection from
-    spending a window on every record it gets offered.
+    spending a window on every record it gets offered. One pair of addresses
+    can spend at most half of what the others left.
 - **TLS 1.2** ([RFC 5246](https://www.rfc-editor.org/rfc/rfc5246.html)) is worse.
   - A `CLIENT_RANDOM` line gives the master secret.
   - The server random and cipher suite that expand it into record keys are in
@@ -93121,6 +93225,8 @@ SRTP keys arrive two ways, and sipnab reads both:
 - **SDES** — keys travel in the SDP.
   - So decrypting the signaling decrypts the media with it.
   - There is nothing extra to do.
+  - From 0.6.2, sipnab holds 16,384 of these keys. Past that, it drops the one
+    longest without use.
 - **DTLS-SRTP** — a DTLS handshake carries the keys.
   - Point `--dtls-keylog` at an NSS-format key log.
   - sipnab runs the [RFC 5764](https://www.rfc-editor.org/rfc/rfc5764.html) exporter over it to reach the SRTP keys.
@@ -96440,17 +96546,17 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 | `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `rustix`, `socket2`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc`, `rustix` (plugin: `rodio`) |
-| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc`, `rustix` |
+| `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `base64`, `libc`, `rustix` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `rustls`, `base64`, `aws-lc-rs` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize`, `rcgen`, `sipnab-common/fleet` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `rcgen`, `sipnab-common/fleet` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `aws-lc-rs` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
-| `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls`, `rcgen`, `zeroize` |
+| `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls`, `rcgen` |
 | `plugins` | WASM plugin host (`--plugin`): runs third-party dialog detections in a sandbox that has no access to the sipnab process. | `native`, `wasmi` |
 | `bpf` | eBPF TLS capture (`--uprobe-backend bpf`): reads SIP plaintext **and the peer addresses** with no key material. Needs a nightly toolchain and `bpf-linker` to build, and a kernel with `CONFIG_DEBUG_INFO_BTF` to run — without the linker the binary still builds, and `--uprobe-backend bpf` refuses at run time. | `native`, `aya`, `sipnab-bpf-types/pod` |
-| `vcon` | vCon export: one observed dialog as an IETF conversation container, with the audio inline when the run retained it, or signed and encrypted when a `[[vcon.rule]]` sets `encrypt_to`. Not in the default build. Adds `--export-vcon`/`--vcon-out`, the `export_vcon` MCP tool and `GET /v1/dialogs/{call_id}/vcon`. | `native`, `base64`, `rustls`, `aws-lc-rs`, `webpki`, `zeroize` |
+| `vcon` | vCon export: one observed dialog as an IETF conversation container, with the audio inline when the run retained it, or signed and encrypted when a `[[vcon.rule]]` sets `encrypt_to`. Not in the default build. Adds `--export-vcon`/`--vcon-out`, the `export_vcon` MCP tool and `GET /v1/dialogs/{call_id}/vcon`. | `native`, `base64`, `rustls`, `aws-lc-rs`, `webpki` |
 | `opus` | Ogg Opus recordings in vCon containers (`audio_format = "opus"` on a `[[vcon.rule]]`). Compiles libopus from the source `opusic-sys` vendors and links it statically, so building it needs `cmake` and a C compiler; the binary needs no system libopus. In `full`; not in the static musl builds, which have no vCon export. | `vcon`, `opus` |
-| `archive` | Password-protected ZIP and 7z input: `-I evidence.zip` reads the captures inside, stored, deflated, WinZip AES or ZipCrypto, and `-I evidence.7z` reads LZMA or LZMA2, AES-256 or not, without leaving a decrypted copy on disk. Adds `--archive-password-file`, `--archive-password-command`, `--archive-password-stdin`, `--archive-password` and `--archive-password-encoding`, and reads `SIPNAB_ARCHIVE_PASSWORD` and the systemd credential `archive-password`. | `native`, `zip`, `sevenz-rust2`, `zeroize`, `unicode-normalization` |
+| `archive` | Password-protected ZIP and 7z input: `-I evidence.zip` reads the captures inside, stored, deflated, WinZip AES or ZipCrypto, and `-I evidence.7z` reads LZMA or LZMA2, AES-256 or not, without leaving a decrypted copy on disk. Adds `--archive-password-file`, `--archive-password-command`, `--archive-password-stdin`, `--archive-password` and `--archive-password-encoding`, and reads `SIPNAB_ARCHIVE_PASSWORD` and the systemd credential `archive-password`. | `native`, `zip`, `sevenz-rust2`, `unicode-normalization` |
 | `g729` | G.729 Annex A decoding, with Annex B comfort noise, for WAV export, vCon recordings, the live audio route and the dead-air measurement. Adds `--g729-tables`, `[g729]`, and the `sipnab g729 install` and `sipnab g729 status` commands. sipnab ships no ITU-T table values: each host installs them with `sipnab g729 install`, described on the G.729 decoding page. Pure Rust, so in `full` and in the static musl builds. | `native`, `g729` (crates/g729), `aws-lc-rs`, `rustls`, `base64` |
 | `fleet-store` | The history store of a fleet center (`sipnab fleet serve`): the call records members push, kept in sealed Parquet files, and `GET /v1/fleet/calls`. Adds nothing to a capture run. In `full`; not in the static musl builds or the `-noaudio` packages, where the `parquet` crate does not fit under the binary's size limit. "Keep call history at the center" on the fleet page is the how-to. | `api`, `parquet` |
 | `full` | Everything: `native` + `tui` + `audio` + `tls` + `hep` + `api` + `mcp` + `mcp-http` + `metrics` + `plugins` + `vcon` + `opus` + `archive` + `g729` + `fleet-store` | all |
@@ -97939,8 +98045,31 @@ The dialog store offers both policies explicitly:
 Other stores:
 
 - The stream store evicts oldest-out at `max_streams`.
-- TCP/IP reassembly caps entries, per-datagram size
-  and per-stream buffered bytes in [`reassembly.rs`](../../src/capture/reassembly.rs).
+- TCP/IP reassembly caps entries, per-datagram size and fragments,
+  and per-stream buffered bytes and segments in [`reassembly.rs`](../../src/capture/reassembly.rs).
+  - A stream at its ceiling behind a hole gives the hole up. A flush of the
+    data in order alone releases nothing there, and the ceiling did not hold.
+- A list inside one entry needs a cap as much as the table does. The table
+  bounds how many dialogs, sessions or fragments there are, and one peer can
+  feed one of them for as long as it likes.
+- Each fixed limit counts what it drops in `InputLimit`
+  ([`input_limits.rs`](../../src/capture/input_limits.rs)), which the metric and
+  the capture quality line read.
+- The names of these limits, by file:
+  - `reassembly.rs`: `MAX_HELD_SEGMENTS` (1024) and
+    `MAX_FRAGMENTS_PER_DATAGRAM` (1366).
+  - `srtp.rs`: `MAX_LEARNED_SRTP_KEYS` (16384), `MAX_KEYS_PER_MEDIA` (8),
+    `MAX_TRACKED_SRTP_SSRCS` (16384), `KEY_TRIALS_PER_PACKET` (16),
+    `KEY_RETRIES_PER_PACKET` (8), `KEY_TRIAL_RESERVE` (2 million) and
+    `KEY_IDLE_RELEASE` (4 hours).
+  - `decrypt.rs`: `MAX_LOCKON_PAIRS` (64), `MAX_LOCKON_SPENDERS` (1024) and
+    `LOCKON_TRIAL_BUDGET` (8 million for a run).
+  - `sdp_timeline.rs`: `MAX_SDP_EXCHANGES_PER_DIALOG` (500), of which
+    `FIRST_SDP_EXCHANGES_KEPT` (100), and `MAX_CODECS_PER_EXCHANGE` (128).
+  - `dialog.rs`: `MAX_FORKED_ANSWERS_PER_DIALOG` (64).
+  - `stun.rs`: `MAX_TEXT_CHARS` (127).
+  - `hep.rs`: `HEP_MAX_UNPROVEN_PER_PEER` (128) and
+    `HEP_FIRST_PACKET_TIMEOUT` (30 seconds).
 - The packet processor remembers at most `MAX_RESYNCED_STREAMS` (1024) TCP directions
   that resumed behind a gap, between two reads by the TLS layer. The oldest goes first.
 - Heuristic RTP discovery tracks at most `MAX_CANDIDATES` (8192) source and destination
@@ -99387,7 +99516,12 @@ RTP CSRC / RTCP report counts (5-bit fields); all length-driven
 | `StreamStore` | same test (50k unique SSRCs) |
 | per-dialog messages | `dialog_store.rs` unit tests |
 | per-stream audio frames | `stream_store.rs` |
-| IP/TCP reassembly | `reassembly.rs` |
+| IP/TCP reassembly | `reassembly.rs` (`overflow_behind_a_hole_stays_bounded`, `held_segments_are_bounded`, `empty_fragments_are_not_stored`) |
+| nested ChannelData | `pipeline.rs` (`nested_channel_data_does_not_recurse`) |
+| SRTP keys and key tries | `srtp.rs` (`learned_srtp_keys_are_bounded_and_a_key_in_use_stays`, `srtp_key_trials_are_bounded_per_packet`, `plain_rtp_does_not_spend_the_tries_of_a_new_stream`) |
+| TLS leftovers and lock-on floors | `tls.rs` (`garbage_after_a_record_is_not_held`), `decrypt.rs` (`lockon_floor_is_bounded_across_address_pairs`) |
+| SDP timeline and forks of a dialog | `dialog.rs` (`sdp_timeline_and_forks_are_capped_per_dialog`) |
+| HEP stream connections | `hep.rs` (`silent_connections_release_their_slots`) |
 
 ### Capture, sink and concurrency audit
 
@@ -99478,13 +99612,11 @@ A test that stops on `Undefined Behavior` has found a defect: fix the code.
 | `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
 | `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 5 | 1: `pcap_open_offline` |
 | `privilege::` | The privilege drop: the user lookup and the ID changes. | 41 | 16: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset`, and one that compares Miri's user ID with a file's owner |
-| `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 25 | 0 |
 | `input_wait::` | `poll` on the input descriptor. | 10 | 0 |
 | `signals::` | The `sigaction` call that installs the handlers, and the clock they read. | 16 | 0 |
 
 A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-25: the job runs 227 unit tests and skips 22. The job's summary gives the counts of each run.
+The table counts the default-feature build of 2026-12-25: the job runs 183 unit tests and skips 22. The job's summary gives the counts of each run.
 
 Miri's `getuid` and `geteuid` answer 1000 whoever runs it, while a file a test makes belongs to the real user.
 A test that compares the two passes only where that user is 1000. The job skips the one that does: it passed at a desk and failed on the CI runner.
@@ -100615,7 +100747,7 @@ It also runs on a pull request, and on a push to `main`, that changes a file tho
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 76 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
+- Most of this crate's 72 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
 - They concentrate in the uprobe ring ([`perf.rs`](../../src/capture/uprobe/perf.rs)),
   the crash report ([`frames.rs`](../../src/crash/frames.rs)) and the audio plugin
   ([`playback.rs`](../../src/rtp/playback.rs)).
@@ -104154,7 +104286,7 @@ A name in a backtrace maps straight back to a row here.
 | `capture-stop:<device>` | both | [`capture/breaker.rs`](../../src/capture/breaker.rs) | Beside each live capture: calls `pcap_breakloop` when a stop is due, for reads that never return by themselves (libpcap's netmap module on a silent link). Joined when its capture ends. |
 | `capture-file` | both | [`capture/native.rs`](../../src/capture/native.rs) | Offline pcap reader feeding the same channel as live capture. |
 | `capture-hep` | both | [`capture/native.rs`](../../src/capture/native.rs) | HEP/EEP receiver on the transport `--hep-listen-transport` names; packets carry asserted addresses and carry a flag HEP-origin. On `udp` this thread reads the datagrams itself. On `tcp` and `tls` it is the accept loop, and the reading happens in the per-connection threads below. |
-| (unnamed per-connection readers) | both | [`capture/hep.rs`](../../src/capture/hep.rs) | One scoped thread per accepted HEP stream connection under `--hep-listen-transport tcp` or `tls`, up to `HEP_MAX_STREAM_CONNECTIONS`, so the listener serves several agents at once and one silent peer cannot stall the rest. Scoped, so no reader outlives the listener; each polls the stop flag on its read timeout, which is what bounds the scope's join. A TLS connection completes its handshake here rather than in the accept loop, for the same reason. |
+| (unnamed per-connection readers) | both | [`capture/hep.rs`](../../src/capture/hep.rs) | One scoped thread per accepted HEP stream connection under `--hep-listen-transport tcp` or `tls`, up to `HEP_MAX_STREAM_CONNECTIONS`, so the listener serves several agents at once and one silent peer cannot stall the rest. A connection that has delivered nothing gives its place up when another needs it (`HEP_FIRST_PACKET_TIMEOUT`). Scoped, so no reader outlives the listener; each polls the stop flag on its read timeout, which is what bounds the scope's join. A TLS connection completes its handshake here rather than in the accept loop, for the same reason. |
 | `capture-multi` | both | [`capture/native.rs`](../../src/capture/native.rs) | Supervisor for a multi-device capture set. |
 | `capture-uprobe` | both | [`capture/native.rs`](../../src/capture/native.rs) | `--uprobe-tls`: reads SIP plaintext out of a process's TLS library through kernel uprobes. |
 | `capture-composite` | both | [`capture/native.rs`](../../src/capture/native.rs) | A live device and a HEP listener in one run (`-d` with `-L`): starts both members, which feed one channel. |
@@ -106439,7 +106571,7 @@ They pair **by thread, and only by thread**.
   - That reads as a corrupt object and sends you to the build.
 - The same bytes load from an aligned buffer.
   - They fail from one offset by a single byte.
-- sipnab copies the program into a `Vec<u64>` before loading it.
+- sipnab embeds the program with `aya::include_bytes_aligned!`, which aligns it to eight bytes.
 
 **Hand-counted field offsets were wrong, and the tests were wrong the same
 way.**
@@ -106685,6 +106817,7 @@ Each successful run gets a row here.
 | 0.5.303 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.304 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.0 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-25 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.1 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-26 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
@@ -109677,6 +109810,7 @@ src/
 │   ├── channel.rs        # capped packet channel (capture → processing)
 │   ├── parse.rs          # link/IP/transport decap → ParsedPacket
 │   ├── reassembly.rs     # IPv4/IPv6 fragments + TCP segments (RFC-annotated)
+│   ├── input_limits.rs   # the fixed limits on what input can make sipnab hold or do, and their counts
 │   ├── hep.rs            # HEP v1/v2/v3 in, v3 out (Homer)
 │   ├── tls.rs / decrypt.rs / dtls.rs   # TLS record decryption (tls feature)
 │   ├── websocket.rs      # WS frame unwrap (SIP over WebSocket)
@@ -110889,7 +111023,7 @@ fails with "tool not found" in the middle of the workflow.
   the agent to distrust sipnab's own analysis too.
 - **Fence code points.** U+27E6 and U+27E7 carry no meaning in SIP, which makes
   rewriting them to ASCII `[` `]` before wrapping affordable.
-- **Bidi controls** (`BIDI_CONTROLS` in [`src/mcp/shape.rs`](../../src/mcp/shape.rs)) are Unicode category
+- **Bidi controls** (`BIDI_CONTROLS` and `BIDI_MARKS` in [`src/text.rs`](../../src/text.rs)) are Unicode category
   `Cf`, not `Cc`, so a control-only strip misses them. They are the "Trojan
   Source" shape aimed at an audit transcript.
 - **Bodies keep `\n` and `\t`.** An agent diagnosing one-way audio reads `a=`

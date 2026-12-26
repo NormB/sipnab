@@ -11,9 +11,10 @@ use chrono::Local;
 /// Sanitize a value for safe inclusion in log lines.
 ///
 /// Replaces `\r` and `\n` with spaces to prevent CRLF log injection attacks
-/// where attacker-controlled SIP header values could forge log entries.
+/// where attacker-controlled SIP header values could forge log entries, and
+/// what would drive the terminal the log is read on with U+FFFD.
 fn sanitize_log_value(s: &str) -> String {
-    s.replace(['\r', '\n'], " ")
+    crate::text::terminal_line(&s.replace(['\r', '\n'], " ")).into_owned()
 }
 
 /// Render an optional, attacker-controlled header value as one log field.
@@ -47,6 +48,10 @@ fn sanitize_log_value(s: &str) -> String {
 /// feeds a ban decision. Escaping `\` and `"` inside the quotes closes the
 /// quoted form against the same trick.
 ///
+/// A fail2ban filter is a regular expression and knows no quotes, so the
+/// value also cannot hold the marks such a filter finds an address by
+/// ([`crate::text::defuse_ban_marks`]).
+///
 /// This follows the Apache combined-log convention — quoted User-Agent, bare
 /// `-` for absent — so the shape is already familiar to anyone writing filters.
 pub fn render_absent(v: Option<&str>) -> String {
@@ -55,7 +60,7 @@ pub fn render_absent(v: Option<&str>) -> String {
             let escaped = sanitize_log_value(s)
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"");
-            format!("\"{escaped}\"")
+            format!("\"{}\"", crate::text::defuse_ban_marks(&escaped))
         }
         None => ABSENT.to_string(),
     }

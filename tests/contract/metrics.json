@@ -160,6 +160,12 @@
       "labels": [],
       "type": "gauge"
     },
+    "sipnab_input_limit_drops_total": {
+      "labels": [
+        "limit"
+      ],
+      "type": "counter"
+    },
     "sipnab_jitter_ms": {
       "labels": [],
       "type": "histogram"
@@ -167,6 +173,13 @@
     "sipnab_kill_responses_sent_total": {
       "labels": [
         "mode"
+      ],
+      "type": "counter"
+    },
+    "sipnab_listener_connections_dropped_total": {
+      "labels": [
+        "listener",
+        "reason"
       ],
       "type": "counter"
     },

@@ -48,6 +48,11 @@ Each parser has fixed upper bounds on what it reads:
 | WebSocket payload | 64 KB |
 | TLS record length | 18432 octets |
 | Nested IP or GRE encapsulation | 5 layers |
+| Nested TURN ChannelData | 1 frame |
+| Fragments of one IP datagram | 1366 |
+| STUN message | read up to its first `FINGERPRINT` attribute |
+| STUN `SOFTWARE` and `REALM` text | 127 characters |
+| Codec names of one SDP body | 128 |
 
 ### Check that a run read the whole capture
 
@@ -149,6 +154,20 @@ them has a ceiling:
 | Messages per dialog | none | 500 | Drops messages past the cap. |
 | Audio frames per stream | none | 1500 | Keeps the most recent frames. |
 | IP fragment and TCP reassembly | none | 10,000 entries, 30 s | Evicts entries past the cap or older than 30 seconds. |
+| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. sipnab counts the data; each segment also keeps the packet it came in. |
+| SDP offers, answers and transfers per dialog | none | 500 | Keeps the first 100 and the newest 400 on the timeline. |
+| Answered forks per dialog | none | 64 | Does not list later ones. |
+| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. |
+| SRTP key tries | none | 16 for each packet, saved up to 2 million | A new stream tries every key at its first packet. Without saved tries, it goes on with the next keys at its next packet. |
+| Incomplete TLS record per direction | none | one record | Drops bytes that begin no record. |
+| Address pairs per TLS session that joined late | none | 64 | Forgets the pair longest without a record. |
+| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain, so about two dozen forged pairs can use up all of it. |
+| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. Without one, refuses the new connection, so hosts that renew theirs all the time can keep the listener full. |
+
+sipnab counts what it drops at the fixed limits in
+`sipnab_input_limit_drops_total{limit}` on `/metrics`. When such a drop leaves
+something out of the analysis, the
+[capture quality line](errors.md#the-parts-of-the-capture-quality-line) says so.
 
 Both dialog policies keep memory bounded.
 
@@ -168,10 +187,38 @@ Both dialog policies keep memory bounded.
 - **Logs and JSON.** JSON output escapes every value. Alert log values have
   carriage returns and line feeds removed, so packet data cannot forge a log
   line.
-- **HTTP servers.** The REST API and the Prometheus endpoint set read and
-  write timeouts and cap concurrent connections. A request over the cap gets
-  `503`.
+- **Text outputs.** The text sipnab prints on standard output and standard
+  error, and its reports, show U+FFFD in place of each control character and
+  text-direction override a captured message holds. The direction marks of
+  Hebrew and Arabic names stay. JSON escapes control characters, and the files
+  of `-O` keep the exact bytes. Reports and other text answers also show `src=`
+  as `src\=` and `[ALERT]` as `[ALERT\]`, so no log filter takes a row for an
+  event.
+- **HTTP servers.** Each listener bounds the time and the number of its
+  connections. A request over a request cap gets `503`; sipnab closes a
+  connection over a connection cap. The table below has the limits.
 - **Shutdown.** Ctrl-C stops the run cleanly.
+
+| Limit | REST API, console | MCP over HTTP | Fleet center | Metrics |
+|---|---|---|---|---|
+| Connections open at once | 256, or `--api-max-conn` when that is more | 256 | 4096 | `--metrics-max-conn` |
+| Request line and headers | 30 s | 30 s | 30 s | 5 s, the TLS handshake included |
+| Request body | 1 MiB, in the 30 s of the request | 2 MiB, in 30 s | 4 MiB, in 30 s | None |
+| A peer that takes none of the answer | Closed after 30 s | Closed after 30 s | Closed after 30 s | The answer has 10 s in total |
+
+- The first three keep to a share of the files the process may open: a quarter
+  for the API and for MCP, three quarters for a fleet center.
+- One address holds at most half of the connections of the first three, and
+  half of the TLS handshakes in progress. An IPv6 address counts as its `/64`.
+  Loopback, where a reverse proxy connects from, has no such share. A proxy on
+  another machine counts as one address.
+- Over HTTPS, up to 256 TLS handshakes in progress come on top, outside that
+  share of the files.
+- At most 32 live-audio WebSockets are open at once; one more gets `503`.
+- The API and MCP open two vCon containers at once, on threads of their own.
+  What one inflates to is at most 8 MiB.
+- `sipnab_listener_connections_dropped_total` and the summary at the end of a
+  run count what a listener closed.
 
 ## Known gaps
 
@@ -189,7 +236,7 @@ Both dialog policies keep memory bounded.
 ## Memory-safety boundary
 
 sipnab is a Rust program. Rust marks code that the compiler cannot check for
-memory safety as `unsafe`. The tree holds 61 blocks outside `#[cfg(test)]`, across 24 files, the
+memory safety as `unsafe`. The tree holds 58 blocks outside `#[cfg(test)]`, across 21 files, the
 largest groups in [`src/capture/uprobe/perf.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/uprobe/perf.rs) (9), [`src/crash/frames.rs`](https://github.com/NormB/sipnab/blob/main/src/crash/frames.rs) (8) and
 [`src/rtp/playback.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs) (8).
 

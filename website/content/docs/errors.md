@@ -2628,7 +2628,7 @@ A shorter form of the malformed frame pointer refusal. `{t}` is the text.
 
 **Exit code:** 2.
 
-### `` not a frame pointer: {pointer}\nexpected <source>#<ordinal>, optionally #<ordinal>@<digest> — the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
+### `` not a frame pointer: {pointer} — expected <source>#<ordinal>, optionally #<ordinal>@<digest>, the form the `frame` field of --json-dialogs, --report, REST and MCP emits ``
 
 The value given to `--show-frame` is not a frame pointer. `{pointer}` is the value. A frame pointer is `<source>#<ordinal>` (the capture and the zero-based frame number), optionally followed by `@<digest>`. It is the `frame` field that `--json-dialogs`, `--report`, the REST API and MCP print.
 
@@ -3422,7 +3422,7 @@ sipnab could not set up HTTPS for the metrics endpoint. `{e:#}` gives the reason
 
 ### `server error: {0}`
 
-The REST API server (`--api`) could not start, or stopped with an error.
+The REST API server (`--api`) could not start.
 
 - `{0}` says why:
   - sipnab could not bind the address;
@@ -3431,7 +3431,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
   - the bind is not loopback, and no `--api-key` or `--api-signing-key` exists;
   - sipnab could not set up the listener.
 - At startup this stops the run before the TUI or capture begins.
-- After startup, sipnab logs the error as `API server error:` followed by the reason. The API stops serving.
+- After startup, a connection that the system does not hand over, for example because no file descriptor is free, does not stop the API. sipnab logs `listener: accept failed:` with the reason and tries again in a second.
 
 **What to do:** Act on the reason in `{0}`:
 
@@ -3440,7 +3440,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
 - bind `127.0.0.1`;
 - or, for a bind that is not loopback, configure `--api-key` (`SIPNAB_API_KEY`) or `--api-signing-key` (`SIPNAB_API_SIGNING_KEY`).
 
-**Exit code:** 2 at startup. None for an error after startup: sipnab logs it, and the run continues.
+**Exit code:** 2.
 
 ### `{name} server error: {e}`
 
@@ -4174,7 +4174,7 @@ A warning: the run loads decryption keys, and sipnab could not lock its memory i
 
 **Exit code:** None. This is a warning, and the run continues.
 
-### `\n{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
+### `{unreachable} of these cannot be reached from sipnab's mount namespace and would NOT be captured. They are most likely inside containers; run as root.`
 
 A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of the listed libraries at a path whose file matches the mapped library.
 
@@ -4194,7 +4194,7 @@ A warning after the `--uprobe-list` table: sipnab cannot open `{unreachable}` of
 
 **Exit code:** 1, after the table prints.
 
-### `No TLS library is mapped by any process sipnab can see.\nEither nothing here uses OpenSSL or wolfSSL, or sipnab cannot read\n/proc/<pid>/maps — try again as root.`
+### `No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.`
 
 `--uprobe-list` found no process mapping a TLS library sipnab can probe (OpenSSL or wolfSSL). It reads `/proc/<pid>/maps` for each process, and it does not see a process whose map it cannot read. When the command line includes `--uprobe-flavor`, sipnab counts only libraries of the named flavors.
 
@@ -4535,9 +4535,9 @@ The forwarder could not read container `{name}` from the spool, for a reason oth
 
 ### `--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: {real}`
 
-The run has `--redact` and one or more options whose output `--redact` does not change, such as `--api`, `--json`, `--report` or `--output`. The message names each one.
+The run has `--redact` and one or more outputs that `--redact` does not change. The message names each one: an option such as `--api`, `--json`, `--report`, `--output` or `--on-dialog-exec`, or the text of each message, which a run with `-N` prints on standard output unless another option takes its place. The log on standard error also gives real addresses, and the message does not name it.
 
-**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody.
+**What to do:** Keep those outputs as private as the capture, or leave the options out of a run whose output you send to somebody. `--no-cli-print` turns the text of the messages off.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -8086,6 +8086,13 @@ From 0.5.304, `--analyze` gives the same sentences, under
 | `N SIP/TCP message(s) longer than the reassembly ceiling were dropped` | Raise `--max-tcp-buffer` |
 | `N WebSocket frame(s) longer than the 65536-byte frame limit were dropped` | sipnab did not analyze the SIP in them. No setting changes the limit |
 | `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](@/docs/troubleshooting.md#requests-missing-replies-present) |
+| `N datagram(s) held TURN ChannelData inside ChannelData` | From 0.6.2. No TURN relay sends this. Look at who sent the datagrams |
+| `N hole(s) in TCP streams were given up because the data held behind them was at its limit` | From 0.6.2. sipnab missed a segment and held as much behind it as `--max-tcp-buffer` allows. It then read on where that data begins, so a message can be missing. Capture closer to the traffic |
+| `N SRTP packet(s) came before sipnab had tried the key that opens their stream` | From 0.6.2. Many streams that no key opens used up the key tries of the run, so sipnab found the key of another stream late, and did not decrypt these packets |
+| `N time(s) the bytes after a TLS record began no record and were dropped` | From 0.6.2. The capture missed part of the connection, or the bytes are not TLS. sipnab reads on at the next record |
+| `N SDP offer(s), answer(s) or transfer(s) are not on the timeline of their dialog` | From 0.6.2. The timeline of a dialog holds its first 100 and its newest 400 |
+| `N answer(s) from further forks of a call came after its list of forks was full` | From 0.6.2. sipnab lists the first 64 forks of a call that answered |
+| `N IP datagram(s) came in more fragments than sipnab holds for one and were dropped` | From 0.6.2. One datagram can come in at most 1366 fragments. No ordinary link makes more |
 | `at least N TLS application-data record(s) were not decrypted because this run was given no TLS key` | From 0.5.304. SIP in them is in no count. Pass the key log with `--keylog`. See [Capture SIP over TLS](@/docs/tls-capture.md) |
 | `N TLS application-data record(s) could not be decrypted with the keys this run was given` | From 0.5.304. The other TLS lines of the run say why |
 | `a capture file was not read to its end` | From 0.5.304. Copy the file again from its source |
@@ -8425,6 +8432,18 @@ sipnab adds this to the line above when you did not give `--report`. `{finding}`
 **What to do:** Add `--report` to see the stream details.
 
 **Exit code:** None. This is a warning, and the run continues.
+
+### `sipnab: the {} listener closed {} connection(s): {why}`
+
+The summary at the end of a run gives how many connections one of sipnab's HTTP listeners closed before the client had its answer. The first `{}` is the listener: `api`, `mcp`, `fleet` or `metrics`. The second is the number. `{why}` is one of three reasons:
+
+- It had as many connections open as it keeps, or as it keeps for one address. The [fault model](https://github.com/NormB/sipnab/blob/main/docs/fault-model.md#capture-output-and-shutdown-classes-4-to-6) has the number each listener keeps.
+- The client did not send its request in time.
+- The client did not read what sipnab sent.
+
+**What to do:** For a few, nothing: a client that lost its network looks the same. For many, look for the client that opens them, and let only the clients you know reach the port. When the clients are your own, raise `--api-max-conn` or `--metrics-max-conn`, or the limit of open files (`ulimit -n`).
+
+**Exit code:** None. This is a warning.
 
 ## Library and parser errors
 

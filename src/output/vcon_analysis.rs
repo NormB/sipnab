@@ -168,10 +168,42 @@ pub fn analyze_container(container: &Value, limit: usize) -> Result<VconAnalysis
     analyze_bytes(&bytes, limit)
 }
 
+/// Containers of network clients opened at once. Opening one is a second or
+/// so of one core and up to thirty times
+/// [`crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES`] of memory, so
+/// this many bounds both; a request past it waits for its turn.
+#[cfg(any(feature = "api", feature = "mcp"))]
+const MAX_OPEN_AT_ONCE: usize = 2;
+
+/// Run `work`, which opens a container a client sent, on a thread of its own:
+/// the servers share one thread, and a large container would hold it.
+///
+/// A client that gives up leaves `work` running, and its turn with it, so a
+/// client cannot start more by hanging up.
+///
+/// # Errors
+///
+/// `work` panicked.
+#[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) async fn off_the_server_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    static TURNS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_OPEN_AT_ONCE);
+    // Never closed, so this waits and does not fail.
+    let turn = TURNS.acquire().await;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        work()
+    })
+    .await
+}
+
 /// Analyze one container handed over as bytes, in any form: unsigned,
 /// signed, encrypted, or the gzip format of any of them. The one unwrap
 /// step every reader runs ([`crate::capture::vcon_input::open_bytes`])
-/// opens it first.
+/// opens it first, within
+/// [`crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES`]: only network
+/// clients hand containers over this way.
 ///
 /// # Errors
 ///
@@ -179,8 +211,8 @@ pub fn analyze_container(container: &Value, limit: usize) -> Result<VconAnalysis
 /// that does not open (no key, a signature that does not verify) is an
 /// answer, with `verdict: unreadable` and the reason.
 pub fn analyze_bytes(bytes: &[u8], limit: usize) -> Result<VconAnalysis, NotAContainer> {
-    use crate::capture::vcon_input::ContainerError;
-    let (container, opened) = match crate::capture::vcon_input::open_bytes(bytes) {
+    use crate::capture::vcon_input::{ContainerError, MAX_REQUEST_CONTAINER_BYTES, open_bytes};
+    let (container, opened) = match open_bytes(bytes, MAX_REQUEST_CONTAINER_BYTES) {
         Ok(opened) => opened,
         Err(ContainerError::NotJson(_)) => return Err(NotAContainer),
         Err(e) => {

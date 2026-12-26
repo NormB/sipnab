@@ -1071,7 +1071,7 @@ fn the_uprobe_capture_without_root_gives_the_message_the_page_quotes() -> Result
     printed(&stderr(&run), message);
     printed(&stderr(&run), "sudo sipnab -N --uprobe-tls");
     assert!(
-        !stderr(&run).contains("\n  sipnab --setup-caps"),
+        !stderr(&run).contains("|   sipnab --setup-caps"),
         "--setup-caps grants interface capture rights and cannot attach a probe: {}",
         stderr(&run)
     );

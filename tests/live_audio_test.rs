@@ -292,6 +292,31 @@ fn a_call_in_progress_stays_open() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Past 32 open audio sockets the next one gets a 503, and one that closes
+/// makes room.
+#[test]
+fn audio_sockets_past_the_most_at_once_are_refused() -> Result<(), TestError> {
+    const MOST: usize = 32;
+    let dir = tempfile::tempdir()?;
+    let srv = serve(dir.path(), &[])?;
+    let open = || Socket::open(&srv.addr, "/v1/calls/ongoing/audio", None);
+    let mut held = Vec::new();
+    for n in 0..MOST {
+        held.push(open()?.map_err(|status| format!("socket {n}: {status}"))?);
+    }
+    let Err(status) = open()? else {
+        return Err("one more socket was served".into());
+    };
+    assert!(status.contains(" 503 "), "{status}");
+    held.pop();
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while open()?.is_err() {
+        assert!(std::time::Instant::now() < until, "no place was given back");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 /// The live list holds the call in progress that a live rule matches, and
 /// neither the ended call nor the one no live rule matches.
 #[test]

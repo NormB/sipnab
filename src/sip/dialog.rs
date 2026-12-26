@@ -356,6 +356,12 @@ pub struct SipDialog {
     pub(crate) reinvite_cseqs: Vec<u32>,
 }
 
+/// Cap on the forks one dialog lists as answered. Each needs a tag of its own
+/// on a 2xx, which costs a sender nothing, and every later answer is compared
+/// with each. No proxy forks a call to this many phones that all answer it.
+/// Later ones are counted and not listed.
+pub(crate) const MAX_FORKED_ANSWERS_PER_DIALOG: usize = 64;
+
 /// Cap on the re-INVITE CSeq numbers one dialog remembers, for the same reason
 /// as [`MAX_SEEN_CSEQ_PER_DIALOG`]: a peer cycling CSeq numbers must not grow
 /// memory without bound. A re-INVITE past the cap is not remembered, and its
@@ -903,7 +909,11 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
             && dialog.to_tag.as_deref() != Some(tag)
             && !dialog.forked_answers.iter().any(|t| t == tag)
         {
-            dialog.forked_answers.push(tag.to_string());
+            if dialog.forked_answers.len() < MAX_FORKED_ANSWERS_PER_DIALOG {
+                dialog.forked_answers.push(tag.to_string());
+            } else {
+                crate::capture::input_limits::InputLimit::ForkedAnswers.note(1);
+            }
         }
         if dialog.to_tag.is_none() || basis > dialog.to_tag_basis {
             dialog.to_tag = Some(tag.to_string());
@@ -1417,6 +1427,78 @@ mod tests {
             "the first answer stays the dialog"
         );
         assert_eq!(d.forked_answers(), ["fork-c", "fork-b"], "in arrival order");
+        Ok(())
+    }
+
+    /// A stream of answers, each under a tag and an SDP of its own, fills the
+    /// two lists of the call to their limits and no further.
+    #[test]
+    fn sdp_timeline_and_forks_are_capped_per_dialog() -> Result<(), TestError> {
+        use crate::capture::input_limits::InputLimit;
+        use crate::sip::sdp_timeline::{MAX_SDP_EXCHANGES_PER_DIALOG, track_sdp};
+
+        let mut dialog = SipDialog::new(&make_invite()?).ok_or("an INVITE opens a dialog")?;
+        let sent = 700;
+        let mut answers = Vec::new();
+        for n in 0..sent {
+            let mut answer = make_tagged_response(200, "1 INVITE", "t1", &format!("fork-{n}"))?;
+            answer.headers.push(crate::sip::message::SipHeader {
+                name: "Content-Type".into(),
+                value: "application/sdp".into(),
+                line_span: None,
+            });
+            answer.body = format!(
+                "v=0\r\no=- 0 0 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
+                 m=audio {} RTP/AVP 0\r\n",
+                4000 + n
+            )
+            .into_bytes()
+            .into();
+            answers.push(answer);
+        }
+        let mut unlisted = 0;
+        let unrecorded = InputLimit::SdpExchanges.counted_during(|| {
+            unlisted = InputLimit::ForkedAnswers.counted_during(|| {
+                for answer in &answers {
+                    update_state(&mut dialog, answer);
+                }
+            });
+            for answer in &answers {
+                track_sdp(&mut dialog.sdp_timeline, answer);
+            }
+        });
+        assert_eq!(
+            dialog.forked_answers().len(),
+            MAX_FORKED_ANSWERS_PER_DIALOG,
+            "full, and no further"
+        );
+        assert_eq!(dialog.forked_answers()[0], "fork-1", "the first stay");
+        assert_eq!(
+            unlisted,
+            (sent - 1 - MAX_FORKED_ANSWERS_PER_DIALOG) as u64,
+            "the first answer is the dialog's own, and the rest are counted"
+        );
+        assert_eq!(
+            dialog.sdp_timeline.len(),
+            MAX_SDP_EXCHANGES_PER_DIALOG,
+            "full, and no further"
+        );
+        assert_eq!(
+            unrecorded,
+            (sent - MAX_SDP_EXCHANGES_PER_DIALOG) as u64,
+            "each answer that left the timeline is counted"
+        );
+        let port = |place: usize| {
+            dialog
+                .sdp_timeline
+                .get(place)
+                .and_then(|exchange| exchange.media_port)
+        };
+        assert_eq!(
+            [port(0), port(99), port(100), port(499)],
+            [Some(4000), Some(4099), Some(4300), Some(4699)],
+            "the first 100 and the newest 400 stay"
+        );
         Ok(())
     }
 

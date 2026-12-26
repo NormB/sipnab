@@ -41,6 +41,12 @@ pub fn emit(args: std::fmt::Arguments<'_>) {
     }
 }
 
+/// Write `text`, which can hold captured text, as a text answer
+/// ([`crate::text::answer_text`]).
+pub fn emit_text(text: &str) {
+    emit(format_args!("{}", crate::text::answer_text(text)));
+}
+
 /// Print the line [`emit`] prints for a failed write: `e` names the reason.
 pub fn say_failed(e: &std::io::Error) {
     stderr_line!("writing to standard output failed: {e}");

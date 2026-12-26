@@ -680,8 +680,25 @@ fn hook_write_line(out: &mut dyn std::io::Write, args: std::fmt::Arguments<'_>) 
 
 /// Write one best-effort line to stderr from the panic hook. Never
 /// panics; a closed stderr is silently ignored (see [`hook_write_line`]).
+///
+/// Written as `stderr_line!` writes: a panic message can quote captured text,
+/// as that of a wrong string index does.
 fn hook_eprintln(args: std::fmt::Arguments<'_>) {
-    hook_write_line(&mut std::io::stderr(), args);
+    let text = args.to_string();
+    let text = crate::text::terminal_block(&text);
+    let text = crate::text::one_log_event(&text, false);
+    hook_write_line(&mut std::io::stderr(), format_args!("{text}"));
+}
+
+/// Write the image list and the backtrace to stderr as they are: names and
+/// addresses of this program, no captured text, and a symbolizer reads the
+/// lines.
+fn hook_print_symbols(image: &str, backtrace: Option<&str>) {
+    let mut out = std::io::stderr();
+    hook_write_line(&mut out, format_args!("{image}"));
+    if let Some(bt) = backtrace {
+        hook_write_line(&mut out, format_args!("Backtrace:\n{bt}"));
+    }
 }
 
 /// A panic payload as text: the message `panic!` was given, or a fixed
@@ -773,17 +790,11 @@ fn hook_body(
             Ok(path) => hook_eprintln(format_args!("crash report written to {}", path.display())),
             Err(e) => {
                 hook_eprintln(format_args!("failed to write crash report: {e}"));
-                hook_eprintln(format_args!("{image}"));
-                if let Some(ref bt) = backtrace {
-                    hook_eprintln(format_args!("Backtrace:\n{bt}"));
-                }
+                hook_print_symbols(&image, backtrace.as_deref());
             }
         }
     } else {
-        hook_eprintln(format_args!("{image}"));
-        if let Some(ref bt) = backtrace {
-            hook_eprintln(format_args!("Backtrace:\n{bt}"));
-        }
+        hook_print_symbols(&image, backtrace.as_deref());
     }
 
     terminator(post_report_action(policy.core));

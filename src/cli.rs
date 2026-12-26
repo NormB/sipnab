@@ -9664,7 +9664,7 @@ impl Cli {
     /// stdout but run headless on their own, so the `--mcp` check adds them,
     /// with `--evidence-out -` and a headless `--relay-stats-interval`, which
     /// write to stdout only in those forms.
-    fn stdout_answer_flags(&self) -> Vec<&'static str> {
+    pub(crate) fn stdout_answer_flags(&self) -> Vec<&'static str> {
         [
             (self.output_args.json, "--json"),
             (self.output_args.json_dialogs, "--json-dialogs"),

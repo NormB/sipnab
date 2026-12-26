@@ -14,6 +14,26 @@ use chrono::{DateTime, Utc};
 use super::SipMessage;
 use super::sdp::{self, SdpDirection as MediaDirection, SdpSession};
 
+/// Most entries on one dialog's timeline.
+///
+/// The messages of a dialog are capped, and the timeline was not: a peer that
+/// sends one re-INVITE after another in a dialog grew it for as long as it
+/// liked, and each entry is compared with those before it. A refresh puts an
+/// offer and an answer on it, so a call that refreshes its session every half
+/// hour reaches 500 after five days, and one that does every 90 seconds after
+/// six hours. From then on each new entry takes the place of the oldest one
+/// past [`FIRST_SDP_EXCHANGES_KEPT`], and is counted.
+pub(crate) const MAX_SDP_EXCHANGES_PER_DIALOG: usize = 500;
+
+/// Entries a full timeline keeps from its start, so the setup and the first
+/// changes of the call stay beside the newest.
+const FIRST_SDP_EXCHANGES_KEPT: usize = 100;
+
+/// Most codec names kept of one SDP body. RTP has 128 payload types, so an
+/// offer that names more describes no session. The list then ends in `…`.
+/// Without a limit a body of distinct names compared each with all others.
+const MAX_CODECS_PER_EXCHANGE: usize = 128;
+
 /// A single SDP exchange (offer or answer) within a dialog.
 #[derive(Debug, Clone)]
 pub struct SdpExchange {
@@ -187,7 +207,8 @@ impl From<&MediaDirection> for MediaMode {
 /// # Side effects
 ///
 /// Appends one `SdpExchange` to `timeline` when `msg` carries a parseable
-/// `application/sdp` body; otherwise leaves it untouched.
+/// `application/sdp` body, in place of an earlier one when the timeline is
+/// full; otherwise leaves it untouched.
 pub fn track_sdp(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
     track_sdp_read(timeline, msg, &sdp::SdpRead::Unread);
 }
@@ -230,6 +251,16 @@ pub(crate) fn track_sdp_read(
         event: None,
     };
     exchange.event = detect_event(timeline, &exchange);
+    record(timeline, exchange);
+}
+
+/// Append `exchange`. At [`MAX_SDP_EXCHANGES_PER_DIALOG`] the oldest entry past
+/// [`FIRST_SDP_EXCHANGES_KEPT`] makes room, and is counted.
+fn record(timeline: &mut Vec<SdpExchange>, exchange: SdpExchange) {
+    if timeline.len() >= MAX_SDP_EXCHANGES_PER_DIALOG {
+        timeline.remove(FIRST_SDP_EXCHANGES_KEPT);
+        crate::capture::input_limits::InputLimit::SdpExchanges.note(1);
+    }
     timeline.push(exchange);
 }
 
@@ -254,7 +285,7 @@ pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
         return;
     }
     let target = msg.header("Refer-To").map(str::to_string);
-    timeline.push(SdpExchange {
+    let transfer = SdpExchange {
         timestamp: msg.timestamp,
         direction: OfferAnswer::Offer,
         from_request: true,
@@ -265,7 +296,8 @@ pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
         mode: MediaMode::Transfer.as_str().to_string(),
         is_t38: false,
         event: Some(SdpEvent::Transfer { target }),
-    });
+    };
+    record(timeline, transfer);
 }
 
 /// Determine whether an SDP body is an offer or answer, using both the SIP
@@ -317,6 +349,18 @@ fn extract_media_info(
         None => return (Vec::new(), None, None, MediaMode::SendRecv, false),
     };
 
+    let media_addr = sdp::effective_address(first_media, sdp);
+    let media_port = Some(first_media.port);
+
+    let mode = MediaMode::from(&first_media.direction);
+
+    let is_t38 = first_media.media_type == "image";
+
+    (codec_names(sdp), media_addr, media_port, mode, is_t38)
+}
+
+/// The codec names of every media description, in `m=` order, each once.
+fn codec_names(sdp: &SdpSession) -> Vec<String> {
     // Codec names come from a=rtpmap where one exists, and from the RFC 3551
     // static assignments where it does not. Both are needed: rtpmap is only
     // mandatory for the dynamic types (96-127), so an SDP offering plain G.711
@@ -330,6 +374,9 @@ fn extract_media_info(
     // what the wire said is the evidence.
     let mut codecs: Vec<String> = Vec::new();
     for media in &sdp.media {
+        // A payload type names one codec per media description, however often
+        // the m= line repeats it.
+        let mut named = [false; 256];
         for fmt in &media.formats {
             let Ok(pt) = fmt.parse::<u8>() else {
                 // Non-numeric format token: `m=image ... udptl t38` and friends
@@ -337,6 +384,9 @@ fn extract_media_info(
                 // are described by the media type, not the codec list.
                 continue;
             };
+            if std::mem::replace(&mut named[usize::from(pt)], true) {
+                continue;
+            }
             let name = media
                 .rtpmap
                 .iter()
@@ -356,20 +406,20 @@ fn extract_media_info(
         // observed in the wild; keep it rather than lose a codec the far end
         // clearly named.
         for r in &media.rtpmap {
+            if codecs.len() > MAX_CODECS_PER_EXCHANGE {
+                break;
+            }
             if !codecs.contains(&r.encoding) {
                 codecs.push(r.encoding.clone());
             }
         }
+        if codecs.len() > MAX_CODECS_PER_EXCHANGE {
+            codecs.truncate(MAX_CODECS_PER_EXCHANGE);
+            codecs.push("…".to_string());
+            break;
+        }
     }
-
-    let media_addr = sdp::effective_address(first_media, sdp);
-    let media_port = Some(first_media.port);
-
-    let mode = MediaMode::from(&first_media.direction);
-
-    let is_t38 = first_media.media_type == "image";
-
-    (codecs, media_addr, media_port, mode, is_t38)
+    codecs
 }
 
 /// Whether `exchange` is the synthetic REFER marker from [`track_transfer`],
@@ -701,6 +751,36 @@ mod tests {
             "dynamic types carry no registry meaning without a=rtpmap and must \
              be omitted, not named; got {:?}",
             timeline[0].codecs
+        );
+        Ok(())
+    }
+
+    /// A body that names more codecs than RTP has payload types keeps the
+    /// first of them and says there were more.
+    #[test]
+    fn codec_names_of_one_body_are_bounded() -> Result<(), TestError> {
+        let mut body = "v=0\r\no=- 0 0 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
+                        m=audio 4000 RTP/AVP 96\r\n"
+            .to_string();
+        for n in 0..2000 {
+            body.push_str(&format!("a=rtpmap:96 codec{n}/8000\r\n"));
+        }
+        let mut timeline = Vec::new();
+        track_sdp(
+            &mut timeline,
+            &make_invite_with_sdp(body.as_bytes(), base_ts()?)?,
+        );
+        let codecs = &timeline.first().ok_or("the offer is recorded")?.codecs;
+        assert_eq!(
+            codecs.len(),
+            MAX_CODECS_PER_EXCHANGE + 1,
+            "the limit, and the mark"
+        );
+        assert_eq!(codecs[0], "codec0", "the first stay");
+        assert_eq!(
+            codecs.last().map(String::as_str),
+            Some("…"),
+            "the list says that it was cut"
         );
         Ok(())
     }

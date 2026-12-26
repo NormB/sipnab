@@ -58,6 +58,12 @@ use std::sync::Mutex;
 /// fixed, and it is checked before anything else is believed.
 pub const MAGIC_COOKIE: u32 = 0x2112_A442;
 
+/// Most characters kept of a `SOFTWARE` or `REALM` value. RFC 8489 (sections
+/// 14.14 and 14.9) allows fewer than 128. The text goes into every
+/// transaction that carries it, and one datagram could name 64 KB of it. A
+/// longer value ends in `…`.
+const MAX_TEXT_CHARS: usize = 127;
+
 /// A STUN message class, which is the half of the type field that says whether
 /// this is a question or an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -416,11 +422,10 @@ pub fn is_channel_data(payload: &[u8]) -> bool {
 /// every check, and a relay frame carrying no application data is not
 /// something a TURN client sends.
 ///
-/// Upstream's recursion-terminates reasoning is unaffected and strengthened:
-/// the unwrapped payload is `declared` bytes out of a datagram of at least
-/// `4 + declared`, so it is still strictly shorter than the frame that carried
-/// it — and now it is strictly shorter by at least four bytes rather than
-/// possibly by zero.
+/// An unwrapped payload is at least four bytes shorter than its frame. That
+/// alone is no bound worth having for a reader that unwraps again: a 64 KB
+/// datagram can hold 16,374 frames inside each other. The packet pipeline
+/// unwraps one.
 pub fn is_channel_data_framed(payload: &[u8], framing: ChannelDataFraming) -> bool {
     if payload.len() < 4 {
         return false;
@@ -574,13 +579,7 @@ pub fn parse(payload: &[u8]) -> Option<StunMessage> {
             // ALTERNATE-SERVER is a plain address too: it is not obfuscated,
             // because it names a server rather than the client's own address.
             0x8023 => msg.alternate_server = plain_address(value),
-            0x0014 => {
-                msg.realm = Some(
-                    String::from_utf8_lossy(value)
-                        .trim_matches(|c: char| c.is_whitespace() || c == '\0')
-                        .to_string(),
-                );
-            }
+            0x0014 => msg.realm = Some(attribute_text(value)),
             0x0015 => msg.nonce_present = true,
             // ICE (RFC 8445). Reported, never acted on: these say what the
             // agents decided, and sipnab's job is to show that decision.
@@ -629,10 +628,15 @@ pub fn parse(payload: &[u8]) -> Option<StunMessage> {
             // this attribute, XOR 0x5354554e. `attr_start` is where this
             // attribute begins in the whole message, which is exactly the
             // span the CRC covers.
+            //
+            // It MUST be the last attribute (RFC 8489 §14.7), so the walk ends
+            // here. Going on, one 64 KB datagram of 8,000 of them cost 8,000
+            // checksums over what preceded each.
             0x8028 if value.len() >= 4 => {
                 let claimed = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
                 let covered = &payload[..attr_start];
                 msg.fingerprint_valid = Some(crc32_ieee(covered) ^ 0x5354_554e == claimed);
+                break;
             }
             // TURN attributes. Same XOR scheme as XOR-MAPPED-ADDRESS, which is
             // why they share the decoder rather than getting a second copy.
@@ -657,18 +661,7 @@ pub fn parse(payload: &[u8]) -> Option<StunMessage> {
             // Last-wins was attacker-reachable — MESSAGE-INTEGRITY covers only
             // the bytes preceding it, so an attribute appended after it is
             // unauthenticated and was the one sipnab reported.
-            0x8022 if msg.software.is_none() => {
-                // Trailing NULs, not just whitespace. Real phones declare a
-                // SOFTWARE length that includes their own NUL padding — seen on
-                // a field capture where a 20-byte value held an 18-byte string
-                // plus two NULs — and `trim` alone leaves them in, so the name
-                // renders with `\0\0` glued to it wherever it is shown.
-                msg.software = Some(
-                    String::from_utf8_lossy(value)
-                        .trim_matches(|c: char| c.is_whitespace() || c == '\0')
-                        .to_string(),
-                )
-            }
+            0x8022 if msg.software.is_none() => msg.software = Some(attribute_text(value)),
             _ => {}
         }
         // Attributes are padded to a 4-byte boundary; the padding is not
@@ -681,6 +674,22 @@ pub fn parse(payload: &[u8]) -> Option<StunMessage> {
     }
 
     Some(msg)
+}
+
+/// The text of a `SOFTWARE` or `REALM` value, at most [`MAX_TEXT_CHARS`] of it.
+///
+/// Trailing NULs go, not just whitespace. Real phones declare a SOFTWARE
+/// length that includes their own NUL padding — seen on a field capture where
+/// a 20-byte value held an 18-byte string plus two NULs — and `trim` alone
+/// leaves them in, so the name renders with `\0\0` glued to it wherever it is
+/// shown.
+fn attribute_text(value: &[u8]) -> String {
+    let text = String::from_utf8_lossy(value);
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+    match text.char_indices().nth(MAX_TEXT_CHARS) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text.to_string(),
+    }
 }
 
 /// CRC-32 (IEEE 802.3), for `FINGERPRINT`.
@@ -927,6 +936,49 @@ mod tests {
         m.extend_from_slice(&4u16.to_be_bytes());
         m.extend_from_slice(&crc.to_be_bytes());
         m
+    }
+
+    /// A message ends at its first FINGERPRINT: what follows it is not read,
+    /// so a datagram full of them costs one checksum.
+    #[test]
+    fn only_the_first_fingerprint_is_checked() -> Result<(), TestError> {
+        let mut message = binding_request_with_fingerprint();
+        while message.len() + 8 <= 65_000 {
+            message.extend_from_slice(&[0x80, 0x28, 0, 4, 0, 0, 0, 0]);
+        }
+        let attributes = u16::try_from(message.len() - 20)?;
+        message[2..4].copy_from_slice(&attributes.to_be_bytes());
+        // The first one covers a header that states the whole length.
+        let crc = crc32_ieee(&message[..20]) ^ 0x5354_554e;
+        message[24..28].copy_from_slice(&crc.to_be_bytes());
+        let parsed = parse(&message).ok_or("still a STUN message")?;
+        assert_eq!(
+            parsed.fingerprint_valid,
+            Some(true),
+            "the verdict is the first one's, not that of one behind it"
+        );
+        Ok(())
+    }
+
+    /// SOFTWARE and REALM keep what RFC 8489 allows them, and say so when
+    /// they were longer.
+    #[test]
+    fn long_attribute_text_is_cut() {
+        assert_eq!(
+            attribute_text(b"stack 1.0\0\0"),
+            "stack 1.0",
+            "padding is no text"
+        );
+        assert_eq!(
+            attribute_text(&[b'a'; 127]),
+            "a".repeat(127),
+            "the longest text the RFC allows"
+        );
+        assert_eq!(
+            attribute_text(&[b'a'; 60_000]),
+            format!("{}…", "a".repeat(127)),
+            "longer text is cut, and says so"
+        );
     }
 
     /// A GTPv2-C control message is not a TURN ChannelData frame.

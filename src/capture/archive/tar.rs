@@ -457,11 +457,21 @@ impl<R: Read> TarReader<R> {
                 | EntryKind::Fifo => 0,
                 _ => declared,
             };
+            // The data and its padding are added when the entry is left. No
+            // stream holds a member this near to 2^64 bytes.
+            let padding = padding_for(size);
+            if size.checked_add(padding).is_none() {
+                self.finished = true;
+                return Err(TarError::BadNumber {
+                    offset,
+                    field: "size",
+                });
+            }
             let name = long_name
                 .or(pax_path)
                 .unwrap_or_else(|| header_name(&block));
             self.remaining = size;
-            self.padding = padding_for(size);
+            self.padding = padding;
             return Ok(Some(EntryHeader {
                 name,
                 kind,
@@ -776,18 +786,47 @@ mod tests {
         Ok(())
     }
 
+    /// One pax record, "LEN key=value\n", where LEN counts its own digits too.
+    fn record(k: &str, v: &str) -> String {
+        let body = format!(" {k}={v}\n");
+        let mut len = body.len() + 1;
+        while len != body.len() + len.to_string().len() {
+            len = body.len() + len.to_string().len();
+        }
+        format!("{len}{body}")
+    }
+
+    /// A size whose padding would pass 2^64 is refused at its header, and
+    /// nothing after it is read as an entry.
+    #[test]
+    fn a_size_that_no_stream_can_hold_is_refused() -> Result<(), TestError> {
+        for size in [u64::MAX, u64::MAX - 510] {
+            let pax = record("size", &size.to_string());
+            let mut out = header(b"PaxHeaders/x", b'x', pax.len() as u64, true).to_vec();
+            out.extend_from_slice(pax.as_bytes());
+            out.resize(1024, 0);
+            out.extend_from_slice(&header(b"huge", b'0', 0, true));
+            out.extend_from_slice(&header(b"after", b'0', 0, true));
+            out.extend_from_slice(&[0u8; 1024]);
+            let mut reader = TarReader::new(out.as_slice());
+            assert!(
+                matches!(
+                    reader.next_entry(),
+                    Err(TarError::BadNumber {
+                        offset: 1024,
+                        field: "size"
+                    })
+                ),
+                "{size}"
+            );
+            assert!(matches!(reader.next_entry(), Ok(None)), "{size}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_pax_header_overrides_name_and_size() -> Result<(), TestError> {
         let path = "pax/very-long-name.pcap";
-        let record = |k: &str, v: &str| {
-            // "LEN key=value\n", where LEN counts its own digits too.
-            let body = format!(" {k}={v}\n");
-            let mut len = body.len() + 1;
-            while len != body.len() + len.to_string().len() {
-                len = body.len() + len.to_string().len();
-            }
-            format!("{len}{body}")
-        };
         let pax = format!("{}{}", record("path", path), record("size", "3"));
         let mut out = Vec::new();
         out.extend_from_slice(&header(b"PaxHeaders/x", b'x', pax.len() as u64, true));

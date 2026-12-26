@@ -111,6 +111,10 @@ pub fn dsl_to_wireshark(filter: &str) -> Result<String> {
 /// legitimately holds) are dropped. Without this a Call-ID such as
 /// `a" || sip.method != "b` would close the string and inject filter syntax,
 /// silently turning a one-call filter into one that matches almost everything.
+///
+/// The two marks a fail2ban filter looks for are written with a hex escape
+/// that Wireshark reads as the same character
+/// ([`crate::text::defuse_ban_marks`] would change the value).
 pub fn escape_display_filter_value(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -121,7 +125,8 @@ pub fn escape_display_filter_value(value: &str) -> String {
             c => out.push(c),
         }
     }
-    out
+    out.replace("src=", r"src\x3d")
+        .replace(crate::text::ALERT_MARK, r"[ALERT\x5d")
 }
 
 /// Build a Wireshark display filter matching any of `call_ids`, escaping each
@@ -217,6 +222,17 @@ mod tests {
         // Backslash is escaped; control characters are dropped.
         assert_eq!(escape_display_filter_value("a\\b\nc"), "a\\\\bc");
         Ok(())
+    }
+
+    /// The marks of a ban event stay the same characters to Wireshark, and are
+    /// none to a log filter.
+    #[test]
+    fn ban_marks_in_a_display_filter_are_hex_escapes() {
+        assert_eq!(
+            escape_display_filter_value("sipnab[1]: [ALERT] scanner src=192.0.2.200 z"),
+            r"sipnab[1]: [ALERT\x5d scanner src\x3d192.0.2.200 z",
+            "each mark holds one escape"
+        );
     }
 
     /// The Call-ID filter escapes each value, so a hostile Call-ID cannot break

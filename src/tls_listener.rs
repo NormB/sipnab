@@ -11,15 +11,17 @@
 //! HEP listener share too.
 //!
 //! With a client CA (`--api-tls-client-ca`, `--mcp-tls-client-ca`) the
-//! handshake also verifies the client's certificate. [`into_tls_service`]
-//! hands each request the verified client as a [`ClientIdentity`] request
-//! extension, beside the usual `ConnectInfo<SocketAddr>`, and the accept loop
-//! logs who connected and why a refused certificate was refused.
+//! handshake also verifies the client's certificate. [`crate::http_serve`],
+//! which serves the connections, hands each request the verified client as a
+//! [`ClientIdentity`] request extension, beside the usual
+//! `ConnectInfo<SocketAddr>`, and the accept loop logs who connected and why
+//! a refused certificate was refused.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::listener_drops::{Listener, Reason, note};
 use crate::tls_files::expiry;
 
 /// How long a connecting client has to finish its TLS handshake.
@@ -34,19 +36,20 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// Handshakes run off the accept path, one task each, so a silent client
 /// cannot stall anyone else's; this bounds how many such tasks a flood of
-/// connections can create. A connection arriving past it is closed at once.
+/// connections can create. A connection arriving past it is closed at once,
+/// and so is one of a host that has half of them
+/// ([`crate::http_serve::Places`]).
 pub const MAX_HANDSHAKES: usize = 256;
 
 /// The application protocols offered in the TLS handshake: `http/1.1` only.
-/// Both servers run on `axum::serve`, and this build does not enable axum's
-/// `http2` feature, so offering `h2` would promise a protocol the server
-/// does not speak.
+/// [`crate::http_serve`] speaks no other, so offering `h2` would promise a
+/// protocol the server does not speak.
 pub const HTTP1_ALPN: &[&[u8]] = &[b"http/1.1"];
 
-/// A TCP listener that hands axum only connections whose TLS handshake has
+/// A TCP listener that hands out only connections whose TLS handshake has
 /// completed.
 ///
-/// axum calls [`axum::serve::Listener::accept`] serially, so a handshake run
+/// [`Self::accept`] is called serially, so a handshake run
 /// inside it would let one client that connects and never speaks stall every
 /// other client (Slowloris). Instead a background task accepts TCP
 /// connections and gives each handshake its own task, bounded by a timeout
@@ -58,8 +61,6 @@ pub(crate) struct TlsListener {
         tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
         SocketAddr,
     )>,
-    /// The bound address, captured before the socket moved into the task.
-    local: SocketAddr,
     /// The accept task; aborted when the listener is dropped, which closes
     /// the socket.
     acceptor: tokio::task::JoinHandle<()>,
@@ -70,8 +71,8 @@ impl TlsListener {
     ///
     /// # Arguments
     ///
-    /// * `surface` — the listener being served (`"API TLS"`, `"MCP TLS"`),
-    ///   named in every log line.
+    /// * `listener` — the listener being served, named in every log line and
+    ///   in the counts of closed connections.
     /// * `tcp` — the bound listener.
     /// * `config` — the TLS configuration to serve.
     /// * `handshake_timeout` — how long one client has to finish its
@@ -79,49 +80,36 @@ impl TlsListener {
     /// * `max_handshakes` — handshakes in progress at once; a connection
     ///   arriving past it is closed without one.
     ///
-    /// # Errors
-    ///
-    /// The listener's local address cannot be read.
-    ///
     /// # Side effects
     ///
     /// Spawns the accept task on the current tokio runtime.
     pub(crate) fn new(
-        surface: &'static str,
+        listener: Listener,
         tcp: tokio::net::TcpListener,
         config: Arc<rustls::ServerConfig>,
         handshake_timeout: Duration,
         max_handshakes: usize,
-    ) -> std::io::Result<Self> {
-        let local = tcp.local_addr()?;
+    ) -> Self {
         let (tx, ready) = tokio::sync::mpsc::channel(max_handshakes.max(1));
         let acceptor = tokio::spawn(accept_tls(
-            surface,
+            listener,
             tcp,
             tokio_rustls::TlsAcceptor::from(config),
             tx,
             handshake_timeout,
-            Arc::new(tokio::sync::Semaphore::new(max_handshakes)),
+            crate::http_serve::Places::new(max_handshakes),
         ));
-        Ok(Self {
-            ready,
-            local,
-            acceptor,
-        })
+        Self { ready, acceptor }
     }
-}
 
-impl Drop for TlsListener {
-    fn drop(&mut self) {
-        self.acceptor.abort();
-    }
-}
-
-impl axum::serve::Listener for TlsListener {
-    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+    /// The next connection whose handshake is done. Safe to drop while it
+    /// waits.
+    pub(crate) async fn accept(
+        &mut self,
+    ) -> (
+        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+        SocketAddr,
+    ) {
         match self.ready.recv().await {
             Some(conn) => conn,
             // The accept task only ends when this receiver is gone, so this
@@ -130,9 +118,11 @@ impl axum::serve::Listener for TlsListener {
             None => std::future::pending().await,
         }
     }
+}
 
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.local)
+impl Drop for TlsListener {
+    fn drop(&mut self) {
+        self.acceptor.abort();
     }
 }
 
@@ -200,7 +190,7 @@ pub(crate) fn https_config(
 /// Built only from a certificate rustls has already verified against the
 /// listener's client CA, so every field is as trustworthy as that CA. It
 /// reaches request handlers as a request extension (see
-/// [`into_tls_service`]); a request on a connection without a verified
+/// [`crate::http_serve::serve`]); a request on a connection without a verified
 /// certificate carries none.
 ///
 /// A certificate never grants a scope: the bearer token still decides what a
@@ -428,30 +418,6 @@ fn push_hex(out: &mut String, bytes: &[u8]) {
 
 use crate::tls_files::der_tlv;
 
-/// What axum hands a request on a [`TlsListener`] connection: the peer's
-/// address and the verified client, if the handshake verified one.
-///
-/// [`into_tls_service`] turns it into the `ConnectInfo<SocketAddr>` every
-/// handler already reads and a [`ClientIdentity`] extension.
-#[derive(Clone, Debug)]
-pub(crate) struct TlsConnectInfo {
-    /// The peer's socket address.
-    addr: SocketAddr,
-    /// The verified client certificate's identity; `None` without one.
-    client: Option<ClientIdentity>,
-}
-
-impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsListener>>
-    for TlsConnectInfo
-{
-    fn connect_info(stream: axum::serve::IncomingStream<'_, TlsListener>) -> Self {
-        Self {
-            addr: *stream.remote_addr(),
-            client: verified_client(stream.io()),
-        }
-    }
-}
-
 /// The identity in the certificate the client of `stream` presented, which
 /// the handshake has verified; `None` when it presented none.
 pub(crate) fn verified_client(
@@ -463,39 +429,6 @@ pub(crate) fn verified_client(
         .peer_certificates()
         .and_then(<[_]>::first)
         .and_then(ClientIdentity::from_leaf)
-}
-
-/// `router` as the service axum serves on a [`TlsListener`]: each request
-/// carries `ConnectInfo<SocketAddr>`, as on a plain listener, and a
-/// [`ClientIdentity`] extension when the connection verified a client
-/// certificate.
-///
-/// The one way both HTTPS servers (and the fleet center, which serves through
-/// the REST API's listener) hand handlers the verified client, so none can
-/// read it from somewhere a client could write.
-pub(crate) fn into_tls_service(
-    router: axum::Router,
-) -> axum::extract::connect_info::IntoMakeServiceWithConnectInfo<axum::Router, TlsConnectInfo> {
-    router
-        .layer(axum::middleware::from_fn(stamp_tls_peer))
-        .into_make_service_with_connect_info::<TlsConnectInfo>()
-}
-
-/// Copy the connection's [`TlsConnectInfo`] into the request: the address as
-/// `ConnectInfo<SocketAddr>` and the client, when there is one, as a
-/// [`ClientIdentity`].
-async fn stamp_tls_peer(
-    axum::extract::ConnectInfo(info): axum::extract::ConnectInfo<TlsConnectInfo>,
-    mut request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    request
-        .extensions_mut()
-        .insert(axum::extract::ConnectInfo(info.addr));
-    if let Some(client) = info.client {
-        request.extensions_mut().insert(client);
-    }
-    next.run(request).await
 }
 
 /// The rustls error behind a failed handshake when the failure was the
@@ -522,7 +455,7 @@ fn client_certificate_refusal(e: &std::io::Error) -> Option<&rustls::Error> {
 /// the loop, so one bad client never takes the server down. Warns once a day
 /// of a certificate near its end.
 async fn accept_tls(
-    surface: &'static str,
+    listener: Listener,
     tcp: tokio::net::TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
     ready: tokio::sync::mpsc::Sender<(
@@ -530,8 +463,9 @@ async fn accept_tls(
         SocketAddr,
     )>,
     handshake_timeout: Duration,
-    slots: Arc<tokio::sync::Semaphore>,
+    slots: Arc<crate::http_serve::Places>,
 ) {
+    let surface = listener.tls_surface();
     let mut look = tokio::time::interval(expiry::LOOK_EVERY);
     while !ready.is_closed() {
         let accepted = tokio::select! {
@@ -546,8 +480,7 @@ async fn accept_tls(
             Err(e) => {
                 // Per-connection errors (the peer reset before we took it)
                 // say nothing about the listener; anything else — EMFILE
-                // above all — would spin hot if retried at once. axum's own
-                // TcpListener does the same.
+                // above all — would spin hot if retried at once.
                 if !is_connection_error(&e) {
                     tracing::warn!("{surface} accept error: {e}; retrying in 1s");
                     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -555,8 +488,9 @@ async fn accept_tls(
                 continue;
             }
         };
-        let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
-            tracing::debug!("{surface}: {peer} shed, handshake slots full");
+        let Some(slot) = slots.take(peer.ip()) else {
+            note(listener, Reason::Full);
+            tracing::debug!("{surface}: {peer} shed, no handshake slot is free for it");
             drop(socket);
             continue;
         };
@@ -578,7 +512,7 @@ async fn accept_tls(
                             client.uris
                         );
                     }
-                    // The slot is held until axum has the connection, so a
+                    // The slot is held until the connection is taken, so a
                     // backlog of finished handshakes counts against the cap.
                     let _ = ready.send((stream, peer)).await;
                 }
@@ -592,9 +526,12 @@ async fn accept_tls(
                         crate::tls_files::describe(&e)
                     ),
                 },
-                Err(_) => tracing::debug!(
-                    "{surface} handshake with {peer} timed out after {handshake_timeout:?}"
-                ),
+                Err(_) => {
+                    note(listener, Reason::Slow);
+                    tracing::debug!(
+                        "{surface} handshake with {peer} timed out after {handshake_timeout:?}"
+                    );
+                }
             }
             drop(slot);
         });
@@ -646,7 +583,7 @@ mod tests {
         }
     }
 
-    /// Answer `/whoami` from what [`into_tls_service`] stamped.
+    /// Answer `/whoami` from what [`crate::http_serve::serve`] stamped.
     async fn whoami(
         axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
         client: Option<axum::Extension<ClientIdentity>>,
@@ -676,11 +613,14 @@ mod tests {
         )?;
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = tcp.local_addr()?.to_string();
-        let listener = TlsListener::new("API TLS", tcp, config, Duration::from_secs(5), 8)?;
         let router = axum::Router::new().route("/whoami", axum::routing::get(whoami));
-        let task = tokio::spawn(async move {
-            let _ = axum::serve(listener, into_tls_service(router)).await;
-        });
+        let task = tokio::spawn(crate::http_serve::serve(
+            crate::http_serve::Door::of(Listener::Api, 0),
+            tcp,
+            Some(config),
+            router,
+            std::future::pending(),
+        ));
         Ok(Served {
             addr,
             server_ca: pki.ca.clone(),

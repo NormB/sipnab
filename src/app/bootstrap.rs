@@ -17,7 +17,7 @@ use crate::capture::input_set::NamedSet;
 use crate::capture::{self, CaptureConfig, CaptureSource};
 use crate::cli::{self, Cli};
 use crate::config::{Config, LoadedConfig};
-use crate::output::stdout::{out, outln};
+use crate::output::stdout::{emit_text, out, outln};
 use crate::output::{ColorMode, EventExecEngine, OutputOptions};
 use crate::privilege;
 use crate::rtpengine::control::ControlClient;
@@ -378,17 +378,18 @@ pub fn uprobe_list(cli: &Cli) -> i32 {
         match &listing {
             UprobeListing::Refused(e) => stderr_line!("{e}"),
             UprobeListing::NothingVisible => stderr_line!(
-                "No TLS library is mapped by any process sipnab can see.\n\
-                 Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read\n\
-                 /proc/<pid>/maps — try again as root."
+                "No TLS library is mapped by any process sipnab can see. Either nothing here \
+                 uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again \
+                 as root."
             ),
             UprobeListing::Discovered { rows, unreachable } => {
                 for row in rows {
-                    outln!("{row}");
+                    // The path of a library is the choice of who runs it.
+                    outln!("{}", crate::text::answer_text(row));
                 }
                 if *unreachable > 0 {
                     stderr_line!(
-                        "\n{unreachable} of these cannot be reached from sipnab's mount namespace \
+                        "{unreachable} of these cannot be reached from sipnab's mount namespace \
                          and would NOT be captured. They are most likely inside containers; run as root."
                     );
                 }
@@ -2194,7 +2195,7 @@ fn reads_input_metadata_before_confinement(opened_up_front: bool, mode: &RunMode
 
 /// The soft and hard limits on open files for this process, or no limit
 /// when they cannot be read.
-fn open_file_limits() -> (u64, u64) {
+pub(crate) fn open_file_limits() -> (u64, u64) {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -3431,10 +3432,12 @@ fn print_relay_stat_names(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_stat_names(&names, src, r.label, r.obtained_at)
-        );
+        emit_text(&fmt::format_relay_stat_names(
+            &names,
+            src,
+            r.label,
+            r.obtained_at,
+        ));
     }
 }
 
@@ -3459,10 +3462,12 @@ fn print_relay_stat_values(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_statistics(&wire, r.label, r.obtained_at, fmt::FetchOrigin::Asked,)
-        );
+        emit_text(&fmt::format_relay_statistics(
+            &wire,
+            r.label,
+            r.obtained_at,
+            fmt::FetchOrigin::Asked,
+        ));
     }
 }
 
@@ -3791,10 +3796,12 @@ fn print_relay_comparison(
             )
         );
     } else {
-        out!(
-            "{}",
-            fmt::format_relay_comparison(comparison, r.call_id, r.label, r.obtained_at)
-        );
+        emit_text(&fmt::format_relay_comparison(
+            comparison,
+            r.call_id,
+            r.label,
+            r.obtained_at,
+        ));
     }
 }
 
@@ -6443,8 +6450,8 @@ fn show_frame(cli: &Cli, pointer: &str) -> i32 {
         Ok(p) => p,
         Err(_) => {
             stderr_line!(
-                "not a frame pointer: {pointer}\n\
-                 expected <source>#<ordinal>, optionally #<ordinal>@<digest> — \
+                "not a frame pointer: {pointer} — \
+                 expected <source>#<ordinal>, optionally #<ordinal>@<digest>, \
                  the form the `frame` field of --json-dialogs, --report, REST \
                  and MCP emits"
             );
@@ -8252,32 +8259,54 @@ fn warn_settings_with_no_effect(cli: &Cli, config: &Config) {
     }
 }
 
-/// The options of a `--redact` run whose output is not redacted, or `None`.
+/// The outputs of a `--redact` run that are not redacted, or `None`: the
+/// text `-N` prints by default, every flag that answers on standard output,
+/// and every other one that hands on what was captured.
 fn unredacted_outputs(cli: &Cli) -> Option<String> {
+    if !cli.redacting() {
+        return None;
+    }
     let o = &cli.output_args;
+    let security = &cli.security_args;
+    let prints_messages =
+        matches!(select_run_mode(cli), RunMode::Batch) && !o.no_cli_print && !cli.mcp_args.mcp;
+    let chosen_format = o.json || o.json_pretty || o.text_dump || o.fail2ban;
+    let alerts_to = |channel: &str| security.alert.iter().any(|a| a == channel);
     let given = [
+        (
+            "the text of each message on standard output (--no-cli-print turns it off)",
+            prints_messages && !chosen_format,
+        ),
+        ("--text-dump", prints_messages && o.text_dump),
         ("--api", cli.listener_args.api.is_some()),
         ("--mcp", cli.mcp_args.mcp),
         ("--output", cli.capture_args.output.is_some()),
-        ("--json", o.json || o.json_pretty),
-        ("--json-dialogs", o.json_dialogs),
-        ("--json-stun", o.json_stun),
-        ("--json-analyze", o.json_analyze),
-        ("--report", o.report),
         ("--call-report", o.call_report.is_some()),
-        ("--evidence-out", cli.security_args.evidence_out.is_some()),
+        ("--evidence-out", security.evidence_out.is_some()),
+        ("--on-dialog-exec", cli.exec_args.on_dialog_exec.is_some()),
+        ("--on-quality-exec", cli.exec_args.on_quality_exec.is_some()),
+        ("--alert-exec", security.alert_exec.is_some()),
+        ("--alert-json", security.alert_json || alerts_to("json")),
+        ("--syslog", security.syslog || alerts_to("syslog")),
         ("--hep-send", cli.hep_args.hep_send.is_some()),
         (
             "--fleet-report-url",
             cli.listener_args.fleet_report_url.is_some(),
         ),
     ];
-    let names: Vec<&str> = given
+    let mut names: Vec<&str> = given
         .iter()
         .filter(|(_, on)| *on)
         .map(|(n, _)| *n)
         .collect();
-    (cli.redacting() && !names.is_empty()).then(|| names.join(", "))
+    names.extend(
+        cli.stdout_answer_flags()
+            .into_iter()
+            // The digest of a redacted file names nobody.
+            .filter(|name| *name != "--vcon-digest"),
+    );
+    names.extend(crate::cli::one_shot::writing_stdout(&cli.one_shots()));
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// Log, once at startup, each warning a resolved export rule calls for.
@@ -11977,6 +12006,64 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// The `--redact` warning names every output that keeps the real
+    /// identities, the text `-N` prints without being asked included, and
+    /// says nothing of a run that has none.
+    #[test]
+    fn the_redact_warning_names_each_unredacted_output() {
+        let named = |args: &[&str]| {
+            let run = [
+                "sipnab",
+                "-N",
+                "-I",
+                "x.pcap",
+                "--export-vcon-when",
+                "state == 'Failed'",
+                "--export-vcon-dir",
+                "d",
+            ];
+            unredacted_outputs(&Cli::parse_from_args(run.iter().chain(args)))
+        };
+        assert_eq!(named(&[]), None, "nothing is redacted, so nothing is said");
+        assert_eq!(
+            named(&["--redact", "--no-cli-print"]),
+            None,
+            "only the vCon files are written"
+        );
+        assert_eq!(
+            named(&["--redact"]).as_deref(),
+            Some("the text of each message on standard output (--no-cli-print turns it off)"),
+            "the default output, which nobody asked for"
+        );
+        assert_eq!(
+            named(&["--redact", "--text-dump"]).as_deref(),
+            Some("--text-dump"),
+            "the raw text has its own name"
+        );
+        assert_eq!(
+            named(&[
+                "--redact",
+                "--no-cli-print",
+                "--on-dialog-exec",
+                "true",
+                "--alert",
+                "json",
+                "--alert-exec",
+                "true",
+                "--analyze",
+                "--lint",
+            ])
+            .as_deref(),
+            Some("--on-dialog-exec, --alert-exec, --alert-json, --analyze, --lint"),
+            "hooks, alert channels and answers are named"
+        );
+        assert_eq!(
+            named(&["--redact", "--json"]).as_deref(),
+            Some("--json"),
+            "a chosen format takes the place of the text"
+        );
     }
 
     // ── --cores on a source that cannot use it (G6) ────────────────────

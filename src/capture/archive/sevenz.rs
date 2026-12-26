@@ -48,7 +48,9 @@ use std::io::{self, Read, Seek};
 use sevenz_rust2::EntryDecision;
 
 use super::password::{Container, Trial, Unlock};
-use super::{Encryption, Flow, Inflating, Layer, SkipReason, Stop, Walker, member_name};
+use super::{
+    Encryption, Flow, Inflating, Layer, SkipReason, Stop, Walker, is_ceiling, member_name,
+};
 
 /// The 7z method id of AES-256 with SHA-256 key derivation.
 const AES256_SHA256: &[u8] = &[0x06, 0xF1, 0x07, 0x01];
@@ -342,33 +344,42 @@ impl Walker<'_> {
                 return Ok(EntryDecision::Continue);
             }
             let child = format!("{label}/{}", member_name(entry.name().as_bytes()));
-            if !self.leads_to_wanted(&child) {
-                // Solid blocks must be read through in order: drain, never skip.
-                io::copy(data, &mut io::sink()).map_err(sevenz_rust2::Error::from)?;
-                return Ok(EntryDecision::Continue);
-            }
-            if !self.claim(&child) {
-                self.skip(&child, SkipReason::DuplicateName);
-                io::copy(data, &mut io::sink()).map_err(sevenz_rust2::Error::from)?;
-                return Ok(EntryDecision::Continue);
-            }
-            if let Some(keep) = self.keep {
-                let file_name = child.rsplit('/').next().unwrap_or(&child);
-                if !keep(file_name) {
-                    self.out.filtered += 1;
-                    io::copy(data, &mut io::sink()).map_err(sevenz_rust2::Error::from)?;
-                    return Ok(EntryDecision::Continue);
-                }
-            }
+            // Every byte the decoder gives counts, those of a member nobody
+            // reads too: they cost the same work.
             let mut inner = Inflating {
                 inner: Declared::new(data, entry.size()),
                 used: std::rc::Rc::clone(&self.used),
                 limit: self.limits.max_inflated_bytes,
             };
-            let step = self.walk(&mut inner, &child, layers, depth);
-            // What the walk left unread still has to pass through the
-            // decoder for the block's CRC to be checked.
-            let _ = io::copy(&mut inner, &mut io::sink());
+            let read = if !self.leads_to_wanted(&child) {
+                false
+            } else if !self.claim(&child) {
+                self.skip(&child, SkipReason::DuplicateName);
+                false
+            } else if self
+                .keep
+                .is_some_and(|keep| !keep(child.rsplit('/').next().unwrap_or(&child)))
+            {
+                self.out.filtered += 1;
+                false
+            } else {
+                true
+            };
+            let mut step = if read {
+                self.walk(&mut inner, &child, layers, depth)
+            } else {
+                Flow::Continue
+            };
+            // What is left unread still has to pass through the decoder: a
+            // solid block is read in order, and its CRC is checked at the end.
+            if step != Flow::Abort {
+                match io::copy(&mut inner, &mut io::sink()) {
+                    Err(e) if is_ceiling(&e) => step = self.broken(&child, &e),
+                    // The walk has reported what it could not read.
+                    Err(e) if !read => return Err(e.into()),
+                    _ => {}
+                }
+            }
             if step == Flow::Abort || (self.wanted.is_some() && !self.out.members.is_empty()) {
                 flow = Flow::Abort;
                 return Ok(EntryDecision::Stop);
@@ -1528,6 +1539,35 @@ mod tests {
         assert!(walked.out.members.is_empty(), "no member is written");
         assert_eq!(walked.out.stops.len(), 1, "{:?}", walked.out.stops);
         assert_eq!(walked.entries, 1, "the archive entries this walk met");
+        Ok(())
+    }
+
+    /// A member the walk skips is decompressed all the same, so it counts
+    /// toward the inflation ceiling, whatever it is skipped for: its name a
+    /// second time, a name the caller filters out, or another member wanted.
+    #[test]
+    fn a_skipped_7z_member_counts_toward_the_inflation_ceiling() -> Result<(), TestError> {
+        const CEILING: u64 = 64 * 1024;
+        let tmp = tempfile::tempdir()?;
+        let small = pcap_bytes(b"alpha");
+        let big = vec![0u8; 4 * 1024 * 1024];
+        let members: [(&str, &[u8]); 3] =
+            [("a.pcap", &small), ("a.pcap", &big), ("z.pcap", &small)];
+        let solid = build_solid(&members)?;
+        let path = write(tmp.path(), "twice.7z", &solid)?;
+        let label = label_of(&path, "a.pcap");
+        let limits = limits_of(MAX_ENTRIES, CEILING);
+        let stopped = |at: String| vec![Stop::InflationCap { limit: CEILING, at }];
+        let walked = walk_file(&path, None, &limits, None)?;
+        assert_eq!(walked.out.stops, stopped(label.clone()), "a name met twice");
+        assert_eq!(walked.entries, 2, "the third member is not visited");
+        let last = label_of(&path, "z.pcap");
+        let wanted = walk_file(&path, Some(&last), &limits, None)?;
+        assert_eq!(wanted.out.stops, stopped(label), "another member wanted");
+        // The same archive within a ceiling it fits reads whole.
+        let fits = walk_file(&path, None, &limits_of(MAX_ENTRIES, 8 * 1024 * 1024), None)?;
+        assert!(fits.out.stops.is_empty(), "{:?}", fits.out.stops);
+        assert_eq!(fits.out.members.len(), 2, "both names are read");
         Ok(())
     }
 

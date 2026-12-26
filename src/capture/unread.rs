@@ -12,6 +12,7 @@
 //! Frames no decoder could read are the one part kept elsewhere, in
 //! [`super::undecodable_report`], because they carry a reason each.
 
+use super::input_limits::{InputLimit, input_limit_drops};
 use super::reassembly;
 
 /// The counters when the loaded capture last replaced another.
@@ -43,6 +44,8 @@ pub struct UnreadInput {
     pub oversize_websocket_frames: u64,
     /// IP datagrams whose later fragments never arrived.
     pub incomplete_datagrams: u64,
+    /// What reached one of the fixed limits, indexed by [`InputLimit::index`].
+    pub input_limits: [u64; InputLimit::COUNT],
     /// Whether a capture file or an archive was not read to its end.
     pub input_cut_short: bool,
     /// TLS records of application data that no key opened.
@@ -103,6 +106,9 @@ impl UnreadInput {
             incomplete_datagrams: self
                 .incomplete_datagrams
                 .saturating_sub(earlier.incomplete_datagrams),
+            input_limits: std::array::from_fn(|i| {
+                self.input_limits[i].saturating_sub(earlier.input_limits[i])
+            }),
             input_cut_short: self.input_cut_short && !earlier.input_cut_short,
             tls_records: self.tls_records.saturating_sub(earlier.tls_records),
             tls_key_given: self.tls_key_given,
@@ -125,6 +131,7 @@ impl UnreadInput {
             oversize_messages: super::sip_oversize_dropped(),
             oversize_websocket_frames: crate::pipeline::ws_oversize_frames(),
             incomplete_datagrams: reassembly::incomplete_ip_datagrams(),
+            input_limits: input_limit_drops(),
             input_cut_short: run.input_lost || run.archives_cut_short,
             tls_records: super::unread_tls_records(),
             tls_key_given: super::published_tls_decrypt().is_some(),
@@ -237,6 +244,12 @@ impl UnreadInput {
                 super::fragment_filter::OPERATOR_FRAGMENT_CLAUSE
             ),
         );
+        for limit in InputLimit::ALL {
+            let dropped = self.input_limits[limit.index()];
+            if let Some(sentence) = limit.missing(dropped) {
+                add(dropped, sentence);
+            }
+        }
         causes
     }
 
@@ -285,13 +298,16 @@ mod tests {
             oversize_messages: 105,
             oversize_websocket_frames: 106,
             incomplete_datagrams: 107,
+            input_limits: std::array::from_fn(|i| 201 + i as u64),
             input_cut_short: true,
             ..UnreadInput::default()
         };
         let causes = lost.causes();
         assert_eq!(
             causes.iter().map(|c| c.count).collect::<Vec<_>>(),
-            [1, 101, 102, 108, 103, 104, 105, 106, 107],
+            [
+                1, 101, 102, 108, 103, 104, 105, 106, 107, 201, 202, 204, 205, 206, 207, 208
+            ],
             "one cause per loss, each with its own count"
         );
         for cause in &causes[1..] {
@@ -309,6 +325,7 @@ mod tests {
         let first = UnreadInput {
             tls_records: 9,
             tcp_holes: 2,
+            input_limits: [3; InputLimit::COUNT],
             input_cut_short: true,
             ..UnreadInput::default()
         };

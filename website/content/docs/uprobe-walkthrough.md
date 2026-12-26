@@ -159,9 +159,7 @@ There is no silent empty answer. When nothing matches, `--uprobe-list` says
 so and names both readings:
 
 ```text
-No TLS library is mapped by any process sipnab can see.
-Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read
-/proc/<pid>/maps — try again as root.
+No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.
 ```
 
 An unprivileged run sees only its own processes. So run it as root before

@@ -2024,7 +2024,7 @@ message, and the path of the report:
 
 ```text
 sipnab panicked at src/main.rs:152:9:
-panic-selftest: intentional panic to verify crash handling
+  | panic-selftest: intentional panic to verify crash handling
 crash report written to /home/you/.local/state/sipnab/sipnab-crash-20260923-191230-2507858-0.log
 ```
 

@@ -21,6 +21,9 @@
 //! reads, and a refusal without a body, keep the connection open for the
 //! next request, so the fix does not close connections it need not close.
 //!
+//! One test holds what the same serve loop does to a client that never ends
+//! its request's headers: each listener closes the connection.
+//!
 //! The servers run as real processes; the client connects to loopback only.
 
 #[path = "support/early_answer.rs"]
@@ -912,6 +915,49 @@ fn metrics_tls_a_scrape_closes_cleanly() -> Result<(), TestError> {
 /// fixed-content path of [`early_answer::Request::with_body`].
 fn with_json(req: Request, json: &str) -> Request {
     req.with_body(json.as_bytes())
+}
+
+// ── Failure: a request that never ends ───────────────────────────────────
+
+/// The REST API, MCP and the fleet center each close a connection whose
+/// headers never end. The three wait at the same time, for the real limit of
+/// 30 seconds: this holds that each listener has it, and the tests of
+/// `http_serve` hold how it works.
+#[test]
+fn a_client_that_never_ends_its_headers_is_closed_by_each_listener() -> Result<(), TestError> {
+    use std::io::{ErrorKind, Read as _, Write as _};
+    /// A close before this has another cause than the limit.
+    const EARLIEST: Duration = Duration::from_secs(15);
+    /// Reached only when the listener has no limit.
+    const LATEST: Duration = Duration::from_secs(90);
+    let mut clients = Vec::new();
+    for listener in [Listener::Api, Listener::Mcp, Listener::Fleet] {
+        let served = serve(listener, false)?;
+        let mut sock = std::net::TcpStream::connect(&served.addr)?;
+        sock.set_read_timeout(Some(LATEST))?;
+        sock.write_all(b"GET /health HTTP/1.1\r\nHost:")?;
+        clients.push((listener, served, sock, std::time::Instant::now()));
+    }
+    for (listener, _served, mut sock, sent) in clients {
+        let mut raw = Vec::new();
+        match sock.read_to_end(&mut raw) {
+            Ok(_) => {}
+            // A close with bytes unread is a reset.
+            Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+            Err(e) => return Err(format!("{listener:?} kept the connection: {e}").into()),
+        }
+        let waited = sent.elapsed();
+        assert!(
+            waited >= EARLIEST,
+            "{listener:?} closed after {waited:?}, before the limit"
+        );
+        let answer = String::from_utf8_lossy(&raw);
+        assert!(
+            !answer.contains(" 200 "),
+            "{listener:?} answered a request that never ended: {answer}"
+        );
+    }
+    Ok(())
 }
 
 // ── Edge: how the body arrives ───────────────────────────────────────────

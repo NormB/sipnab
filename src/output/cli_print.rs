@@ -115,7 +115,9 @@ pub fn print_sip_message(
 ///
 /// The newline-terminated header line, followed by the raw message text
 /// when the body is non-empty or `show_empty` is set (truncated with a
-/// `[truncated]` marker under `payload_limit`). Pure — nothing printed.
+/// `[truncated]` marker under `payload_limit`). The sender's text is given as
+/// a terminal may show it ([`crate::text::terminal_block`]). Pure — nothing
+/// printed.
 pub fn format_sip_message(
     msg: &SipMessage,
     opts: &OutputOptions,
@@ -144,7 +146,9 @@ pub fn format_sip_message(
         write_clock(&mut out, &msg.timestamp);
     }
 
-    // Method or status descriptor
+    // Method or status descriptor, in the sender's words.
+    let label = msg.label();
+    let label = crate::text::terminal_line(&label);
     let (descriptor, color_code) = if msg.is_request {
         let method = msg.method.as_ref().map(|m| m.as_str()).unwrap_or("???");
         let color = match method {
@@ -153,7 +157,7 @@ pub fn format_sip_message(
             "CANCEL" => RED,
             _ => YELLOW,
         };
-        (msg.label(), color)
+        (label, color)
     } else {
         let code = msg.status_code.unwrap_or(0);
         let color = match code {
@@ -163,7 +167,7 @@ pub fn format_sip_message(
             400..=699 => BOLD_RED,
             _ => RESET,
         };
-        (msg.label(), color)
+        (label, color)
     };
 
     // Build the header line
@@ -222,6 +226,8 @@ pub fn format_sip_message(
             Ok(text) => std::borrow::Cow::Borrowed(text),
             Err(_) => String::from_utf8_lossy(&msg.raw),
         };
+        // Before the cut below, which could part a CR from its LF.
+        let raw_str = crate::text::terminal_block(&raw_str);
         match opts.payload_limit {
             Some(limit) if raw_str.len() > limit => {
                 // Back the cut up to a char boundary — the limit is a byte
@@ -413,13 +419,17 @@ pub fn stderr_log_color() -> bool {
 /// # Arguments
 ///
 /// * `filter` — which events reach stderr.
+///
+/// A log line may quote captured text, so it is written as a terminal may
+/// show it, and so that the text cannot pass for an event of its own
+/// (`LogStderr`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stderr_log_subscriber(
     filter: tracing_subscriber::EnvFilter,
 ) -> impl tracing::Subscriber + Send + Sync + 'static {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+        .with_writer(LogToStderr)
         // Color only on a terminal with NO_COLOR unset. The subscriber's own
         // default reads NO_COLOR alone, so journald, `docker logs` and a pipe
         // stored the escape sequences.
@@ -428,6 +438,61 @@ pub(crate) fn stderr_log_subscriber(
         .with_target(true)
         .compact()
         .finish()
+}
+
+/// Makes the [`LogStderr`] of each log event.
+#[cfg(not(target_arch = "wasm32"))]
+struct LogToStderr;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogToStderr {
+    type Writer = LogStderr<std::io::Stderr>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LogStderr {
+            to: std::io::stderr(),
+            alert: false,
+        }
+    }
+
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> Self::Writer {
+        LogStderr {
+            to: std::io::stderr(),
+            alert: meta.target() == crate::security::alerting::ALERT_TARGET,
+        }
+    }
+}
+
+/// Standard error for one log event, written as a terminal may show it and as
+/// one event (`crate::text::one_log_event`). The subscriber writes an ESC
+/// inside a value as text, and leaves a CR, BEL's neighbors SO and SI, the
+/// bidi controls and line ends as they are.
+#[cfg(not(target_arch = "wasm32"))]
+struct LogStderr<W> {
+    /// Where the event goes.
+    to: W,
+    /// Whether it is one of sipnab's alerts, by its target.
+    alert: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<W: Write> Write for LogStderr<W> {
+    /// Takes all of `buf`: the subscriber hands over one whole line at once.
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match std::str::from_utf8(buf) {
+            Ok(event) => {
+                let event = crate::text::terminal_log(event);
+                self.to
+                    .write_all(crate::text::one_log_event(&event, self.alert).as_bytes())?;
+            }
+            Err(_) => self.to.write_all(buf)?,
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.to.flush()
+    }
 }
 
 /// Whether a `NO_COLOR` value asks for no color: set and not empty

@@ -103,8 +103,9 @@ impl std::fmt::Display for NotValidated {
 /// nothing for.
 pub const VALIDATION_SCHEMA_VERSION: u32 = 3;
 
-/// Validate the container `bytes` hold. Needs the `vcon` feature, which
-/// carries the vendored schema.
+/// Validate the container `bytes` hold, opened within `cap` bytes
+/// ([`crate::capture::vcon_input::open_bytes`]). Needs the `vcon` feature,
+/// which carries the vendored schema.
 ///
 /// # Errors
 ///
@@ -128,9 +129,9 @@ pub const VALIDATION_SCHEMA_VERSION: u32 = 3;
 /// vCon is a finding (`3-duplicate-member`, the stricter reading of a
 /// SHOULD).
 #[cfg(feature = "vcon")]
-pub fn validate_bytes(bytes: &[u8]) -> Result<VconValidation, NotValidated> {
+pub fn validate_bytes(bytes: &[u8], cap: u64) -> Result<VconValidation, NotValidated> {
     use crate::capture::vcon_input::{ContainerError, Opened, open_bytes_reporting};
-    let (container, unsigned, not_verified) = match open_bytes_reporting(bytes) {
+    let (container, unsigned, not_verified) = match open_bytes_reporting(bytes, cap) {
         Ok(Opened::Vcon {
             value,
             unsigned,
@@ -392,6 +393,8 @@ mod tests {
             .join("tests/fixtures/vcon-conformance/core-05")
     }
 
+    use crate::capture::vcon_input::MAX_CONTAINER_BYTES;
+
     /// A JSON file of the vector directory.
     fn read_json(name: &str) -> Result<serde_json::Value, TestError> {
         let path = vectors().join(name);
@@ -478,7 +481,7 @@ mod tests {
                 .and_then(|sent| media_type_mismatch(&bytes, sent))
             {
                 Some(why) => Err(NotValidated::Unopened(why)),
-                None => validate_bytes(&bytes),
+                None => validate_bytes(&bytes, MAX_CONTAINER_BYTES),
             };
             let accepts = answer.as_ref().is_ok_and(|a| a.verdict == "valid");
             let expected = match vector["expect"].as_str() {
@@ -535,7 +538,8 @@ mod tests {
             "subject": "typed __REDACTED_REF_4 by hand",
             "parties": []
         });
-        let answer = validate_bytes(container.to_string().as_bytes()).map_err(|e| e.to_string())?;
+        let answer = validate_bytes(container.to_string().as_bytes(), MAX_CONTAINER_BYTES)
+            .map_err(|e| e.to_string())?;
         assert_eq!(answer.schema_version, 3, "the shape that names the syntax");
         let text = render("a.vcon.json", &answer, ReportFormat::Text);
         let lines: Vec<&str> = text.lines().collect();
@@ -557,7 +561,8 @@ mod tests {
         );
 
         let invalid = serde_json::json!({"vcon": "0.4.0", "created_at": "2026-09-01T12:00:00Z"});
-        let answer = validate_bytes(invalid.to_string().as_bytes()).map_err(|e| e.to_string())?;
+        let answer = validate_bytes(invalid.to_string().as_bytes(), MAX_CONTAINER_BYTES)
+            .map_err(|e| e.to_string())?;
         let text = render("b.vcon.json", &answer, ReportFormat::Text);
         assert_eq!(
             text.lines().next(),

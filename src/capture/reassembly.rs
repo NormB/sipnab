@@ -12,6 +12,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use super::input_limits::InputLimit;
 use super::parse::ParsedPacket;
 
 // ── Timeout counter ───────────────────────────────────────────────────
@@ -72,6 +73,25 @@ pub fn reset_incomplete_ip_datagrams() {
 
 /// Maximum reassembled datagram size (64 KB, per IP spec).
 const MAX_REASSEMBLED_SIZE: usize = 65535;
+
+/// Most fragments one IP datagram may come in.
+///
+/// Each new fragment is compared with every one held, so an entry without a
+/// limit costs more with each packet of a sender that never completes it. A
+/// link with the smallest MTU IPv4 allows (68 bytes, RFC 791) carries 48 bytes
+/// of data in a fragment, which cuts the largest datagram into 1366. No
+/// ordinary datagram comes in more, and one that does is dropped.
+pub(crate) const MAX_FRAGMENTS_PER_DATAGRAM: usize = MAX_REASSEMBLED_SIZE.div_ceil(48);
+
+/// Most segments one TCP direction may hold.
+///
+/// The ceiling in bytes ([`max_tcp_buffer`]) lets a sender of one-byte
+/// segments hold 65,536 of them, and every packet behind a hole looks through
+/// what is held for a place to resume. 1024 segments of an ordinary size
+/// (536 bytes and up) are more than half a megabyte, so the ceiling in bytes
+/// acts first on real traffic. Reaching this one does what reaching the
+/// ceiling does: data in order is handed on, and a hole is given up.
+const MAX_HELD_SEGMENTS: usize = 1024;
 
 /// Default maximum number of tracked entries (fragments or TCP streams).
 const DEFAULT_MAX_ENTRIES: usize = 10_000;
@@ -227,6 +247,9 @@ struct FragmentEntry {
     /// Collected fragments: (byte offset, data, whether it ends the
     /// datagram).
     fragments: Vec<(usize, bytes::Bytes, bool)>,
+    /// Bytes the held fragments carry. They do not overlap, so the datagram
+    /// can only be whole once this reaches `total_len`.
+    held_bytes: usize,
     /// Total datagram length, known once the final fragment arrives.
     total_len: Option<usize>,
     /// When this entry was created (for TTL eviction).
@@ -279,6 +302,9 @@ impl FragmentEntry {
     /// The datagram, once the held fragments cover `0..total_len` without a
     /// gap; `None` while one is still missing.
     fn assemble(&self, total_len: usize) -> Option<Vec<u8>> {
+        if self.held_bytes < total_len {
+            return None;
+        }
         // Sort fragments by offset and check contiguity
         let mut sorted: Vec<&(usize, bytes::Bytes, bool)> = self.fragments.iter().collect();
         sorted.sort_by_key(|(off, _, _)| *off);
@@ -355,6 +381,9 @@ impl FragmentReassembler {
     ///   detection). An exact copy of a fragment already held is ignored
     ///   instead: same offset, same bytes, same end-of-datagram flag.
     /// - Reassembled size exceeding 64 KB causes the entry to be dropped.
+    /// - So does a fragment past `MAX_FRAGMENTS_PER_DATAGRAM`.
+    /// - A fragment without data is never held. The last one still says how
+    ///   long the datagram is.
     /// - When the entry cap is reached, the oldest entry is evicted.
     ///
     /// # Arguments
@@ -379,6 +408,17 @@ impl FragmentReassembler {
             ip_id,
             protocol: parsed.ip_protocol,
         };
+
+        // It overlaps nothing and copies nothing, so nothing below would stop
+        // a sender of these from filling an entry with them.
+        if parsed.payload.is_empty() {
+            InputLimit::EmptyIpFragments.note(1);
+            if parsed.more_fragments {
+                return None;
+            }
+            self.entries.get_mut(&key)?.total_len = Some(byte_offset);
+            return self.complete_datagram(&key, byte_offset, parsed);
+        }
 
         // Enforce max entries: evict oldest if full
         if !self.entries.contains_key(&key) && self.entries.len() >= self.max_entries {
@@ -406,6 +446,7 @@ impl FragmentReassembler {
             .entry(key.clone())
             .or_insert_with(|| FragmentEntry {
                 fragments: Vec::new(),
+                held_bytes: 0,
                 total_len: None,
                 created: Instant::now(),
             });
@@ -414,7 +455,7 @@ impl FragmentReassembler {
             FragmentOverlap::None => {}
             FragmentOverlap::Duplicate => {
                 tracing::debug!(
-                    "Duplicate IP fragment ignored (id={ip_id}, src={}, dst={}, offset={byte_offset})",
+                    "Duplicate IP fragment ignored (id={ip_id}, {} -> {}, offset={byte_offset})",
                     parsed.src_addr,
                     parsed.dst_addr,
                 );
@@ -422,7 +463,7 @@ impl FragmentReassembler {
             }
             FragmentOverlap::Conflict => {
                 tracing::warn!(
-                    "Overlapping IP fragment detected (id={ip_id}, src={}, dst={}); \
+                    "Overlapping IP fragment detected (id={ip_id}, {} -> {}); \
                      dropping all fragments for this datagram (possible evasion)",
                     parsed.src_addr,
                     parsed.dst_addr,
@@ -432,7 +473,22 @@ impl FragmentReassembler {
             }
         }
 
+        if entry.fragments.len() >= MAX_FRAGMENTS_PER_DATAGRAM {
+            tracing::debug!(
+                "IP datagram in more than {MAX_FRAGMENTS_PER_DATAGRAM} fragments (id={ip_id}, \
+                 {} -> {}); dropping it",
+                parsed.src_addr,
+                parsed.dst_addr,
+            );
+            // Not `discard`: this datagram is counted as one past the limit,
+            // and not as one whose later fragments never came.
+            self.entries.remove(key);
+            InputLimit::IpFragments.note(1);
+            return None;
+        }
+
         // Store this fragment
+        entry.held_bytes += parsed.payload.len();
         entry
             .fragments
             .push((byte_offset, parsed.payload.clone(), !parsed.more_fragments));
@@ -459,7 +515,7 @@ impl FragmentReassembler {
         if total_len > MAX_REASSEMBLED_SIZE {
             tracing::warn!(
                 "Oversized reassembled datagram ({total_len} bytes > {MAX_REASSEMBLED_SIZE}); \
-                 dropping (id={ip_id}, src={}, dst={})",
+                 dropping (id={ip_id}, {} -> {})",
                 parsed.src_addr,
                 parsed.dst_addr,
             );
@@ -677,7 +733,9 @@ impl TcpStream {
         // Buffer the segment (skip empty payloads from pure ACKs)
         if !parsed.payload.is_empty() {
             self.buffered_bytes += parsed.payload.len();
-            self.buffer.insert(seq, parsed.payload.clone());
+            if let Some(replaced) = self.buffer.insert(seq, parsed.payload.clone()) {
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(replaced.len());
+            }
         }
         // A PSH requests delivery of the data up to here; record it while we hold
         // the borrow. It may not be drainable yet (a gap before it) — the flush
@@ -696,6 +754,62 @@ impl TcpStream {
         self.syn_seen = true;
         self.buffer.clear();
         self.buffered_bytes = 0;
+    }
+
+    /// The held segments in stream order, from the first at or after
+    /// `expected_seq`. The map's own order is numeric, and a stream may cross
+    /// the 2^32 wrap, so it is walked as a circle that starts there. Segments
+    /// before `expected_seq` come last on that circle and are left out.
+    fn ahead(&self) -> impl Iterator<Item = (u32, &bytes::Bytes)> {
+        let from = self.expected_seq;
+        self.buffer
+            .range(from..)
+            .chain(self.buffer.range(..from))
+            .map(|(&s, data)| (s, data))
+            .take_while(move |&(s, _)| !seq_lt(s, from))
+    }
+
+    /// Drop every held segment that begins before `from`.
+    fn discard_before(&mut self, from: u32) {
+        // The last segment on the circle that starts at `from` is the one
+        // furthest behind it, if any is.
+        while let Some((&s, _)) = self
+            .buffer
+            .range(..from)
+            .next_back()
+            .or_else(|| self.buffer.range(from..).next_back())
+            && seq_lt(s, from)
+        {
+            if let Some(data) = self.buffer.remove(&s) {
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(data.len());
+            }
+        }
+    }
+
+    /// Whether the stream holds more than `ceiling` bytes, or more segments
+    /// than [`MAX_HELD_SEGMENTS`].
+    fn over(&self, ceiling: usize) -> bool {
+        self.buffered_bytes > ceiling || self.buffer.len() > MAX_HELD_SEGMENTS
+    }
+
+    /// Remove the consecutive segments from `expected_seq` on, advance it past
+    /// them and return their data. Segments the stream has already passed are
+    /// dropped. Empty at a hole.
+    fn drain(&mut self) -> Vec<u8> {
+        let mut data = Vec::new();
+        loop {
+            while let Some(segment) = self.buffer.remove(&self.expected_seq) {
+                self.expected_seq = self.expected_seq.wrapping_add(segment.len() as u32);
+                self.buffered_bytes = self.buffered_bytes.saturating_sub(segment.len());
+                self.delivered = true;
+                data.extend_from_slice(&segment);
+            }
+            let held = self.buffer.len();
+            self.discard_before(self.expected_seq);
+            if self.buffer.len() == held {
+                return data;
+            }
+        }
     }
 
     /// Settle where a stream with no SYN starts, given a segment at `seq`.
@@ -815,7 +929,9 @@ impl TcpReassembler {
     /// - **PSH flag:** flushes all buffered in-order data.
     /// - **FIN flag:** flushes remaining data and removes the stream.
     /// - **RST flag:** discards the stream entirely (returns empty).
-    /// - **Buffer overflow (past [`max_tcp_buffer`]):** forces a flush.
+    /// - **Buffer overflow (past [`max_tcp_buffer`], or past
+    ///   `MAX_HELD_SEGMENTS` segments):** forces a flush, past a hole when
+    ///   one blocks the stream.
     /// - **SYN flag:** initializes or resets the stream's expected sequence.
     ///
     /// # Arguments
@@ -891,8 +1007,7 @@ impl TcpReassembler {
 
         // Buffer overflow: force flush
         let ceiling = max_tcp_buffer();
-        let buffered = self.streams.get(&key).map_or(0, |s| s.buffered_bytes);
-        if buffered > ceiling {
+        if self.streams.get(&key).is_some_and(|s| s.over(ceiling)) {
             return self.flush_overflow(&key, ceiling);
         }
 
@@ -943,10 +1058,13 @@ impl TcpReassembler {
     }
 
     /// Flush a stream whose buffer passed `ceiling`, cutting the message it
-    /// holds.
+    /// holds. When a hole is all that is in front, give the hole up.
     fn flush_overflow(&mut self, key: &TcpStreamKey, ceiling: usize) -> Vec<Vec<u8>> {
         let mut results = Vec::new();
-        let flushed = self.drain_in_order(key);
+        let mut flushed = self.drain_in_order(key);
+        if flushed.is_empty() {
+            flushed = self.release_past_hole(key, ceiling);
+        }
         if !flushed.is_empty() {
             // Not warned here: the SIP framer above this decides what the
             // flush cost. A SIP message past the ceiling is dropped, counted
@@ -961,6 +1079,58 @@ impl TcpReassembler {
             results.push(flushed);
         }
         results
+    }
+
+    /// Give up the hole at the front of a stream that holds more than it may,
+    /// and return the data behind it.
+    ///
+    /// Without this the ceiling did not hold: data behind a hole is not in
+    /// order, so a flush released none of it, and the stream kept every
+    /// segment the sender went on to send.
+    ///
+    /// Data that lies before a further hole goes the way of the hole when what
+    /// stays behind that one is still more than the stream may hold. Handing on
+    /// both would join bytes the sender did not send together.
+    ///
+    /// # Side effects
+    ///
+    /// Counts the hole and the sequence space given up with it, and marks the
+    /// stream resynchronized.
+    fn release_past_hole(&mut self, key: &TcpStreamKey, ceiling: usize) -> Vec<u8> {
+        let Some(stream) = self.streams.get_mut(key) else {
+            return Vec::new();
+        };
+        let expected = stream.expected_seq;
+        let mut resumed = expected;
+        let mut data = Vec::new();
+        while stream.over(ceiling) {
+            let Some(next) = stream.ahead().next().map(|(seq, _)| seq) else {
+                break;
+            };
+            stream.expected_seq = next;
+            resumed = next;
+            data = stream.drain();
+        }
+        if data.is_empty() {
+            return data;
+        }
+        stream.resynced = true;
+        InputLimit::HeldTcpData.note(1);
+        self.note_gap(key, u64::from(resumed.wrapping_sub(expected)));
+        data
+    }
+
+    /// Count one skipped hole that spanned `spanned` bytes of sequence space.
+    fn note_gap(&mut self, key: &TcpStreamKey, spanned: u64) {
+        self.gaps_skipped += 1;
+        self.gap_bytes += spanned;
+        super::tally(&TCP_GAPS_SKIPPED, 1);
+        super::tally(&TCP_GAP_BYTES, spanned);
+        tracing::debug!(
+            "TCP {} -> {}: resumed past {spanned} byte(s) the capture never held",
+            key.src,
+            key.dst
+        );
     }
 
     /// Flush if a push is pending — now, or one that earlier stalled on a
@@ -1092,53 +1262,17 @@ impl TcpReassembler {
         if stream.buffer.contains_key(&expected) {
             return; // no hole at the front
         }
-        // Segments behind the hole, in serial order (a stream may cross the
-        // 2^32 wrap, so the map's own order is not the stream's).
-        let mut ahead: Vec<u32> = stream
-            .buffer
-            .keys()
-            .copied()
-            .filter(|&s| seq_lt(expected, s))
-            .collect();
-        ahead.sort_by(|&a, &b| {
-            if a == b {
-                std::cmp::Ordering::Equal
-            } else if seq_lt(a, b) {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Greater
-            }
-        });
-        let target = ahead.into_iter().find(|&s| {
-            Some(s) != just_arrived && stream.buffer.get(&s).is_some_and(|d| starts_message(d))
-        });
-        let Some(target) = target else {
+        let target = stream
+            .ahead()
+            .find(|&(s, data)| Some(s) != just_arrived && starts_message(data));
+        let Some((target, _)) = target else {
             return;
         };
-        let unusable: Vec<u32> = stream
-            .buffer
-            .keys()
-            .copied()
-            .filter(|&s| seq_lt(s, target))
-            .collect();
-        for s in unusable {
-            if let Some(d) = stream.buffer.remove(&s) {
-                stream.buffered_bytes = stream.buffered_bytes.saturating_sub(d.len());
-            }
-        }
-        let spanned = u64::from(target.wrapping_sub(expected));
+        stream.discard_before(target);
         stream.expected_seq = target;
         stream.pending_flush = true;
         stream.resynced = true;
-        self.gaps_skipped += 1;
-        self.gap_bytes += spanned;
-        super::tally(&TCP_GAPS_SKIPPED, 1);
-        super::tally(&TCP_GAP_BYTES, spanned);
-        tracing::debug!(
-            "TCP {} -> {}: resumed past {spanned} byte(s) the capture never held",
-            key.src,
-            key.dst
-        );
+        self.note_gap(key, u64::from(target.wrapping_sub(expected)));
     }
 
     /// Drain consecutive in-order segments from a stream's buffer.
@@ -1154,47 +1288,10 @@ impl TcpReassembler {
     /// Removes consumed segments from the stream's buffer and updates its
     /// `expected_seq` and `buffered_bytes`.
     fn drain_in_order(&mut self, key: &TcpStreamKey) -> Vec<u8> {
-        let stream = match self.streams.get_mut(key) {
-            Some(s) => s,
-            None => return Vec::new(),
-        };
-
-        let mut result = Vec::new();
-
-        // The buffer's BTreeMap iteration order is numeric, which diverges
-        // from serial order once a stream crosses the 2^32 sequence wrap
-        // (post-wrap keys sort numerically first). Segments are therefore
-        // selected by serial position relative to `expected_seq` — direct
-        // lookup for the in-order segment, a serial-below scan for
-        // retransmits — never by key iteration order.
-        loop {
-            // In-order segment — consume it and advance.
-            if let Some(data) = stream.buffer.remove(&stream.expected_seq) {
-                stream.expected_seq = stream.expected_seq.wrapping_add(data.len() as u32);
-                stream.buffered_bytes = stream.buffered_bytes.saturating_sub(data.len());
-                stream.delivered = true;
-                result.extend_from_slice(&data);
-                continue;
-            }
-            // Retransmits / duplicates — anything serial-below expected_seq.
-            let stale: Vec<u32> = stream
-                .buffer
-                .keys()
-                .copied()
-                .filter(|&s| seq_lt(s, stream.expected_seq))
-                .collect();
-            if stale.is_empty() {
-                // Gap (or empty buffer) — waiting for the missing segment.
-                break;
-            }
-            for s in stale {
-                if let Some(data) = stream.buffer.remove(&s) {
-                    stream.buffered_bytes = stream.buffered_bytes.saturating_sub(data.len());
-                }
-            }
-        }
-
-        result
+        self.streams
+            .get_mut(key)
+            .map(TcpStream::drain)
+            .unwrap_or_default()
     }
 
     /// Evict TCP stream entries older than the configured TTL.
@@ -1363,6 +1460,99 @@ mod tests {
             psh: true,
             ..default_tcp_flags()
         }
+    }
+
+    /// What the one stream of `r` holds: bytes, and segments.
+    fn held(r: &TcpReassembler) -> (usize, usize) {
+        let stream = |f: fn(&TcpStream) -> usize| r.streams.values().map(f).sum();
+        (stream(|s| s.buffered_bytes), stream(|s| s.buffer.len()))
+    }
+
+    /// Data behind a hole that never fills stays within the ceiling, whether
+    /// it is one run or a hole lies between every two segments, across the
+    /// wrap of the sequence space, and with or without a rule for where to
+    /// resume. The data behind the hole is handed on.
+    #[test]
+    fn overflow_behind_a_hole_stays_bounded() {
+        const SEGMENT: usize = 1000;
+        for resync in [false, true] {
+            for hole in [0, 1] {
+                let mut r = TcpReassembler::new();
+                if resync {
+                    r = r.with_resync(crate::sip::parser::starts_sip_message);
+                }
+                let start = u32::MAX - 100_000;
+                syn_at(&mut r, start);
+                // The byte after the SYN never comes.
+                let mut seq = start.wrapping_add(2);
+                let mut handed_on = 0;
+                let given_up = InputLimit::HeldTcpData.counted_during(|| {
+                    for _ in 0..3000 {
+                        let segment = make_tcp_segment(
+                            5060,
+                            5061,
+                            seq,
+                            default_tcp_flags(),
+                            &[b'x'; SEGMENT],
+                        );
+                        for data in r.insert(&segment) {
+                            if hole > 0 {
+                                assert_eq!(data.len(), SEGMENT, "two runs were joined");
+                            }
+                            handed_on += data.len();
+                        }
+                        let (bytes, _) = held(&r);
+                        assert!(
+                            bytes <= max_tcp_buffer(),
+                            "{bytes} bytes held, resync {resync}, hole {hole}"
+                        );
+                        seq = seq.wrapping_add(SEGMENT as u32 + hole);
+                    }
+                });
+                assert!(
+                    handed_on + max_tcp_buffer() + SEGMENT >= 3000 * SEGMENT,
+                    "only {handed_on} bytes were handed on, resync {resync}, hole {hole}"
+                );
+                assert!(given_up > 0, "3 MB cannot wait behind a 64 KB ceiling");
+                assert_eq!(r.gaps_skipped(), given_up, "each is counted as a hole");
+            }
+        }
+    }
+
+    /// A stream of one-byte segments behind a hole is held to a number of
+    /// them, not only to a number of bytes.
+    #[test]
+    fn held_segments_are_bounded() {
+        let mut r = TcpReassembler::new().with_resync(crate::sip::parser::starts_sip_message);
+        syn_at(&mut r, 1000);
+        for n in 0..5000 {
+            r.insert(&make_tcp_segment(
+                5060,
+                5061,
+                1002 + 2 * n,
+                default_tcp_flags(),
+                b"x",
+            ));
+            let (_, segments) = held(&r);
+            assert!(segments <= MAX_HELD_SEGMENTS, "{segments} segments held");
+        }
+    }
+
+    /// The same segment again replaces the held one and is counted once.
+    #[test]
+    fn a_repeated_segment_behind_a_hole_is_counted_once() {
+        let mut r = TcpReassembler::new();
+        syn_at(&mut r, 1000);
+        for _ in 0..100 {
+            r.insert(&make_tcp_segment(
+                5060,
+                5061,
+                2000,
+                default_tcp_flags(),
+                &[b'x'; 1000],
+            ));
+        }
+        assert_eq!(held(&r), (1000, 1), "bytes and segments of one segment");
     }
 
     fn syn_at(r: &mut TcpReassembler, seq: u32) {
@@ -1790,6 +1980,62 @@ mod tests {
 
         // Entry should be dropped
         assert!(r.is_empty());
+        Ok(())
+    }
+
+    /// Fragments that carry nothing are counted and never held, and a datagram
+    /// whose last fragment is one of them still completes.
+    #[test]
+    fn empty_fragments_are_not_stored() -> Result<(), TestError> {
+        let mut r = FragmentReassembler::new();
+        let src = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let dst = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let empty = InputLimit::EmptyIpFragments.counted_during(|| {
+            for n in 0..20_000_u32 {
+                let offset = u16::try_from(n % 8000).unwrap_or(0);
+                assert!(
+                    r.insert(&make_fragment(src, dst, 93, offset, true, &[]))
+                        .is_none(),
+                    "an empty fragment completes nothing"
+                );
+            }
+        });
+        assert_eq!(empty, 20_000, "each empty fragment is counted");
+        assert!(r.is_empty(), "nothing to hold");
+
+        assert!(
+            r.insert(&make_fragment(src, dst, 94, 0, true, &[0xAA; 16]))
+                .is_none(),
+            "the end is still to come"
+        );
+        let whole = r
+            .insert(&make_fragment(src, dst, 94, 2, false, &[]))
+            .ok_or("the last fragment says the datagram ends at 16")?;
+        assert_eq!(whole, vec![0xAA; 16], "the data of the first fragment");
+        Ok(())
+    }
+
+    /// A datagram that comes in more pieces than any link cuts it into is
+    /// dropped, and counted as that.
+    #[test]
+    fn fragments_of_one_datagram_are_bounded() -> Result<(), TestError> {
+        let mut r = FragmentReassembler::new();
+        let src = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let dst = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let mut most = 0;
+        let dropped = InputLimit::IpFragments.counted_during(|| {
+            // One byte each, so none overlaps the next and none completes it.
+            for offset in 0..8000 {
+                let _ = r.insert(&make_fragment(src, dst, 95, offset, true, &[1]));
+                most = most.max(r.entries.values().map(|e| e.fragments.len()).sum());
+            }
+        });
+        assert_eq!(most, MAX_FRAGMENTS_PER_DATAGRAM, "full, and no further");
+        assert_eq!(
+            dropped,
+            8000 / (MAX_FRAGMENTS_PER_DATAGRAM as u64 + 1),
+            "each datagram past the limit is counted once"
+        );
         Ok(())
     }
 

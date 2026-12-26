@@ -21,9 +21,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parking_lot::RwLock;
 
 use crate::host_allowlist::{HostAllowlist, HostRejection};
+use crate::listener_drops::{Listener, Reason, note};
 use crate::output::prometheus::{PrometheusMetrics, format_metrics};
 use crate::rtp::stream_store::StreamStore;
 use crate::sip::dialog_store::DialogStore;
+use crate::timed_io::Socket;
 
 /// Default number of metrics connections handled concurrently. Beyond this,
 /// new connections are answered `503` and closed immediately, so a burst of
@@ -238,6 +240,7 @@ pub fn start_metrics_server(
                 // Refuse when at the concurrency cap so one slow client cannot
                 // monopolize the server and starve legitimate scrapes.
                 let Some(permit) = gate.try_acquire() else {
+                    note(Listener::Metrics, Reason::Full);
                     // Over HTTPS a plain-text 503 would be garbage to the
                     // client, and a handshake is the work being refused, so
                     // the connection is closed instead.
@@ -261,12 +264,14 @@ pub fn start_metrics_server(
                     .spawn(move || {
                         // permit is moved in and dropped when the handler ends.
                         let _permit = permit;
-                        // Set before the handshake, so a client that connects
-                        // and never speaks holds this one slot for 5 s at
-                        // most (slowloris defense), over HTTPS as over HTTP.
-                        let _ = stream.set_read_timeout(Some(CONNECTION_TIMEOUT));
-                        let _ = stream.set_write_timeout(Some(CONNECTION_TIMEOUT));
-                        let serve = |s: &mut dyn ReadWrite| {
+                        // Set before the handshake, so a client holds this
+                        // one slot for a bounded time however slowly it
+                        // speaks, over HTTPS as over HTTP.
+                        let mut stream = Socket {
+                            sock: stream,
+                            deadline: Some(std::time::Instant::now() + REQUEST_DEADLINE),
+                        };
+                        let serve = |s: &mut dyn Connection| {
                             handle_metrics_connection(
                                 s,
                                 &dialog_store,
@@ -291,13 +296,13 @@ pub fn start_metrics_server(
                         match tls {
                             None => {
                                 let after = serve(&mut stream);
-                                linger(&mut stream, after);
+                                linger(&mut stream.sock, after);
                             }
                             Some(config) => {
                                 let Ok(conn) = rustls::ServerConnection::new(config) else {
                                     return;
                                 };
-                                let peer = stream.peer_addr().ok().map(|a| a.ip());
+                                let peer = stream.sock.peer_addr().ok().map(|a| a.ip());
                                 let mut tls = rustls::StreamOwned::new(conn, stream);
                                 // The handshake runs here rather than inside
                                 // the first read, so a refused one is logged
@@ -307,6 +312,9 @@ pub fn start_metrics_server(
                                         Ok((0, 0)) => return,
                                         Ok(_) => {}
                                         Err(e) => {
+                                            if e.kind() == std::io::ErrorKind::TimedOut {
+                                                note(Listener::Metrics, Reason::Slow);
+                                            }
                                             let peer = peer.map_or_else(
                                                 || "an unknown peer".to_string(),
                                                 |ip| ip.to_string(),
@@ -323,7 +331,7 @@ pub fn start_metrics_server(
                                 let after = serve(&mut tls);
                                 tls.conn.send_close_notify();
                                 let _ = tls.flush();
-                                linger(&mut tls.sock, after);
+                                linger(&mut tls.sock.sock, after);
                             }
                         }
                     });
@@ -355,9 +363,16 @@ fn host_allowlist(bind: SocketAddr, extra_allowed_hosts: &[String]) -> Arc<HostA
     hosts
 }
 
-/// How long one metrics connection may wait on a read or a write, the TLS
-/// handshake included.
-const CONNECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long a client has for its TLS handshake and its request head
+/// together: three round trips, for which five seconds is generous. All the
+/// reads end by it. A limit on each read alone let a client that sent one
+/// byte every few seconds hold its slot for days.
+const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// How long a client has to take its whole answer. A scrape is some hundred
+/// kilobytes, and Prometheus itself gives up after ten seconds by default. A
+/// client that reads nothing holds a slot for this long.
+const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The most bytes of a request head, request line and header lines
 /// together, the endpoint reads. A scrape sends a few hundred. Without a
@@ -368,8 +383,22 @@ const MAX_REQUEST_HEAD_BYTES: u64 = 16 * 1024;
 
 /// A connection the handler reads a request from and writes a response to:
 /// the TCP stream itself, or a TLS stream over it.
-trait ReadWrite: Read + Write {}
-impl<T: Read + Write> ReadWrite for T {}
+trait Connection: Read + Write {
+    /// End every read and write by `deadline`.
+    fn end_by(&mut self, deadline: std::time::Instant);
+}
+
+impl Connection for Socket {
+    fn end_by(&mut self, deadline: std::time::Instant) {
+        self.deadline = Some(deadline);
+    }
+}
+
+impl Connection for rustls::StreamOwned<rustls::ServerConnection, Socket> {
+    fn end_by(&mut self, deadline: std::time::Instant) {
+        self.sock.end_by(deadline);
+    }
+}
 
 /// The HTTPS configuration `--metrics-tls-cert` / `--metrics-tls-key` ask
 /// for, or `None` for plain HTTP.
@@ -422,7 +451,17 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
          {body}",
         body.len(),
     );
-    let _ = stream.write_all(response.as_bytes());
+    send(stream, response.as_bytes());
+}
+
+/// Write `bytes`. A failure ends the connection and is not an error of the
+/// server's; a client that did not take them in time is counted.
+fn send(stream: &mut dyn Write, bytes: &[u8]) {
+    if let Err(e) = stream.write_all(bytes)
+        && e.kind() == std::io::ErrorKind::TimedOut
+    {
+        note(Listener::Metrics, Reason::Stalled);
+    }
 }
 
 /// Handle one metrics connection: parse the request line and headers, check
@@ -431,8 +470,8 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
 ///
 /// # Arguments
 ///
-/// * `stream` — The accepted connection, plain TCP or TLS over it, with its
-///   read and write timeouts already set.
+/// * `stream` — The accepted connection, plain TCP or TLS over it, with the
+///   deadline of its request already set.
 /// * `dialog_store` / `stream_store` — Stores snapshotted by
 ///   `collect_metrics` on a `/metrics` hit.
 /// * `hosts` — The `Host` allowlist, checked before anything else.
@@ -452,7 +491,7 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
 /// writes a 200/400/401/403/404 response. All I/O is best-effort; malformed
 /// requests simply end the connection.
 fn handle_metrics_connection(
-    stream: &mut dyn ReadWrite,
+    stream: &mut dyn Connection,
     dialog_store: &Arc<RwLock<DialogStore>>,
     stream_store: &Arc<RwLock<StreamStore>>,
     hosts: &HostAllowlist,
@@ -460,7 +499,12 @@ fn handle_metrics_connection(
     capture_meter: Option<&crate::capture::channel::CaptureMeter>,
 ) -> crate::early_answer::AfterAnswer {
     let request = read_request_head(stream);
+    if request.too_slow {
+        note(Listener::Metrics, Reason::Slow);
+        return crate::early_answer::AfterAnswer::Close;
+    }
     let after = request.after_answer();
+    stream.end_by(std::time::Instant::now() + ANSWER_DEADLINE);
     answer_metrics_request(
         stream,
         &request,
@@ -497,6 +541,8 @@ struct RequestHead {
     /// The head ran past [`MAX_REQUEST_HEAD_BYTES`] before its blank line;
     /// the rest of it was never read.
     too_large: bool,
+    /// The head was not whole at the deadline; it is not answered.
+    too_slow: bool,
 }
 
 impl RequestHead {
@@ -520,11 +566,12 @@ impl RequestHead {
 /// Read the request line and header lines from `stream`, up to the blank
 /// line and at most [`MAX_REQUEST_HEAD_BYTES`]. A read that fails ends the
 /// head where it stopped.
-fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
+fn read_request_head(stream: &mut dyn Connection) -> RequestHead {
     let mut head = RequestHead::default();
     let mut reader = BufReader::new(Read::take(&mut *stream, MAX_REQUEST_HEAD_BYTES));
     let mut request_line = String::new();
-    if reader.read_line(&mut request_line).is_err() {
+    if let Err(e) = reader.read_line(&mut request_line) {
+        head.too_slow = e.kind() == std::io::ErrorKind::TimedOut;
         return head;
     }
     head.line_read = true;
@@ -536,6 +583,10 @@ fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                head.too_slow = true;
+                break;
+            }
             Ok(0) | Err(_) => {
                 head.too_large = reader.get_ref().limit() == 0;
                 break;
@@ -572,7 +623,7 @@ fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
 /// Write the answer to `request`: 400 or 403 for a `Host` not on `hosts`,
 /// 401 without the credentials, the metrics on `/metrics`, else 404.
 fn answer_metrics_request(
-    stream: &mut dyn ReadWrite,
+    stream: &mut dyn Connection,
     request: &RequestHead,
     dialog_store: &Arc<RwLock<DialogStore>>,
     stream_store: &Arc<RwLock<StreamStore>>,
@@ -631,7 +682,7 @@ fn answer_metrics_request(
                 body.len(),
                 body
             );
-            let _ = stream.write_all(response.as_bytes());
+            send(stream, response.as_bytes());
             return;
         }
     }
@@ -648,7 +699,7 @@ fn answer_metrics_request(
             body.len(),
             body
         );
-        let _ = stream.write_all(response.as_bytes());
+        send(stream, response.as_bytes());
     } else {
         write_simple(stream, "404 Not Found", "404 Not Found\n");
     }
@@ -1149,6 +1200,66 @@ mod tests {
 
         let resp = http_request(addr, "GET /nope HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
         assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp:?}");
+        Ok(())
+    }
+
+    /// A client that sends its request a byte at a time loses its connection
+    /// at the deadline, over HTTPS as over HTTP, and the one place it held
+    /// goes to the next scrape.
+    #[test]
+    fn a_client_that_trickles_its_request_is_closed() -> Result<(), TestError> {
+        /// Bytes of the trickle, one each 200 ms: it ends by itself after
+        /// four deadlines.
+        const BYTES: usize = 100;
+        let dir = tempfile::tempdir()?;
+        let (cert, key) = crate::tls_files::self_signed_pair(dir.path())?;
+        let tls = metrics_tls_config(cert.to_str(), key.to_str())?;
+        // Over TLS the trickle is the start of a record that never ends.
+        let clients = [
+            (None, &b"GET /metrics HTTP/1.1\r\nX: "[..]),
+            (tls, b"\x16\x03\x01\x02\x00\x01"),
+        ]
+        .map(|(tls, start)| {
+            std::thread::spawn(move || -> Result<(usize, Option<String>), String> {
+                let plain = tls.is_none();
+                let (addr, _handle) = start_metrics_server(
+                    ephemeral(),
+                    Arc::new(RwLock::new(DialogStore::new(10, false))),
+                    Arc::new(RwLock::new(StreamStore::new(10))),
+                    on_loopback(),
+                    None,
+                    tls,
+                    1,
+                )
+                .map_err(|e| format!("server should bind: {e:?}"))?;
+                let mut slow = TcpStream::connect(addr).map_err(|e| e.to_string())?;
+                slow.write_all(start).map_err(|e| e.to_string())?;
+                let mut sent = 0;
+                while sent < BYTES && slow.write_all(b"x").is_ok() {
+                    sent += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                let next = plain
+                    .then(|| http_request(addr, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
+                    .transpose()
+                    .map_err(|e| e.to_string())?;
+                Ok((sent, next))
+            })
+        });
+        for client in clients {
+            let (sent, next) = client.join().map_err(|_| "the client's thread")??;
+            assert!(sent < BYTES, "the server took every byte");
+            if let Some(answer) = next {
+                assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+                assert!(
+                    answer.contains(
+                        "sipnab_listener_connections_dropped_total{listener=\"metrics\",\
+                         reason=\"slow\"}"
+                    ),
+                    "it is counted: {answer}"
+                );
+            }
+        }
         Ok(())
     }
 

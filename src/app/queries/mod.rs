@@ -241,7 +241,9 @@ pub fn render_answer<T: Serialize>(
     let json = match form {
         AnswerForm::Json => serde_json::to_string(answer),
         AnswerForm::JsonPretty => serde_json::to_string_pretty(answer),
-        AnswerForm::Table(format) => return Ok(text(format)),
+        AnswerForm::Table(format) => {
+            return Ok(crate::text::answer_text(&text(format)).into_owned());
+        }
     };
     json.map(|out| format!("{out}\n"))
         .map_err(|e| e.to_string())

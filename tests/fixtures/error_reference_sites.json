@@ -689,7 +689,7 @@
     },
     {
       "file": "src/app/journal_cli.rs",
-      "call": "stderr_line!(\"{text}\")",
+      "call": "stderr_line!(\"{line}\")",
       "count": 1,
       "carries": [],
       "why": "revert() text includes ActionError and JournalError Display from src/security/actions and src/journal, out of scope."

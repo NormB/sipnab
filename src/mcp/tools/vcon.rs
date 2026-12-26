@@ -426,6 +426,24 @@ pub struct VconDirectoryReportResponse {
     pub next_cursor: Option<String>,
 }
 
+/// Run `open`, which opens a container the caller sent, off the server's
+/// thread and with no `x5u` fetch: the container's author would choose where
+/// sipnab connects.
+///
+/// # Errors
+///
+/// `internal_error` (-32603) when `open` panicked.
+async fn open_offline<T: Send + 'static>(
+    open: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, rmcp::ErrorData> {
+    crate::output::vcon_analysis::off_the_server_thread(move || {
+        let _offline = crate::capture::vcon_input::offline();
+        open()
+    })
+    .await
+    .map_err(|e| rmcp::ErrorData::internal_error(format!("reading the container: {e}"), None))
+}
+
 #[tool_router(router = vcon_router, vis = "pub(crate)")]
 impl SipnabMcp {
     /// Rebuild and analyze a stored container the caller holds.
@@ -463,7 +481,6 @@ impl SipnabMcp {
         Parameters(params): Parameters<AnalyzeVconParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
         let limit = resolve_limit_with_cap(params.limit, self.row_cap);
-        let _offline = crate::capture::vcon_input::offline();
         let analysis = match (params.container, params.container_base64) {
             (Some(_), Some(_)) => {
                 return Err(errors::refuse(
@@ -480,16 +497,22 @@ impl SipnabMcp {
                      or `container_base64`: its bytes in base64",
                 ));
             }
-            (Some(container), None) => {
-                crate::output::vcon_analysis::analyze_container(&container, limit).map_err(|e| {
-                    errors::refuse_param(Reason::InvalidValue, "container", e.to_string())
-                })?
-            }
+            (Some(container), None) => open_offline(move || {
+                crate::output::vcon_analysis::analyze_container(&container, limit)
+            })
+            .await?
+            .map_err(|e| errors::refuse_param(Reason::InvalidValue, "container", e.to_string()))?,
             (None, Some(text)) => {
                 let bytes = decode_base64(&text)?;
-                crate::output::vcon_analysis::analyze_bytes(&bytes, limit).map_err(|e| {
-                    errors::refuse_param(Reason::InvalidValue, "container_base64", e.to_string())
-                })?
+                open_offline(move || crate::output::vcon_analysis::analyze_bytes(&bytes, limit))
+                    .await?
+                    .map_err(|e| {
+                        errors::refuse_param(
+                            Reason::InvalidValue,
+                            "container_base64",
+                            e.to_string(),
+                        )
+                    })?
             }
         };
         let value = serde_json::to_value(&analysis).map_err(|e| {
@@ -858,7 +881,6 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<ValidateVconParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        let _offline = crate::capture::vcon_input::offline();
         let response = match (params.call_id, params.container) {
             (Some(_), Some(_)) => {
                 return Err(errors::refuse(
@@ -911,10 +933,16 @@ impl SipnabMcp {
                 let bytes = serde_json::to_vec(&container).map_err(|e| {
                     rmcp::ErrorData::internal_error(format!("re-encoding the container: {e}"), None)
                 })?;
-                let answer =
-                    crate::output::query::vcon_validate::validate_bytes(&bytes).map_err(|e| {
-                        errors::refuse_param(Reason::InvalidValue, "container", e.to_string())
-                    })?;
+                let answer = open_offline(move || {
+                    crate::output::query::vcon_validate::validate_bytes(
+                        &bytes,
+                        crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES,
+                    )
+                })
+                .await?
+                .map_err(|e| {
+                    errors::refuse_param(Reason::InvalidValue, "container", e.to_string())
+                })?;
                 let row = |f: crate::output::query::vcon_validate::VconFinding| ValidationFinding {
                     instance_path: f.instance_path,
                     keyword: f.keyword,
@@ -3153,6 +3181,34 @@ mod tests {
         )?;
         assert_eq!(payload(&result)?, expected);
         assert_eq!(expected["dialogs"][0]["call_id"], "m1", "{expected}");
+        Ok(())
+    }
+
+    /// A small gzip that inflates past what a client may have sipnab open is
+    /// an unreadable container, and is not inflated further.
+    #[tokio::test]
+    async fn analyze_vcon_bounds_what_a_container_inflates_to() -> Result<(), TestError> {
+        use base64::Engine as _;
+        use std::io::Write as _;
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gzip.write_all(br#"{"vcon":"0.4.0","parties":[""#)?;
+        let len = usize::try_from(crate::capture::vcon_input::MAX_REQUEST_CONTAINER_BYTES)?;
+        gzip.write_all(&vec![b'a'; len])?;
+        gzip.write_all(br#""]}"#)?;
+        let result = empty_server()
+            .analyze_vcon(Parameters(AnalyzeVconParams {
+                container: None,
+                container_base64: Some(
+                    base64::engine::general_purpose::STANDARD.encode(gzip.finish()?),
+                ),
+                limit: None,
+            }))
+            .await
+            .map_err(|e| format!("an unreadable container is an answer: {e:?}"))?;
+        let answer = payload(&result)?;
+        assert_eq!(answer["verdict"], "unreadable", "{answer}");
+        let reason = answer["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("inflates to more than"), "{reason}");
         Ok(())
     }
 

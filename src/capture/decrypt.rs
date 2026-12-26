@@ -297,7 +297,7 @@ struct TlsSession {
     /// record. Keyed by address pair the inference is sound: both key guesses
     /// failing for A->B proves A->B's own number is past the window, whichever
     /// role turns out to be right. Two entries in practice, so a Vec beats a
-    /// map.
+    /// map; at most [`MAX_LOCKON_PAIRS`], the one raised longest ago first.
     lockon_floor: Vec<((IpAddr, IpAddr), u64)>,
     /// True when this session's own ClientHello was seen on the wire.
     ///
@@ -757,7 +757,7 @@ pub struct TlsDecryptor {
     /// SIP it could not read. See [`crate::capture::TlsDecryptReport`].
     app_data_records: u64,
     /// Lock-on trials left for this run. See [`LOCKON_TRIAL_BUDGET`].
-    lockon_budget: u64,
+    lockon_budget: LockonBudget,
     /// Widest sequence search any one record may drive, before the run budget.
     ///
     /// Configurable because the right answer is a property of the deployment,
@@ -931,7 +931,7 @@ impl TlsDecryptor {
             crypto,
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: keylog_path.map(|p| p.to_path_buf()),
             keylog_source,
@@ -2361,13 +2361,60 @@ const SEQ_LOCKON_WINDOW: u64 = crate::capture::TLS_SEQ_LOCKON_WINDOW;
 /// case a bounded one-off instead of a per-record cost across a large capture;
 /// once it is spent only [`SEQ_RESYNC_WINDOW`] is searched, which is what a
 /// run that has already locked on needs anyway.
-const LOCKON_TRIAL_BUDGET: u64 = 1 << 22;
+///
+/// Eight full windows, of which one address pair may spend half of what the
+/// others left ([`LockonBudget::allowance`]). Four windows are two for each of
+/// the two keys a record is tried under. Records no key opens are the normal
+/// case on a busy host, and anyone can send them past the capture point: with
+/// no share, one connection spent the whole run's allowance, and a later one
+/// that WOULD have locked on was left with only [`SEQ_RESYNC_WINDOW`].
+const LOCKON_TRIAL_BUDGET: u64 = 1 << 23;
 
-// Four full windows. It must exceed [`SEQ_LOCKON_WINDOW`] by a margin,
-// otherwise the first session offered a record it cannot open spends the
-// entire run's allowance and a later session that WOULD have locked on is left
-// with only [`SEQ_RESYNC_WINDOW`]. Keys belonging to some other connection are
-// the normal case on a busy host, not an exceptional one.
+/// Most address pairs whose spending [`LockonBudget`] remembers. The one that
+/// searched longest ago goes first, and starts again with a share of what is
+/// left by then.
+const MAX_LOCKON_SPENDERS: usize = 1024;
+
+/// Most wire directions one session keeps a lock-on floor for.
+///
+/// A session's own connection has two. Every other entry comes from a record
+/// its keys did not open, whose addresses the sender chose, and each record is
+/// looked up in the list.
+const MAX_LOCKON_PAIRS: usize = 64;
+
+/// The run's lock-on trials, and who spent them.
+struct LockonBudget {
+    /// Trials left of [`LOCKON_TRIAL_BUDGET`].
+    left: u64,
+    /// Trials spent by wire direction.
+    spent: crate::lru::LruMap<(IpAddr, IpAddr), u64>,
+}
+
+impl LockonBudget {
+    /// The whole budget, unspent.
+    fn new() -> Self {
+        Self {
+            left: LOCKON_TRIAL_BUDGET,
+            spent: crate::lru::LruMap::new(MAX_LOCKON_SPENDERS),
+        }
+    }
+
+    /// What `pair` may still spend: half of what the other pairs left, less
+    /// what it spent already.
+    fn allowance(&self, pair: (IpAddr, IpAddr)) -> u64 {
+        let spent = self.spent.peek(&pair).copied().unwrap_or(0);
+        (self.left.saturating_add(spent) / 2)
+            .saturating_sub(spent)
+            .min(self.left)
+    }
+
+    /// Take `trials` made on a record of `pair`.
+    fn charge(&mut self, pair: (IpAddr, IpAddr), trials: u64) {
+        self.left = self.left.saturating_sub(trials);
+        let spent = self.spent.get_or_insert_with(pair, || 0);
+        *spent = spent.saturating_add(trials);
+    }
+}
 
 /// Try to decrypt a record using a specific session's keys.
 ///
@@ -2384,7 +2431,7 @@ const LOCKON_TRIAL_BUDGET: u64 = 1 << 22;
 /// are consulted at all.
 struct LockOn<'a> {
     /// The run's remaining allowance for searching an unestablished sequence.
-    budget: &'a mut u64,
+    budget: &'a mut LockonBudget,
     /// Ceiling on how far forward one record may search.
     window: u64,
     /// True when this is a replay of a record held from before its keys
@@ -2461,7 +2508,8 @@ fn try_decrypt_with_session(
         // floor earlier failures established for THIS wire direction, not the
         // role's counter — see `lockon_floor`.
         let seq = if locked { seq } else { pair_floor };
-        let window = sequence_search_window(replay, locked, record_window, *lockon_budget);
+        let allowance = lockon_budget.allowance(pair);
+        let window = sequence_search_window(replay, locked, record_window, allowance);
 
         let mut trials = 0u64;
         // The floor is a conclusion from records that failed, and in TLS 1.3 a
@@ -2475,7 +2523,7 @@ fn try_decrypt_with_session(
                 record,
                 is_client_to_server,
                 0,
-                SEQ_RESYNC_WINDOW.min(seq - 1).min(*lockon_budget),
+                SEQ_RESYNC_WINDOW.min(seq - 1).min(allowance),
                 &mut trials,
             )
         } else {
@@ -2492,7 +2540,7 @@ fn try_decrypt_with_session(
             )
         });
         if !locked && !replay {
-            *lockon_budget = lockon_budget.saturating_sub(trials);
+            lockon_budget.charge(pair, trials);
             if decrypted.is_none() {
                 // Only a direction still guessing escalates. A failure here is
                 // the evidence that the next search should be wider, and it is
@@ -2655,10 +2703,17 @@ impl TlsSession {
     /// direction gives the two key guesses different spans.
     fn raise_lockon_floor(&mut self, pair: (IpAddr, IpAddr), floor: u64) {
         self.lockon_attempts = self.lockon_attempts.saturating_add(1);
-        match self.lockon_floor.iter_mut().find(|(p, _)| *p == pair) {
-            Some((_, existing)) => *existing = (*existing).max(floor),
-            None => self.lockon_floor.push((pair, floor)),
-        }
+        let floor = match self.lockon_floor.iter().position(|(p, _)| *p == pair) {
+            Some(at) => self.lockon_floor.remove(at).1.max(floor),
+            None => {
+                if self.lockon_floor.len() >= MAX_LOCKON_PAIRS {
+                    self.lockon_floor.remove(0);
+                    super::input_limits::InputLimit::TlsLockonPairs.note(1);
+                }
+                floor
+            }
+        };
+        self.lockon_floor.push((pair, floor));
     }
 
     /// The next expected sequence number of one direction (`true` is
@@ -3183,7 +3238,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -3236,7 +3291,7 @@ mod tests {
 
         let mut d = TlsDecryptor {
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog: keylog_of(vec![
                 KeyLogEntry {
@@ -3316,7 +3371,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -3368,7 +3423,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -3438,7 +3493,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -3505,7 +3560,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -5054,7 +5109,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -5114,7 +5169,7 @@ mod tests {
             }),
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -5190,7 +5245,7 @@ mod tests {
             crypto,
             decrypted_count: 0,
             app_data_records: 0,
-            lockon_budget: LOCKON_TRIAL_BUDGET,
+            lockon_budget: LockonBudget::new(),
             lockon_window: SEQ_LOCKON_WINDOW,
             keylog_path: None,
             keylog_source: None,
@@ -6520,9 +6575,70 @@ mod tests {
         assert!(d.try_decrypt(&far, client, server).is_none());
 
         assert!(
-            d.lockon_budget < LOCKON_TRIAL_BUDGET,
+            d.lockon_budget.left < LOCKON_TRIAL_BUDGET,
             "the trials just spent must be charged: budget still {}",
-            d.lockon_budget
+            d.lockon_budget.left
+        );
+        Ok(())
+    }
+
+    /// Records no key opens, from ever new addresses, fill a session's list of
+    /// floors to its limit and no further, and the floors raised last stay.
+    #[test]
+    fn lockon_floor_is_bounded_across_address_pairs() -> Result<(), TestError> {
+        use crate::capture::input_limits::InputLimit;
+
+        let (mut d, key, iv) = tls13_decryptor_and_client_keys()?;
+        d.set_lockon_window(4);
+        let server: IpAddr = "10.0.0.2".parse()?;
+        let far = seal_tls13_record(&key, &iv, 900_000, b"OPTIONS sip:x@y SIP/2.0\r\n\r\n")?;
+        let pairs: u16 = 2000;
+        let host = |n: u16| {
+            let [high, low] = n.to_be_bytes();
+            IpAddr::from([198, 18, high, low])
+        };
+        let forgotten = InputLimit::TlsLockonPairs.counted_during(|| {
+            for n in 0..pairs {
+                assert!(
+                    d.try_decrypt(&far, host(n), server).is_none(),
+                    "no key opens a record this far on"
+                );
+            }
+        });
+        let session = d.sessions.values().next().ok_or("a session must exist")?;
+        assert_eq!(
+            session.lockon_floor.len(),
+            MAX_LOCKON_PAIRS,
+            "full, and no further"
+        );
+        assert_eq!(
+            forgotten,
+            u64::from(pairs) - MAX_LOCKON_PAIRS as u64,
+            "each pair past the limit is counted"
+        );
+        assert!(
+            session.lockon_floor_for((host(pairs - 1), server)) > 0,
+            "the newest pair is held"
+        );
+        Ok(())
+    }
+
+    /// One connection no key opens leaves the run enough trials for another
+    /// to find its place in the record stream.
+    #[test]
+    fn one_address_pair_does_not_spend_every_lockon_trial() -> Result<(), TestError> {
+        let mut budget = LockonBudget::new();
+        let stray = ("198.18.0.1".parse()?, "198.18.0.2".parse()?);
+        let own: (IpAddr, IpAddr) = ("10.0.0.1".parse()?, "10.0.0.2".parse()?);
+        for _ in 0..100 {
+            let spend = budget.allowance(stray).min(SEQ_LOCKON_WINDOW);
+            budget.charge(stray, spend);
+        }
+        assert_eq!(budget.allowance(stray), 0, "its share is spent");
+        assert!(
+            budget.allowance(own) >= 2 * SEQ_LOCKON_WINDOW,
+            "a full window for each of the two keys is left: {}",
+            budget.allowance(own)
         );
         Ok(())
     }

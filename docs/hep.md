@@ -377,6 +377,14 @@ The start of the run names the transport, as in `HEP listener started on
   they work over UDP only.
 - TLS proves the path is private, not who the sender is: sipnab asks senders
   for no certificate. Keep `--hep-allow`, a key, or both.
+- A TCP or TLS listener serves 256 connections at once. At most 128 from one
+  address may have delivered no accepted packet. At either limit, a new
+  connection takes the place of one that is 30 seconds old and has delivered
+  no accepted packet. sipnab closes the oldest of the address that holds the
+  most of them. When there is none, sipnab refuses the new one. A sender that
+  is quiet from its start keeps its connection while there is room. Hosts that
+  open new connections all the time can still keep the listener full, so list
+  your senders with `--hep-allow`.
 - Under the default TLS profile, `hybrid`, the key exchange prefers the
   hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical
