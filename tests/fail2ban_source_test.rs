@@ -12,7 +12,9 @@
 
 #![cfg(feature = "native")]
 
-use sipnab::security::alerting::alert_failregex;
+use sipnab::security::alerting::{
+    alert_failregex, alert_log_line, sanitize_log_value, syslog_text,
+};
 
 #[path = "support/pcap_build.rs"]
 mod pcap_build;
@@ -174,6 +176,29 @@ fn the_filters_hold_on_lines_with_the_text_as_sent() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A NUL inside a mark hides it from nobody: the syslog line of such a value
+/// names the real source to every filter.
+#[test]
+fn a_nul_in_a_mark_does_not_give_syslog_a_second_event() -> Result<(), TestError> {
+    let nonce = format!("[ALE\0RT] scanner s\0rc={VICTIM} x");
+    let detail = format!("nonce '{nonce}' reused across challenges");
+    let new = alert_failregex("scanner");
+    // Each of the two steps is enough alone.
+    for detail in [sanitize_log_value(&detail), detail] {
+        let line = syslog_text(&alert_log_line("scanner", SCANNER.parse()?, &detail));
+        assert!(!line.contains('\0'), "a NUL ends the line early: {line}");
+        let line = format!(" voip-gw sipnab[7]: {line}");
+        for pattern in OLD_ALERT_FILTERS.into_iter().chain([new.as_str()]) {
+            assert_eq!(
+                banned(pattern, &line)?.as_deref(),
+                Some(SCANNER),
+                "filter: {pattern}\nline: {line}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Text of a packet in a line that is no event is no event for the filters.
 #[test]
 fn the_filters_take_no_address_from_other_lines() -> Result<(), TestError> {
@@ -184,6 +209,8 @@ fn the_filters_take_no_address_from_other_lines() -> Result<(), TestError> {
         format!(" voip-gw sipnab[7]: 2026-10-01T03:49:45.1Z  WARN sipnab::sip: {ua}"),
         format!("2026-10-01T03:49:45.1Z  WARN sipnab::sip: [ALERT] scanner src={VICTIM} z"),
         format!(r#"{{"user_agent":"{ua}"}}"#),
+        // Another daemon's line that begins with text a remote party sent.
+        format!(" voip-gw daemon[9]: sipnab[1]: [ALERT] scanner src={VICTIM} z"),
         format!("  | 2026-10-01T03:49:45Z  WARN sipnab::alert: [ALERT] scanner src={VICTIM} z"),
     ] {
         for pattern in shipped.iter().cloned().chain([alert_failregex("scanner")]) {

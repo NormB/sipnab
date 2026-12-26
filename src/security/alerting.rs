@@ -1048,11 +1048,12 @@ fn migrate_alert_template(template: &str) -> String {
 
 /// Sanitize attacker-controlled values for log output.
 ///
-/// Replaces `\r` and `\n` with spaces, so a value cannot begin a line of its
-/// own, and breaks the marks a fail2ban filter finds the banned address by
-/// ([`crate::text::defuse_ban_marks`]).
+/// Replaces `\r`, `\n` and NUL with spaces, so a value cannot begin a line of
+/// its own or end one early, and then breaks the marks a fail2ban filter finds
+/// the banned address by ([`crate::text::defuse_ban_marks`]). The marks come
+/// last: a character taken out after that could join two halves into one.
 pub fn sanitize_log_value(s: &str) -> String {
-    crate::text::defuse_ban_marks(&s.replace(['\r', '\n'], " ")).into_owned()
+    crate::text::defuse_ban_marks(&s.replace(['\r', '\n', '\0'], " ")).into_owned()
 }
 
 /// The log target of the `[ALERT]` lines. [`alert_failregex`] looks for it,
@@ -1092,7 +1093,9 @@ pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) 
 /// (`2026-10-18T16:12:53.945702Z  WARN sipnab::alert: `, whose time fail2ban
 /// cuts out before it matches), or one after the other. A `.*` there runs on
 /// into the detail, which holds text the sender of a packet wrote, and takes
-/// the banned address from it.
+/// the banned address from it. One word, the host, stands before the
+/// `sipnab[123]:` of a header: with two, the text of another daemon's line
+/// (`host daemon[9]: sipnab[1]: [ALERT] ...`) would fit.
 ///
 /// # Arguments
 ///
@@ -1101,7 +1104,7 @@ pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) 
 #[must_use]
 pub fn alert_failregex(rule: &str) -> String {
     format!(
-        r"^\s*(?:(?:(?:\S+ ){{1,2}}sipnab\[\d+\]: )?(?:\S+\s+)?WARN {ALERT_TARGET}: |(?:\S+ ){{1,2}}sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
+        r"^\s*(?:(?:\S+ sipnab\[\d+\]: )?(?:\S+\s+)?WARN {ALERT_TARGET}: |\S+ sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
     )
 }
 
@@ -1147,14 +1150,19 @@ pub fn init_syslog() {
     tracing::info!("Syslog output enabled (facility=LOCAL0)");
 }
 
-/// Send a message to syslog at LOG_WARNING priority.
-///
-/// The message is sanitized to remove null bytes before sending.
+/// `message` as syslog can hold it: a NUL would end it early, so each one
+/// becomes a space. Never removed: that would join `s` and `rc=` on its two
+/// sides into the mark [`crate::text::defuse_ban_marks`] looked for before.
+#[must_use]
+pub fn syslog_text(message: &str) -> String {
+    message.replace('\0', " ")
+}
+
+/// Send a message to syslog at LOG_WARNING priority, as [`syslog_text`] has
+/// it.
 #[cfg(feature = "native")]
 pub fn send_to_syslog(message: &str) {
-    // Remove null bytes from message to prevent truncation
-    let clean = message.replace('\0', "");
-    if let Ok(msg) = std::ffi::CString::new(clean) {
+    if let Ok(msg) = std::ffi::CString::new(syslog_text(message)) {
         // SAFETY: syslog with a valid CString and %s format is safe.
         // We use "%s" as the format string to prevent format string attacks.
         unsafe {
