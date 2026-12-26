@@ -373,7 +373,7 @@ console_error_panic_hook = { version = "0.1", optional = true }
 # that malloc/free cost vs the system allocator. Native targets only — WASM keeps
 # its own allocator.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 
 [dev-dependencies]
 # The writer of the oldest sealed file format, which the tests of reading one
