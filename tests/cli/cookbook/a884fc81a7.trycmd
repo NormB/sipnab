@@ -1,5 +1,6 @@
 ```
 $ sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --export-vcon-when 'response_code >= 400' --export-vcon-dir a884fc81a7/vcons --redact --redact-map a884fc81a7/redact-map.json --redact-keep-prefix 3 --vcon-max-inline-media 2
+--redact changes only the vCon files this run writes. These options still give the real numbers, names and addresses: the text of each message on standard output (--no-cli-print turns it off)
 14:52:59.666 10.0.2.20:5060 -> 10.0.2.15:5060 INVITE (SDP) UDP
 INVITE sip:test@10.0.2.15:5060 SIP/2.0
 Via: SIP/2.0/UDP 10.0.2.20:5060;branch=z9hG4bK-1966-1-0

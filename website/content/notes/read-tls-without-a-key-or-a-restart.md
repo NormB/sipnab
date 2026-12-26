@@ -103,9 +103,7 @@ wolfSSL     17433084     1  /proc/982702/root/usr/lib/libwolfssl.so.42.2.0
    When sipnab finds nothing, it prints this and exits with code 1:
 
 ```text
-No TLS library is mapped by any process sipnab can see.
-Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read
-/proc/<pid>/maps — try again as root.
+No TLS library is mapped by any process sipnab can see. Either nothing here uses OpenSSL or wolfSSL, or sipnab cannot read /proc/<pid>/maps — try again as root.
 ```
 
    A run without root sees only its own processes. So run this as root before

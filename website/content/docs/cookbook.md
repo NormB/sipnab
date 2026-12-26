@@ -3372,6 +3372,8 @@ Or export those dialogs with the identifiers taken out.
 sipnab -N -I capture.pcap --export-vcon-when "from.user == '1001'" --export-vcon-dir ./out --redact
 ```
 
+`-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off.
+
 **What to look for:**
 
 - Read the output back before you send it.
@@ -4390,6 +4392,8 @@ This run does three more things:
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "response_code >= 400" --export-vcon-dir ./vcons --redact --redact-map ./redact-map.json --redact-keep-prefix 3 --vcon-max-inline-media 2
 ```
+
+Only the containers change. `-N` still prints each message with its real values, and the first line on standard error says so. Add `--no-cli-print` to turn that text off. The first command prints no messages, because `--vcon-digest` takes their place.
 
 `--vcon-digest` prints one `sha256sum`-format line per container written to `--export-vcon-dir`.
 Against [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap), the first command above prints one line for each of its four failed calls:

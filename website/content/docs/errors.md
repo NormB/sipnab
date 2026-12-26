@@ -3422,7 +3422,7 @@ sipnab could not set up HTTPS for the metrics endpoint. `{e:#}` gives the reason
 
 ### `server error: {0}`
 
-The REST API server (`--api`) could not start, or stopped with an error.
+The REST API server (`--api`) could not start.
 
 - `{0}` says why:
   - sipnab could not bind the address;
@@ -3431,7 +3431,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
   - the bind is not loopback, and no `--api-key` or `--api-signing-key` exists;
   - sipnab could not set up the listener.
 - At startup this stops the run before the TUI or capture begins.
-- After startup, sipnab logs the error as `API server error:` followed by the reason. The API stops serving.
+- After startup, a connection that the system does not hand over, for example because no file descriptor is free, does not stop the API. sipnab logs `listener: accept failed:` with the reason and tries again in a second.
 
 **What to do:** Act on the reason in `{0}`:
 
@@ -3440,7 +3440,7 @@ The REST API server (`--api`) could not start, or stopped with an error.
 - bind `127.0.0.1`;
 - or, for a bind that is not loopback, configure `--api-key` (`SIPNAB_API_KEY`) or `--api-signing-key` (`SIPNAB_API_SIGNING_KEY`).
 
-**Exit code:** 2 at startup. None for an error after startup: sipnab logs it, and the run continues.
+**Exit code:** 2.
 
 ### `{name} server error: {e}`
 
