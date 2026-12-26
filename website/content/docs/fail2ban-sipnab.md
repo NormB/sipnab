@@ -195,6 +195,11 @@ sudo curl -fsSL "https://raw.githubusercontent.com/NormB/sipnab/v$V/contrib/fail
 cat /etc/fail2ban/jail.d/sipnab.conf
 ```
 
+From 0.6.2, the filter takes the address only from sipnab's own part of the
+line. With the filter of 0.6.1 or older, the text of a `User-Agent` could name
+the address to ban. So fetch the filter again when you update sipnab from such
+a version.
+
 The jail is `sipnab-scanner`.
 
 - It reads `/var/log/sipnab.log`.

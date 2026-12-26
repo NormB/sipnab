@@ -48,6 +48,10 @@ fn sanitize_log_value(s: &str) -> String {
 /// feeds a ban decision. Escaping `\` and `"` inside the quotes closes the
 /// quoted form against the same trick.
 ///
+/// A fail2ban filter is a regular expression and knows no quotes, so the
+/// value also cannot hold the marks such a filter finds an address by
+/// ([`crate::text::defuse_ban_marks`]).
+///
 /// This follows the Apache combined-log convention — quoted User-Agent, bare
 /// `-` for absent — so the shape is already familiar to anyone writing filters.
 pub fn render_absent(v: Option<&str>) -> String {
@@ -56,7 +60,7 @@ pub fn render_absent(v: Option<&str>) -> String {
             let escaped = sanitize_log_value(s)
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"");
-            format!("\"{escaped}\"")
+            format!("\"{}\"", crate::text::defuse_ban_marks(&escaped))
         }
         None => ABSENT.to_string(),
     }

@@ -184,7 +184,7 @@ Two tiers, and the boundary is not about detector confidence. It is about
 ### Tier 1 — alert a human. The default for everything.
 
 Every detection reaches `tracing::warn!` under the `sipnab::alert` target
-([`alerting.rs:764-768`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L764-L768)<!-- "tracing::warn!( target: "sipnab::alert", alert_type, %src_ip, %sanitized_detail," -->), optionally a JSON line on
+([`alerting.rs:764-768`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L764-L768)<!-- "tracing::warn!( target: ALERT_TARGET, alert_type, %src_ip, %sanitized_detail," -->), optionally a JSON line on
 stderr, optionally syslog, and the in-memory findings ring buffer
 (`DEFAULT_FINDINGS_HISTORY = 1000`, [`alerting.rs:274`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L274)<!-- "pub const DEFAULT_FINDINGS_HISTORY: usize = 1000;" -->).
 Being wrong here costs a log line.

@@ -421,14 +421,15 @@ pub fn stderr_log_color() -> bool {
 /// * `filter` — which events reach stderr.
 ///
 /// A log line may quote captured text, so it is written as a terminal may
-/// show it (`LogStderr`).
+/// show it, and so that the text cannot pass for an event of its own
+/// (`LogStderr`).
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stderr_log_subscriber(
     filter: tracing_subscriber::EnvFilter,
 ) -> impl tracing::Subscriber + Send + Sync + 'static {
     tracing_subscriber::fmt()
         .with_env_filter(filter)
-        .with_writer(|| LogStderr(std::io::stderr()))
+        .with_writer(LogToStderr)
         // Color only on a terminal with NO_COLOR unset. The subscriber's own
         // default reads NO_COLOR alone, so journald, `docker logs` and a pipe
         // stored the escape sequences.
@@ -439,27 +440,58 @@ pub(crate) fn stderr_log_subscriber(
         .finish()
 }
 
-/// Standard error for log lines, each written as a terminal may show it. The
-/// subscriber writes an ESC inside a value as text, and leaves a CR, BEL's
-/// neighbors SO and SI, and the bidi controls as they are.
+/// Makes the [`LogStderr`] of each log event.
 #[cfg(not(target_arch = "wasm32"))]
-struct LogStderr<W>(W);
+struct LogToStderr;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogToStderr {
+    type Writer = LogStderr<std::io::Stderr>;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LogStderr {
+            to: std::io::stderr(),
+            alert: false,
+        }
+    }
+
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> Self::Writer {
+        LogStderr {
+            to: std::io::stderr(),
+            alert: meta.target() == crate::security::alerting::ALERT_TARGET,
+        }
+    }
+}
+
+/// Standard error for one log event, written as a terminal may show it and as
+/// one event (`crate::text::one_log_event`). The subscriber writes an ESC
+/// inside a value as text, and leaves a CR, BEL's neighbors SO and SI, the
+/// bidi controls and line ends as they are.
+#[cfg(not(target_arch = "wasm32"))]
+struct LogStderr<W> {
+    /// Where the event goes.
+    to: W,
+    /// Whether it is one of sipnab's alerts, by its target.
+    alert: bool,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<W: Write> Write for LogStderr<W> {
     /// Takes all of `buf`: the subscriber hands over one whole line at once.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match std::str::from_utf8(buf) {
-            Ok(line) => self
-                .0
-                .write_all(crate::text::terminal_log(line).as_bytes())?,
-            Err(_) => self.0.write_all(buf)?,
+            Ok(event) => {
+                let event = crate::text::terminal_log(event);
+                self.to
+                    .write_all(crate::text::one_log_event(&event, self.alert).as_bytes())?;
+            }
+            Err(_) => self.to.write_all(buf)?,
         }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        self.to.flush()
     }
 }
 

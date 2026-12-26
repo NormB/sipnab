@@ -552,7 +552,7 @@ default and a test pins that it stays off
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
-`render_absent` ([`fail2ban.rs:52`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L52)<!-- "/// `-` for absent" -->) quotes and
+`render_absent` ([`fail2ban.rs:56`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L56)<!-- "/// `-` for absent" -->) quotes and
 escapes every attacker-controlled field, and its doc comment records the exact
 attack it closes: a `User-Agent` of `evil method=REGISTER src=1.2.3.4` produced a
 line with *"two `src=` values, one of them attacker-chosen, in the output that
@@ -608,7 +608,7 @@ whether the ban it asked for happened.
 
 Nothing persists. `fail2ban.rs`'s own doc says *"the caller is responsible for
 emitting it — nothing is written here"*
-([`fail2ban.rs:101-102`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L101-L102)<!-- "/// The formatted log line (local-time timestamp); the" -->); the alert engine's
+([`fail2ban.rs:105-106`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L105-L106)<!-- "/// The formatted log line (local-time timestamp); the" -->); the alert engine's
 findings ring buffer is annotated *"In-memory only"*
 ([`alerting.rs:393`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L393)<!-- "#[derive(Debug, Clone, serde::Serialize)]" -->) and holds the *alert*, not
 the *action* — a `Finding` has no field saying whether a kill went out. The only

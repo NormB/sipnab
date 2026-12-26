@@ -201,6 +201,55 @@ pub(crate) fn terminal_log(s: &str) -> std::borrow::Cow<'_, str> {
     Layout::Log.show(s)
 }
 
+/// What begins sipnab's own alert line, and what an alert filter looks for.
+pub const ALERT_MARK: &str = "[ALERT]";
+
+/// `s` with a backslash put into each `src=` and [`ALERT_MARK`], so that text
+/// a sender wrote cannot name the address a log filter bans.
+///
+/// A filter finds the source of an event by these marks, and one whose
+/// pattern begins with a greedy `^.*`, as sipnab's own did up to 0.6.1, takes
+/// the LAST place that fits: a `User-Agent` holding a second event chose the
+/// address. A reader that knows backslash escapes reads the text as sent.
+/// Borrowed when there is nothing to change, as in ordinary text.
+#[must_use]
+pub fn defuse_ban_marks(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains("src=") && !s.contains(ALERT_MARK) {
+        return s.into();
+    }
+    s.replace("src=", r"src\=")
+        .replace(ALERT_MARK, r"[ALERT\]")
+        .into()
+}
+
+/// One log event as it is written: each further line of it begins with
+/// `  | `, and only an `alert` keeps an [`ALERT_MARK`].
+///
+/// An event may quote text of others. A line end in it must not begin a line
+/// that reads as an event of its own, and in an event that is no alert the
+/// mark can only have come from such text.
+///
+/// # Arguments
+///
+/// * `event` — the whole event, with its line end.
+/// * `alert` — whether it is one of sipnab's alerts.
+#[cfg(feature = "native")]
+pub(crate) fn one_log_event(event: &str, alert: bool) -> std::borrow::Cow<'_, str> {
+    let (body, end) = event
+        .strip_suffix('\n')
+        .map_or((event, ""), |body| (body, "\n"));
+    let marked = !alert && body.contains(ALERT_MARK);
+    if !marked && !body.contains('\n') {
+        return event.into();
+    }
+    let mut out = body.replace('\n', "\n  | ");
+    if marked {
+        out = out.replace(ALERT_MARK, r"[ALERT\]");
+    }
+    out.push_str(end);
+    out.into()
+}
+
 /// `bytes` as lowercase hexadecimal, two digits a byte.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -277,6 +326,44 @@ mod terminal_text_tests {
                 assert_eq!(terminal_block(&text), "é\u{FFFD}x", "{c:?}");
             }
         }
+    }
+
+    /// Text that names a source or an alert is changed, other text is not
+    /// even copied.
+    #[test]
+    fn ban_marks_in_text_are_defused() {
+        assert_eq!(
+            defuse_ban_marks("a [ALERT] scanner src=192.0.2.200 b"),
+            r"a [ALERT\] scanner src\=192.0.2.200 b",
+            "both marks are broken"
+        );
+        assert!(
+            matches!(
+                defuse_ban_marks("Asterisk PBX 20.1 (dst=1)"),
+                Cow::Borrowed(_)
+            ),
+            "ordinary text was copied"
+        );
+    }
+
+    /// A line end in an event begins no event of its own, and only an alert
+    /// has the alert mark.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_log_event_cannot_hold_another_one() {
+        assert_eq!(
+            one_log_event(
+                "WARN sipnab::x: a\nWARN sipnab::alert: [ALERT] scanner src=192.0.2.200 b\n",
+                false
+            ),
+            "WARN sipnab::x: a\n  | WARN sipnab::alert: [ALERT\\] scanner src=192.0.2.200 b\n",
+            "the second line is marked as a part of the first"
+        );
+        let alert = "WARN sipnab::alert: [ALERT] scanner src=198.51.100.7 d\n";
+        assert!(
+            matches!(one_log_event(alert, true), Cow::Borrowed(line) if line == alert),
+            "an alert is written as it is"
+        );
     }
 
     /// A CR is kept before an LF only, one at the very end included.

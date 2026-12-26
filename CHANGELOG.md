@@ -91,6 +91,12 @@ entry that carries them.
   - Was: the sum of size and padding could wrap around, and sipnab read the data of the member as further headers.
   - Effect: sipnab reports the header as damaged and reads no further.
   - Docs: [Read captures from archives](docs/archives.md)
+- **A `User-Agent` could choose the address that fail2ban bans.**
+  - Was: the filters from sipnab began with `^.*`, so a sender could write a second event into a header and have another address banned.
+  - Effect: the filters accept only what sipnab writes before an event, and captured text cannot hold `src=` or `[ALERT]` in these lines.
+  - Do: replace your installed filter file, generate those from `--recommend-block` or MCP again, and look for wrong bans.
+  - Limit: a further line of one log message now begins with `|`.
+  - Docs: [Install sipnab's filter and jail](docs/fail2ban-sipnab.md#install-sipnabs-filter-and-jail)
 - **The `--redact` message names every output that gives the real values.**
   - Was: it left out the text that `-N` prints by default, `--analyze`, `--lint`, the hook commands, the alert channels and others.
   - Do: add `--no-cli-print` to a run whose standard output you send to somebody.

@@ -762,7 +762,7 @@ impl AlertEngine {
         // (stderr by default). Phase 8.0b: bare eprintln! would corrupt
         // stdio MCP if it ever fired during a session.
         tracing::warn!(
-            target: "sipnab::alert",
+            target: ALERT_TARGET,
             alert_type, %src_ip, %sanitized_detail,
             "{}", alert_log_line(alert_type, src_ip, &sanitized_detail)
         );
@@ -1046,12 +1046,18 @@ fn migrate_alert_template(template: &str) -> String {
     crate::security::exec_placeholders::quote_placeholders(template, ALERT_PLACEHOLDERS)
 }
 
-/// Sanitize attacker-controlled values for log output (CRLF injection prevention).
+/// Sanitize attacker-controlled values for log output.
 ///
-/// Replaces `\r` and `\n` with spaces to prevent log injection attacks.
+/// Replaces `\r` and `\n` with spaces, so a value cannot begin a line of its
+/// own, and breaks the marks a fail2ban filter finds the banned address by
+/// ([`crate::text::defuse_ban_marks`]).
 pub fn sanitize_log_value(s: &str) -> String {
-    s.replace(['\r', '\n'], " ")
+    crate::text::defuse_ban_marks(&s.replace(['\r', '\n'], " ")).into_owned()
 }
+
+/// The log target of the `[ALERT]` lines. [`alert_failregex`] looks for it,
+/// and the log writer lets no other target write the mark.
+pub const ALERT_TARGET: &str = "sipnab::alert";
 
 /// The one spelling of the human `[ALERT]` line.
 ///
@@ -1073,7 +1079,30 @@ pub fn sanitize_log_value(s: &str) -> String {
 ///   that forgot.
 #[must_use]
 pub fn alert_log_line(alert_type: &str, src_ip: std::net::IpAddr, detail: &str) -> String {
-    format!("[ALERT] {alert_type} src={src_ip} {detail}")
+    format!(
+        "{} {alert_type} src={src_ip} {detail}",
+        crate::text::ALERT_MARK
+    )
+}
+
+/// The fail2ban `failregex` that matches [`alert_log_line`] for `rule`.
+///
+/// It spells out all that may stand before the alert: a syslog or journal
+/// header (`host sipnab[123]: `), the head of a log line on standard error
+/// (`2026-10-18T16:12:53.945702Z  WARN sipnab::alert: `, whose time fail2ban
+/// cuts out before it matches), or one after the other. A `.*` there runs on
+/// into the detail, which holds text the sender of a packet wrote, and takes
+/// the banned address from it.
+///
+/// # Arguments
+///
+/// * `rule` — the rule name, or an alternation of rule names in a group. The
+///   caller has checked that each is a bare identifier.
+#[must_use]
+pub fn alert_failregex(rule: &str) -> String {
+    format!(
+        r"^\s*(?:(?:(?:\S+ ){{1,2}}sipnab\[\d+\]: )?(?:\S+\s+)?WARN {ALERT_TARGET}: |(?:\S+ ){{1,2}}sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
+    )
 }
 
 /// Format one alert as a single JSON line for the `--alert-json` machine channel.

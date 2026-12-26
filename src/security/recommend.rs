@@ -334,7 +334,8 @@ fn fail2ban(a: &AccusedSource, safe: &[String], rejected: &[String]) -> String {
     let _ = writeln!(out, "[Definition]");
     let _ = writeln!(
         out,
-        "failregex = ^.*\\[ALERT\\] (?:{alternation}) src=<HOST> .*$"
+        "failregex = {}",
+        super::alerting::alert_failregex(&format!("(?:{alternation})"))
     );
     let _ = writeln!(out, "ignoreregex =");
     let _ = writeln!(out, "# /etc/fail2ban/jail.d/{jail}.conf");
@@ -721,11 +722,17 @@ mod tests {
                 .map_err(|e| format!("test ip: {e:?}"))?,
             "ua=friendly-scanner method=OPTIONS",
         );
-        assert!(
-            re.is_match(&line),
-            "the generated failregex does not match the line sipnab writes.\n\
-             regex: {pattern}\nline:  {line}"
-        );
+        for head in [
+            " voip-gw sipnab[4321]: ",
+            "2026-10-18T16:12:53.945702Z  WARN sipnab::alert: ",
+        ] {
+            let line = format!("{head}{line}");
+            assert!(
+                re.is_match(&line),
+                "the generated failregex does not match the line sipnab writes.\n\
+                 regex: {pattern}\nline:  {line}"
+            );
+        }
         Ok(())
     }
 
@@ -752,6 +759,7 @@ mod tests {
                 .map_err(|e| format!("test ip: {e:?}"))?,
             "count=91",
         );
+        let other = format!(" voip-gw sipnab[4321]: {other}");
         assert!(
             !re.is_match(&other),
             "the filter for `scanner` also matches a `reg_flood` line: {other}"

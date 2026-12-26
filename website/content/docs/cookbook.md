@@ -1820,16 +1820,25 @@ Both fields carry attacker-influenced text (`method` can be a non-standard token
 
 - So quoting is also what stops a crafted value forging a second `src=` field inside the line.
 - sipnab escapes embedded `"` and `\`.
+- From 0.6.2, it writes `src=` inside a value as `src\=`, and `[ALERT]` as
+  `[ALERT\]`. So a filter that looks for them finds only sipnab's own.
 - `src=` carries no quotes. It holds a parsed IP address, not text from the wire.
 
 `/etc/fail2ban/filter.d/sipnab.conf`:
 
 ```ini
 [Definition]
-failregex = ^.*sipnab\[\d+\]: scanner_detected src=<HOST>.*$
-            ^.*sipnab\[\d+\]: reg_flood src=<HOST>.*$
+failregex = ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$
+            ^\s*(?:\S+ sipnab\[\d+\]: )?(?:[\d-]+ [\d:]+ )?sipnab\[\d+\]: reg_flood src=<HOST> count=\d+$
 ignoreregex =
 ```
+
+Do not shorten the start of these patterns to `^.*`.
+
+- Such a pattern runs on into the `User-Agent`, which the sender wrote.
+- It then bans the address that text names.
+- Up to 0.6.1 this page and the shipped filter had it. If you installed one of
+  them, replace the file and run `sudo fail2ban-client reload`.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
