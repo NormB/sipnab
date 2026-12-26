@@ -35,6 +35,14 @@ script is the one rule for "is a scheduled workflow red":
   `stale` and `action_required` say nothing about the code and are passed
   over. A workflow with no deciding
   run in the window passes and the report says so.
+- A red night is also cleared by the pull request that made main's newest
+  commit, when scripts/main-push-proof.py proves that commit for the workflow
+  (this repository, the pull request's branch, the same tree) and its run is
+  younger than the red one. That run has to have passed every job that failed
+  in the red runs, by name: an ordinary pull request runs no macOS job, so it
+  clears no macOS night. Without this a release whose own macOS jobs had
+  passed on the very tree of main waited for them to run there again (0.6.1).
+  Whatever cannot be read clears nothing.
 - A red workflow is named with its run's address and the date it went red:
   the first failure after its newest green run, or "at or before" the
   oldest run in the window when no green run is in it.
@@ -57,7 +65,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 DEFAULT_REPO = "NormB/sipnab"
 USAGE = (
@@ -112,6 +120,9 @@ class Verdict:
     since: str | None = None
     since_exact: bool = True
     unfinished: bool = False
+    # The red runs since the last green one, newest first, as GitHub gave them.
+    streak: tuple = ()
+    cleared_by: str | None = None
 
 
 _ON = re.compile(r"""^(on|"on"|'on')\s*:(.*)$""")
@@ -244,7 +255,87 @@ def verdicts(workflows, runs, branch="main", push=()):
             streak.append(r)
         exact = len(streak) < len(own)
         since = str(streak[-1].get("created_at") or "")[:10]
-        out.append(Verdict(path, "red", newest.get("html_url"), since, exact, newest.get("conclusion") == UNFINISHED))
+        out.append(Verdict(path, "red", newest.get("html_url"), since, exact, newest.get("conclusion") == UNFINISHED,
+                           tuple(streak)))
+    return out
+
+
+def _load_proof():
+    """scripts/main-push-proof.py, the one rule for a tree a pull request
+    proved."""
+    path = pathlib.Path(__file__).resolve().parent / "main-push-proof.py"
+    spec = importlib.util.spec_from_file_location("main_push_proof", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, mod)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _jobs(repo, run_id, gh):
+    """{job name: conclusion} of the newest attempt of a run; None when it
+    cannot be read, when two jobs have one name, or when GitHub lists more
+    jobs than one page holds."""
+    rc, text = gh(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={PER_PAGE}",
+                  "{total: .total_count, jobs: [.jobs[] | [.name, .conclusion]]}")
+    if rc != 0:
+        return None
+    answer = json.loads(text)
+    jobs = dict(answer["jobs"])
+    # Two jobs of one name could stand for each other.
+    if not jobs or answer["total"] != len(jobs):
+        return None
+    return jobs
+
+
+def cleared_by_pull(repo, branch, verdict, gh, proof=None):
+    """What clears the red VERDICT, as text for the report, or None: the pull
+    request that proves BRANCH's newest commit for this workflow, when its
+    run is younger than each red run and passed every job they failed."""
+    proof = proof or _load_proof()
+    name = verdict.path.rsplit("/", 1)[-1]
+    failed = set()
+    for red in verdict.streak:
+        jobs = _jobs(repo, red["id"], gh)
+        if jobs is None:
+            return None
+        bad = {job for job, end in jobs.items() if end not in ("success", "skipped")}
+        if not bad:
+            # Red without a job that says why, such as a workflow file that
+            # does not parse: no job of another run answers for it.
+            return None
+        failed |= bad
+    rc, tip = gh(f"repos/{repo}/commits/{branch}", ".sha")
+    if rc != 0 or not failed:
+        return None
+    pull = proof.proving_pull(repo, tip.strip(), name, gh)
+    if pull is None:
+        return None
+    number, head = pull
+    run = proof.newest_pull_run(proof.read_workflow_runs(repo, name, number, head, gh), head)
+    if run is None:
+        return None
+    rc, created = gh(f"repos/{repo}/actions/runs/{run.id}", ".created_at")
+    if rc != 0 or not created.strip() or any(created.strip() <= str(red["created_at"]) for red in verdict.streak):
+        return None
+    passed = _jobs(repo, run.id, gh)
+    if passed is None or any(passed.get(job) != "success" for job in failed):
+        return None
+    return (f"cleared by PR #{number}, run {run.id} on {head[:9]}, the tree of {branch}: it passed "
+            f"{', '.join(sorted(failed))}")
+
+
+def clear_red(repo, branch, found, gh, proof=None):
+    """FOUND with each red verdict that a pull request clears made green. An
+    answer that cannot be read, of whatever kind, clears nothing."""
+    out = []
+    for v in found:
+        why = None
+        if v.state == "red":
+            try:
+                why = cleared_by_pull(repo, branch, v, gh, proof)
+            except Exception:  # noqa: BLE001 -- the red stands, and the report names it
+                why = None
+        out.append(v if why is None else replace(v, state="green", cleared_by=why))
     return out
 
 
@@ -260,7 +351,7 @@ def report(found):
             cut = " (canceled before it finished: a time limit, or no runner)" if v.unfinished else ""
             lines.append(f"RED    {name}: red since {when}; newest run {v.url}{cut}")
         elif v.state == "green":
-            lines.append(f"green  {name}: {v.url}")
+            lines.append(f"green  {name}: {v.url}" + (f" ({v.cleared_by})" if v.cleared_by else ""))
         else:
             lines.append(f"--     {name}: no finished run that counts on the branch in the newest {PER_PAGE}")
     return (1 if any(v.state == "red" for v in found) else 0), lines
@@ -351,7 +442,16 @@ def main(argv, runner=subprocess.run):
     except CannotCheck as why:
         print(f"scheduled-runs: could not check: {why}", file=sys.stderr)
         return 3
-    status, lines = report(verdicts(workflows, runs, options["--branch"], push))
+    found = verdicts(workflows, runs, options["--branch"], push)
+    if options["--runs-file"] is None:
+
+        def gh(path, jq=None, paginate=False):
+            argv = ["gh", "api", path] + (["--paginate"] if paginate else []) + (["--jq", jq] if jq else [])
+            done = runner(argv, capture_output=True, text=True, timeout=READ_TIMEOUT_S)
+            return done.returncode, done.stdout if done.returncode == 0 else done.stderr
+
+        found = clear_red(options["--repo"], options["--branch"], found, gh)
+    status, lines = report(found)
     for line in lines:
         print(line)
     return status

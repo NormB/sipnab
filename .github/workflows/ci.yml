@@ -1160,6 +1160,11 @@ jobs:
       actions: read
       contents: read
       security-events: read
+      # What scripts/main-push-proof.py reads, for a commit of main whose
+      # analysis its pull request made.
+      checks: read
+      statuses: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

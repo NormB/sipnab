@@ -104,7 +104,7 @@ That is exactly why CI has a feature matrix.
 | `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](@/docs/internals/testing.md#kani-proofs) and [Miri](@/docs/internals/testing.md#miri). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on a push to `main` that changes it or a file it reads | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
 | `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule and on a manual run. Line coverage and the benchmarks run on the schedule too, because an ordinary pull request does not run them. Not required by `ci-success`. |
-| `codeql.yml` | push to main, PR, nightly cron (02:34 UTC) | GitHub's static analysis. The nightly run keeps main's list of alerts current. |
+| `codeql.yml` | push to main, PR, nightly cron (02:34 UTC), manual | GitHub's static analysis. The nightly run keeps main's list of alerts current. |
 | `fuzz.yml` | weekly cron (Mondays 05:17 UTC), manual, and a PR that changes a target or a parser it reads | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. A pull request runs one job, every target for 20 seconds. |
 | `clusterfuzzlite.yml` | daily (batch 02:23 UTC, pruning 05:23 UTC), weekly (coverage Sundays 06:23 UTC) + manual | Continuous fuzzing with a corpus that survives between runs, which `fuzz.yml` cannot do: batch fuzzing grows it, pruning keeps it minimal, and the coverage job reports which code it reaches. Builds in the OSS-Fuzz Rust builder image from `.clusterfuzzlite/`, which compiles the targets the way ClusterFuzzLite runs them. No pull-request fuzzing: without continuous builds on every push it would report pre-existing crashes as though the change introduced them. |
 | `docker.yml` | push to main, `v*` tags, pull requests that change the Dockerfile, the workflow or the files its `paths:` list names | Builds the image natively on an amd64 and an arm64 runner, smoke-tests and scans each, pushes each by digest, and joins them into one manifest list on GHCR with sigstore provenance. `latest` moves only on a release tag, and `edge` follows main. Each tag has one writing trigger: the tag push writes the version tags and `latest`, the push to main writes `edge` and `sha-<commit>`, and the `manifest` job reads its list back by the run's own tag (`sha-<commit>` on main, the full version on a tag). On a pull request it logs in nowhere and pushes nothing to GHCR: each leg hands its image to the `manifest` job, which assembles and checks the list in a registry it starts on localhost. |
@@ -192,6 +192,8 @@ What reads the runs of `main` knows about such a push:
 - [`tag-push-proof.py`](https://github.com/NormB/sipnab/blob/main/scripts/tag-push-proof.py) does not take its green runs as proof. The head of the pull request has to answer.
   A workflow the head skipped has to be green on the commit itself, so a tag on the merge of a repair waits for tier 3 on `main` and for nothing else.
 - [`scheduled-runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/scheduled-runs.py) does not let its green run hide a red night.
+  The pull request itself can clear the night. See [Scheduled workflows](#scheduled-workflows).
+- [`code-scanning-clean.py`](https://github.com/NormB/sipnab/blob/main/scripts/code-scanning-clean.py) judges the CodeQL analysis of the pull request, because such a push has none.
 - [`fetch-ci-suite-output.py`](https://github.com/NormB/sipnab/blob/main/scripts/fetch-ci-suite-output.py) takes the homepage's test count from the head of the pull request.
 
 ### Scorecard token
@@ -517,6 +519,11 @@ Which workflows and which runs:
   They are `ci.yml` and `ci-full.yml`, for [the macOS jobs](#the-macos-jobs), and `quality.yml`, for line coverage.
   - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-its-pull-request-proved) skips those jobs and is green, so it must not hide a red night.
   - A later green scheduled or manual run clears it.
+- The pull request that made the newest commit of `main` clears a red night too, when all of these hold:
+  - [The proof](#a-push-to-main-that-its-pull-request-proved) holds for that commit and that workflow: this repository, the branch of the pull request, the same tree.
+  - Its run is younger than each red run since the last green one.
+  - Its run passed every job that failed in those red runs, by name. An ordinary pull request runs no macOS job, so it clears no macOS night.
+  - The report then names the pull request, its run and the jobs. An answer that the script cannot read clears nothing.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
   - A scheduled run that ended `"cancelled"` fails too. A job that reaches its time limit, or that no runner takes, ends its run so, and that night checked nothing.
@@ -607,6 +614,10 @@ Troubleshooting:
 - While the run waits for a runner or runs, the job waits, up to 90 minutes.
 - When the run has completed, the job waits 2 more minutes for the upload.
 - When GitHub lists no CodeQL run of the commit, the job waits 10 minutes.
+- On a commit of `main` that [its pull request proved](#a-push-to-main-that-its-pull-request-proved) there is nothing to wait for.
+  The job judges the analysis that the pull request made on the same tree. GitHub records it on the merge commit of `refs/pull/<number>/merge`.
+  - Without this, a manual run of `ci.yml` failed on the merge of 0.6.1, and nothing could clear a red night.
+  - `gh workflow run codeql.yml --ref main` makes an analysis of the commit itself.
 - The three times are arguments of [`scripts/code-scanning-clean.py`](https://github.com/NormB/sipnab/blob/main/scripts/code-scanning-clean.py), which the job's step in `ci.yml` passes.
 - The job fails with exit 2 when it ends with no verdict, and its last line says which case it was:
   - `still queued or running`: the CodeQL run had not finished. Run the job again when it has.

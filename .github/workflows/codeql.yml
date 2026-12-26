@@ -20,6 +20,9 @@ on:
     # Every night, not once a week: a push to main whose tree its pull request
     # proved runs no analysis, and main's list of alerts is made from main's.
     - cron: '34 2 * * *'
+  # By hand (`gh workflow run codeql.yml --ref main`), for a commit whose
+  # analysis is wanted before the night.
+  workflow_dispatch:
 
 # Least privilege by default. Every job below declares its own `permissions:`
 # block, which REPLACES this one rather than adding to it — so this grants the
