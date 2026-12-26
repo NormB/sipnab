@@ -620,3 +620,97 @@ def test_edge_a_transient_error_is_retried_through_gh_retry():
     slept = []
     sr.fetch(REPO, "main", runner=r, delays=(1,), sleep=slept.append)
     assert slept == [1] and len(r.calls) == 3, f"one retry after a 502: {r.calls} {slept}"
+
+
+# ── A red night and the pull request that made main's newest commit ────────
+#
+# 0.6.1: no macOS runner took a job of the night. The release pull request ran
+# the same jobs green on the very tree of main, and its merge ran nothing
+# again, so nothing could clear the night.
+
+TIP, PRHEAD = "c" * 40, "8" * 40
+RED_RUN = {**run(CI, "failure", "2026-12-25T07:05:04Z"), "id": 500}
+
+
+class Proof:
+    """scripts/main-push-proof.py's answers: a proof by PR #9, and its run."""
+
+    def __init__(self, pull=(9, PRHEAD), run_id=900):
+        self.pull, self.run_id, self.asked = pull, run_id, []
+
+    def proving_pull(self, repo, commit, workflow, gh):
+        self.asked.append((commit, workflow))
+        return self.pull
+
+    def read_workflow_runs(self, repo, workflow, number, head, gh):
+        return []
+
+    def newest_pull_run(self, runs, head):
+        return None if self.run_id is None else type("R", (), {"id": self.run_id})
+
+
+def world(red=None, mine=None, created="2026-12-25T19:28:13Z", **changed):
+    red = {"mac 1": "cancelled", "mac 2": "success", "linux": "skipped"} if red is None else red
+    mine = {"mac 1": "success", "mac 2": "success", "linux": "success"} if mine is None else mine
+
+    def listed(jobs):
+        return json.dumps({"total": len(jobs), "jobs": list(jobs.items())})
+
+    answers = {"runs/500/jobs": (0, listed(red)), "runs/900/jobs": (0, listed(mine)), "commits/main": (0, TIP + "\n"),
+               "runs/900": (0, created + "\n"), **changed}
+
+    def gh(path, jq=None, paginate=False):
+        tail = path.split("?")[0].split("/actions/")[-1].removeprefix(f"repos/{REPO}/")
+        return answers[tail]
+
+    return gh
+
+
+def cleared(gh, proof=None, runs=(RED_RUN,)):
+    (v,) = sr.clear_red(REPO, "main", sr.verdicts([CI], list(runs)), gh, proof or Proof())
+    return v
+
+
+def test_success_a_pull_request_on_the_tree_of_main_clears_the_jobs_it_passed():
+    proof = Proof()
+    v = cleared(world(), proof)
+    assert v.state == "green" and proof.asked == [(TIP, "ci.yml")], (v, proof.asked)
+    status, lines = sr.report([v])
+    assert status == 0 and "cleared by PR #9" in lines[0] and "mac 1" in lines[0], lines
+
+
+@pytest.mark.parametrize("why,gh,proof", [
+    ("no pull request proves main", world(), Proof(pull=None)),
+    ("the proof has no run", world(), Proof(run_id=None)),
+    ("an ordinary pull request runs no macOS job", world(mine={"linux": "success"}), Proof()),
+    ("it skipped the job", world(mine={"mac 1": "skipped", "mac 2": "success"}), Proof()),
+    ("it failed the job", world(mine={"mac 1": "failure", "mac 2": "success"}), Proof()),
+    ("it ran before the night", world(created="2026-12-25T07:05:03Z"), Proof()),
+    ("it ran at the same second", world(created="2026-12-25T07:05:04Z"), Proof()),
+    ("the night has no failed job to answer for", world(red={"mac 1": "success"}), Proof()),
+    ("the night's jobs cannot be read", world(**{"runs/500/jobs": (1, "HTTP 502")}), Proof()),
+    ("the night's jobs are not JSON", world(**{"runs/500/jobs": (0, "<html>")}), Proof()),
+    ("the night has more jobs than were read", world(**{"runs/500/jobs": (0, '{"total": 3, "jobs": [["mac 1", "failure"]]}')}), Proof()),
+    ("two jobs have one name", world(**{"runs/900/jobs": (0, '{"total": 2, "jobs": [["mac 1", "failure"], ["mac 1", "success"]]}')}), Proof()),
+    ("main's commit cannot be read", world(**{"commits/main": (1, "HTTP 502")}), Proof()),
+    ("the time of its run cannot be read", world(**{"runs/900": (1, "")}), Proof()),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_failure_everything_else_leaves_the_night_red(why, gh, proof):
+    assert cleared(gh, proof).state == "red", why
+
+
+def test_failure_each_red_run_since_the_last_green_one_has_to_be_answered():
+    # The first night failed another job, which the newest one did not run to.
+    older = {**run(CI, "failure", "2026-12-24T07:05:04Z"), "id": 400}
+    gh = world(**{"runs/400/jobs": (0, '{"total": 1, "jobs": [["mac 3", "failure"]]}')})
+    assert cleared(gh, runs=(older, RED_RUN)).state == "red"
+    also = world(mine={"mac 1": "success", "mac 3": "success"}, **{"runs/400/jobs": (0, '{"total": 1, "jobs": [["mac 3", "failure"]]}')})
+    assert cleared(also, runs=(older, RED_RUN)).state == "green"
+
+
+def test_edge_a_green_workflow_asks_github_nothing_more():
+    def gh(*_a, **_k):
+        raise AssertionError("asked")
+
+    (v,) = sr.clear_red(REPO, "main", sr.verdicts([CI], [run(CI, "success", "2026-12-25T07:05:04Z")]), gh, Proof())
+    assert v.state == "green" and v.cleared_by is None

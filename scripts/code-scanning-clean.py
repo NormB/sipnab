@@ -25,6 +25,16 @@ The open alerts are then read up to --alerts-attempts times, --poll-secs
 apart, while the answer is unreadable or names an open alert last seen on an
 older commit; one such read used to be final (backlog GATE-CSRETRY1).
 
+A PUSH TO MAIN THAT ITS PULL REQUEST PROVED has no analysis of its own:
+scripts/main-push-proof.py skipped CodeQL there, because the pull request ran
+it on the same tree. A run of ci.yml by hand on such a commit, and the
+pre-push tag check, used to wait and then refuse for want of one (0.6.1). So
+when --ref is main and the commit has no analysis, the script asks that proof
+for codeql.yml. When it holds, the analysis that pull request made is judged,
+by the same rule: it is recorded under refs/pull/N/merge, on a merge commit
+that has to have the tree of --sha and the proving head as a parent, and an
+alert open there refuses. Without a proof the wait goes on as before.
+
 Exit codes -- a gate that cannot see must say so, never pass:
   exit 0  an analysis of --sha exists and no alert is open
   exit 1  open alerts (each printed as rule path:line message)
@@ -44,7 +54,9 @@ readers as arguments, so every branch above is driven from a test with no
 network and no real waiting.
 """
 import argparse
+import importlib.util
 import json
+import pathlib
 import subprocess
 import sys
 import time
@@ -250,6 +262,53 @@ def no_analysis_message(sha, category, codeql, waited):
     return f"code scanning: no {what} exists yet -- refusing to judge"
 
 
+def gh_api(path, jq=None, paginate=False):
+    """The (exit status, output) of one read, as main-push-proof.py asks."""
+    argv = ["gh", "api", path] + (["--paginate"] if paginate else []) + (["--jq", jq] if jq else [])
+    p = subprocess.run(argv, capture_output=True, text=True)
+    return p.returncode, p.stdout if p.returncode == 0 else p.stderr
+
+
+def _load_proof():
+    """scripts/main-push-proof.py, the one rule for a push that was proven."""
+    path = pathlib.Path(__file__).resolve().parent / "main-push-proof.py"
+    spec = importlib.util.spec_from_file_location("main_push_proof", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, mod)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def pull_analysis(repo, sha, workflow, category, fetch_analyses, gh, proving_pull=None):
+    """The analysis of the pull request that proves `sha` for `workflow`, as
+    (number, ref, commit, its analyses), or None.
+
+    `fetch_analyses` reads the analyses of a ref. The commit an analysis of a
+    pull request is recorded on is GitHub's merge of the head and main. It
+    counts when its tree is that of `sha` and the head is one of its parents:
+    another push to the same pull request made another merge commit."""
+    found = (proving_pull or _load_proof().proving_pull)(repo, sha, workflow, gh)
+    if found is None:
+        return None
+    number, head = found
+    ref = f"refs/pull/{number}/merge"
+    rc, tree = gh(f"repos/{repo}/git/commits/{sha}", ".tree.sha")
+    analyses = fetch_analyses(ref)
+    if rc != 0 or not tree.strip() or analyses is None:
+        return None
+    commits = dict.fromkeys(
+        a.get("commit_sha") for a in analyses if isinstance(a, dict) and a.get("category") == category)
+    for commit in commits:
+        rc, text = gh(f"repos/{repo}/git/commits/{commit}", "{tree: .tree.sha, parents: [.parents[].sha]}")
+        try:
+            made = json.loads(text) if rc == 0 else {}
+        except ValueError:
+            made = {}
+        if isinstance(made, dict) and made.get("tree") == tree.strip() and head in (made.get("parents") or []):
+            return number, ref, commit, analyses
+    return None
+
+
 def judge(alerts, analyses, sha, category, codeql=None, waited=None, alert_reads=None):
     """(exit code, message) for the given API answers.
 
@@ -310,8 +369,40 @@ def main():
         rc, msg = judge(alerts, analyses, a.sha, a.category, codeql=codeql)
     else:
         head = a.head_sha or a.sha
+
+        # Main's analyses are many pages: an answer already read is used once
+        # more, as the first one of the wait.
+        read = []
+
+        def fetch_analyses(ref=a.ref):
+            if ref == a.ref and read:
+                return read.pop()
+            return gh_paginated(f"repos/{a.repo}/code-scanning/analyses?ref={ref}&per_page=100")
+
+        # Asked before the wait: a proven push gets no analysis, so there is
+        # nothing to wait for.
+        if a.ref == "refs/heads/main" and head == a.sha:
+            own = fetch_analyses()
+            read.append(own)
+            pull = None
+            if own is None or not analysis_covers(own, a.sha, a.category):
+                try:
+                    pull = pull_analysis(a.repo, a.sha, a.workflow, a.category, fetch_analyses, gh_api)
+                except Exception as e:  # noqa: BLE001 -- no proof: wait for the commit's own analysis
+                    sys.stderr.write(f"code scanning: no proof by a pull request could be read ({type(e).__name__})\n")
+            if pull is not None:
+                number, ref, commit, analyses = pull
+                alerts, reads = read_alerts(
+                    lambda: gh_paginated(f"repos/{a.repo}/code-scanning/alerts?state=open&ref={ref}&per_page=100"),
+                    commit, attempts=a.alerts_attempts, poll_secs=a.poll_secs, sleep=time.sleep,
+                )
+                rc, msg = judge(alerts, analyses, commit, a.category, alert_reads=reads)
+                print(f"code scanning: CodeQL did not run on {a.sha[:8]}; PR #{number} ran it on the same tree, "
+                      f"on its merge commit {commit[:8]}")
+                print(msg)
+                sys.exit(rc)
         analyses, state, detail, waited = wait_for_analysis(
-            lambda: gh_paginated(f"repos/{a.repo}/code-scanning/analyses?ref={a.ref}&per_page=100"),
+            fetch_analyses,
             lambda: gh_paginated(
                 f"repos/{a.repo}/actions/workflows/{a.workflow}/runs?head_sha={head}&per_page=100",
                 jq=".workflow_runs"),

@@ -83,6 +83,12 @@ WAIT_SECS = 180
 POLL_SECS = 15
 
 
+def newest_pull_run(runs: list | None, head: str):
+    """The newest run of the pull request on `head`, None without one."""
+    mine = [r for r in runs or [] if r.head_sha == head and r.event == "pull_request"]
+    return max(mine, key=lambda r: r.id, default=None)
+
+
 def workflow_unmet(runs: list | None, head: str) -> str | None:
     """Why the runs of one workflow file do not prove `head`; None when they
     do. The pull request's newest run has to have succeeded, and so has the
@@ -94,7 +100,7 @@ def workflow_unmet(runs: list | None, head: str) -> str | None:
     for r in runs:
         if r.head_sha == head and (r.event not in newest or r.id > newest[r.event].id):
             newest[r.event] = r
-    pull = newest.get("pull_request")
+    pull = newest_pull_run(runs, head)
     if pull is None:
         return "it has no run for the pull request"
     for r in [pull] + [r for r in newest.values() if r.id > pull.id]:
@@ -104,7 +110,14 @@ def workflow_unmet(runs: list | None, head: str) -> str | None:
 
 
 def decide(commit: str, workflow: str, required: list | None, heads: list, checks: dict, runs: dict, current: dict):
-    """(proven, line, pending). `heads` is read_pr_heads' (number, head, same
+    """(proven, line, pending): `judge` without the pull request."""
+    pull, line, pending = judge(commit, workflow, required, heads, checks, runs, current)
+    return pull is not None, line, pending
+
+
+def judge(commit: str, workflow: str, required: list | None, heads: list, checks: dict, runs: dict, current: dict):
+    """(pull, line, pending). `pull` is the (number, head) that proves the
+    commit, None when none does. `heads` is read_pr_heads' (number, head, same
     tree) list; `checks` and `runs` map a head to its Checks and to the runs
     of `workflow` on it, and `current` to whether it holds the main it was
     merged into, None where unreadable. `pending` is true while
@@ -112,7 +125,7 @@ def decide(commit: str, workflow: str, required: list | None, heads: list, check
     short = commit[:9]
 
     def no(why, pending=False):
-        return False, f"not proven, so {workflow} runs on {short}: {why}", pending
+        return None, f"not proven, so {workflow} runs on {short}: {why}", pending
 
     if required is None:
         return no("the checks that main requires could not be read")
@@ -139,7 +152,7 @@ def decide(commit: str, workflow: str, required: list | None, heads: list, check
         if why is None:
             line = (f"{workflow} did not run on {short}: proven by PR #{n}, head {h}, which has the same tree "
                     f"and passed all {len(required)} required checks and {workflow}")
-            return True, line, False
+            return (n, h), line, False
         reasons.append(f"PR #{n} head {h[:9]}, {workflow}: {why}")
     return no("; ".join(reasons))
 
@@ -194,15 +207,28 @@ def read_workflow_runs(repo: str, workflow: str, number: int, head: str, gh) -> 
 
 def gather(repo: str, commit: str, workflow: str, gh):
     """Read what `decide` needs, then apply it."""
+    pull, line, pending = _gather(repo, commit, workflow, gh)
+    return pull is not None, line, pending
+
+
+def proving_pull(repo: str, commit: str, workflow: str, gh=None) -> tuple | None:
+    """The (number, head) of the pull request that proves `commit` for one
+    workflow file, None when none does or GitHub does not say. For the scripts
+    that look for a result of `workflow` on a commit where the proof skipped
+    it: code-scanning-clean.py and scheduled-runs.py."""
+    return _gather(repo, commit, workflow, gh or _proof.gh_api)[0]
+
+
+def _gather(repo: str, commit: str, workflow: str, gh):
     heads = _proof.read_pr_heads(repo, commit, gh)
     if not heads:
-        return decide(commit, workflow, ["unread"], [], {}, {}, {})
+        return judge(commit, workflow, ["unread"], [], {}, {}, {})
     required = read_required(repo, gh)
     same = [(n, h) for n, h, same_tree in heads if same_tree]
     checks = {h: _proof.read_checks(repo, h, gh) for _n, h in same}
     runs = {h: read_workflow_runs(repo, workflow, n, h, gh) for n, h in same}
     current = {h: holds_main(repo, commit, h, gh) for _n, h in same}
-    return decide(commit, workflow, required, heads, checks, runs, current)
+    return judge(commit, workflow, required, heads, checks, runs, current)
 
 
 def wait_for(repo, commit, workflow, gh, wait_secs, poll_secs, sleep=time.sleep, clock=time.monotonic):

@@ -708,12 +708,14 @@ def test_the_ci_job_outlives_its_own_upper_bound():
     assert minutes * 60 >= bound + 300, (minutes, bound)
 
 
-def test_the_ci_job_may_read_workflow_runs_and_alerts_and_nothing_more():
+def test_the_ci_job_reads_only_and_only_what_the_script_asks_for():
     job = ci_job()
     block = job[job.index("    permissions:\n"):job.index("    steps:\n")]
     granted = sorted(line.strip() for line in block.splitlines()[1:]
                      if line.strip() and not line.strip().startswith("#"))
-    assert granted == ["actions: read", "contents: read", "security-events: read"]
+    # The last three are what main-push-proof.py reads of a pull request.
+    assert granted == ["actions: read", "checks: read", "contents: read", "pull-requests: read", "security-events: read",
+                       "statuses: read"]
 
 
 def test_the_ci_job_still_waits_for_a_run_that_has_not_been_created():
