@@ -58,7 +58,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::fleet_drill::{DrillQuery, Holds};
-use super::fleet_log::AppendLog;
+use super::fleet_log::{AppendLog, past_retention};
 use sipnab_common::seal::{Keys, Kind};
 
 /// Wire-format version of a drill-down answer.
@@ -1053,7 +1053,7 @@ impl Audit {
         };
         let records = parse(&shown.to_string(), &lines)?;
         let cutoff = now - chrono::Duration::days(i64::from(days));
-        let first = records.partition_point(|(at, _)| *at < cutoff);
+        let first = past_retention(records.iter().map(|(at, _)| *at), now, cutoff);
         let log = AppendLog::create(
             path,
             keys,
@@ -1088,7 +1088,7 @@ impl Audit {
     /// The file cannot be read or rewritten.
     pub fn trim(&mut self, now: DateTime<Utc>, days: u32) -> Result<usize, String> {
         let cutoff = now - chrono::Duration::days(i64::from(days));
-        let gone = self.held.partition_point(|at| *at < cutoff);
+        let gone = past_retention(self.held.iter().copied(), now, cutoff);
         if gone == 0 {
             return Ok(0);
         }
@@ -1857,6 +1857,27 @@ mod tests {
         assert!(
             reopened.is_empty(),
             "a shorter retention at start removes the rest"
+        );
+        Ok(())
+    }
+
+    /// The center's clock was set back for one record and then put right:
+    /// the record of yesterday before it stays, through a trim and a start.
+    #[test]
+    fn failure_an_audit_record_of_a_clock_set_back_takes_no_earlier_one_with_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = audit_path_for(&dir.path().join("center.store"));
+        let now = Utc::now();
+        let mut audit = Audit::open(&path, keys(1), now, 365)?;
+        for days in [400, 1, 4000] {
+            audit.append(&record(now - chrono::Duration::days(days)))?;
+        }
+        assert_eq!(audit.trim(now, 365)?, 1, "the one past a year at the front");
+        assert_eq!(audit.trim(now, 365)?, 0, "a second trim finds none");
+        assert_eq!(
+            Audit::open(&path, keys(1), now, 365)?.len(),
+            2,
+            "nor does the next start"
         );
         Ok(())
     }

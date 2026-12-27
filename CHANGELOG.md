@@ -8,6 +8,27 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **Dependencies move to newer releases.**
+  - Effect: `rmcp` 3.17.0, `sevenz-rust2` 0.30.0, `zip` 9.10.1, `rustix` 1.1.7 and `thiserror` 2.0.24.
+
+### Fixed
+
+- **A fleet center whose clock was set back no longer removes records too early.**
+  - Was: call records from 0.5.245 on, and drill-down audit records from 0.5.303 on, could go before `--retention-hours` or `--audit-retention-days` had passed.
+  - Effect: a record goes only when no record before it is still inside the retention.
+  - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+
+### Security
+
+- **The key of a 7z archive no longer stays in memory after the read.**
+  - Was: the 7z library kept the last key until the next 7z or the end of the process, and never cleared its copy of the password.
+  - Effect: both are overwritten with zeros when the read of the archive ends.
+  - Limit: copies on the stack stay until other data overwrites them.
+
 ## [0.6.2] - 2026-12-26
 
 ### Added

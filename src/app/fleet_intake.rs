@@ -33,7 +33,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::fleet_center::{CallRecord, Registry, RollupRecord};
-use super::fleet_log::AppendLog;
+use super::fleet_log::{AppendLog, past_retention};
 use sipnab_common::seal::{Keys, Kind, SealError};
 
 /// The most bytes of records the intake holds unless
@@ -143,8 +143,9 @@ pub fn path_for(store: &Path) -> PathBuf {
 }
 
 /// The index of the first record the intake keeps, of records received at
-/// the times and of the sizes in `records`, oldest first: a record received
-/// before `now - retention` goes. The size of the intake removes none: the
+/// the times and of the sizes in `records`, in the order they arrived: a
+/// record received before `now - retention` goes, once no record before it
+/// is still inside the retention. The size of the intake removes none: the
 /// center acknowledged each of them.
 #[must_use]
 pub fn first_kept(
@@ -152,8 +153,7 @@ pub fn first_kept(
     now: DateTime<Utc>,
     retention: chrono::Duration,
 ) -> usize {
-    let cutoff = now - retention;
-    records.partition_point(|(received_at, _)| *received_at < cutoff)
+    past_retention(records.iter().map(|(at, _)| *at), now, now - retention)
 }
 
 /// The center's intake file.
@@ -1318,6 +1318,40 @@ mod tests {
         );
         assert_eq!(first_kept(&held, at(9 * day), KEEP), 3, "all of them");
         assert_eq!(first_kept(&[], at(60), KEEP), 0, "edge none held, none go");
+    }
+
+    /// The center's clock was set back for one record and then put right.
+    /// The record it stamped is past the retention at once; the
+    /// acknowledged record before it is not, and stays.
+    #[test]
+    fn failure_a_record_of_a_clock_set_back_takes_no_earlier_record_with_it() -> TestResult {
+        let day = 86_400;
+        let received = |seq: u64, secs: i64| IntakeRecord {
+            received_at: at(secs),
+            ..rec("edge-a", seq)
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.store.intake");
+        let (mut intake, _) = open(&path)?;
+        intake.append(&[
+            received(1, -4 * day),
+            received(2, 0),
+            received(3, -30 * day),
+        ])?;
+        assert_eq!(
+            intake.trim(at(60), KEEP)?,
+            1,
+            "only the record before the one in the retention goes"
+        );
+        assert_eq!(intake.trim(at(60), KEEP)?, 0, "a second trim finds none");
+        drop(intake);
+        assert_eq!(
+            seqs_at(&path),
+            Ok(vec![2, 3]),
+            "failure a record of a clock set back takes no earlier record with it"
+        );
+        assert_eq!(seqs_at(&path), Ok(vec![2, 3]), "nor does the next start");
+        Ok(())
     }
 
     #[test]

@@ -1016,7 +1016,9 @@ rollup interval.
 - A record the center acknowledged is on the center's disk before the
   acknowledgment, and survives a `kill -9` of the center. It stays there
   until the center files it into its history store, or for
-  `--retention-hours` when no filing takes it. The center counts
+  `--retention-hours` when no filing takes it. When the center's clock was
+  set back, a record can stay longer: until each record before it has gone.
+  The center counts
   a record that the member sends again as a duplicate and does not store it
   twice, also after a restart.
 - A member keeps no database. A call the rule did not select, or one the

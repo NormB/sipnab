@@ -506,11 +506,10 @@ They are in crates sipnab uses unmodified, as its no-forks rule requires.
 - The `zip` crate clears the AES key it derives.
   - But it keeps a ZipCrypto archive's three key words in a reader state it never clears.
   - That state dies with the member's reader.
-- `sevenz-rust2` takes its password as a `Password` that derives `Debug` and `Clone` and clears nothing.
+- `sevenz-rust2` overwrites its `Password`, and the keys it derived from it, when the program drops the last clone.
   - So sipnab builds one only for the call that needs it and drops it straight after.
-  - That crate also keeps the last 7z key it derived in a process-wide cache.
-  - It never clears that cache.
-  - So a 7z key outlives its archive until another 7z replaces it or the process exits.
+  - But copies on the stack, and the cipher's key schedule, keep their content.
+  - They stay until other data overwrites that memory or the process exits.
 
 **Fails as.** Keys recoverable long after the process exited:
 
