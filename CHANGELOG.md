@@ -15,6 +15,13 @@ entry that carries them.
 - **Dependencies move to newer releases.**
   - Effect: `rmcp` 3.17.0, `sevenz-rust2` 0.30.0, `zip` 9.10.1, `rustix` 1.1.7 and `thiserror` 2.0.24.
 
+### Fixed
+
+- **A fleet center whose clock was set back no longer removes records too early.**
+  - Was: call records from 0.5.245 on, and drill-down audit records from 0.5.303 on, could go before `--retention-hours` or `--audit-retention-days` had passed.
+  - Effect: a record goes only when no record before it is still inside the retention.
+  - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+
 ### Security
 
 - **The key of a 7z archive no longer stays in memory after the read.**

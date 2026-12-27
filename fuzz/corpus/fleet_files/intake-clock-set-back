@@ -1,0 +1,3 @@
+{"member":"edge-a","received_at":"0893-11-11T12:01:01Z","stream":"0123456789abcdef0123456789abcdef","seq":2,"sent_at":"2026-11-11T12:01:00Z","selected_by":"failed","call":{"call_id":"call-2@example.com","final_status":503}}
+{"member":"edge-a","received_at":"2026-11-11T12:01:01Z","stream":"0123456789abcdef0123456789abcdef","seq":3,"sent_at":"2026-11-11T12:01:00Z","selected_by":"failed","call":{"call_id":"call-3@example.com","final_status":503}}
+{"member":"edge-a","received_at":"1013-11-11T12:01:01Z","stream":"0123456789abcdef0123456789abcdef","seq":4,"sent_at":"2026-11-11T12:01:00Z","selected_by":"failed","call":{"call_id":"call-4@example.com","final_status":503}}

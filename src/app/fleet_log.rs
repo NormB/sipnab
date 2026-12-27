@@ -18,10 +18,37 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use sipnab_common::seal::{HEADER_BYTES, Keys, Kind, LogFile, LogSealer};
 
 /// Opens the file at a path for one append.
 pub(super) type OpenFile = Box<dyn Fn(&Path) -> std::io::Result<Box<dyn LogFile>> + Send + Sync>;
+
+/// How many records at the front of a log are past its retention at `now`:
+/// those written before `cutoff`, of records written at `times`, in the
+/// order they were appended.
+///
+/// The times are the center's clock and not in order when that clock was
+/// set, so nothing here searches them as sorted. The first record written
+/// from `cutoff` to `now` ends the count: it stays, and so does each record
+/// after it, whatever its time. A time after `now` is of a clock that ran
+/// ahead and says nothing about the record's age: such a record goes with a
+/// later one that is past the retention.
+pub(super) fn past_retention(
+    times: impl IntoIterator<Item = DateTime<Utc>>,
+    now: DateTime<Utc>,
+    cutoff: DateTime<Utc>,
+) -> usize {
+    let mut past = 0;
+    for (index, at) in times.into_iter().enumerate() {
+        if at < cutoff {
+            past = index + 1;
+        } else if at <= now {
+            break;
+        }
+    }
+    past
+}
 
 /// A sealed log file, written under a new data key and open for appends.
 pub struct AppendLog {
@@ -481,6 +508,24 @@ mod tests {
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// `past_retention` at second 1000 with a cutoff at second 900, of
+    /// records written at the seconds `times`.
+    fn past(times: &[i64]) -> usize {
+        let at = |secs| DateTime::<Utc>::UNIX_EPOCH + chrono::TimeDelta::seconds(secs);
+        past_retention(times.iter().map(|&t| at(t)), at(1000), at(900))
+    }
+
+    #[test]
+    fn edge_times_out_of_order_remove_no_record_inside_the_retention() {
+        assert_eq!(past(&[100, 899, 900, 950]), 2, "in order");
+        assert_eq!(past(&[950, 100]), 0, "a clock set back after the first");
+        assert_eq!(past(&[100, 950, 100, 100, 100]), 1, "and for good");
+        assert_eq!(past(&[5000, 100, 950]), 2, "a clock ahead, then put right");
+        assert_eq!(past(&[5000, 950, 100]), 0, "ahead, then inside");
+        assert_eq!(past(&[5000, 6000]), 0, "ahead, and none past");
+        assert_eq!(past(&[]), 0, "none");
+    }
 
     /// The bytes one record of [`line`] takes in the file: a length, the
     /// mark, the line and the tag.
