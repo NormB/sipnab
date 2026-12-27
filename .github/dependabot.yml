@@ -45,6 +45,18 @@ updates:
       # later one is offered, and the choice is made again with it.
       - dependency-name: "rustls"
         versions: ["0.23.49"]
+      # mimalloc 3.7.3 (2026-12-23) is the crate's first release from
+      # mimalloc's own repository. sipnab stays on 0.1.52 for now, which
+      # builds mimalloc 3.3.2. With 3.7.3 the x86_64 musl binary grows by
+      # 819,592 bytes, to 154,616 over the published 28 MB (#1146). Its Rust
+      # half frees a small block by the size the caller states, so a wrong
+      # size can corrupt the heap. Open upstream: 24 to 80 KiB blocks 3 to 12
+      # times slower (microsoft/mimalloc#1562). Fixes land in 3.x now, so look
+      # again by 2027-02-01. Majors only: a security update still comes, and
+      # so does a 0.1.x release, which upstream may make a wrapper of 3.x
+      # (microsoft/mimalloc#1526). Judge that one as 3.x.
+      - dependency-name: "mimalloc"
+        update-types: ["version-update:semver-major"]
     groups:
       # Batch low-risk patch/minor bumps into a single PR to cut noise.
       cargo-minor-patch:

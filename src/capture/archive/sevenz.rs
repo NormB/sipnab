@@ -224,8 +224,9 @@ impl Walker<'_> {
         let mut over_bound = false;
         let mut try_one = |spelling: &[u8]| -> Trial<Flow> {
             // Built at the moment of the call and dropped straight after:
-            // the crate's `Password` derives `Debug` and `Clone` and is never
-            // cleared, so it must not outlive this attempt.
+            // the crate's `Password` overwrites itself and the keys derived
+            // from it when its last clone is dropped, so it must not outlive
+            // this attempt.
             let password = sevenz_rust2::Password::from_raw(spelling);
             let mark = self.checkpoint();
             let outer_trial = self.trial;
