@@ -29,6 +29,9 @@ pub enum InputLimit {
     HeldTcpData,
     /// An SDES key past `crate::rtp::srtp::MAX_LEARNED_SRTP_KEYS`.
     SrtpKeys,
+    /// An SDES key dropped before its call had the time to use it, or past
+    /// `crate::rtp::srtp::MAX_KEYS_PER_SDP`. [`Self::SrtpKeys`] counts it too.
+    SrtpKeysUnused,
     /// A packet that came before `crate::rtp::srtp::SrtpContext` could afford
     /// to try the key that opens its stream.
     SrtpKeyTries,
@@ -45,8 +48,12 @@ pub enum InputLimit {
     EmptyIpFragments,
     /// An address pair past the ones a TLS session remembers.
     TlsLockonPairs,
-    /// A HEP connection refused, or closed because it never proved itself.
+    /// A HEP connection refused, or closed while it was quiet to make room.
     HepConnections,
+    /// A clock rate in SDP that the format it names cannot have.
+    RtpClockRates,
+    /// A manager-interface sighting past `crate::security::ami::MAX_AMI_SIGHTINGS`.
+    AmiSightings,
 }
 
 /// Drops by limit, indexed by [`InputLimit::index`].
@@ -61,10 +68,11 @@ impl InputLimit {
     pub const COUNT: usize = Self::ALL.len();
 
     /// Every limit, in the order of [`Self::index`].
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 14] = [
         Self::NestedChannelData,
         Self::HeldTcpData,
         Self::SrtpKeys,
+        Self::SrtpKeysUnused,
         Self::SrtpKeyTries,
         Self::TlsRemainder,
         Self::SdpExchanges,
@@ -73,6 +81,8 @@ impl InputLimit {
         Self::EmptyIpFragments,
         Self::TlsLockonPairs,
         Self::HepConnections,
+        Self::RtpClockRates,
+        Self::AmiSightings,
     ];
 
     /// The limit's place in [`Self::ALL`] and in a table of counts.
@@ -88,6 +98,7 @@ impl InputLimit {
             Self::NestedChannelData => "nested_channel_data",
             Self::HeldTcpData => "held_tcp_data",
             Self::SrtpKeys => "srtp_keys",
+            Self::SrtpKeysUnused => "srtp_keys_unused",
             Self::SrtpKeyTries => "srtp_key_tries",
             Self::TlsRemainder => "tls_remainder",
             Self::SdpExchanges => "sdp_exchanges",
@@ -96,6 +107,8 @@ impl InputLimit {
             Self::EmptyIpFragments => "empty_ip_fragments",
             Self::TlsLockonPairs => "tls_lockon_pairs",
             Self::HepConnections => "hep_connections",
+            Self::RtpClockRates => "rtp_clock_rates",
+            Self::AmiSightings => "ami_sightings",
         }
     }
 
@@ -108,6 +121,10 @@ impl InputLimit {
             Self::NestedChannelData => Some(format!(
                 "{count} datagram(s) held TURN ChannelData inside ChannelData, which no relay \
                  sends, and were not read further"
+            )),
+            Self::SrtpKeysUnused => Some(format!(
+                "{count} SRTP key(s) from SDP were dropped before a packet had used them, so the \
+                 audio of their calls may not be decrypted"
             )),
             Self::SrtpKeyTries => Some(format!(
                 "{count} SRTP packet(s) came before sipnab had tried the key that opens their \
@@ -135,15 +152,21 @@ impl InputLimit {
                 "{count} hole(s) in TCP streams were given up because the data held behind them \
                  was at its limit, and reading resumed where that data begins"
             )),
+            Self::AmiSightings => Some(format!(
+                "{count} sighting(s) of an Asterisk manager interface were between address \
+                 pairs past the most sipnab lists, and are not in its findings"
+            )),
             // The SRTP key dropped is the one longest without use, so as a rule
             // that of a call that ended, and no media is known to be lost with
             // it. A TLS record that never opens is counted as one, an empty
-            // fragment held nothing, and a HEP connection is no part of the
-            // captured traffic.
+            // fragment held nothing, a HEP connection is no part of the
+            // captured traffic, and a stream whose offered clock rate was not
+            // taken is analyzed at its codec's own.
             Self::SrtpKeys
             | Self::EmptyIpFragments
             | Self::TlsLockonPairs
-            | Self::HepConnections => None,
+            | Self::HepConnections
+            | Self::RtpClockRates => None,
         }
     }
 

@@ -38,13 +38,25 @@ pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// cannot stall anyone else's; this bounds how many such tasks a flood of
 /// connections can create. A connection arriving past it is closed at once,
 /// and so is one of a host that has half of them
-/// ([`crate::http_serve::Places`]).
+/// ([`crate::http_serve::Places`]). Each handshake is also one of the
+/// listener's connections ([`crate::http_serve::Door::connections`]), which
+/// keep to a share of the process's file descriptors.
 pub const MAX_HANDSHAKES: usize = 256;
 
 /// The application protocols offered in the TLS handshake: `http/1.1` only.
 /// [`crate::http_serve`] speaks no other, so offering `h2` would promise a
 /// protocol the server does not speak.
 pub const HTTP1_ALPN: &[&[u8]] = &[b"http/1.1"];
+
+/// A connection whose TLS handshake is done.
+pub(crate) struct Ready {
+    /// The connection.
+    pub(crate) io: tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+    /// The client's address.
+    pub(crate) peer: SocketAddr,
+    /// Its place among the listener's connections, held since it arrived.
+    pub(crate) place: crate::http_serve::Place,
+}
 
 /// A TCP listener that hands out only connections whose TLS handshake has
 /// completed.
@@ -56,11 +68,8 @@ pub const HTTP1_ALPN: &[&[u8]] = &[b"http/1.1"];
 /// and by a cap on handshakes in progress; finished connections arrive on a
 /// channel that `accept` reads.
 pub(crate) struct TlsListener {
-    /// Connections whose handshake completed, with their peer address.
-    ready: tokio::sync::mpsc::Receiver<(
-        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-        SocketAddr,
-    )>,
+    /// Connections whose handshake completed.
+    ready: tokio::sync::mpsc::Receiver<Ready>,
     /// The accept task; aborted when the listener is dropped, which closes
     /// the socket.
     acceptor: tokio::task::JoinHandle<()>,
@@ -79,6 +88,8 @@ impl TlsListener {
     ///   handshake before its connection is dropped.
     /// * `max_handshakes` — handshakes in progress at once; a connection
     ///   arriving past it is closed without one.
+    /// * `places` — the listener's connections; one that finds no place is
+    ///   closed without a handshake too.
     ///
     /// # Side effects
     ///
@@ -89,6 +100,7 @@ impl TlsListener {
         config: Arc<rustls::ServerConfig>,
         handshake_timeout: Duration,
         max_handshakes: usize,
+        places: Arc<crate::http_serve::Places>,
     ) -> Self {
         let (tx, ready) = tokio::sync::mpsc::channel(max_handshakes.max(1));
         let acceptor = tokio::spawn(accept_tls(
@@ -98,18 +110,14 @@ impl TlsListener {
             tx,
             handshake_timeout,
             crate::http_serve::Places::new(max_handshakes),
+            places,
         ));
         Self { ready, acceptor }
     }
 
     /// The next connection whose handshake is done. Safe to drop while it
     /// waits.
-    pub(crate) async fn accept(
-        &mut self,
-    ) -> (
-        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-        SocketAddr,
-    ) {
+    pub(crate) async fn accept(&mut self) -> Ready {
         match self.ready.recv().await {
             Some(conn) => conn,
             // The accept task only ends when this receiver is gone, so this
@@ -458,12 +466,10 @@ async fn accept_tls(
     listener: Listener,
     tcp: tokio::net::TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
-    ready: tokio::sync::mpsc::Sender<(
-        tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
-        SocketAddr,
-    )>,
+    ready: tokio::sync::mpsc::Sender<Ready>,
     handshake_timeout: Duration,
     slots: Arc<crate::http_serve::Places>,
+    places: Arc<crate::http_serve::Places>,
 ) {
     let surface = listener.tls_surface();
     let mut look = tokio::time::interval(expiry::LOOK_EVERY);
@@ -494,6 +500,9 @@ async fn accept_tls(
             drop(socket);
             continue;
         };
+        let Some(place) = places.take_for(listener, peer) else {
+            continue;
+        };
         let acceptor = acceptor.clone();
         let ready = ready.clone();
         tokio::spawn(async move {
@@ -514,7 +523,13 @@ async fn accept_tls(
                     }
                     // The slot is held until the connection is taken, so a
                     // backlog of finished handshakes counts against the cap.
-                    let _ = ready.send((stream, peer)).await;
+                    let _ = ready
+                        .send(Ready {
+                            io: stream,
+                            peer,
+                            place,
+                        })
+                        .await;
                 }
                 Ok(Err(e)) => match client_certificate_refusal(&e) {
                     Some(why) => tracing::warn!(

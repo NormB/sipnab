@@ -521,10 +521,12 @@ mod loader_tests {
             crate::capture::UprobeTarget {
                 library: "/lib/libssl.so.3".to_string(),
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             },
             crate::capture::UprobeTarget {
                 library: "/lib/libwolfssl.so.42".to_string(),
                 symbol: "wolfSSL_write".to_string(),
+                discovered: None,
             },
         ];
         let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);

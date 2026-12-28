@@ -13031,6 +13031,7 @@ mod tests {
             tls.ok_or("TLS configured")?,
             Duration::from_secs(10),
             crate::tls_listener::MAX_HANDSHAKES,
+            crate::http_serve::Places::new(4),
         );
         let _silent =
             std::net::TcpStream::connect(addr).map_err(|e| format!("silent connect: {e:?}"))?;
@@ -13056,8 +13057,9 @@ mod tests {
             Ok(tls)
         });
         let accepted = tokio::time::timeout(Duration::from_secs(2), tls_listener.accept()).await;
-        let (_, peer) = accepted
-            .map_err(|e| format!("a well-behaved client must be accepted within 2 s: {e:?}"))?;
+        let peer = accepted
+            .map_err(|e| format!("a well-behaved client must be accepted within 2 s: {e:?}"))?
+            .peer;
         assert_eq!(
             peer.ip(),
             std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
@@ -13133,6 +13135,7 @@ mod tests {
             tls.ok_or("TLS configured")?,
             HANDSHAKE,
             crate::tls_listener::MAX_HANDSHAKES,
+            crate::http_serve::Places::new(4),
         );
         let (outcome, open_for) = silent_client(addr).await?;
         assert!(
@@ -13170,6 +13173,7 @@ mod tests {
             tls.ok_or("TLS configured")?,
             Duration::from_secs(3600),
             1,
+            crate::http_serve::Places::new(4),
         );
         let holder =
             std::net::TcpStream::connect(addr).map_err(|e| format!("holder connect: {e:?}"))?;

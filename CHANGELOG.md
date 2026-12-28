@@ -33,6 +33,45 @@ entry that carries them.
   - Was: the 7z library kept the last key until the next 7z or the end of the process, and never cleared its copy of the password.
   - Effect: both are overwritten with zeros when the read of the archive ends.
   - Limit: copies on the stack stay until other data overwrites them.
+- **A clock rate in SDP no longer sets how much memory an audio export takes.**
+  - Was: 0.3.2 to 0.6.2 could take far too much memory for a stream whose rate does not fit its format.
+  - Effect: sipnab uses the codec's own rate when SDP gives an impossible one, and counts it.
+  - Limit: one direction of a file holds at most 2 hours of silence at 48 kHz, or 12 hours at 8 kHz.
+  - Do: update when you export or play calls from people you do not trust.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS handshake seen only in part no longer pushes out working TLS sessions.**
+  - Was: 0.5.273 to 0.6.2 could drop sessions that decrypted calls when their list was full.
+  - Effect: sessions that no handshake confirmed go first, and their keys stay.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **Partial TLS handshakes no longer make sipnab try the whole key log each time.**
+  - Effect: sipnab tries each TLS 1.2 key once, and ignores a handshake with a cipher suite that it cannot decrypt.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **The list of Asterisk manager logins no longer grows without limit.**
+  - Effect: `ami_cleartext` lists the first 256 sightings, and sipnab counts the rest.
+  - Docs: [MCP tools](docs/mcp-tools-core.md)
+- **One host can no longer hold every connection of a HEP listener for good.**
+  - Was: in 0.6.2 a TCP or TLS connection could stay open longer than intended.
+  - Effect: without a shared secret, an address with more than 128 connections gives up its quietest one when the listener is full.
+  - Limit: the listener as a whole can still fill, so list your senders with `--hep-allow`.
+  - Docs: [HEP](docs/hep.md)
+- **Data waiting for a missing TCP segment or IP fragment no longer keeps its packets.**
+  - Was: one TCP direction could take more memory than `--max-tcp-buffer` allows.
+  - Docs: [Fault model](docs/fault-model.md)
+- **TLS handshakes now count toward the open connections of the API and MCP.**
+  - Was: up to 256 handshakes came on top, past the share of open files that sipnab keeps to.
+  - Docs: [REST API](docs/rest-api.md)
+- **One SDP can no longer push the SRTP keys of other calls out.**
+  - Effect: sipnab learns at most 64 keys from one SDP, and says when it drops a key that no packet had used.
+  - Limit: with very many new calls at once, a new key can still go.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS session joined late can open again after records that did not decrypt.**
+  - Effect: each TLS data record gives back some of the tries that find a session's place.
+  - Limit: such a session can stay closed while records that do not decrypt keep coming.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS library that sipnab cannot use no longer stops `--uprobe-tls`.**
+  - Was: 0.5.102 to 0.6.2 stopped at the first library it could not read, and read a file of any size.
+  - Effect: sipnab warns and captures from the others. It reads at most 64 MiB of a library it found, and probes at most 64.
+  - Docs: [Uprobe walkthrough](docs/uprobe-walkthrough.md)
 
 ## [0.6.2] - 2026-12-26
 

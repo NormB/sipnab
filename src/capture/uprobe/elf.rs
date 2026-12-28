@@ -27,6 +27,16 @@ const SHT_DYNSYM: u32 = 11;
 const PT_LOAD: u32 = 1;
 /// Low nibble of `st_info` marking a function.
 const STT_FUNC: u8 = 2;
+/// Size of one `Elf64_Phdr`, one `Elf64_Shdr` and one `Elf64_Sym`.
+///
+/// A 64-bit object states each of them, and has no other. The tables are
+/// walked in these steps: a smaller one, zero above all, makes the same bytes
+/// many entries, and the file then chooses how long the walk takes.
+const PHDR_BYTES: usize = 56;
+/// See [`PHDR_BYTES`].
+const SHDR_BYTES: usize = 64;
+/// See [`PHDR_BYTES`].
+const SYM_BYTES: usize = 24;
 
 /// Why a symbol could not be turned into a probe offset.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +47,8 @@ pub enum ElfError {
     Unsupported,
     /// The file is shorter than its own headers claim.
     Truncated,
+    /// A table whose entries are not the size every 64-bit object gives them.
+    Malformed,
     /// The symbol is absent, or present and not a function.
     NoSuchSymbol(String),
     /// The symbol's address is in no loadable segment, so it has no file offset.
@@ -51,6 +63,7 @@ impl std::fmt::Display for ElfError {
                 write!(f, "only little-endian 64-bit ELF objects are supported")
             }
             Self::Truncated => write!(f, "the object is shorter than its headers claim"),
+            Self::Malformed => write!(f, "the object's tables have entries of an impossible size"),
             Self::NoSuchSymbol(n) => write!(
                 f,
                 "'{n}' is not an exported function here. A probe cannot be \
@@ -70,17 +83,26 @@ impl std::error::Error for ElfError {}
 
 /// Read a little-endian `u16` at `at`.
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    let field = b.get(at..at.checked_add(2)?)?;
+    Some(u16::from_le_bytes(field.try_into().ok()?))
 }
 
 /// Read a little-endian `u32` at `at`.
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    let field = b.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(field.try_into().ok()?))
 }
 
 /// Read a little-endian `u64` at `at`.
 fn u64_at(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
+    let field = b.get(at..at.checked_add(8)?)?;
+    Some(u64::from_le_bytes(field.try_into().ok()?))
+}
+
+/// The bytes of entry `i` of a table of `size`-byte entries at `table`.
+fn entry(b: &[u8], table: usize, i: usize, size: usize) -> Option<&[u8]> {
+    let at = table.checked_add(i.checked_mul(size)?)?;
+    b.get(at..at.checked_add(size)?)
 }
 
 /// Translate a virtual address to a file offset using the loadable segments.
@@ -92,17 +114,20 @@ fn vaddr_to_file_offset(elf: &[u8], vaddr: u64) -> Option<u64> {
     let e_phoff = u64_at(elf, 0x20)? as usize;
     let e_phentsize = u16_at(elf, 0x36)? as usize;
     let e_phnum = u16_at(elf, 0x38)? as usize;
+    if e_phentsize != PHDR_BYTES {
+        return None;
+    }
 
     for i in 0..e_phnum {
-        let ph = e_phoff.checked_add(i.checked_mul(e_phentsize)?)?;
-        if u32_at(elf, ph)? != PT_LOAD {
+        let ph = entry(elf, e_phoff, i, PHDR_BYTES)?;
+        if u32_at(ph, 0)? != PT_LOAD {
             continue;
         }
-        let p_offset = u64_at(elf, ph + 0x08)?;
-        let p_vaddr = u64_at(elf, ph + 0x10)?;
-        let p_filesz = u64_at(elf, ph + 0x20)?;
+        let p_offset = u64_at(ph, 0x08)?;
+        let p_vaddr = u64_at(ph, 0x10)?;
+        let p_filesz = u64_at(ph, 0x20)?;
         if vaddr >= p_vaddr && vaddr < p_vaddr.checked_add(p_filesz)? {
-            return Some(vaddr - p_vaddr + p_offset);
+            return (vaddr - p_vaddr).checked_add(p_offset);
         }
     }
     None
@@ -112,6 +137,11 @@ fn vaddr_to_file_offset(elf: &[u8], vaddr: u64) -> Option<u64> {
 ///
 /// Version suffixes are stripped, so `SSL_write` matches the
 /// `SSL_write@@OPENSSL_3.0.0` that a real `libssl` exports.
+///
+/// Reads the first dynamic symbol table only. An object has one
+/// (System V ABI, "Section Types"), and the header has room for 65,535 that
+/// all name the same bytes. So the work is one pass over the file, whatever
+/// the file says.
 ///
 /// # Errors
 ///
@@ -128,54 +158,59 @@ pub fn function_file_offset(elf: &[u8], want: &str) -> Result<u64, ElfError> {
     let e_shoff = u64_at(elf, 0x28).ok_or(ElfError::Truncated)? as usize;
     let e_shentsize = u16_at(elf, 0x3a).ok_or(ElfError::Truncated)? as usize;
     let e_shnum = u16_at(elf, 0x3c).ok_or(ElfError::Truncated)? as usize;
+    if e_shnum > 0 && e_shentsize != SHDR_BYTES {
+        return Err(ElfError::Malformed);
+    }
 
+    let section = |i: usize| entry(elf, e_shoff, i, SHDR_BYTES).ok_or(ElfError::Truncated);
+    let field = |sh: &[u8], at: usize| u64_at(sh, at).ok_or(ElfError::Truncated);
     for i in 0..e_shnum {
-        let sh = e_shoff
-            .checked_add(i.checked_mul(e_shentsize).ok_or(ElfError::Truncated)?)
-            .ok_or(ElfError::Truncated)?;
-        if u32_at(elf, sh + 4).ok_or(ElfError::Truncated)? != SHT_DYNSYM {
+        let sh = section(i)?;
+        if u32_at(sh, 4) != Some(SHT_DYNSYM) {
             continue;
         }
-        let sym_off = u64_at(elf, sh + 0x18).ok_or(ElfError::Truncated)? as usize;
-        let sym_size = u64_at(elf, sh + 0x20).ok_or(ElfError::Truncated)? as usize;
-        let entsize = u64_at(elf, sh + 0x38).ok_or(ElfError::Truncated)? as usize;
+        let sym_off = field(sh, 0x18)? as usize;
+        let sym_size = field(sh, 0x20)? as usize;
+        if field(sh, 0x38)? as usize != SYM_BYTES {
+            return Err(ElfError::Malformed);
+        }
         // The string table this symbol table names, rather than any that looks
         // plausible: reading names out of the wrong table yields a symbol that
         // matches by accident.
-        let link = u32_at(elf, sh + 0x28).ok_or(ElfError::Truncated)? as usize;
-        let str_sh = e_shoff
-            .checked_add(link.checked_mul(e_shentsize).ok_or(ElfError::Truncated)?)
-            .ok_or(ElfError::Truncated)?;
-        let str_off = u64_at(elf, str_sh + 0x18).ok_or(ElfError::Truncated)? as usize;
+        let link = u32_at(sh, 0x28).ok_or(ElfError::Truncated)? as usize;
+        let str_off = field(section(link)?, 0x18)? as usize;
 
-        if entsize == 0 {
-            return Err(ElfError::Truncated);
-        }
-        for s in 0..(sym_size / entsize) {
-            let sym = sym_off + s * entsize;
-            let st_name = u32_at(elf, sym).ok_or(ElfError::Truncated)? as usize;
-            let st_info = *elf.get(sym + 4).ok_or(ElfError::Truncated)?;
-            let st_value = u64_at(elf, sym + 8).ok_or(ElfError::Truncated)?;
-            if st_info & 0xf != STT_FUNC || st_value == 0 {
+        for s in 0..(sym_size / SYM_BYTES) {
+            let sym = entry(elf, sym_off, s, SYM_BYTES).ok_or(ElfError::Truncated)?;
+            let st_name = u32_at(sym, 0).ok_or(ElfError::Truncated)? as usize;
+            let st_value = u64_at(sym, 8).ok_or(ElfError::Truncated)?;
+            if sym[4] & 0xf != STT_FUNC || st_value == 0 {
                 continue;
             }
-            let name = c_str_at(elf, str_off + st_name).ok_or(ElfError::Truncated)?;
-            // `SSL_write@@OPENSSL_3.0.0` is the same function as `SSL_write`.
-            let bare = name.split('@').next().unwrap_or(name);
-            if bare == want {
+            let name = str_off
+                .checked_add(st_name)
+                .and_then(|at| elf.get(at..))
+                .ok_or(ElfError::Truncated)?;
+            if names(name, want) {
                 return vaddr_to_file_offset(elf, st_value)
                     .ok_or_else(|| ElfError::NotMapped(want.to_string()));
             }
         }
+        break;
     }
     Err(ElfError::NoSuchSymbol(want.to_string()))
 }
 
-/// Read a NUL-terminated name at `at`.
-fn c_str_at(b: &[u8], at: usize) -> Option<&str> {
-    let rest = b.get(at..)?;
-    let end = rest.iter().position(|&c| c == 0)?;
-    std::str::from_utf8(&rest[..end]).ok()
+/// Whether the string that begins `table` names `want`, with or without a
+/// version: `SSL_write@@OPENSSL_3.0.0` is the same function as `SSL_write`.
+///
+/// Compares no more than `want` is long. Looking for the end of the name
+/// first would walk the rest of the file for each symbol of a table whose
+/// names have none.
+fn names(table: &[u8], want: &str) -> bool {
+    table
+        .strip_prefix(want.as_bytes())
+        .is_some_and(|rest| matches!(rest.first(), Some(0 | b'@')))
 }
 
 /// Write-side entry points sipnab knows how to probe, in preference order.
@@ -213,11 +248,93 @@ pub fn resolve_write_symbol(elf: &[u8]) -> Result<(&'static str, u64), ElfError>
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
+
+    /// SECURITY. The headers cannot multiply the work: 65,535 sections that
+    /// are the same dynamic symbol table are one table, and entry sizes that
+    /// make the same bytes many entries are refused.
+    #[test]
+    fn repeated_dynsym_sections_are_bounded() {
+        const SECTIONS: u16 = u16::MAX;
+        const SYMBOLS: usize = 10_000;
+        let mut elf = elf_with_symbol("SSL_read", 0x12345);
+        // A symbol table of its own, past the rest: functions named SSL_read.
+        let symtab = elf.len();
+        let mut sym = [0u8; SYM_BYTES];
+        sym[..4].copy_from_slice(&1u32.to_le_bytes());
+        sym[4] = STT_FUNC;
+        sym[8..16].copy_from_slice(&0x12345u64.to_le_bytes());
+        elf.extend(std::iter::repeat_n(sym, SYMBOLS).flatten());
+        let sections = elf.len();
+        let mut dynsym = elf[0x140..0x180].to_vec();
+        dynsym[0x18..0x20].copy_from_slice(&(symtab as u64).to_le_bytes());
+        let bytes = (SYMBOLS * SYM_BYTES) as u64;
+        dynsym[0x20..0x28].copy_from_slice(&bytes.to_le_bytes());
+        let strings = elf[0x100..0x140].to_vec();
+        elf.extend(strings);
+        for _ in 1..SECTIONS {
+            elf.extend_from_slice(&dynsym);
+        }
+        elf[0x28..0x30].copy_from_slice(&(sections as u64).to_le_bytes());
+        elf[0x3c..0x3e].copy_from_slice(&SECTIONS.to_le_bytes());
+
+        let begun = std::time::Instant::now();
+        assert_eq!(
+            function_file_offset(&elf, "SSL_write"),
+            Err(ElfError::NoSuchSymbol("SSL_write".into())),
+            "the symbol is not there"
+        );
+        // One table is a millisecond in a debug build; all of them are many
+        // seconds.
+        assert!(
+            begun.elapsed() < std::time::Duration::from_secs(2),
+            "took {:?}",
+            begun.elapsed()
+        );
+
+        for (field, size, why) in [
+            (0x3a, 0u16, "a section header of no size"),
+            (0x3a, 63, "a section header that is short"),
+            (0x178, 0, "a symbol of no size"),
+            (0x178, 1, "a symbol of one byte"),
+        ] {
+            let mut odd = elf_with_symbol("SSL_read", 0x12345);
+            odd[field..field + 2].copy_from_slice(&size.to_le_bytes());
+            assert_eq!(
+                function_file_offset(&odd, "SSL_write"),
+                Err(ElfError::Malformed),
+                "{why}"
+            );
+        }
+    }
+
+    /// EDGE. Offsets at the end of the address space are a refusal, not an
+    /// arithmetic overflow.
+    #[test]
+    fn offsets_past_the_address_space_are_refused() {
+        // e_shoff, the symbol table's sh_offset, the string table's.
+        for field in [0x28, 0x158, 0x118] {
+            let mut elf = elf_with_symbol("SSL_write", 0x12345);
+            elf[field..field + 8].copy_from_slice(&(u64::MAX - 8).to_le_bytes());
+            assert_eq!(
+                function_file_offset(&elf, "SSL_write"),
+                Err(ElfError::Truncated),
+                "field at {field:#x}"
+            );
+        }
+        // p_offset of the segment that holds the symbol.
+        let mut elf = elf_with_symbol("SSL_write", 0x12345);
+        elf[0x80..0x88].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert_eq!(
+            function_file_offset(&elf, "SSL_write"),
+            Err(ElfError::NotMapped("SSL_write".into())),
+            "no file offset"
+        );
+    }
 
     /// wolfSSL exports `wolfSSL_write` and no `SSL_write`, so a hardcoded
     /// symbol attaches to nothing there. Auto-detection must find it and say
@@ -254,7 +371,7 @@ mod tests {
     ///
     /// The shift is the whole point: it is what makes `st_value` the wrong
     /// answer, and this host's real `libssl` has exactly this shape.
-    fn elf_with_symbol(name: &str, st_value: u64) -> Vec<u8> {
+    pub(in crate::capture::uprobe) fn elf_with_symbol(name: &str, st_value: u64) -> Vec<u8> {
         let mut b = vec![0u8; 0x400];
         b[..4].copy_from_slice(&MAGIC);
         b[4] = CLASS64;

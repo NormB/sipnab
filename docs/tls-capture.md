@@ -555,7 +555,9 @@ When every message of the call is there, ignore it.
 A long `--keylog-watch` run also has bounds on the key material it keeps:
 `MAX_KEYLOG_ENTRIES` (65,536) key log entries, `MAX_OBSERVED_HANDSHAKES`
 (4,096) ServerHello messages that no key has arrived for, and
-`MAX_TLS_SESSIONS` (16,384) sessions. sipnab drops entries whose session
+`MAX_TLS_SESSIONS` (16,384) sessions. From 0.6.3, sipnab first drops the
+sessions it made for a TLS 1.2 key without seeing that key's handshake. It
+keeps their keys. sipnab drops entries whose session
 exists first, which costs nothing. sipnab keeps a key log file read at
 startup whole: when that file holds more entries than the key bound, its entry
 count is the bound for the run, and the line and the warning print that

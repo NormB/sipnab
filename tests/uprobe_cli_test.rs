@@ -325,6 +325,7 @@ fn narrowing_by_flavor_changes_what_would_be_probed() -> Result<(), TestError> {
         vec![PlannedTarget {
             library: "/usr/lib/libwolfssl.so.42".into(),
             symbol: "wolfSSL_write".to_string(),
+            discovered: None,
         }]
     );
     Ok(())

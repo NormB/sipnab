@@ -2246,6 +2246,9 @@ const HEP_MAX_STREAM_CONNECTIONS: usize = 256;
 /// nothing leaves the other half to everyone else. A connection that has
 /// delivered a packet the listener admitted no longer counts, and a proxy that
 /// opens one per worker process stays far below it.
+///
+/// Also the most an address may hold of a full listener and keep them all: see
+/// [`longest_quiet`].
 const HEP_MAX_UNPROVEN_PER_PEER: usize = HEP_MAX_STREAM_CONNECTIONS / 2;
 
 /// How long a connection that has delivered nothing keeps its place once
@@ -2257,15 +2260,25 @@ const HEP_MAX_UNPROVEN_PER_PEER: usize = HEP_MAX_STREAM_CONNECTIONS / 2;
 /// give way. Three TLS handshakes fit into it.
 const HEP_FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a connection of an address with more than half of the listener may
+/// deliver nothing before it gives way to another of the same address.
+///
+/// Five minutes: a proxy with that many connections sends on each of them far
+/// more often, and a sender whose connection was closed opens a new one with
+/// its next message. Behind one address may be several senders, all of them on
+/// a loopback listener, so this one is longer than the time between addresses.
+const HEP_QUIET_TIMEOUT: Duration = Duration::from_secs(300);
+
 /// One stream connection a listener serves.
 struct HepConnection {
     /// The outer source address, for provenance and the allowlist.
     peer: IpAddr,
     /// When it was accepted.
     since: Instant,
-    /// Whether a packet of it was admitted: past the allowlist, the parser and
-    /// the shared secret, where one is set.
-    proven: std::sync::atomic::AtomicBool,
+    /// When its last packet was admitted (past the allowlist, the parser and
+    /// the shared secret, where one is set): milliseconds after `since`, plus
+    /// one. Zero while none was.
+    delivered: std::sync::atomic::AtomicU64,
     /// Set when its place was given to another connection. The reader polls it
     /// on its read timeout and ends.
     closing: std::sync::atomic::AtomicBool,
@@ -2277,20 +2290,68 @@ impl HepConnection {
         Self {
             peer,
             since,
-            proven: std::sync::atomic::AtomicBool::new(false),
+            delivered: std::sync::atomic::AtomicU64::new(0),
             closing: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     /// Whether a packet of it was admitted.
     fn is_proven(&self) -> bool {
-        self.proven.load(std::sync::atomic::Ordering::Relaxed)
+        self.delivered.load(std::sync::atomic::Ordering::Relaxed) > 0
+    }
+
+    /// Note that a packet of it was admitted at `now`.
+    fn note_delivery(&self, now: Instant) {
+        let after = now.saturating_duration_since(self.since).as_millis();
+        let after = u64::try_from(after).unwrap_or(u64::MAX).saturating_add(1);
+        self.delivered
+            .store(after, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How long it has delivered nothing at `now`.
+    fn quiet_for(&self, now: Instant) -> Duration {
+        let delivered = self.delivered.load(std::sync::atomic::Ordering::Relaxed);
+        now.saturating_duration_since(self.since)
+            .saturating_sub(Duration::from_millis(delivered.saturating_sub(1)))
     }
 
     /// Whether its place was given to another connection.
     fn is_closing(&self) -> bool {
         self.closing.load(std::sync::atomic::Ordering::Relaxed)
     }
+}
+
+/// The connection among `served` that gives way to a new one from `peer` when
+/// the listener is full and no silent one can.
+///
+/// One admitted packet used to make a place permanent, so one host could hold
+/// the whole listener with a packet on each connection. An address that holds
+/// more than half of it now gives up the connection that has been quiet
+/// longest: after [`HEP_FIRST_PACKET_TIMEOUT`] to another address, and after
+/// [`HEP_QUIET_TIMEOUT`] to itself. Every other connection that delivered a
+/// packet keeps its place, however long it is quiet. So does every one on a
+/// listener with a secret: only its holders deliver packets there, and a host
+/// without it must not be able to close their connections.
+fn longest_quiet<'c>(
+    served: impl Iterator<Item = &'c std::sync::Arc<HepConnection>> + Clone,
+    peer: IpAddr,
+    now: Instant,
+) -> Option<&'c std::sync::Arc<HepConnection>> {
+    let mut held = std::collections::HashMap::new();
+    for c in served.clone() {
+        *held.entry(c.peer).or_insert(0_usize) += 1;
+    }
+    let (holder, _) = held
+        .into_iter()
+        .find(|(_, count)| *count > HEP_MAX_UNPROVEN_PER_PEER)?;
+    let patience = if holder == peer {
+        HEP_QUIET_TIMEOUT
+    } else {
+        HEP_FIRST_PACKET_TIMEOUT
+    };
+    served
+        .filter(|c| c.peer == holder && c.is_proven() && c.quiet_for(now) >= patience)
+        .max_by_key(|c| c.quiet_for(now))
 }
 
 /// The per-packet half of the listener: everything that happens to a HEP
@@ -2736,7 +2797,7 @@ fn serve_hep_stream<R: std::io::Read>(
         // and a reader that stayed would be one past the limit.
         if conn.is_closing() {
             tracing::debug!(
-                "Closing HEP connection from {}: it delivered nothing and another needs its place",
+                "Closing HEP connection from {}: it was quiet and another needs its place",
                 conn.peer
             );
             return;
@@ -2919,7 +2980,8 @@ impl HepStreamShared<'_, '_> {
     /// [`HEP_FIRST_PACKET_TIMEOUT`]. When one is, the address that holds the
     /// most of them gives its oldest up, so a standby proxy with nothing to
     /// say yet is not the first to go when others fill the listener. A
-    /// connection that has delivered an admitted packet never gives way.
+    /// connection that has delivered an admitted packet gives way only as
+    /// [`longest_quiet`] says.
     ///
     /// The age is required of every one. A reader looks at `closing` only
     /// between two steps, so a rule that closes new connections as fast as
@@ -2930,10 +2992,11 @@ impl HepStreamShared<'_, '_> {
     /// Counts each connection refused or closed for this, and warns by
     /// `super::tally_warning_due`.
     fn claim_place(&self, peer: IpAddr, now: Instant) -> Option<std::sync::Arc<HepConnection>> {
+        let keyed = self.ingest.lock().auth_key.is_some();
         let mut connections = self.connections.lock();
         let served = connections.iter().filter(|c| !c.is_closing());
         let full = served.clone().count() >= HEP_MAX_STREAM_CONNECTIONS;
-        let silent = served.filter(|c| !c.is_proven());
+        let silent = served.clone().filter(|c| !c.is_proven());
         let crowded =
             silent.clone().filter(|c| c.peer == peer).count() >= HEP_MAX_UNPROVEN_PER_PEER;
         if full || crowded {
@@ -2944,12 +3007,18 @@ impl HepStreamShared<'_, '_> {
             let given_up = silent
                 .filter(|c| !crowded || c.peer == peer)
                 .filter(|c| now.saturating_duration_since(c.since) >= HEP_FIRST_PACKET_TIMEOUT)
-                .min_by_key(|c| (std::cmp::Reverse(held.get(&c.peer)), c.since));
+                .min_by_key(|c| (std::cmp::Reverse(held.get(&c.peer)), c.since))
+                .or_else(|| {
+                    if crowded || keyed {
+                        return None;
+                    }
+                    longest_quiet(served, peer, now)
+                });
             if let Some(total) = super::input_limits::InputLimit::HepConnections.note_warning_due()
             {
                 tracing::warn!(
-                    "HEP listener on {}: {total} connection(s) refused, or closed before their \
-                     first packet, because {HEP_MAX_STREAM_CONNECTIONS} are served at once and \
+                    "HEP listener on {}: {total} connection(s) refused, or closed while they \
+                     were quiet, because {HEP_MAX_STREAM_CONNECTIONS} are served at once and \
                      one address may hold {HEP_MAX_UNPROVEN_PER_PEER} that delivered nothing; \
                      the latest came from {peer}",
                     self.bind_addr
@@ -3053,7 +3122,7 @@ impl HepStreamShared<'_, '_> {
     ///
     /// # Side effects
     ///
-    /// Marks the connection as proven at its first admitted packet.
+    /// Notes on the connection when its last admitted packet came.
     /// Counts every packet received while `--count` leaves a place for it
     /// ([`next_received`]), leaving a packet past the count in `buf`; forwards
     /// admitted ones to `tx` (blocking on backpressure); sets `stop` if the
@@ -3100,13 +3169,11 @@ impl HepStreamShared<'_, '_> {
             {
                 return ControlFlow::Break(());
             }
-            let outcome = self
-                .ingest
-                .lock()
-                .receive(&buf[..total], peer, Instant::now());
+            let now = Instant::now();
+            let outcome = self.ingest.lock().receive(&buf[..total], peer, now);
             buf.drain(..total);
             if outcome.packet.is_some() {
-                conn.proven.store(true, Ordering::Relaxed);
+                conn.note_delivery(now);
             }
             if forward_received(outcome, self.bind_addr, tx).is_break() {
                 self.stop.store(true, Ordering::Relaxed);
@@ -13527,15 +13594,12 @@ mod tests {
 
             for n in 1..HEP_MAX_STREAM_CONNECTIONS {
                 let served = shared.claim_place(host(n), now).ok_or("a free place")?;
-                served
-                    .proven
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                served.note_delivery(now);
             }
             let last = shared
                 .admit_connection(&sock, PEER, now)
                 .ok_or("the last place")?;
-            last.proven
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+            last.note_delivery(now);
             assert_eq!(
                 sock.read_timeout()
                     .map_err(|e| format!("read timeout: {e:?}"))?,
@@ -13655,6 +13719,76 @@ mod tests {
             let flow = shared.forward_whole_packets(&mut stream_packet(), &other, &tx);
             assert!(flow.is_continue(), "one whole packet keeps the stream open");
             assert!(other.is_proven(), "its packet was admitted");
+            Ok(())
+        }
+
+        /// SECURITY. One packet on each connection does not give one address
+        /// the listener for good: another address takes the place of the
+        /// connection that was quiet longest, and no other loses its own.
+        #[test]
+        fn one_address_that_delivered_once_cannot_keep_every_connection() -> Result<(), TestError> {
+            let opts = opts(&[], None);
+            let config = limits(None, None);
+            let shared = shared(&opts, &config);
+            let start = Instant::now();
+            let agent = shared.claim_place(host(1), start).ok_or("a free place")?;
+            agent.note_delivery(start);
+            let mut flood = Vec::new();
+            for n in 1..HEP_MAX_STREAM_CONNECTIONS {
+                let conn = shared.claim_place(PEER, start).ok_or("a free place")?;
+                // The third of them is the one quiet longest.
+                conn.note_delivery(start + Duration::from_secs(u64::from(n != 3)));
+                flood.push(conn);
+            }
+
+            assert!(
+                shared.claim_place(host(2), start).is_none(),
+                "each delivered a packet just now"
+            );
+            let later = start + HEP_FIRST_PACKET_TIMEOUT;
+            assert!(
+                shared.claim_place(PEER, later).is_none(),
+                "the address itself waits longer"
+            );
+            let other = shared
+                .claim_place(host(2), later)
+                .ok_or("another address gets a place")?;
+            other.note_delivery(later);
+            assert!(flood[2].is_closing(), "from the one quiet longest");
+            assert_eq!(
+                flood.iter().filter(|c| c.is_closing()).count(),
+                1,
+                "one place needed, one connection closed"
+            );
+            assert!(
+                shared
+                    .claim_place(PEER, start + HEP_QUIET_TIMEOUT * 2)
+                    .is_some(),
+                "a sender behind the same address gets in, too"
+            );
+            assert!(!agent.is_closing(), "an address with one place keeps it");
+            assert!(!other.is_closing(), "and so does the other");
+            Ok(())
+        }
+
+        /// SECURITY. A host without the secret cannot close a connection that
+        /// showed it, however long that one is quiet.
+        #[test]
+        fn a_connection_that_showed_the_secret_is_never_given_up() -> Result<(), TestError> {
+            let opts = opts(&[], Some("k"));
+            let config = limits(None, None);
+            let shared = shared(&opts, &config);
+            let start = Instant::now();
+            for _ in 0..HEP_MAX_STREAM_CONNECTIONS {
+                let conn = shared.claim_place(PEER, start).ok_or("a free place")?;
+                conn.note_delivery(start);
+            }
+            assert!(
+                shared
+                    .claim_place(host(2), start + HEP_QUIET_TIMEOUT * 2)
+                    .is_none(),
+                "the newcomer is refused"
+            );
             Ok(())
         }
 

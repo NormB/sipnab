@@ -47,7 +47,7 @@ use super::bpf_record::{
 };
 use super::bpf_rings::{RING_PAGES, open_rings};
 use super::btf::Btf;
-use super::reader::Target;
+use super::reader::{Target, none_attached};
 use crate::capture::channel::PacketTx;
 
 /// The compiled kernel programs.
@@ -63,6 +63,34 @@ use crate::capture::channel::PacketTx;
 /// Measured: the same bytes load from an aligned buffer and fail from one
 /// offset by a single byte. `aya`'s include gives them eight.
 const PROGRAM: &[u8] = aya::include_bytes_aligned!(concat!(env!("OUT_DIR"), "/sipnab-bpf"));
+
+/// Attach the TLS write program to one library.
+///
+/// A discovered library is read and checked by sipnab first, and attached
+/// through the descriptor it was read from (see
+/// [`super::library`]). One the operator named goes to `aya`, which also finds
+/// a symbol that only the full symbol table or separate debug information has.
+fn attach_target(prog: &mut UProbe, target: &Target) -> io::Result<()> {
+    let failed = |e: &dyn std::fmt::Display| {
+        io::Error::other(format!(
+            "attaching {}:{} failed: {e}",
+            target.library.display(),
+            target.symbol
+        ))
+    };
+    let scope = UProbeScope::AllProcesses;
+    if target.discovered.is_none() {
+        return prog
+            .attach([target.symbol.as_str()], &target.library, scope)
+            .map(|_link| ())
+            .map_err(|e| failed(&e));
+    }
+    let found = super::library::locate(&target.library, &target.symbol, target.discovered)
+        .map_err(|e| failed(&e))?;
+    prog.attach([found.offset], &found.path, scope)
+        .map(|_link| ())
+        .map_err(|e| failed(&e))
+}
 
 /// A loaded, attached BPF capture.
 ///
@@ -162,15 +190,15 @@ impl BpfReader {
                 .map_err(|e| io::Error::other(format!("not a uprobe: {e}")))?;
             prog.load()
                 .map_err(|e| io::Error::other(format!("verifier rejected the uprobe: {e}")))?;
+            let mut attached = 0;
             for t in targets {
-                prog.attach([t.symbol.as_str()], &t.library, UProbeScope::AllProcesses)
-                    .map_err(|e| {
-                        io::Error::other(format!(
-                            "attaching {}:{} failed: {e}",
-                            t.library.display(),
-                            t.symbol
-                        ))
-                    })?;
+                match attach_target(prog, t) {
+                    Ok(()) => attached += 1,
+                    Err(e) => t.left_out(e)?,
+                }
+            }
+            if attached == 0 {
+                return Err(none_attached(targets));
             }
         }
 
@@ -268,6 +296,7 @@ fn capture_bpf_with(
         .map(|t| Target {
             library: std::path::PathBuf::from(&t.library),
             symbol: t.symbol.clone(),
+            discovered: t.discovered,
         })
         .collect();
     let described = describe_targets(targets);

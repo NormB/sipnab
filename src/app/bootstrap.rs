@@ -447,6 +447,7 @@ fn plan_uprobe_targets(cli: &Cli) -> Result<Vec<capture::UprobeTarget>, String> 
         .map(|t| capture::UprobeTarget {
             library: t.library.display().to_string(),
             symbol: t.symbol,
+            discovered: t.discovered,
         })
         .collect())
 }

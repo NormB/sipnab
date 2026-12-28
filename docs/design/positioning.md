@@ -50,7 +50,7 @@ to leave the box and Homer never tried to avoid the database.
 | Single binary, no database | — | ships |
 | Receives HEP from Kamailio/OpenSIPS/Asterisk | `-L`/`--hep-listen`, [`hep.rs`](../../src/capture/hep.rs) | ships — **nothing need be installed on production** |
 | Sender-side HEP | `--hep-send`, [`batch.rs:3281`](https://github.com/NormB/sipnab/blob/5185c8321ebea79b79c920f06954b3dcd88b36e4/src/app/batch.rs#L3281) (SIP) and [`batch.rs:3297`](https://github.com/NormB/sipnab/blob/5185c8321ebea79b79c920f06954b3dcd88b36e4/src/app/batch.rs#L3297) (RTCP) | ships — SIP as protocol type 1 and RTCP as type 5 since 0.5.92; RTP is never forwarded |
-| RTCP understood on the wire | `CHUNK_PROTO_TYPE` ([`hep.rs:70-71`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L70-L71)<!-- "/// Chunk type: Protocol type (1 byte: 1=SIP, 5=RTCP, 32=RTP)." -->) — `1=SIP, 5=RTCP, 32=RTP` | ships — the receiver decodes type 5 and `HepSender::send_rtcp` ([`hep.rs:5150`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L5150)<!-- "pub fn send_rtcp(" -->) emits it as heplify's JSON with the call's Call-ID as correlation ID, pinned by `send_rtcp_puts_json_type_5_with_the_call_id_on_the_wire` ([`hep.rs:8182`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L8182)<!-- "/// non-empty" -->) |
+| RTCP understood on the wire | `CHUNK_PROTO_TYPE` ([`hep.rs:70-71`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L70-L71)<!-- "/// Chunk type: Protocol type (1 byte: 1=SIP, 5=RTCP, 32=RTP)." -->) — `1=SIP, 5=RTCP, 32=RTP` | ships — the receiver decodes type 5 and `HepSender::send_rtcp` ([`hep.rs:5217`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L5217)<!-- "pub fn send_rtcp(" -->) emits it as heplify's JSON with the call's Call-ID as correlation ID, pinned by `send_rtcp_puts_json_type_5_with_the_call_id_on_the_wire` ([`hep.rs:8249`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L8249)<!-- "/// non-empty" -->) |
 | Bounded memory | `--limit` (100k dialogs, oldest-first), `--max-streams` (50k) | ships |
 | Conformance lint with RFC citations, triage, MOS diagnosis | — | ships |
 | Frame pointers with verifiable digests | `--show-frame` | ships |
@@ -74,7 +74,7 @@ open, and it is what decides whether the remote viewer shows a MOS at all.
 ([`stream_store.rs:1633`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1633)<!-- "pub fn process_rtcp(" -->) files a report only
 against a stream whose SSRC it has already seen from the media itself — a
 report for an unknown SSRC records nothing, which `rtcp_unknown_ssrc_is_noop`
-([`stream_store.rs:6870`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6870)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
+([`stream_store.rs:6948`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6948)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
 viewer fed by HEP alone decodes every RTCP report and can show no quality figure
 for any of them. Received RTCP reaches the MOS delay term (`MosDelay::resolve`,
 [`quality.rs:633`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L633)<!-- "pub fn resolve(&self," -->) only when the same

@@ -1071,31 +1071,48 @@ impl TlsDecryptor {
         Some(message)
     }
 
-    /// Keep at most `session_limit` sessions, dropping the ones that opened a
-    /// record longest ago down to seven eighths of the bound, and their key
-    /// log entries with them.
+    /// Keep at most `session_limit` sessions, dropping down to seven eighths
+    /// of the bound: first the guesses (see [`TlsSession::is_guess`]), then the
+    /// ones that opened a record longest ago, oldest first in each.
     ///
-    /// The entries go too because a session dropped here is not derived again:
-    /// a record carries no client random, so there is no way to tell which
-    /// dropped session a later record belongs to, and deriving every dropped
-    /// one again would fill the map back up.
+    /// A ServerHello with no ClientHello makes a guess for every TLS 1.2 key
+    /// without a session. A guess must
+    /// therefore never cost a session that opened a record. Its keys stay in
+    /// the store, so its own handshake can still key it, and it is not counted
+    /// as a session dropped.
+    ///
+    /// The entries of the others go with them because a session dropped here
+    /// is not derived again: a record carries no client random, so there is no
+    /// way to tell which dropped session a later record belongs to, and
+    /// deriving every dropped one again would fill the map back up.
     fn enforce_session_limit(&mut self) {
         if self.sessions.len() <= self.session_limit {
             return;
         }
         let keep = self.session_limit - self.session_limit / 8;
         let excess = self.sessions.len() - keep;
-        let mut stamps: Vec<u64> = self.sessions.values().map(|s| s.last_used).collect();
-        let (_, cut, _) = stamps.select_nth_unstable(excess - 1);
+        let rank = |s: &TlsSession| (!s.is_guess(), s.last_used);
+        let mut ranks: Vec<(bool, u64)> = self.sessions.values().map(rank).collect();
+        let (_, cut, _) = ranks.select_nth_unstable(excess - 1);
         let cut = *cut;
-        let mut evicted = Vec::with_capacity(excess);
+        let mut dropped = 0;
+        let mut evicted = Vec::new();
         self.sessions.retain(|key, session| {
-            if evicted.len() < excess && session.last_used <= cut {
-                evicted.push(key.client_random);
+            if dropped < excess && rank(session) <= cut {
+                dropped += 1;
+                if !session.is_guess() {
+                    evicted.push(key.client_random);
+                }
                 return false;
             }
             true
         });
+        if evicted.len() < dropped {
+            self.keylog.guesses_dropped();
+        }
+        if evicted.is_empty() {
+            return;
+        }
         for cr in &evicted {
             self.keylog.forget(cr);
         }
@@ -1330,7 +1347,13 @@ impl TlsDecryptor {
                 }
                 self.keylog.mark(&cr);
             }
-            None => self.keylog.mark_every_unkeyed(),
+            // A suite no TLS 1.2 session of sipnab's can have keys nothing:
+            // to keep the ServerHello, or to try every key against it, would
+            // be work without a result for each one a peer cares to send.
+            None if !may_key_a_guess(info.cipher_suite_code) => return,
+            None => self
+                .keylog
+                .mark_every_unkeyed(self.session_limit.saturating_sub(self.sessions.len())),
         }
         if self.observed_handshakes.len() >= self.handshake_limit {
             let drop = (self.handshake_limit / 8).max(1);
@@ -1594,6 +1617,7 @@ impl TlsDecryptor {
 
         // Lazily populate sessions from keylog entries
         self.ensure_sessions_populated();
+        self.lockon_budget.earn();
 
         // Split the whole-`self` borrow into disjoint field references so each
         // session can be mutated in place while iterating. This replaces the
@@ -1949,6 +1973,7 @@ impl TlsDecryptor {
             return;
         }
         let mut settled: Vec<[u8; 32]> = Vec::new();
+        let handshakes = HandshakeIndex::of(observed_handshakes);
         for cr in &marked {
             let session_key = TlsSessionKey { client_random: *cr };
             if sessions.get(&session_key).is_some_and(|s| !s.rederivable) {
@@ -1960,14 +1985,13 @@ impl TlsDecryptor {
             let entries: Vec<&KeyLogEntry> = group.iter().collect();
             warn_on_conflicting_traffic_secrets(&entries);
 
-            let mut derived =
-                match tls13_session_from_keylog(crypto.as_ref(), cr, &entries, observed_handshakes)
-                {
-                    Ok(session) => session,
-                    Err(UnsupportedSuite) => continue,
-                };
+            let own = handshakes.of_client(cr);
+            let mut derived = match tls13_session_from_keylog(crypto.as_ref(), cr, &entries, own) {
+                Ok(session) => session,
+                Err(UnsupportedSuite) => continue,
+            };
             if let Some(session) =
-                tls12_session_from_keylog(crypto.as_ref(), cr, &entries, observed_handshakes)
+                tls12_session_from_keylog(crypto.as_ref(), cr, &entries, own, &handshakes.unpaired)
             {
                 derived = Some(session);
             }
@@ -1996,6 +2020,12 @@ impl TlsDecryptor {
 }
 
 impl TlsSession {
+    /// Whether nothing says this session's keys are right: it was bound to a
+    /// ServerHello whose client random is unknown, and it has opened no record.
+    fn is_guess(&self) -> bool {
+        self.rederivable && !self.locked_client && !self.locked_server
+    }
+
     /// A session at the start of its record stream: nothing decrypted yet, no
     /// direction locked on, no lock-on floor, no traffic secrets kept.
     ///
@@ -2128,7 +2158,7 @@ fn tls13_session_from_keylog(
     crypto: &dyn CryptoBackend,
     cr: &[u8; 32],
     entries: &[&KeyLogEntry],
-    observed_handshakes: &[HandshakeInfo],
+    own: &[&HandshakeInfo],
 ) -> std::result::Result<Option<TlsSession>, UnsupportedSuite> {
     let (Some(cs), Some(ss)) = (
         latest_secret(entries, "CLIENT_TRAFFIC_SECRET_0"),
@@ -2139,9 +2169,7 @@ fn tls13_session_from_keylog(
     // The ServerHello names the suite. Without it, the length of the secret
     // (its hash) is all there is, and 32 bytes is AES-128-GCM or
     // ChaCha20-Poly1305.
-    let hello = observed_handshakes
-        .iter()
-        .find(|h| h.client_random.as_ref() == Some(cr));
+    let hello = own.first();
     if let Some(code) = hello.and_then(|h| h.cipher_suite_code)
         && !CipherSuite::opens(code)
     {
@@ -2195,32 +2223,56 @@ fn tls13_session_from_keylog(
     }
 }
 
-/// The observed handshakes a TLS 1.2 CLIENT_RANDOM entry for `cr` may be
-/// bound to.
-///
-/// Bind the entry to the handshake whose ClientHello random matches this
-/// entry's client_random exactly. Only when no observed ServerHello was
-/// paired with this client_random (e.g. the ClientHello predates the capture)
-/// fall back to handshakes with an unknown client_random — never to a
-/// handshake bound to a DIFFERENT session, which would silently derive keys
-/// from the wrong server_random.
-fn tls12_handshake_candidates<'h>(
-    cr: &[u8; 32],
-    observed_handshakes: &'h [HandshakeInfo],
-) -> impl Iterator<Item = &'h HandshakeInfo> {
-    let has_exact = observed_handshakes
-        .iter()
-        .any(|hs| hs.client_random == Some(*cr));
-    let wanted = if has_exact { Some(*cr) } else { None };
-    observed_handshakes
-        .iter()
-        .filter(move |hs| hs.client_random == wanted)
+/// Whether a ServerHello that chose the suite `code`, and whose ClientHello
+/// was not seen, may key a TLS 1.2 `CLIENT_RANDOM` entry: a suite sipnab opens,
+/// and not one of TLS 1.3 (0x13xx,
+/// [RFC 8446 appendix B.4](https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.4)),
+/// whose keys no such entry holds.
+fn may_key_a_guess(code: Option<u16>) -> bool {
+    code.is_some_and(|code| CipherSuite::opens(code) && code >> 8 != 0x13)
+}
+
+/// The observed handshakes, sorted once by client random for a batch of
+/// derivations: a batch may be the whole key log, and a walk over every
+/// handshake for each of its keys is the product of two tables.
+struct HandshakeIndex<'h> {
+    /// The ones whose ClientHello was seen, by its random, oldest first.
+    by_client: HashMap<[u8; 32], Vec<&'h HandshakeInfo>>,
+    /// The ones whose ClientHello was not seen, oldest first.
+    unpaired: Vec<&'h HandshakeInfo>,
+}
+
+impl<'h> HandshakeIndex<'h> {
+    /// The index of `observed`.
+    fn of(observed: &'h [HandshakeInfo]) -> Self {
+        let mut index = Self {
+            by_client: HashMap::new(),
+            unpaired: Vec::new(),
+        };
+        for hs in observed {
+            match hs.client_random {
+                Some(cr) => index.by_client.entry(cr).or_default().push(hs),
+                None => index.unpaired.push(hs),
+            }
+        }
+        index
+    }
+
+    /// The handshakes that answered the ClientHello of `cr`.
+    fn of_client(&self, cr: &[u8; 32]) -> &[&'h HandshakeInfo] {
+        self.by_client.get(cr).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Derive a TLS 1.2 session for `cr` from its CLIENT_RANDOM entry: the
-/// master secret, keyed against the first candidate handshake (see
-/// [`tls12_handshake_candidates`]) whose server_random and supported cipher
-/// suite yield keys.
+/// master secret, keyed against the first candidate handshake whose
+/// server_random and supported cipher suite yield keys.
+///
+/// The candidates are `own`, the handshakes whose ClientHello random is `cr`.
+/// Only when there is none (e.g. the ClientHello predates the capture) are
+/// they the `unpaired` ones, whose client random is unknown — never a
+/// handshake bound to a DIFFERENT session, which would silently derive keys
+/// from the wrong server_random.
 ///
 /// # Side effects
 ///
@@ -2230,7 +2282,8 @@ fn tls12_session_from_keylog(
     crypto: &dyn CryptoBackend,
     cr: &[u8; 32],
     entries: &[&KeyLogEntry],
-    observed_handshakes: &[HandshakeInfo],
+    own: &[&HandshakeInfo],
+    unpaired: &[&HandshakeInfo],
 ) -> Option<TlsSession> {
     // TLS 1.2 CLIENT_RANDOM: derive keys via the full TLS PRF if we have
     // a master_secret and an observed ServerHello with matching parameters.
@@ -2238,14 +2291,13 @@ fn tls12_session_from_keylog(
         .iter()
         .find(|e| e.label == "CLIENT_RANDOM")
         .map(|e| &e.secret)?;
-    let exact = observed_handshakes
+    let candidates = if own.is_empty() { unpaired } else { own };
+    let mut session = candidates
         .iter()
-        .any(|hs| hs.client_random == Some(*cr));
-    let mut session = tls12_handshake_candidates(cr, observed_handshakes)
         .find_map(|hs| tls12_session_for_handshake(crypto, cr, ms, hs))?;
     // Bound by the fallback, it may be bound to the wrong handshake; its own
     // ServerHello arriving later must be able to replace it.
-    session.rederivable = !exact;
+    session.rederivable = own.is_empty();
     Some(session)
 }
 
@@ -2359,16 +2411,27 @@ const SEQ_LOCKON_WINDOW: u64 = crate::capture::TLS_SEQ_LOCKON_WINDOW;
 /// session whose keys belong to some other connection would burn the whole
 /// lock-on window on each record it is offered. The budget makes that worst
 /// case a bounded one-off instead of a per-record cost across a large capture;
-/// once it is spent only [`SEQ_RESYNC_WINDOW`] is searched, which is what a
-/// run that has already locked on needs anyway.
+/// once it is spent, searches get what [`LOCKON_TRIALS_PER_RECORD`] gives back.
+/// A direction that has locked on needs none of it.
 ///
 /// Eight full windows, of which one address pair may spend half of what the
 /// others left ([`LockonBudget::allowance`]). Four windows are two for each of
 /// the two keys a record is tried under. Records no key opens are the normal
 /// case on a busy host, and anyone can send them past the capture point: with
 /// no share, one connection spent the whole run's allowance, and a later one
-/// that WOULD have locked on was left with only [`SEQ_RESYNC_WINDOW`].
+/// that WOULD have locked on was left with none.
 const LOCKON_TRIAL_BUDGET: u64 = 1 << 23;
+
+/// Lock-on trials each ApplicationData record gives back to the run, up to
+/// [`LOCKON_TRIAL_BUDGET`].
+///
+/// Without it a spent budget stayed spent: about two dozen address pairs whose
+/// records no key opens, which anyone can send past the capture point, closed
+/// every session joined later for the rest of the run. 64 is what a record
+/// already costs with two sessions loaded ([`SEQ_RESYNC_WINDOW`] under both
+/// keys of each), so a flood does not get dearer by more than that, and the
+/// budget is whole again after 131,072 records.
+const LOCKON_TRIALS_PER_RECORD: u64 = 64;
 
 /// Most address pairs whose spending [`LockonBudget`] remembers. The one that
 /// searched longest ago goes first, and starts again with a share of what is
@@ -2397,6 +2460,14 @@ impl LockonBudget {
             left: LOCKON_TRIAL_BUDGET,
             spent: crate::lru::LruMap::new(MAX_LOCKON_SPENDERS),
         }
+    }
+
+    /// Add what one record gives back.
+    fn earn(&mut self) {
+        self.left = self
+            .left
+            .saturating_add(LOCKON_TRIALS_PER_RECORD)
+            .min(LOCKON_TRIAL_BUDGET);
     }
 
     /// What `pair` may still spend: half of what the other pairs left, less
@@ -2500,6 +2571,10 @@ fn try_decrypt_with_session(
     let record_window = SEQ_RESYNC_WINDOW
         .saturating_mul(1u64 << session.lockon_attempts.min(24))
         .min(lockon_window);
+    // One share for each key, fixed here for the same reason. Read again after
+    // the first key had spent, a short budget left the second key a narrower
+    // span, and the floor then rose past numbers it was never tried on.
+    let share = lockon_budget.allowance(pair) / directions.len().max(1) as u64;
 
     for &is_client_to_server in directions {
         let (seq, locked) = session.direction_position(is_client_to_server);
@@ -2508,24 +2583,20 @@ fn try_decrypt_with_session(
         // floor earlier failures established for THIS wire direction, not the
         // role's counter — see `lockon_floor`.
         let seq = if locked { seq } else { pair_floor };
-        let allowance = lockon_budget.allowance(pair);
-        let window = sequence_search_window(replay, locked, record_window, allowance);
-
         let mut trials = 0u64;
         // The floor is a conclusion from records that failed, and in TLS 1.3 a
         // capture without the hellos fails on the rest of the handshake first:
         // those records prove nothing about the application counter, which
         // still begins at zero. So the start of the stream stays in the search
         // until the direction opens a record.
-        let from_start = if !locked && seq > 0 && session.version == SessionVersion::Tls13 {
-            session.open_record(
-                crypto,
-                record,
-                is_client_to_server,
-                0,
-                SEQ_RESYNC_WINDOW.min(seq - 1).min(allowance),
-                &mut trials,
-            )
+        let again = if !locked && seq > 0 && session.version == SessionVersion::Tls13 {
+            SEQ_RESYNC_WINDOW.min(seq - 1).min(share / 2)
+        } else {
+            0
+        };
+        let window = sequence_search_window(replay, locked, record_window, share - again);
+        let from_start = if again > 0 {
+            session.open_record(crypto, record, is_client_to_server, 0, again, &mut trials)
         } else {
             None
         };
@@ -5923,7 +5994,10 @@ mod tests {
                 48,
             ),
         });
-        // CBC suite: TLS_RSA_WITH_AES_128_CBC_SHA (0x002F).
+        // CBC suite: TLS_RSA_WITH_AES_128_CBC_SHA (0x002F). Its ClientHello
+        // is seen: sipnab opens no CBC record, so a ServerHello alone that
+        // chose one is no reason to bind a key to it.
+        d.process_record(&client_hello_record(&cr), client_sock()?, server_sock()?);
         d.process_record(
             &TlsRecord {
                 content_type: TlsContentType::Handshake,
@@ -6643,6 +6717,50 @@ mod tests {
         Ok(())
     }
 
+    /// SECURITY. Forged records can spend the run's trials, and not for good:
+    /// a session joined late opens once enough records came by, whichever end
+    /// sends, and although each search is then a short one.
+    #[test]
+    fn a_spent_lockon_budget_comes_back() -> Result<(), TestError> {
+        const JOINED_AT: u64 = 40;
+        const PATIENCE: u64 = 1000;
+        let (client, server): (IpAddr, IpAddr) = ("10.0.0.1".parse()?, "10.0.0.2".parse()?);
+        let sip = b"OPTIONS sip:x@y SIP/2.0\r\n\r\n";
+        for (secret, from, to) in [
+            ("decrypt-client-traffic-secret", client, server),
+            ("decrypt-server-traffic-secret", server, client),
+        ] {
+            let (mut d, _, _) = tls13_decryptor_and_client_keys()?;
+            let (key, iv) = derive_key_iv(
+                &crate::analysis_crypto::AwsLcCryptoBackend,
+                &crate::test_material::bytes_for(secret, 32),
+                CipherSuite::Aes128Gcm,
+            )?;
+            for n in 0..100u8 {
+                let forged = (IpAddr::from([198, 18, 0, n]), server);
+                let spend = d.lockon_budget.allowance(forged);
+                d.lockon_budget.charge(forged, spend);
+            }
+            assert_eq!(d.lockon_budget.allowance((from, to)), 0, "all is spent");
+
+            let mut opened = false;
+            for seq in JOINED_AT..JOINED_AT + PATIENCE {
+                let record = seal_tls13_record(&key, &iv, seq, sip)?;
+                opened = d.try_decrypt(&record, from, to).is_some();
+                if opened {
+                    break;
+                }
+            }
+            assert!(opened, "{secret}: closed after {PATIENCE} records");
+        }
+        for _ in 0..3 {
+            let mut budget = LockonBudget::new();
+            budget.earn();
+            assert_eq!(budget.left, LOCKON_TRIAL_BUDGET, "no more than whole");
+        }
+        Ok(())
+    }
+
     /// A record that opens resets the failed-attempt count, so the next
     /// search a direction needs starts narrow again.
     #[test]
@@ -7040,7 +7158,7 @@ mod tests {
         for b in &evicted {
             d.keylog.mark(&[*b; 32]);
         }
-        d.keylog.mark_every_unkeyed();
+        d.keylog.mark_every_unkeyed(usize::MAX);
         d.ensure_sessions_populated();
 
         assert_eq!(d.sessions.len(), 7, "nothing derived again");
@@ -7154,6 +7272,117 @@ mod tests {
         );
         assert!(d.keylog.group(&[1; 32]).is_none(), "its keys go with it");
         assert_eq!(d.report().sessions_evicted, 2, "counted");
+    }
+
+    /// SECURITY. One ServerHello with no ClientHello makes a guess for every
+    /// key without a session, as many as there is room for, and none of them
+    /// costs a session that has opened a record, then or when more real
+    /// sessions arrive.
+    #[test]
+    fn fallback_sessions_never_evict_a_session_that_has_decrypted() -> Result<(), TestError> {
+        let mut d = decryptor_with(Box::new(MockCrypto {
+            decrypt_result: None,
+        }));
+        d.session_limit = 16;
+        let key = |b: u8| TlsSessionKey {
+            client_random: [b; 32],
+        };
+        d.keylog
+            .push(client_random_entry(&[0xF0; 32], "decrypt-opened-session"));
+        tls12_handshake(&mut d, &[0xF0; 32], &[0x71; 32], client_sock()?)?;
+        d.ensure_sessions_populated();
+        d.sessions
+            .get_mut(&key(0xF0))
+            .ok_or("its session")?
+            .lock_on(true, 0, client_sock()?.ip(), server_sock()?.ip());
+
+        for b in 0..40 {
+            d.keylog
+                .push(client_random_entry(&[b; 32], "decrypt-many-unused-keys"));
+        }
+        d.ensure_sessions_populated();
+        for n in 0..3u16 {
+            unpaired_server_hello(
+                &mut d,
+                &[0x72; 32],
+                format!("10.0.0.6:{}", 57000 + n).parse()?,
+            )?;
+            d.ensure_sessions_populated();
+        }
+        assert!(
+            d.sessions.contains_key(&key(0xF0)),
+            "the session that opened a record stays"
+        );
+        assert_eq!(d.sessions.len(), 16, "guesses take the room there is");
+
+        // A real connection arrives while guesses fill the table.
+        tls13_keys(&mut d, 0xF1);
+        d.ensure_sessions_populated();
+
+        assert!(d.sessions.contains_key(&key(0xF0)), "it still stays");
+        assert!(
+            d.sessions.contains_key(&key(0xF1)),
+            "and so does the new one"
+        );
+        assert_eq!(
+            d.report().sessions_evicted,
+            0,
+            "a guess that went is no connection lost"
+        );
+        assert!(
+            (0..40).all(|b| d.keylog.group(&[b; 32]).is_some()),
+            "no guess takes its keys with it"
+        );
+
+        // The own handshake of any of them still keys it.
+        tls12_handshake(&mut d, &[0; 32], &[0x73; 32], "10.0.0.6:58000".parse()?)?;
+        d.ensure_sessions_populated();
+        let own = d.sessions.get(&key(0)).ok_or("keyed by its handshake")?;
+        assert!(!own.rederivable, "and final");
+        Ok(())
+    }
+
+    /// SECURITY. A ServerHello with no ClientHello that chose a suite no
+    /// CLIENT_RANDOM key can have marks no key and is not kept, so any number
+    /// of them costs nothing; and once a usable one has made its guesses, the
+    /// next marks nothing either.
+    #[test]
+    fn an_unpaired_unsupported_server_hello_does_not_rescan_every_key() -> Result<(), TestError> {
+        let mut d = decryptor_with(Box::new(MockCrypto {
+            decrypt_result: None,
+        }));
+        for b in 0..4 {
+            d.keylog
+                .push(client_random_entry(&[b; 32], "decrypt-rescan-keys"));
+        }
+        // A key TLS 1.2 cannot use never gets a session, whatever arrives.
+        d.keylog.push(KeyLogEntry {
+            label: "EXPORTER_SECRET".to_string(),
+            client_random: vec![9; 32],
+            secret: crate::test_material::bytes_for("decrypt-rescan-exporter", 32),
+        });
+        d.ensure_sessions_populated();
+
+        for code in [0x1303, 0xCCA8, 0x002F, 0x1301] {
+            let hello = handshake_record(server_hello_with_random(code, 0, &[0x74; 32]));
+            d.process_record(&hello, server_sock()?, client_sock()?);
+            assert!(
+                d.keylog.take_dirty(|_| false).is_empty(),
+                "suite 0x{code:04X} marks no key"
+            );
+        }
+        assert!(d.observed_handshakes.is_empty(), "and none is kept");
+
+        unpaired_server_hello(&mut d, &[0x75; 32], client_sock()?)?;
+        d.ensure_sessions_populated();
+        assert_eq!(d.sessions.len(), 4, "a usable one keys the TLS 1.2 keys");
+
+        unpaired_server_hello(&mut d, &[0x76; 32], client_sock()?)?;
+        assert!(
+            d.keylog.take_dirty(|_| false).is_empty(),
+            "every key has been tried, so the next one marks none"
+        );
+        Ok(())
     }
 
     /// FAILURE. Keys arriving during the run past the key bound, with no

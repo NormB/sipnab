@@ -1228,7 +1228,13 @@ impl RtpStream {
             if let Some(last) = self.silence_periods.last_mut() {
                 if header.sequence == last.end_seq.wrapping_add(1) {
                     last.end_seq = header.sequence;
-                    last.duration_ms += cn_gap_ms(prev_rtp_ts, header.timestamp, clock_rate);
+                    // The sender chooses the timestamps, and 2^32 ms is
+                    // sixteen of the longest steps they can take.
+                    last.duration_ms = last.duration_ms.saturating_add(cn_gap_ms(
+                        prev_rtp_ts,
+                        header.timestamp,
+                        clock_rate,
+                    ));
                 } else if self.silence_periods.len() < 100 {
                     self.silence_periods.push(SilencePeriod {
                         start_seq: header.sequence,
@@ -1483,6 +1489,51 @@ pub fn clock_rate_from_pt(pt: u8) -> Option<u32> {
         34 => Some(90000), // H263 (video)
         _ => None,
     }
+}
+
+/// Slowest and fastest RTP clock sipnab takes for a codec it decodes, in Hz:
+/// the narrowest telephone audio and the widest audio Opus carries
+/// ([RFC 3551 section 4.1](https://www.rfc-editor.org/rfc/rfc3551.html#section-4.1),
+/// [RFC 7587 section 4.1](https://www.rfc-editor.org/rfc/rfc7587.html#section-4.1)).
+///
+/// The rate sizes the silence and the resampling of an export, so a rate far
+/// outside this range is a factor on memory that one SDP line chooses.
+const DECODED_CLOCK_HZ: std::ops::RangeInclusive<u32> = 8_000..=48_000;
+
+/// Slowest and fastest RTP clock sipnab takes for any other format, in Hz:
+/// real-time text ([RFC 4103](https://www.rfc-editor.org/rfc/rfc4103.html))
+/// and uncompressed video ([RFC 3497](https://www.rfc-editor.org/rfc/rfc3497.html)).
+const MEDIA_CLOCK_HZ: std::ops::RangeInclusive<u32> = 1_000..=148_500_000;
+
+/// The clock rate a stream takes from the `a=rtpmap` line that names its
+/// codec `encoding` and offers `offered` Hz.
+///
+/// # Returns
+///
+/// `offered` when it is a rate such a format can have. Otherwise the codec's
+/// own rate for a codec sipnab decodes, and `None`, which leaves the stream's
+/// rate as it is, for any other.
+///
+/// # Side effects
+///
+/// Counts a rate that was not taken as `InputLimit::RtpClockRates`.
+pub(crate) fn clock_rate_from_rtpmap(encoding: &str, offered: u32) -> Option<u32> {
+    let own = match encoding.to_ascii_uppercase().as_str() {
+        "PCMU" | "PCMA" | "G722" | "G729" => Some(8_000),
+        "G7291" => Some(16_000),
+        "OPUS" => Some(48_000),
+        _ => None,
+    };
+    let taken = if own.is_some() {
+        &DECODED_CLOCK_HZ
+    } else {
+        &MEDIA_CLOCK_HZ
+    };
+    if taken.contains(&offered) {
+        return Some(offered);
+    }
+    crate::capture::input_limits::InputLimit::RtpClockRates.note(1);
+    own
 }
 
 /// Unit tests for stream state tracking: initialization, jitter and loss

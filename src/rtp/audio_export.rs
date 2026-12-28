@@ -437,27 +437,20 @@ fn decode_audio(streams: &[&RtpStream], seen: &[&RtpStream]) -> Result<DialogAud
         .take(2)
         .copied()
         .collect();
-    let mut decoded: Vec<(Vec<i16>, u32, &'static str, u64)> = Vec::with_capacity(carried.len());
-    let mut placed = TimelineTotals::default();
-    let mut caveats: Vec<String> = Vec::new();
-    for stream in &carried {
-        let d = decode_stream_pcm(stream, true)?;
-        caveats.extend(d.caveat);
-        placed.add(&TimelineTotals::of(
-            &d.timeline,
-            stream.clock_rate,
-            d.codec_fill,
-        ));
-        decoded.push((d.pcm, d.rate, d.label, d.failures));
-    }
-
     // The higher rate wins and the lower channel is resampled up, so a G.711
     // leg and an Opus leg land on one timebase instead of one playing fast.
-    let output_rate = decoded
-        .iter()
-        .map(|d| d.1)
-        .max()
-        .unwrap_or(DEFAULT_WAV_RATE);
+    let mut output_rate = 0;
+    for stream in &carried {
+        let decoder = FrameDecoder::new(stream.codec.as_deref())?;
+        output_rate = output_rate.max(decoder.rate(stream.clock_rate));
+    }
+    if output_rate == 0 {
+        output_rate = DEFAULT_WAV_RATE;
+    }
+    // The silence one channel may hold, at the rate it is written in: what is
+    // in front of it and what is in its gaps.
+    let silence_ms = crate::rtp::timeline::silence_limit_ms(output_rate);
+    let mut placed = TimelineTotals::default();
     // Each channel starts where its party started, so a party who began
     // talking later is preceded by silence rather than pulled to the front.
     let starts: Vec<DateTime<Utc>> = carried.iter().map(|s| aligned_start(s)).collect();
@@ -467,12 +460,31 @@ fn decode_audio(streams: &[&RtpStream], seen: &[&RtpStream]) -> Result<DialogAud
     let lead_in_us: Vec<u64> = starts
         .iter()
         .map(|s| {
-            (*s - earliest)
+            let us = (*s - earliest)
                 .num_microseconds()
                 .and_then(|us| u64::try_from(us).ok())
-                .unwrap_or(0)
+                .unwrap_or(0);
+            if us > silence_ms * 1000 {
+                placed.over_limit = placed.over_limit.saturating_add(1);
+                return 0;
+            }
+            us
         })
         .collect();
+
+    let mut decoded: Vec<(Vec<i16>, u32, &'static str, u64)> = Vec::with_capacity(carried.len());
+    let mut caveats: Vec<String> = Vec::new();
+    for (stream, lead_us) in carried.iter().zip(&lead_in_us) {
+        let d = decode_with_silence(stream, true, silence_ms - lead_us / 1000)?;
+        caveats.extend(d.caveat);
+        placed.add(&TimelineTotals::of(
+            &d.timeline,
+            stream.clock_rate,
+            d.codec_fill,
+        ));
+        decoded.push((d.pcm, d.rate, d.label, d.failures));
+    }
+
     let (samples, channels, frames_per_channel) =
         interleave_channels(&mut decoded, output_rate, &lead_in_us);
 
@@ -577,7 +589,8 @@ fn interleave_channels(
     }
 
     // Silence in front of a channel whose party started later, at the output
-    // rate. Bounded by the capture's own span: see `aligned_start`.
+    // rate. The caller limits it: the capture's own times say how much later
+    // that was, and a capture file can say anything.
     for (channel, us) in decoded.iter_mut().zip(lead_in_us) {
         let lead = usize::try_from(crate::rtp::timeline::ticks_to_samples(
             *us,
@@ -601,6 +614,11 @@ fn interleave_channels(
     for i in 0..max_len {
         interleaved.push(decoded[0].0[i]);
         interleaved.push(decoded[1].0[i]);
+    }
+    // Both channels are in the interleaved samples now, and the WAV is still
+    // to be built beside those.
+    for channel in decoded.iter_mut() {
+        channel.0 = Vec::new();
     }
     (interleaved, 2, max_len)
 }
@@ -804,6 +822,9 @@ struct TimelineTotals {
     duplicates: u64,
     /// Timestamp jumps left unfilled.
     jumps: u64,
+    /// Gaps, and late starts of the second channel, left closed because the
+    /// channel had all the silence it may hold (`MAX_SILENCE_SAMPLES`).
+    over_limit: u64,
     /// Gaps a codec's own decoder filled (G.729 concealment or comfort
     /// noise), and their length in milliseconds.
     codec_gaps: u64,
@@ -827,6 +848,7 @@ impl TimelineTotals {
         let mut t = Self {
             duplicates: report.duplicates,
             jumps: report.jumps,
+            over_limit: report.over_limit,
             ..Self::default()
         };
         if codec_fill.is_some() {
@@ -846,6 +868,7 @@ impl TimelineTotals {
         self.filled_ms = self.filled_ms.saturating_add(other.filled_ms);
         self.duplicates = self.duplicates.saturating_add(other.duplicates);
         self.jumps = self.jumps.saturating_add(other.jumps);
+        self.over_limit = self.over_limit.saturating_add(other.over_limit);
         self.codec_gaps = self.codec_gaps.saturating_add(other.codec_gaps);
         self.codec_ms = self.codec_ms.saturating_add(other.codec_ms);
         self.codec_label = self.codec_label.or(other.codec_label);
@@ -895,6 +918,14 @@ fn timeline_clause(t: &TimelineTotals) -> String {
             " — {} RTP timestamp {noun} longer than the stream itself not filled; \
              the audio either side is joined.",
             t.jumps
+        ));
+    }
+    if t.over_limit > 0 {
+        let noun = if t.over_limit == 1 { "gap" } else { "gaps" };
+        out.push_str(&format!(
+            " — {} {noun} not filled, because sipnab limits the silence in one direction of \
+             a file; the audio either side is joined.",
+            t.over_limit
         ));
     }
     out
@@ -1241,13 +1272,20 @@ pub(crate) struct DecodedStream {
 /// measurement of the sender's own samples needs: a lost packet is not dead
 /// air. Both drop repeated packets and undo reordering.
 fn decode_stream_pcm(stream: &RtpStream, fill: bool) -> Result<DecodedStream> {
+    let rate = FrameDecoder::new(stream.codec.as_deref())?.rate(stream.clock_rate);
+    decode_with_silence(stream, fill, crate::rtp::timeline::silence_limit_ms(rate))
+}
+
+/// [`decode_stream_pcm`], with at most `silence_ms` milliseconds of fill.
+fn decode_with_silence(stream: &RtpStream, fill: bool, silence_ms: u64) -> Result<DecodedStream> {
     use crate::rtp::timeline::{
         Step, Timeline, samples_to_ticks, ticks_to_samples, timestamp_order,
     };
     let mut decoder = FrameDecoder::new(stream.codec.as_deref())?;
     let rate = decoder.rate(stream.clock_rate);
     let clock = stream.clock_rate;
-    let mut timeline = Timeline::new(clock, stream_wall_ms(stream), fill);
+    let mut timeline =
+        Timeline::new(clock, stream_wall_ms(stream), fill).with_silence_limit(silence_ms);
     let stamps: Vec<u32> = stream.payload_buffer.iter().map(|f| f.timestamp).collect();
     let mut pcm: Vec<i16> = Vec::new();
     // Counted, not just logged. A skipped frame shortens the audio while the
@@ -1271,8 +1309,8 @@ fn decode_stream_pcm(stream: &RtpStream, fill: bool) -> Result<DecodedStream> {
         let Step::Play { fill_ticks } = timeline.step(*ts) else {
             continue;
         };
-        // Bounded by the timeline's budget, the stream's own wall-clock span,
-        // so a hostile timestamp cannot size this allocation.
+        // Bounded by the timeline: the stream's own wall-clock span, which a
+        // capture file chooses, and `silence_ms` whatever it says.
         let silence = usize::try_from(ticks_to_samples(fill_ticks, clock, rate)).unwrap_or(0);
         if silence > 0 {
             pcm.extend(decoder.fill(silence, missing_between(decoded_sequence, *sequence)));
@@ -3194,6 +3232,44 @@ mod tests {
         let audio = decode_dialog_audio(&[&s])?;
         assert!(
             audio.partial.contains("timestamp jump"),
+            "{}",
+            audio.partial
+        );
+        Ok(())
+    }
+
+    /// SECURITY. The capture's own times do not size the export either: a gap,
+    /// or a second party, further on than one direction may be silent is
+    /// joined and said so.
+    #[test]
+    fn hours_of_capture_time_are_not_hours_of_silence() -> Result<(), TestError> {
+        // Thirteen hours at 8 kHz, in the RTP clock and on the wall.
+        let late = 13 * 3600 * 8000;
+        let paused = pcmu_at(&[(0, 0x00), (late, 0x00)], 13 * 3600 * 1000)?;
+        let d = decode_stream_pcm(&paused, true)?;
+        assert_eq!(d.pcm.len(), 320, "two frames and nothing between them");
+        let audio = decode_dialog_audio(&[&paused])?;
+        assert!(
+            audio.partial.contains("1 gap not filled"),
+            "{}",
+            audio.partial
+        );
+
+        let first = pcmu_at(&[(0, 0x00)], 20)?;
+        let mut second = pcmu_at(&[(0, 0x00)], 20)?;
+        second.key.ssrc ^= 1;
+        second.key.src.set_port(20002);
+        second.first_seen += chrono::Duration::hours(13);
+        second.last_seen += chrono::Duration::hours(13);
+        let audio = decode_dialog_audio(&[&first, &second])?;
+        assert_eq!(audio.channels, 2, "both parties are in the file");
+        assert!(
+            audio.duration_secs < 1.0,
+            "{} s for two frames",
+            audio.duration_secs
+        );
+        assert!(
+            audio.partial.contains("1 gap not filled"),
             "{}",
             audio.partial
         );

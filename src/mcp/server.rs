@@ -7501,6 +7501,7 @@ impl SipnabMcp {
             .map(|t| crate::capture::UprobeTarget {
                 library: t.library.display().to_string(),
                 symbol: t.symbol,
+                discovered: t.discovered,
             })
             .collect())
     }

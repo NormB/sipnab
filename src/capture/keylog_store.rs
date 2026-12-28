@@ -35,9 +35,14 @@ pub(crate) struct KeylogStore {
     limit: usize,
     /// Client randoms whose session is to be derived, or derived again.
     dirty: IndexSet<ClientRandom>,
-    /// Whether every client random without a session is to be tried again,
+    /// How many client randoms without a session are to be tried again,
     /// because a handshake that any of them may fall back to arrived.
-    every_unkeyed_dirty: bool,
+    unkeyed_room: usize,
+    /// Whether a TLS 1.2 client random may be without a session although a
+    /// handshake it could fall back to arrived: one came since they were last
+    /// tried, or there was no room for its session. While it is false a
+    /// further such handshake changes nothing, and marks nothing.
+    untried: bool,
     /// Entries dropped by the bound while no session held their keys.
     lost: u64,
     /// Whether the bound dropped any entry at all.
@@ -85,6 +90,7 @@ impl KeylogStore {
         self.groups.entry(cr).or_default().push(entry);
         self.held += 1;
         self.dirty.insert(cr);
+        self.untried = true;
         true
     }
 
@@ -123,9 +129,19 @@ impl KeylogStore {
         }
     }
 
-    /// Mark every client random that has no session for derivation.
-    pub(crate) fn mark_every_unkeyed(&mut self) {
-        self.every_unkeyed_dirty = true;
+    /// Mark the TLS 1.2 client randoms that have no session for derivation,
+    /// the newest `room` of them at most: as many sessions as the caller can
+    /// keep without dropping another.
+    pub(crate) fn mark_every_unkeyed(&mut self, room: usize) {
+        if self.untried {
+            self.unkeyed_room = room;
+        }
+    }
+
+    /// Note that sessions made by the fallback were dropped for want of room,
+    /// so their client randoms are to be tried again when there is some.
+    pub(crate) fn guesses_dropped(&mut self) {
+        self.untried = true;
     }
 
     /// Take the client randoms marked for derivation, oldest first.
@@ -138,12 +154,18 @@ impl KeylogStore {
         &mut self,
         has_session: impl Fn(&ClientRandom) -> bool,
     ) -> Vec<ClientRandom> {
-        if std::mem::take(&mut self.every_unkeyed_dirty) {
-            for cr in self.groups.keys() {
-                if !has_session(cr) {
-                    self.dirty.insert(*cr);
-                }
-            }
+        let room = std::mem::take(&mut self.unkeyed_room);
+        if room > 0 {
+            let mut unkeyed = self
+                .groups
+                .iter()
+                .rev()
+                .filter(|(cr, entries)| {
+                    entries.iter().any(|e| e.label == "CLIENT_RANDOM") && !has_session(cr)
+                })
+                .map(|(cr, _)| *cr);
+            self.dirty.extend(unkeyed.by_ref().take(room));
+            self.untried = unkeyed.next().is_some();
         }
         let mut taken: Vec<ClientRandom> = self.dirty.drain(..).collect();
         // Oldest client random first, whatever order the marks came in.
@@ -443,7 +465,7 @@ mod tests {
         }
         let _ = store.take_dirty(|_| false);
 
-        store.mark_every_unkeyed();
+        store.mark_every_unkeyed(usize::MAX);
 
         assert_eq!(
             store.take_dirty(|c| c[0] < 2),
@@ -558,7 +580,7 @@ mod tests {
         }
         let _ = store.enforce_limit(|_| false);
 
-        store.mark_every_unkeyed();
+        store.mark_every_unkeyed(usize::MAX);
         let taken = store.take_dirty(|_| false);
 
         assert!(

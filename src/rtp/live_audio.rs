@@ -13,7 +13,7 @@
 
 use crate::rtp::audio_export::{FrameDecoder, missing_between, stream_wall_ms};
 use crate::rtp::stream::{RetainedFrame, RtpStream};
-use crate::rtp::timeline::{Step, Timeline, samples_to_ticks, ticks_to_samples};
+use crate::rtp::timeline::{Step, Timeline, samples_to_ticks, silence_limit_ms, ticks_to_samples};
 
 /// `call_id`'s streams in the order live audio numbers them: first seen
 /// first, SSRC breaking a tie.
@@ -82,11 +82,14 @@ impl LiveStream {
     ///
     /// The stream's codec has no decoder.
     pub fn new(stream: &RtpStream) -> anyhow::Result<Self> {
+        let decoder = FrameDecoder::new(stream.codec.as_deref())?;
+        let limit = silence_limit_ms(decoder.rate(stream.clock_rate));
         Ok(Self {
-            decoder: FrameDecoder::new(stream.codec.as_deref())?,
+            decoder,
             taken: 0,
             missed: 0,
-            timeline: Timeline::new(stream.clock_rate, stream_wall_ms(stream), true),
+            timeline: Timeline::new(stream.clock_rate, stream_wall_ms(stream), true)
+                .with_silence_limit(limit),
             decoded_sequence: None,
         })
     }
@@ -132,8 +135,8 @@ impl LiveStream {
             let Step::Play { fill_ticks } = self.timeline.step(*ts) else {
                 continue;
             };
-            // Bounded by the timeline's budget, the stream's own wall-clock
-            // span, so a hostile timestamp cannot size this allocation.
+            // Bounded by the timeline: the stream's own wall-clock span, and
+            // `MAX_SILENCE_SAMPLES` for each call of this function.
             let silence = usize::try_from(ticks_to_samples(fill_ticks, clock, rate)).unwrap_or(0);
             if silence > 0 {
                 frames.pcm.push(

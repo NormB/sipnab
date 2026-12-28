@@ -263,6 +263,48 @@ pub struct PlannedTarget {
     pub library: PathBuf,
     /// The write symbol to resolve in it.
     pub symbol: String,
+    /// The library's inode when discovery found it, `None` when the operator
+    /// named it.
+    pub discovered: Option<u64>,
+}
+
+/// Most libraries one capture probes of those discovery finds: 64.
+///
+/// Each takes four probes and four perf rings for every CPU, and any local
+/// user can map any number of files with a TLS library's name. A host with
+/// one OpenSSL in every container stays below it. Past it, `keep_first`
+/// chooses, and a warning counts the rest.
+pub const MAX_DISCOVERED_LIBRARIES: usize = 64;
+
+/// Reduce `found` to `most` libraries, and return the ones left out.
+///
+/// Files that root owns come first, then those that the most processes map. A
+/// local user chooses how many processes map a file, and cannot make one of
+/// root's.
+///
+/// # Arguments
+///
+/// * `owner`: the user that owns a library's file, when that can be read.
+fn keep_first(
+    found: &mut Vec<TlsLibrary>,
+    most: usize,
+    owner: impl Fn(&TlsLibrary) -> Option<u32>,
+) -> Vec<TlsLibrary> {
+    if found.len() <= most {
+        return Vec::new();
+    }
+    // Stable, so libraries alike in both keep their order.
+    found.sort_by_cached_key(|lib| (owner(lib) != Some(0), std::cmp::Reverse(lib.pids.len())));
+    found.split_off(most)
+}
+
+/// The user that owns the file of `lib`, through the path it is probed by. A
+/// link put there since does not borrow the owner of what it points to.
+fn owner_of(lib: &TlsLibrary) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(lib.probe_path()?)
+        .ok()
+        .map(|m| m.uid())
 }
 
 /// Turn the operator's flags and what was discovered into a probe list.
@@ -304,12 +346,28 @@ pub fn plan_targets(
                         .write_symbol()
                         .to_string(),
                 };
-                Ok(PlannedTarget { library, symbol })
+                Ok(PlannedTarget {
+                    library,
+                    symbol,
+                    discovered: None,
+                })
             })
             .collect();
     }
 
-    let found = select(discovered, flavors);
+    let mut found = select(discovered, flavors);
+    let rest = keep_first(&mut found, MAX_DISCOVERED_LIBRARIES, owner_of);
+    if let Some(first) = rest.first() {
+        tracing::warn!(
+            "uprobe: {} TLS libraries are in use, and sipnab probes at most \
+             {MAX_DISCOVERED_LIBRARIES}: root's own first, then the ones the most processes \
+             map. {} will NOT be captured, the first of them {}. Name the ones you need with \
+             --uprobe-library",
+            found.len() + rest.len(),
+            rest.len(),
+            first.path.display()
+        );
+    }
     if found.is_empty() {
         return Err(
             "--uprobe-tls: no TLS library is mapped by any process sipnab can see. Either nothing \
@@ -330,6 +388,7 @@ pub fn plan_targets(
                     || lib.flavor.write_symbol().to_string(),
                     ToString::to_string,
                 ),
+                discovered: Some(lib.inode),
             }),
             // Named rather than dropped: this is a library that IS carrying
             // traffic and will NOT be captured.
@@ -937,8 +996,46 @@ aaaab1200000-aaaab1290000 r-xp 00000000 fd:01 6311876 /usr/lib/aarch64-linux-gnu
             vec![PlannedTarget {
                 library: wolf.path.clone(),
                 symbol: "wolfSSL_write".to_string(),
+                discovered: Some(wolf.inode),
             }],
             "one target, for the library named once or twice"
+        );
+        Ok(())
+    }
+
+    /// SECURITY. A user who maps many files named like a TLS library, each in
+    /// many processes, does not take the probes from the host's own library:
+    /// the number is limited, and root's files come first.
+    #[test]
+    fn many_mapped_libraries_do_not_displace_the_host_s_own() -> Result<(), TestError> {
+        let tmp = tempfile::tempdir()?;
+        let mut libs = (0..MAX_DISCOVERED_LIBRARIES + 5)
+            .map(|n| {
+                let name = format!("/home/user/{n}/libssl.so.3");
+                let mut lib = reachable(&tmp, 100, &name, Flavor::OpenSsl)?;
+                lib.pids = (100..200).collect();
+                Ok(lib)
+            })
+            .collect::<Result<Vec<_>, TestError>>()?;
+        libs[7].pids.push(200);
+        let busiest = libs[7].inode;
+        let system = reachable(&tmp, 300, "/usr/lib/libssl.so.3", Flavor::OpenSsl)?;
+        libs.push(system.clone());
+
+        let planned = plan_targets(&[], None, &[], libs.clone())?;
+        assert_eq!(
+            planned.len(),
+            MAX_DISCOVERED_LIBRARIES,
+            "no more than the limit"
+        );
+
+        let owner = |lib: &TlsLibrary| Some(if lib.inode == system.inode { 0 } else { 1000 });
+        let rest = keep_first(&mut libs, MAX_DISCOVERED_LIBRARIES, owner);
+        assert_eq!(rest.len(), 6, "the others are left out");
+        assert_eq!(
+            (libs[0].inode, libs[1].inode),
+            (system.inode, busiest),
+            "root's file, then the one the most processes map"
         );
         Ok(())
     }

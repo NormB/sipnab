@@ -2143,7 +2143,8 @@ Handshake limits:
 
 - Each handshake runs on its own.
 - Each gets 10 seconds to finish.
-- At most 256 run at once.
+- At most 256 run at once, and each counts as one of the connections that
+  sipnab keeps open.
 - So a client that connects and sends nothing does not hold up anyone else.
 - The REST API's TLS listener has the same limits.
 
