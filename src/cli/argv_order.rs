@@ -34,11 +34,13 @@ pub enum Subcommand {
     Fleet,
     /// `sipnab cert`: a certificate for the HTTPS listeners.
     Cert,
+    /// `sipnab completions`: a shell completion script.
+    Completions,
 }
 
 impl Subcommand {
     /// Every subcommand, in the order the help names them.
-    pub const ALL: [Self; 3] = [Self::G729, Self::Fleet, Self::Cert];
+    pub const ALL: [Self; 4] = [Self::G729, Self::Fleet, Self::Cert, Self::Completions];
 
     /// The word an operator types for it.
     #[must_use]
@@ -47,6 +49,7 @@ impl Subcommand {
             Self::G729 => "g729",
             Self::Fleet => "fleet",
             Self::Cert => "cert",
+            Self::Completions => "completions",
         }
     }
 
@@ -64,6 +67,7 @@ impl Subcommand {
             Self::G729 => super::g729_args::G729Cli::command(),
             Self::Fleet => super::fleet_args::FleetCli::command(),
             Self::Cert => super::cert_args::CertCli::command(),
+            Self::Completions => super::completions_args::CompletionsCli::command(),
         }
     }
 }

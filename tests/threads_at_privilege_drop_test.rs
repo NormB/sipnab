@@ -395,7 +395,7 @@ mod before_the_launch {
         // anything reads the command line, as clap's argument errors are.
         ("cli::given::refusal(&argv)", &["argument error"]),
         (
-            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),",
+            "Subcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),\nSubcommand::Completions => bootstrap::run_completions_command(args),",
             &[
                 "g729 install",
                 "g729 internal-fetch",
@@ -412,6 +412,7 @@ mod before_the_launch {
                 "fleet calls",
                 "fleet dialogs",
                 "cert create",
+                "completions",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:

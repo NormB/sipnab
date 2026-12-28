@@ -6,6 +6,15 @@ Live capture, call-flow TUI and text search, with security analysis, RTP quality
 
 Usage: sipnab [OPTIONS] [BPF_FILTER]...
 
+Common uses:
+  sudo sipnab -d eth0                      Watch the calls on eth0
+  sipnab -I call.pcap                      Open a capture file
+  sipnab -N -I call.pcap --report          List its calls, one line each
+  sipnab -N -I call.pcap --analyze         Say what is wrong in it, worst first
+  sipnab -N -I call.pcap --call-report ID  Report on one call
+  sipnab -I call.pcap --problems --save-calls bad.pcapng
+                                           Save the calls with problems
+
 Arguments:
   [BPF_FILTER]...
 ...

@@ -68,6 +68,42 @@ fn completions_emit_scripts_for_each_shell() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `sipnab completions SHELL` is `--completions SHELL` in the form most tools
+/// have, and refuses the same way.
+#[test]
+fn completions_as_a_command_print_the_same_script() -> Result<(), TestError> {
+    let (flag, _, _) = run(&["--completions", "bash"])?;
+    let (command, stderr, code) = run(&["completions", "bash"])?;
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(command, flag, "one script for both forms");
+    let (stdout, stderr, code) = run(&["completions", "tcsh"])?;
+    assert_eq!((stdout.as_str(), code), ("", Some(2)), "{stderr}");
+    assert!(stderr.contains("[possible values: bash,"), "{stderr}");
+    Ok(())
+}
+
+/// A first look at `-h` shows what to type: six common uses before the first
+/// of the options, within one screen.
+#[test]
+fn help_begins_with_common_uses() -> Result<(), TestError> {
+    for help in ["-h", "--help"] {
+        let (stdout, _, code) = run(&[help])?;
+        assert_eq!(code, Some(0), "{help}");
+        let screen: Vec<&str> = stdout.lines().take(25).collect();
+        let at = screen
+            .iter()
+            .position(|l| *l == "Common uses:")
+            .ok_or("the first screen has no common uses")?;
+        let uses = screen[at + 1..]
+            .iter()
+            .take_while(|l| !l.is_empty())
+            .filter(|l| l.contains(" sipnab "))
+            .count();
+        assert_eq!(uses, 6, "{help}: {screen:?}");
+    }
+    Ok(())
+}
+
 /// An unknown shell name is a usage error (exit 2), not a silent success.
 #[test]
 fn completions_reject_unknown_shell() -> Result<(), TestError> {

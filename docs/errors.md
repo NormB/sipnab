@@ -2759,9 +2759,11 @@ A query flag, named by `{flag}`, computed its answer, and sipnab could not write
 
 **Exit code:** 1.
 
-### `Call-ID '{call_id}' not found in tracked dialogs`
+### `Call-ID '{call_id}' not found in tracked dialogs.{similar}`
 
 `--call-report <CALL-ID>` asks for a detailed report of one call, `--call-tree <CALL-ID>` and `--correlate <CALL-ID>` for the legs of one call, and `--compare-dialogs <CALL-ID-A> <CALL-ID-B>` for two calls side by side. This run tracked no dialog with that exact Call-ID. The match is exact and case-sensitive. The run exits 1, and sipnab produces none of the later reports.
+
+`{similar}` names up to three Call-IDs of this run that hold the text you gave, or differ from it in one or two characters. It is empty when none does.
 
 **What to do:** Run with `--report` (or `--json-dialogs`) to list the Call-IDs this run holds, then pass one of them exactly. The text `--report` table shortens Call-IDs to 30 characters, and `--markdown` shows them in full.
 
@@ -4552,9 +4554,11 @@ The vCon store URL contains a `#`. sipnab refuses any URL with a `#` in it, beca
 - 2 when the URL came from a flag (`--vcon-forward-url`, `--vcon-forward-replace-url` or `--vcon-fetch-url`);
 - 1 when it came from the config file (`[vcon_forward] url`, `[vcon_forward] replace_url` or `[vcon_fetch] url`).
 
-### `Call-ID '{call_id}' not found in tracked dialogs, so there is no dialog to export. --report lists the Call-IDs this run holds.`
+### `Call-ID '{call_id}' not found in tracked dialogs, so there is no dialog to export. --report lists the Call-IDs this run holds.{hint}`
 
 `--export-vcon <CALL-ID>` asks for one call as a vCon container (a JSON format for a call record). This run tracked no dialog with that exact Call-ID. So sipnab exports nothing.
+
+`{hint}` names up to three similar Call-IDs of this run. For a value that ends in `.json` or `.vcon`, it says that `--vcon-out <FILE>` names the file.
 
 **What to do:** Run with `--report` to list the Call-IDs this run holds, then pass one of them exactly. The match is exact. `--markdown` shows full Call-IDs in the table.
 

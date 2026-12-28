@@ -273,7 +273,8 @@ the far end's figures at the bottom:
 Eight thresholds decide when a figure counts as a warning or as bad. They
 color the TUI's quality columns, set the buckets of the Prometheus MOS,
 jitter and loss histograms, and set the loss and jitter limits of the
-`--problems` alias. Put them in the config file:
+`--problems` alias and of the `degraded_audio` finding of `--analyze`. Put
+them in the config file:
 
 ```toml
 [quality]

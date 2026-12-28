@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 447 | 377 | 25 | 45 | 0 |
+| CLI flags | 447 | 379 | 25 | 43 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -57,7 +57,7 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 45 flags it could only call
+The generator understates. Of the 43 flags it could only call
 `referenced`, a read of the tests found 85 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
@@ -382,9 +382,9 @@ behind them.
 | `--late-media-ms` |  | `MS` | Analysis | e2e | `tests/threshold_wiring_test.rs` | **behavior** | diagnosis_late_media_threshold_decides_when_media_is_late |
 | `--cn-suppression-ratio` |  | `RATIO` | Analysis | e2e | `tests/threshold_wiring_test.rs` |  |  |
 | `--jitter-warn-ms` |  | `MS` | Analysis | e2e | `tests/metrics_headless_test.rs` |  |  |
-| `--jitter-bad-ms` |  | `MS` | Analysis | referenced | `src/cli.rs` | **behavior** | every_quality_key_moves_its_band_and_every_flag_outranks_its_key; asserts the Band, which is the verdict |
-| `--loss-warn-pct` |  | `PCT` | Analysis | referenced | `src/cli.rs` | **behavior** | same test, case loss_warn_pct: 0.5% moves Good -> Warning |
-| `--loss-bad-pct` |  | `PCT` | Analysis | e2e | `tests/metrics_headless_test.rs` |  |  |
+| `--jitter-bad-ms` |  | `MS` | Analysis | e2e | `tests/analyze_test.rs` | **behavior** | every_quality_key_moves_its_band_and_every_flag_outranks_its_key; asserts the Band, which is the verdict |
+| `--loss-warn-pct` |  | `PCT` | Analysis | e2e | `tests/analyze_test.rs` | **behavior** | same test, case loss_warn_pct: 0.5% moves Good -> Warning |
+| `--loss-bad-pct` |  | `PCT` | Analysis | e2e | `tests/analyze_test.rs`, `tests/metrics_headless_test.rs` |  |  |
 | `--mos-warn` |  | `MOS` | Analysis | e2e | `tests/metrics_headless_test.rs` |  |  |
 | `--mos-bad` |  | `MOS` | Analysis | referenced | `src/cli.rs` | **behavior** | same test, case mos_bad: MOS 3.5 moves Warning -> Bad |
 | `--rtt-warn-ms` |  | `MS` | Analysis | referenced | `src/cli.rs` | **behavior** | same test, case rtt_warn_ms |
@@ -507,8 +507,8 @@ behind them.
 | `--talkers` |  | `BY` | Queries | e2e | `tests/cli_talkers_test.rs`, `tests/config_cli_flag_values_test.rs` +1 |  |  |
 | `--prefix-digits` |  | `N` | Queries | e2e | `tests/cli_talkers_test.rs` |  |  |
 | `--top` |  | `N` | Queries | e2e | `tests/cli_compare_captures_test.rs`, `tests/cli_count_by_test.rs` +3 |  |  |
-| `--call-tree` |  |  | Queries | e2e | `tests/cli_call_tree_test.rs`, `tests/fail2ban_source_test.rs` |  |  |
-| `--correlate` |  |  | Queries | e2e | `tests/cli_correlate_sdp_origin_test.rs`, `tests/cli_correlate_test.rs` +3 |  |  |
+| `--call-tree` |  |  | Queries | e2e | `tests/cli_call_tree_test.rs`, `tests/cli_options_test.rs` +1 |  |  |
+| `--correlate` |  |  | Queries | e2e | `tests/cli_correlate_sdp_origin_test.rs`, `tests/cli_correlate_test.rs` +4 |  |  |
 | `--compare-dialogs` |  |  | Queries | e2e | `tests/cli_compare_dialogs_test.rs`, `tests/fail2ban_source_test.rs` |  |  |
 | `--endpoint-ip` |  | `IP` | Queries | e2e | `tests/cli_endpoint_test.rs`, `tests/fail2ban_source_test.rs` |  |  |
 | `--endpoint-user` |  | `USER` | Queries | e2e | `tests/cli_endpoint_test.rs` |  |  |

@@ -109,6 +109,7 @@ fn main() {
                     Subcommand::G729 => run_g729_command(args),
                     Subcommand::Fleet => run_fleet_command(args),
                     Subcommand::Cert => run_cert_command(args),
+                    Subcommand::Completions => bootstrap::run_completions_command(args),
                 };
                 std::process::exit(sipnab::output::stdout::exit_code(code));
             }

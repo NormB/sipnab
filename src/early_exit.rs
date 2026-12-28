@@ -91,7 +91,7 @@ const fn row(
 
 /// Every way a run ends before `bootstrap::launch`, in the order of `main`'s
 /// steps.
-pub const EARLY_EXITS: [EarlyExit; 45] = [
+pub const EARLY_EXITS: [EarlyExit; 46] = [
     row(
         "--internal-kill-worker",
         "0",
@@ -192,6 +192,12 @@ pub const EARLY_EXITS: [EarlyExit; 45] = [
         "0c",
         Plan::Keeps,
         "writes one certificate and its key for the caller; reads no input from outside",
+    ),
+    row(
+        "completions",
+        "0c",
+        Plan::Keeps,
+        "prints a script built from the command line's definition",
     ),
     row(
         "--help",

@@ -1081,6 +1081,9 @@ sipnab -N -I capture.pcap --json-analyze --no-cli-print | jq '.complete'
 sipnab already computes and the capture-level evidence it already holds. It
 ranks and counts them, and adds no judgement of its own.
 
+From 0.6.4 on, it names a call with heavy loss or jitter as `degraded_audio`. The limits are the ones
+`--problems` uses: `--loss-bad-pct` and `--jitter-bad-ms`.
+
 ## YANG export (`--yang-analyze`)
 
 The capture analysis again, encoded as
@@ -1101,16 +1104,16 @@ To check it, save the module this sipnab writes against. Then hand both to
 `yanglint`:
 
 ```bash
-sipnab --print-yang-module > sipnab-diagnosis@2026-12-23.yang
+sipnab --print-yang-module > sipnab-diagnosis@2026-12-28.yang
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-28.yang analysis.json
 ```
 
 `--print-yang-module` prints the module this sipnab validates against. The
 repository commits the same file at
-[`yang/sipnab-diagnosis@2026-12-23.yang`](../yang/sipnab-diagnosis@2026-12-23.yang).
+[`yang/sipnab-diagnosis@2026-12-28.yang`](../yang/sipnab-diagnosis@2026-12-28.yang).
 
 The document has one member, `sipnab-diagnosis:capture-analysis`. It differs
 from the `--json-analyze` object only in how it writes the same facts:

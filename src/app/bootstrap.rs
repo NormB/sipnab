@@ -5989,14 +5989,7 @@ pub fn run_startup_commands(cli: &Cli) -> Option<i32> {
     // --completions <shell>: print a completion script and exit. Needs no
     // config, capture, or privileges.
     if let Some(shell) = cli.config_args.completions {
-        use clap::CommandFactory;
-        let mut cmd = crate::cli::Cli::command();
-        // Into a buffer first: `generate` panics when its writer fails, and
-        // the buffer goes out through the checked standard output.
-        let mut script = Vec::new();
-        clap_complete::generate(shell, &mut cmd, "sipnab", &mut script);
-        let script = String::from_utf8_lossy(&script);
-        return Some(i32::from(!super::batch::write_stdout(&script)));
+        return Some(print_completions(shell));
     }
 
     // --print-yang-module: the module the RFC 7951 export validates against.
@@ -8546,6 +8539,29 @@ pub(crate) fn typed_filter_text(cli: &Cli, config: &Config) -> Option<String> {
             format!("({flags}) AND ({at}{})", expr.trim())
         }
     })
+}
+
+/// Print the completion script of `shell` on stdout. Returns the exit code.
+fn print_completions(shell: clap_complete::Shell) -> i32 {
+    use clap::CommandFactory as _;
+    let mut cmd = Cli::command();
+    // Into a buffer first: `generate` panics when its writer fails, and the
+    // buffer goes out through the checked standard output.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut cmd, "sipnab", &mut script);
+    let script = String::from_utf8_lossy(&script);
+    i32::from(!super::batch::write_stdout(&script))
+}
+
+/// `sipnab completions ...`, with `args` the words after its name. Returns
+/// the exit code.
+pub fn run_completions_command(args: Vec<std::ffi::OsString>) -> i32 {
+    use clap::Parser as _;
+    let args = std::iter::once(std::ffi::OsString::from("sipnab completions")).chain(args);
+    match crate::cli::completions_args::CompletionsCli::try_parse_from(args) {
+        Ok(cli) => print_completions(cli.shell),
+        Err(e) => crate::output::stdout::clap_exit_code(&crate::cli::given::without_value(e)),
+    }
 }
 
 /// The diagnostic flags, each with the alias it is another name for.

@@ -22,8 +22,22 @@ entry that carries them.
   - Do: choose PCAP+RTP in the window, or pass `audio: true` to the tool.
   - Docs: [Save what you found](docs/tui-walkthrough.md#save-what-you-found), [Save popup](docs/keybindings.md#save-popup), [`export_capture`](docs/mcp-tools-captures.md#export_capture)
 
+- **`--analyze` names calls with heavy packet loss or jitter.**
+  - Was: a stream with 64 % loss got no finding, while `--problems` found the call.
+  - Effect: the finding is `degraded_audio`, at the limits of `--problems`. The YANG module has a new revision.
+  - Docs: [Set the thresholds to your network](docs/call-quality.md#set-the-thresholds-to-your-network)
+
 ### Changed
 
+- **A report on one call prints that report alone.**
+  - Was: `--call-report`, `--call-tree`, `--correlate` and `--compare-dialogs` printed every message of the capture first.
+  - Do: add `--json` or `-T` to print the messages too.
+- **A Call-ID that is not in the capture draws the similar ones.**
+  - Effect: the error names up to three. A file name after `--export-vcon` draws a pointer to `--vcon-out`.
+- **`sipnab completions bash` prints the completion script.**
+  - Effect: it does what `--completions bash` does, for each shell.
+- **`-h` begins with six common uses.**
+  - Effect: `--help` has them too, between the usage line and the options.
 - **`-O` beside a choice of calls says that it writes every packet.**
   - Effect: one line on stderr names the choice and `--save-calls`.
 

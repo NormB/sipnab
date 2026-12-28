@@ -6035,7 +6035,8 @@ impl SipnabMcp {
                 });
             let ds = self.dialog_store.read();
             let ss = self.stream_store.read();
-            let analysis = crate::analysis::analyze(&ds, &ss, None, frames_read);
+            let analysis =
+                crate::analysis::analyze(&ds, &ss, None, frames_read, self.alias_thresholds);
             let capture_identity = state.identity.etag(ds.generation(), ss.generation());
             drop(ss);
             drop(ds);

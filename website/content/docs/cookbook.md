@@ -4375,6 +4375,7 @@ sipnab --completions zsh
 
 - Accepted shells are `bash`, `elvish`, `fish`, `powershell` and `zsh`.
   - The script goes to stdout. So redirect it: `sipnab --completions bash > /etc/bash_completion.d/sipnab`.
+  - From 0.6.4 on, `sipnab completions bash` does the same.
 - sipnab generates the completions from the same flag definitions `--help` prints.
   - So they cannot drift from the binary that produced them.
 

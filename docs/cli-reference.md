@@ -46,18 +46,15 @@ sipnab -N -I capture.pcap --filter "state == 'Failed'"
 
 With one of those Call-IDs in hand, print just that dialog's call flow.
 
-- `--no-cli-print` is what makes it *just* that.
-- On its own, `--call-report` appends the report to the whole capture's per-message dump.
-- So without it, the report you came for arrives after every message in the file.
-
 ```bash
-sipnab -N -I capture.pcap --call-report "abc123@host" --no-cli-print
+sipnab -N -I capture.pcap --call-report "abc123@host"
 ```
+
+- sipnab prints the report alone. Before 0.6.4 every message of the capture came first, unless the command had `--no-cli-print`.
+- A Call-ID that is not in the capture ends the run with status `1`. sipnab names up to three similar ones.
 
 When the finding belongs in a ticket, write the same report as Markdown to a file. Do not read it on the terminal.
 
-- Keep `--no-cli-print` here too.
-- Without it, `report.md` opens with hundreds of lines of raw SIP before its first heading.
 
 ```bash
 sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print > report.md
@@ -1134,7 +1131,7 @@ Multiple diagnostic flags combine with OR.
 | `--no-sngrep-mode` | | off | 0.5.269 | sipnab's own keys and colors even when `[display] sngrep_mode = true`. The last of `--sngrep-mode` / `--no-sngrep-mode` typed wins. Config: `[display] sngrep_mode` |
 | `--payload-limit` | `<BYTES>` | -- | 0.3.0 | Maximum payload bytes the per-message text printout shows for each message, with `--show-empty` and `--hexdump` too. It does not shorten `--json`, `--json-pretty` or `-T`/`--text-dump` output. Config: `[display] payload_limit` |
 | `-T`, `--text-dump` | -- | off | 0.3.0 | Dump raw SIP message text (like the CLI matcher `-T`). From 0.6.2 on, U+FFFD stands for each control character other than a tab or a line end, and for each override of the direction of text. Use `--json` or `-O` for the exact message |
-| `--no-cli-print` | -- | off | 0.3.2 | Suppress per-message CLI output (useful with `--report` / `--call-report` so only the post-capture summary reaches stdout). Implied by `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given |
+| `--no-cli-print` | -- | off | 0.3.2 | Suppress per-message CLI output (useful with `--report` so only the post-capture summary reaches stdout). Implied by `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze`, and from 0.6.4 on by `--call-report`, `--call-tree`, `--correlate` and `--compare-dialogs`, unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given |
 | `--wireshark` | -- | off | 0.3.0 | Print a display filter for the current capture to paste into Wireshark; use with `-N` |
 | `--tshark-filter` | `<EXPR>` | -- | 0.3.0 | Generate a tshark-compatible display filter string |
 | `--fail2ban` | -- | off | 0.3.0 | Switch the per-message stream to fail2ban-readable log lines. Requires `-N`. It selects a **format**, not a detection: only two events ever reach it, and each needs its own detector armed beside it — `--kill-scanner` (with `--kill-ua` to add User-Agents it matches) produces `scanner_detected`, `--reg-flood` produces `reg_flood`. On its own it emits nothing, and warns on stderr about the coming silence, because an empty jail log reads as "nothing attacked me". Detections carried by HEP input (`--hep-listen`, `--hep-parse`) never reach it without `--hep-allow-kill`: the inner addresses are the sender's claim, a jail line would ban whatever address the sender chose, and the run says so once at startup |
@@ -1169,9 +1166,9 @@ Multiple diagnostic flags combine with OR.
 - `sipnab -N -I capture.pcap --analyze --filter "state == 'Failed'" --no-cli-print` — narrow the DIALOG findings to failed calls. The capture-level evidence (undecodable frames, discarded ports, dropped records) is deliberately not narrowed, because it bounds every count in the report
 - `sipnab -N -I capture.pcap --json-analyze --no-cli-print | jq '.findings[] | select(.severity == "critical")'` — the critical findings only, for a pipeline
 - `sipnab -N -I capture.pcap --json-analyze --no-cli-print | jq '.complete'` — whether the capture decoded fully. `false` means every count in the analysis is a floor, so do not trust a clean-looking verdict
-- `sipnab -N -I capture.pcap --yang-analyze --no-cli-print > analysis.json` — the capture analysis as a YANG instance document. `yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json` validates it
+- `sipnab -N -I capture.pcap --yang-analyze --no-cli-print > analysis.json` — the capture analysis as a YANG instance document. `yanglint -t data sipnab-diagnosis@2026-12-28.yang analysis.json` validates it
 - `sipnab -N -I capture.pcap --json-analyze --yang-analyze --no-cli-print` — both encodings of ONE analysis, one line each: the same findings, the same counts, the same `rank` order
-- `sipnab --print-yang-module > sipnab-diagnosis@2026-12-23.yang` — save the YANG module this build's RFC 7951 export validates against, under the file name [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950.html) gives it, for `yanglint` or `pyang`
+- `sipnab --print-yang-module > sipnab-diagnosis@2026-12-28.yang` — save the YANG module this build's RFC 7951 export validates against, under the file name [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950.html) gives it, for `yanglint` or `pyang`
 - `sipnab --print-yang-module | pyang -f tree` — the shape of the capture analysis as a YANG tree: every node, its type, and which are lists
 - `sipnab -N -I capture.pcap --json-dialogs --no-cli-print --quiet | jq -c 'select(.state == "Failed")'` — one line per failed call, each carrying the code that failed it, instead of every message of every failed dialog
 - `sudo sipnab -d eth0 -N --json-dialogs --no-cli-print --line-buffer > calls.ndjson` — record one summary object per call from live traffic, flushed per line for a downstream collector
@@ -3596,7 +3593,7 @@ Both commands take these options:
 | `-f`, `--config` | `<FILE>` | -- | 0.3.0 | Path to configuration file (must exist) |
 | `-F`, `--no-config` | -- | off | 0.3.0 | Skip loading any configuration file |
 | `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown, and sipnab prints `[redacted]` for credentials inside a URL |
-| `--completions` | `<SHELL>` | -- | 0.5.3 | Print a shell completion script (bash, zsh, fish, elvish, powershell) to stdout and exit |
+| `--completions` | `<SHELL>` | -- | 0.5.3 | Print a shell completion script (bash, zsh, fish, elvish, powershell) to stdout and exit. From 0.6.4 on, `sipnab completions <SHELL>` does the same |
 
 **Examples**
 
@@ -3710,7 +3707,7 @@ sipnab: Check the law before you capture calls.
 - `sipnab --from alice --to bob` — filter by From/To headers
 - `sipnab 'host 192.0.2.1 and port 5060'` — capture filter (BPF): frames that do not match are never read
 - `sipnab --filter "method == 'INVITE' AND rtp.mos < 3.0"` — advanced filter DSL
-- `sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print` — generate detailed report for a call (drop `--no-cli-print` and the whole capture's message dump precedes it)
+- `sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print` — generate detailed report for a call
 - `sipnab -d eth0 -H 192.0.2.50:9060` — capture with HEP mirror
 - `sipnab -d eth0 --keylog /tmp/sslkeys.log --keylog-watch` — live TLS decryption
 

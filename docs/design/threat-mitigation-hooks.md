@@ -225,7 +225,7 @@ the process that asked for it.
 And the standing rule that already holds across all of it: **every arming flag
 is off by default** — `--kill-scanner`, `-K`, `--hep-allow-kill`, `--fail2ban`,
 `--alert-exec`, `--on-dialog-exec`, `--on-quality-exec`
-([`cli.rs:2186-3368`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L2186-L3368)<!-- "pub fail2ban: bool," -->). Nothing in this document proposes
+([`cli.rs:2202-3384`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L2202-L3384)<!-- "pub fail2ban: bool," -->). Nothing in this document proposes
 changing that, and nothing should.
 
 ## 6. Three blind spots that make the tiers unverifiable

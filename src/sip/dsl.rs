@@ -2252,9 +2252,9 @@ fn closest_field(name: &str) -> Option<&'static str> {
         .map(|(_, f)| f)
 }
 
-/// Plain Levenshtein distance — inputs are short field names, so the O(n·m)
-/// two-row implementation is plenty.
-fn edit_distance(a: &str, b: &str) -> usize {
+/// Plain Levenshtein distance — inputs are field names and Call-IDs, both
+/// short, so the O(n·m) two-row implementation is plenty.
+pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();

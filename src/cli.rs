@@ -14,6 +14,7 @@ mod aggregate_args;
 pub mod argv_order;
 mod call_query_args;
 pub mod cert_args;
+pub mod completions_args;
 mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
@@ -391,6 +392,20 @@ pub fn compiled_features() -> Vec<&'static str> {
     out
 }
 
+/// The layout of `-h` and `--help`: clap's own, with six common uses between
+/// the usage line and the options, where a first look at the screen ends.
+const HELP_TEMPLATE: &str = "{before-help}{about-with-newline}\n\
+    {usage-heading} {usage}\n\n\
+    Common uses:\n  \
+    sudo sipnab -d eth0                      Watch the calls on eth0\n  \
+    sipnab -I call.pcap                      Open a capture file\n  \
+    sipnab -N -I call.pcap --report          List its calls, one line each\n  \
+    sipnab -N -I call.pcap --analyze         Say what is wrong in it, worst first\n  \
+    sipnab -N -I call.pcap --call-report ID  Report on one call\n  \
+    sipnab -I call.pcap --problems --save-calls bad.pcapng\n                                           \
+    Save the calls with problems\n\n\
+    {all-args}{after-help}";
+
 /// The examples `-h` and `--help` print after the options.
 const EXAMPLES: &str = "EXAMPLES:\n  \
     sipnab -d eth0                    Capture on eth0\n  \
@@ -548,6 +563,7 @@ fn after_long_help() -> String {
     long_about = "sipnab — SIP & RTP capture, analysis, and security tool.\n\n\
         Live capture, call-flow TUI and text search, with security analysis, RTP quality \
         monitoring, and machine-readable output.",
+    help_template = HELP_TEMPLATE,
     after_help = after_help(),
     after_long_help = after_long_help()
 )]
@@ -9499,11 +9515,23 @@ impl Cli {
         // (#823). Only that default line goes: a per-message format the
         // operator chose stays on, since `--json` beside them is still
         // NDJSON and the others were asked for by name.
-        if self.output_args.writes_post_capture_json()
+        //
+        // A run that asks about one named call is the same case: the answer
+        // came after every message of the capture, and a Call-ID typed wrong
+        // drew the messages of every call before its one line of error.
+        if (self.output_args.writes_post_capture_json() || self.asks_about_a_named_call())
             && !self.output_args.chose_per_message_format()
         {
             self.output_args.no_cli_print = true;
         }
+    }
+
+    /// Whether the run reports on calls named by their Call-ID.
+    fn asks_about_a_named_call(&self) -> bool {
+        self.output_args.call_report.is_some()
+            || self.call_query_args.call_tree.is_some()
+            || self.call_query_args.correlate.is_some()
+            || self.call_query_args.compare_dialogs.is_some()
     }
 
     /// Why an MCP opt-in cannot be used with the TUI up, if one is set.

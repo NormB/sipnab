@@ -7869,6 +7869,7 @@ pub fn generate_reports(
 
     let reports = EndOfRunReports {
         cli,
+        config,
         read,
         filter,
         #[cfg(feature = "plugins")]
@@ -8071,6 +8072,8 @@ fn call_report_format(cli: &Cli) -> ReportFormat {
 struct EndOfRunReports<'a> {
     /// Which reports were asked for, and in what form.
     cli: &'a Cli,
+    /// The configuration, for the limits a finding is judged by.
+    config: &'a Config,
     /// The final stores and the frame count behind them.
     read: CaptureRead<'a>,
     /// The compiled `--filter` expression, or `None` for no filter.
@@ -8224,6 +8227,7 @@ impl EndOfRunReports<'_> {
             self.read.streams,
             self.filter,
             self.read.frames_read,
+            self.cli.alias_thresholds(self.config),
         );
         (!args.analyze
             || write_text(&output::print_analysis_report_as(
@@ -8241,9 +8245,7 @@ impl EndOfRunReports<'_> {
         };
         let stream_store = self.read.streams;
         let Some(dialog) = self.read.dialogs.get(call_id) else {
-            // eprintln (not tracing) so the failure is visible even with
-            // logging off — it decides the process exit code.
-            stderr_line!("Call-ID '{call_id}' not found in tracked dialogs");
+            crate::app::queries::call_not_found(call_id, self.read.dialogs);
             return false;
         };
         let dialog_streams: Vec<&crate::rtp::stream::RtpStream> =
@@ -11597,9 +11599,17 @@ fn export_vcon(
         return true;
     };
     let Some(dialog) = dialog_store.get(call_id) else {
+        // A file name here is what `-O` and `--vcon-out` take.
+        let hint = if call_id.ends_with(".json") || call_id.ends_with(".vcon") {
+            " To write the container to a file, name the call with --export-vcon <CALL-ID> \
+             and the file with --vcon-out <FILE>."
+                .to_string()
+        } else {
+            crate::app::queries::similar_call_ids(call_id, dialog_store)
+        };
         stderr_line!(
             "Call-ID '{call_id}' not found in tracked dialogs, so there is no \
-             dialog to export. --report lists the Call-IDs this run holds."
+             dialog to export. --report lists the Call-IDs this run holds.{hint}"
         );
         return false;
     };
