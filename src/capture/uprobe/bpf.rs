@@ -190,15 +190,15 @@ impl BpfReader {
                 .map_err(|e| io::Error::other(format!("not a uprobe: {e}")))?;
             prog.load()
                 .map_err(|e| io::Error::other(format!("verifier rejected the uprobe: {e}")))?;
-            let mut attached = 0;
+            let mut reasons = Vec::new();
             for t in targets {
                 match attach_target(prog, t) {
-                    Ok(()) => attached += 1,
-                    Err(e) => t.left_out(e)?,
+                    Ok(()) => {}
+                    Err(e) => reasons.push(t.left_out(e)?),
                 }
             }
-            if attached == 0 {
-                return Err(none_attached(targets));
+            if reasons.len() == targets.len() {
+                return Err(none_attached(reasons));
             }
         }
 

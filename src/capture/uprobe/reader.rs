@@ -96,7 +96,8 @@ pub struct Target {
 }
 
 impl Target {
-    /// What becomes of a capture when this library failed with `error`.
+    /// What becomes of a capture when this library failed with `error`: gives
+    /// it back when the capture goes on without the library.
     ///
     /// The operator asked for the ones named, so one of those ends the
     /// capture. A discovered one is a file any local user can map, so it must
@@ -109,26 +110,35 @@ impl Target {
     /// # Side effects
     ///
     /// Warns that a discovered library is left out.
-    pub(super) fn left_out(&self, error: io::Error) -> io::Result<()> {
+    pub(super) fn left_out(&self, error: io::Error) -> io::Result<io::Error> {
         if self.discovered.is_none() {
             return Err(error);
         }
         tracing::warn!(
             "uprobe: a TLS library in use cannot be probed and will NOT be captured: {error}"
         );
-        Ok(())
+        Ok(error)
     }
 }
 
-/// The refusal when none of `targets` could be probed. Each reason is a
-/// warning by then, so this names how many there were.
-pub(super) fn none_attached(targets: &[Target]) -> io::Error {
-    io::Error::other(format!(
-        "none of the {} TLS librar{} found could be probed; the warnings before this \
-         one say why for each",
-        targets.len(),
-        if targets.len() == 1 { "y" } else { "ies" }
-    ))
+/// The refusal when every library failed, each with one of `reasons`.
+///
+/// Each reason is a warning by then, so this names how many there were. When
+/// all of them are a missing permission, it is the first of them: the caller
+/// then says what the capture needs.
+pub(super) fn none_attached(reasons: Vec<io::Error>) -> io::Error {
+    let count = reasons.len();
+    let denied = reasons
+        .iter()
+        .all(|e| e.kind() == io::ErrorKind::PermissionDenied);
+    match reasons.into_iter().next() {
+        Some(first) if denied => first,
+        _ => io::Error::other(format!(
+            "none of the {count} TLS librar{} found could be probed; the warnings before \
+             this one say why for each",
+            if count == 1 { "y" } else { "ies" }
+        )),
+    }
 }
 
 impl UprobeReader {
@@ -157,7 +167,7 @@ impl UprobeReader {
     /// capture is running while half of it is not, and missing traffic is
     /// indistinguishable from a quiet trunk. One the operator named ends the
     /// attach; one discovery found is left out with a warning, because any
-    /// local user can have a file found (see [`Target::left_out`]).
+    /// local user can have a file found (see `Target::left_out`).
     ///
     /// # Errors
     ///
@@ -181,18 +191,19 @@ impl UprobeReader {
             oversized: 0,
         };
 
+        let mut reasons = Vec::new();
         for (slot, target) in targets.iter().enumerate() {
             let (bands, probes) = (this.bands.len(), this.probes.len());
             if let Err(e) = this.attach_one(tracefs, pid, slot, cpus, target) {
                 // The rings first: see the order of the fields.
                 this.bands.truncate(bands);
                 this.probes.truncate(probes);
-                target.left_out(e)?;
+                reasons.push(target.left_out(e)?);
             }
         }
 
         if this.probes.is_empty() {
-            return Err(none_attached(targets));
+            return Err(none_attached(reasons));
         }
         if this.bands.is_empty() {
             return Err(io::Error::other(
@@ -219,7 +230,7 @@ impl UprobeReader {
         target: &Target,
     ) -> io::Result<()> {
         let found = super::library::locate(&target.library, &target.symbol, target.discovered)
-            .map_err(|e| io::Error::other(format!("{}: {e}", target.library.display())))?;
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", target.library.display())))?;
 
         // Pushed before the rings are opened, so a failure below still
         // releases what this call installed.
@@ -1147,6 +1158,21 @@ mod tests {
             .to_string();
         assert!(err.contains("none of the 2 TLS libraries"), "{err}");
         Ok(())
+    }
+
+    /// Without the permission to probe, every library fails for that one
+    /// reason, and the refusal is still a permission error: the message then
+    /// says to run as root. Any other reason among them is not hidden by it.
+    #[test]
+    fn a_missing_permission_for_every_library_stays_a_permission_error() {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+
+        let err = none_attached(vec![denied(), denied()]);
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+
+        let err = none_attached(vec![denied(), io::Error::other("not a library")]);
+        assert_eq!(err.kind(), io::ErrorKind::Other, "{err}");
+        assert!(err.to_string().contains("none of the 2 TLS"), "{err}");
     }
 
     /// A tracefs whose `uprobe_events` cannot be written refuses the install,

@@ -6726,14 +6726,14 @@ mod tests {
         const PATIENCE: u64 = 1000;
         let (client, server): (IpAddr, IpAddr) = ("10.0.0.1".parse()?, "10.0.0.2".parse()?);
         let sip = b"OPTIONS sip:x@y SIP/2.0\r\n\r\n";
-        for (secret, from, to) in [
+        for (label, from, to) in [
             ("decrypt-client-traffic-secret", client, server),
             ("decrypt-server-traffic-secret", server, client),
         ] {
             let (mut d, _, _) = tls13_decryptor_and_client_keys()?;
             let (key, iv) = derive_key_iv(
                 &crate::analysis_crypto::AwsLcCryptoBackend,
-                &crate::test_material::bytes_for(secret, 32),
+                &crate::test_material::bytes_for(label, 32),
                 CipherSuite::Aes128Gcm,
             )?;
             for n in 0..100u8 {
@@ -6751,7 +6751,7 @@ mod tests {
                     break;
                 }
             }
-            assert!(opened, "{secret}: closed after {PATIENCE} records");
+            assert!(opened, "{label}: closed after {PATIENCE} records");
         }
         for _ in 0..3 {
             let mut budget = LockonBudget::new();

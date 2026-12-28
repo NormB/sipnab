@@ -1598,6 +1598,7 @@ pub(crate) mod test_support {
     pub(crate) type TestError = Box<dyn std::error::Error>;
 
     /// A context without a key, as a run has one that learns them from SDP.
+    #[cfg(feature = "native")]
     pub(crate) fn keyless_context() -> SrtpContext {
         SrtpContext::new(Vec::new(), Box::new(AwsLcCryptoBackend))
     }

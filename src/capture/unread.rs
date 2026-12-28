@@ -306,7 +306,8 @@ mod tests {
         assert_eq!(
             causes.iter().map(|c| c.count).collect::<Vec<_>>(),
             [
-                1, 101, 102, 108, 103, 104, 105, 106, 107, 201, 202, 204, 205, 206, 207, 208
+                1, 101, 102, 108, 103, 104, 105, 106, 107, 201, 202, 204, 205, 206, 207, 208, 209,
+                214
             ],
             "one cause per loss, each with its own count"
         );
