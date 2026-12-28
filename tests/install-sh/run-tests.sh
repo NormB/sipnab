@@ -122,6 +122,20 @@ case "$intel_msg" in
 esac
 t "choose darwin aarch64 after the last Intel release" "sipnab-0.5.294-aarch64-apple-darwin.tar.gz" "$(choose_artifact darwin aarch64 "" 0.5.294)"
 t "choose linux x86_64 after the last Intel release" "sipnab-0.5.294-x86_64-unknown-linux-musl.tar.gz" "$(choose_artifact linux x86_64 "" 0.5.294 no)"
+# The macOS archive of a release follows its Linux files.
+a_release() { # a_release <version> <withdrawn> [<target>...]
+  printf '  {\n    "tag_name": "v%s",\n    "prerelease": %s,\n' "$1" "$2"
+  version=$1; shift 2
+  for target in "$@"; do
+    printf '        "browser_download_url": "https://github.com/NormB/sipnab/releases/download/v%s/sipnab-%s-%s.tar.gz"\n' "$version" "$version" "$target"
+    printf '        "browser_download_url": "https://github.com/NormB/sipnab/releases/download/v%s/sipnab-%s-%s.tar.gz.sha256"\n' "$version" "$version" "$target"
+  done
+}
+lin=x86_64-unknown-linux-gnu; mac=aarch64-apple-darwin
+t "newest macOS version is the newest release" "0.6.3" "$({ a_release 0.6.3 false $lin $mac; a_release 0.6.2 false $lin $mac; } | newest_macos_version)"
+t "newest macOS version passes over a release without one" "0.6.2" "$({ a_release 0.6.3 false $lin; a_release 0.6.2 false $lin $mac; } | newest_macos_version)"
+t "newest macOS version passes over a withdrawn release" "0.6.2" "$({ a_release 0.6.3 true $lin $mac; a_release 0.6.2 false $lin $mac; } | newest_macos_version)"
+t "newest macOS version of no answer is empty" "" "$(newest_macos_version < /dev/null)"
 t "version_at_most equal"        "yes" "$(version_at_most 0.5.293 0.5.293)"
 t "version_at_most lower patch"  "yes" "$(version_at_most 0.5.99 0.5.293)"
 t "version_at_most lower minor"  "yes" "$(version_at_most 0.4.999 0.5.293)"

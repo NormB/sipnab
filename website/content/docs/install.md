@@ -73,6 +73,10 @@ One command on Linux (x86_64/aarch64) or macOS on Apple Silicon:
 curl -fsSL https://sipnab.com/install.sh | sh
 ```
 
+The macOS archive of a release follows the Linux files, once the macOS tests
+have passed on that release. Until then the script installs the newest release
+that has one on a Mac.
+
 The install script:
 
 - detects your OS, CPU architecture, glibc version, and whether the host has
@@ -825,7 +829,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 **Provenance.** A checksum only proves the file matches the list. It says
 nothing about who produced the list. The attestation is cryptographic proof
-the artifact came from sipnab's own release workflow, at a specific commit:
+that sipnab's own release workflow published the artifact, at a specific commit:
 
 ```bash
 gh attestation verify "sipnab-$VERSION-x86_64-unknown-linux-gnu.tar.gz" \

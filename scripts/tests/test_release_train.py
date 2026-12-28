@@ -77,7 +77,8 @@ class World:
     def __init__(self, ci_minutes=36, n_checks=20, post_rc=0, release_minutes=30,
                  conclusion="SUCCESS", run_conclusion="success"):
         self.now = T0
-        self.pr = {"number": 9, "state": "OPEN", "headRefOid": HEAD, "mergeCommit": None}
+        self.pr = {"number": 9, "state": "OPEN", "headRefOid": HEAD, "mergeCommit": None, "isCrossRepository": False}
+        self.forks = []  # pull requests from forks whose branch has the same name
         self.checks = []
         for i in range(n_checks):
             end = T0 + ci_minutes * MIN * (i + 1) / n_checks
@@ -101,6 +102,8 @@ class World:
         self.main = MERGE
         self.main_has_merge = True
         self.main_version = VERSION
+        # Whether the pull request's head has the tree of the merge commit.
+        self.head_has_the_tree = False
         self.merged_at = None
         self.proof_lag = 20
         self.proof_asks = []
@@ -165,7 +168,7 @@ class World:
                 return rt.Result(1, "gh: HTTP 502\n")
             return rt.Result(0, "".join(main_run(n, s) + "\n" for n, s in self.usual.items()))
         if "gh pr list" in j:
-            return rt.Result(0, json.dumps([self.pr]))
+            return rt.Result(0, json.dumps([*self.forks, self.pr]))
         if "gh pr view" in j:
             return rt.Result(0, json.dumps({"statusCheckRollup": self.rollup()}))
         if "cla-owner-exempt" in j:
@@ -176,9 +179,16 @@ class World:
         if "gh run list" in j:
             if not self.tag:
                 return rt.Result(0, "[]")
+            # macOS goes on after the release: the run itself is not over.
+            return rt.Result(0, json.dumps([{"databaseId": 77, "status": "in_progress", "conclusion": ""}]))
+        if "/actions/runs/77/jobs" in j:
             done = self.now >= self.release_end
-            return rt.Result(0, json.dumps([{"status": "completed" if done else "in_progress",
-                                             "conclusion": self.run_conclusion if done else ""}]))
+            state = {"status": "completed" if done else "in_progress", "conclusion": self.run_conclusion if done else None}
+            return rt.Result(0, json.dumps({"jobs": [
+                *({"name": name, **state} for name in rt.RELEASE_JOBS),
+                {"name": "macOS tests / Check (macos-26)", "status": "queued", "conclusion": None}]}))
+        if "^{tree}" in j:
+            return rt.Result(0, "tree1\n" + ("tree1\n" if self.head_has_the_tree else "tree2\n"))
         if "land-queue" in j:
             self.event("land")
             self.pr["state"] = "MERGED"
@@ -459,6 +469,53 @@ def test_success_a_repair_merged_after_the_release_is_in_the_tag(cfg, capsys):
     assert f"the tag goes on {REPAIR[:9]}" in capsys.readouterr().out
 
 
+def test_success_the_head_that_the_release_files_were_built_from_is_tagged(cfg):
+    w = World()
+    w.head_has_the_tree = True
+    assert drive(cfg, w) == 0
+    assert (w.local_tag, w.pushed_from) == (HEAD, HEAD)
+
+
+def test_edge_a_main_at_the_next_version_leaves_the_tag_on_the_head_that_was_built(cfg):
+    w = World()
+    w.head_has_the_tree, w.main, w.main_version = True, REPAIR, "0.5.243"
+    assert drive(cfg, w) == 0
+    assert (w.local_tag, w.pushed_from) == (HEAD, HEAD)
+
+
+def test_edge_a_head_whose_tree_cannot_be_read_is_not_tagged(cfg):
+    w = World()
+    w.overrides.append(("^{tree}", (128, "fatal: bad object\n")))
+    assert drive(cfg, w) == 0
+    assert w.local_tag == MERGE
+
+
+def test_success_no_macos_check_holds_up_the_landing(cfg):
+    w = World()
+    late = {"name": "Build (aarch64-apple-darwin)", "start": T0 + 30, "end": T0 + 900 * MIN, "conclusion": "FAILURE"}
+    w.checks.append(late)
+    assert drive(cfg, w) == 0
+    assert w.at("land")[0] < late["end"]
+
+
+@pytest.mark.parametrize("state,lands", [("FAILURE", False), ("ERROR", False), ("PENDING", True), ("SUCCESS", True)])
+def test_only_a_record_that_the_macos_tests_failed_stops_the_landing(cfg, capsys, state, lands):
+    w = World()
+    listed = w.rollup
+    w.rollup = lambda: [*listed(), {"context": "macOS tests", "state": state, "startedAt": iso(T0)}]
+    assert drive(cfg, w) == (0 if lands else 1)
+    assert ("land" in w.names()) == lands and ("tag" in w.names()) == lands, w.names()
+    assert ("`macOS tests` failed on its head" in capsys.readouterr().out) != lands
+
+
+@pytest.mark.parametrize("state", ["COMPLETED FAILURE", "COMPLETED SKIPPED"])
+def test_failure_a_release_that_was_not_built_is_not_landed(cfg, state):
+    w = World()
+    w.tiers["Release build success"] = tuple(state.split())
+    assert drive(cfg, w) == 1
+    assert "land" not in w.names()
+
+
 def test_failure_a_repair_that_is_not_green_stops_the_train_before_any_tag(cfg):
     w = World()
     w.main = REPAIR
@@ -628,13 +685,15 @@ def test_success_a_tier_listed_later_lands_the_release(cfg):
 def test_success_a_rerun_tier_that_passed_counts_over_its_earlier_failure():
     items = [{"name": "CI extended success", "status": "COMPLETED", "conclusion": "FAILURE"},
              {"name": "CI extended success", "status": "COMPLETED", "conclusion": "SUCCESS"},
-             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"},
+             {"name": "Release build success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
     assert rt.tier_states(items) == ()
 
 
 def test_edge_a_commit_status_of_a_tiers_name_is_not_the_tier():
     items = [{"context": "CI extended success", "state": "SUCCESS"},
-             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"},
+             {"name": "Release build success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
     assert rt.tier_states(items) == (("CI extended success", "missing"),)
 
 
@@ -989,7 +1048,7 @@ def test_success_a_checkout_already_at_the_merge_commit_is_left_alone(cfg):
 
 def test_success_the_move_is_reported_with_both_commits(cfg, capsys):
     drive(cfg, World())
-    assert "checkout: moved from ddddddddd to the merge commit bbbbbbbbb" in capsys.readouterr().out
+    assert "checkout: moved from ddddddddd to the commit to tag bbbbbbbbb" in capsys.readouterr().out
 
 
 def test_edge_a_dirty_checkout_already_at_the_merge_commit_is_not_refused(cfg):
@@ -1385,7 +1444,7 @@ def runner(argv, timeout):
             sys.stdin.read()
         if lists >= 2:
             return rt.Result(1, "the test is over\n")
-        return rt.Result(0, json.dumps([{"number": 9, "state": "OPEN", "headRefOid": "a" * 40, "mergeCommit": None}]))
+        return rt.Result(0, json.dumps([{"number": 9, "state": "OPEN", "headRefOid": "a" * 40, "mergeCommit": None, "isCrossRepository": False}]))
     if "gh pr view" in j:
         return rt.Result(0, json.dumps({"statusCheckRollup": [
             {"name": "Coverage", "status": "IN_PROGRESS", "conclusion": "", "startedAt": "2026-01-01T00:00:00Z"}]}))
@@ -1979,3 +2038,12 @@ def test_edge_the_state_file_of_a_release_holds_the_usual_times(cfg):
     drive(cfg, w)
     state = json.loads(cfg.state_file.read_text())
     assert state["usual_s"] == w.usual and state["usual_read_at"] == T0 and state["post_rc"] == 0
+
+
+def test_a_forks_pull_request_from_a_branch_of_the_same_name_is_not_the_release(cfg):
+    w = World()
+    w.forks = [{"number": 77, "state": "OPEN", "headRefOid": "f" * 40, "mergeCommit": None, "isCrossRepository": True}]
+    facts = rt.read_facts(cfg, w)
+    assert (facts.pr_number, facts.head) == (9, HEAD)
+    w.overrides.append(("gh pr list", (0, json.dumps(w.forks))))
+    assert rt.read_facts(cfg, w).pr_number is None

@@ -415,21 +415,32 @@ fn the_release_and_the_check_build_through_the_same_script() -> Result<(), TestE
 
     let check = read(".github/workflows/reproducible.yml")?;
     assert!(
-        check.contains("bash scripts/reproducible-build.sh check"),
-        "reproducible.yml does not run the script's check"
+        check.contains("bash scripts/reproducible-build.sh copy \"$COPY\"")
+            && check.contains("copy: [a, b]")
+            && check.contains("for f in sipnab sipnab.debug; do")
+            && check.contains("bash scripts/reproducible-build.sh compare"),
+        "reproducible.yml does not make the script's two copies and compare them"
     );
     // The check builds with `build`, the same entry point release.yml uses:
     // the `build` of the clone's own copy of the script, so a check of an
     // older tag builds the way that tag's release did.
     let script_text = read(SCRIPT)?;
-    let check_fn = script_text
-        .find("cmd_check()")
-        .map(|i| &script_text[i..])
-        .ok_or("the script has no cmd_check")?;
-    let check_fn = &check_fn[..check_fn.find("\n}\n").unwrap_or(check_fn.len())];
+    let function = |name: &str| -> Result<String, TestError> {
+        let body = script_text
+            .split_once(&format!("\n{name}() {{\n"))
+            .ok_or_else(|| format!("the script has no {name}"))?
+            .1;
+        Ok(body.split("\n}\n").next().unwrap_or(body).to_string())
+    };
+    let copy = function("cmd_copy")?;
     assert!(
-        check_fn.contains("/scripts/reproducible-build.sh\" build "),
-        "cmd_check does not build through the script's `build`:\n{check_fn}"
+        copy.contains("/scripts/reproducible-build.sh\" build "),
+        "cmd_copy does not build through the script's `build`:\n{copy}"
+    );
+    let check = function("cmd_check")?;
+    assert!(
+        check.contains("for d in a b; do cmd_copy \"$d\" \"$@\"; done"),
+        "cmd_check does not make its two copies through cmd_copy:\n{check}"
     );
     Ok(())
 }

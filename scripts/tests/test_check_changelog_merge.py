@@ -510,7 +510,7 @@ def test_success_the_hook_runs_the_gate_on_every_commit():
 
 def test_success_ci_runs_the_gate_in_the_job_that_has_the_history():
     assert COMMAND in ci_step()
-    steps = CI[CI.index("steps: &check-steps"): CI.index("- name: The CHANGELOG is as the base has it")]
+    steps = CI[CI.index("\n  check-python:\n"): CI.index("- name: The CHANGELOG is as the base has it")]
     assert "fetch-depth: 0" in steps
 
 
@@ -540,8 +540,8 @@ def test_edge_the_hook_skips_only_where_there_is_no_base_at_all():
     assert body.count("SKIP") == 2 and "no base" in body
 
 
-def test_edge_ci_runs_the_gate_on_linux_only_once():
-    assert "if: runner.os == 'Linux'" in ci_step() and CI.count(COMMAND) == 1
+def test_edge_ci_runs_the_gate_once():
+    assert "run:" in ci_step() and CI.count(COMMAND) == 1
 
 
 def test_edge_the_pin_file_holds_one_sha256_or_is_absent():

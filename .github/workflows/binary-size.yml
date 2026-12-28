@@ -64,6 +64,9 @@ env:
 jobs:
   binary-size:
     name: Binary size (x86_64-unknown-linux-musl)
+    # Not on a release pull request: release.yml builds this very binary there,
+    # with the same command, and its size step runs the same script.
+    if: ${{ github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release/') || github.event.pull_request.head.repo.full_name != github.repository }}
     # release.yml builds this target on ubuntu-24.04 with cross; the same
     # runner image and tool, so the size measured is the size that ships.
     # GitHub-hosted only, never a self-hosted label: this job adds no load

@@ -1271,7 +1271,7 @@ fn every_site_operator_page_is_in_the_docs_nav_list() -> Result<(), TestError> {
 /// half until `scorecard.yml` became the ninth.
 #[test]
 fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
-    const WORDS: [&str; 27] = [
+    const WORDS: [&str; 29] = [
         "zero",
         "one",
         "two",
@@ -1299,6 +1299,8 @@ fn workflow_inventory_heading_counts_the_workflows() -> Result<(), TestError> {
         "twenty-four",
         "twenty-five",
         "twenty-six",
+        "twenty-seven",
+        "twenty-eight",
     ];
     let dir = repo().join(".github/workflows");
     let mut names: Vec<String> = std::fs::read_dir(&dir)?
@@ -1429,12 +1431,15 @@ fn release_artifact_counts_match_the_build_matrix() -> Result<(), TestError> {
 
     let yaml = read(".github/workflows/release.yml")?;
 
-    // The matrix block: `include:` up to the blank line before `steps:`.
+    // The matrix of the Linux builds and the one of the macOS build, each from
+    // `include:` to the blank line before `steps:`.
     let block = yaml
-        .split_once("      matrix:\n        include:\n")
-        .ok_or("release.yml has no build matrix")?
-        .1;
-    let block = &block[..block.find("\n\n").unwrap_or(block.len())];
+        .split("      matrix:\n        include:\n")
+        .skip(1)
+        .map(|b| b.split("\n\n").next().unwrap_or(b))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!block.is_empty(), "release.yml has no build matrix");
 
     // One entry per `- target:`. Splitting on the marker drops the text before
     // the first one, which is empty by construction here.

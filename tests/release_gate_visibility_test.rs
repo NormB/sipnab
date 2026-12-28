@@ -92,7 +92,8 @@ const RELEASE_ONLY_GATES: &[(&str, &str)] = &[
          scripts/check-binary-size.sh, now also runs earlier, in \
          .github/workflows/binary-size.yml: on a pull request that changes \
          the source, the manifests, the lockfile, the build scripts or the \
-         ceiling, and weekly. Each of those measures its own branch, so what \
+         ceiling, and weekly. A release pull request runs this very step, \
+         before the merge. Each of those measures its own branch, so what \
          several merges add up to can still first be measured here. The second mitigation \
          is the ceiling's record. It \
          used to be the ceiling's comment in `website/config.toml` recording \
@@ -114,6 +115,11 @@ const RELEASE_ONLY_GATES: &[(&str, &str)] = &[
         "the signature and the provenance bundle are made in this job from the \
          tag run's OIDC identity, and the check pins that exact identity, so \
          neither exists before the tag.",
+    ),
+    (
+        "Verify the new signature and the provenance file",
+        "the same for the list that names the macOS files too: this job signs \
+         it after the release has the Linux files.",
     ),
 ];
 

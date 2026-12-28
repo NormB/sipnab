@@ -552,7 +552,8 @@ rebuild, so nothing after them compares to them.
 - The `Throughput` workflow runs [`bench/regression-gate.sh`](../../bench/regression-gate.sh) at 03:29 UTC daily.
 - It measures the candidate and the latest release's binary alternately, five rounds, and prints the load average beside each round.
 - [`scripts/bench-verdict.py`](../../scripts/bench-verdict.py) judges the median candidate/reference ratio against the floor in [`bench/baseline.json`](../../bench/baseline.json).
-- When the reference itself measures under that floor of the baseline, the gate exits 3: the host was too loaded to judge.
+- When the reference itself measures under that floor of the baseline, the load beside the rounds decides.
+  From one per core up, the gate exits 3: the host was too loaded to judge. Below that it fails: the last release itself is slow.
   That is a refusal, not a regression, which exits 1.
 - Before it measures, [`scripts/bench-quiet.py`](../../scripts/bench-quiet.py) waits up to 20 minutes for the host processor to be at least 90% idle.
   The gate prints the host's state either way.

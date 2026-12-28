@@ -49,16 +49,58 @@
 # 5), prints the load average beside every round, and judges the median
 # candidate/reference ratio. scripts/bench-verdict.py holds the rule: a
 # reference under floor_pct of the baseline means the host is too loaded to
-# judge (exit 3, distinct from a regression's exit 1). Without --reference
+# judge (exit 3, distinct from a regression's exit 1), when the load beside the
+# rounds says so: a median of one per core or more. On a freer host it means that
+# the reference itself is slow, which fails like a regression. Without --reference
 # the gate judges the candidate against the baseline alone, as it always did.
 #
-# Usage: bench/regression-gate.sh [--reference <ref-binary>] <sipnab-binary> [corpus.pcap]
-# Exit:  0 pass, 1 regression or broken measurement, 2 usage, 3 too loaded to judge.
+# # On a machine the baseline says nothing about
+#
+# A release pull request measures on a GitHub-hosted runner, whose speed no
+# figure in this repository describes (release.yml, "Speed against the last
+# release"). `--ratio-only` judges the ratio alone there. Without the baseline
+# nothing says that the machine was too loaded, so noise has to be answered by
+# the measurement itself:
+#
+# - rounds: one round's ratio is noisy, the median of 9 is much less so. The
+#   floor is the baseline file's ratio_floor_pct, 90;
+# - a second try: a verdict under the floor is measured once more in full, and
+#   only two in a row fail. A real regression is under the floor both times;
+# - --fixed-point: the reference moves with every release, so losses inside the
+#   floor add up unseen. The candidate has to hold the same floor against the
+#   release that bench/baseline.json names as the fixed point;
+# - a second corpus, SIP only with a Call-ID per call, by a second run of this
+#   script (--sip-only). The first is 93.5% RTP and hides what signaling loses.
+#   It refuses nothing until a release measured against itself on that runner
+#   has shown how far apart two equal binaries come out: a ratio under the
+#   floor, a broken measurement and one that does not end are warnings. A corpus
+#   that the command line names is measured alone, unless it names both.
+#
+# Usage: bench/regression-gate.sh [--ratio-only [--sip-only] [--fixed-point <binary>]] [--reference <ref-binary>] <sipnab-binary> [corpus.pcap [sip-only.pcap]]
+# Exit:  0 pass, 1 regression, slow reference or broken measurement, 2 usage, 3 too loaded to judge.
 
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-USAGE="usage: regression-gate.sh [--reference <ref-binary>] <sipnab-binary> [corpus.pcap]"
+USAGE="usage: regression-gate.sh [--ratio-only [--sip-only] [--fixed-point <binary>]] [--reference <ref-binary>] <sipnab-binary> [corpus.pcap [sip-only.pcap]]"
+RATIO_ONLY=""
+TRIES=1
+if [ "${1:-}" = "--ratio-only" ]; then
+    RATIO_ONLY="--ratio-only"
+    TRIES=2
+    shift
+fi
+SIP_ONLY=""
+if [ -n "$RATIO_ONLY" ] && [ "${1:-}" = "--sip-only" ]; then
+    SIP_ONLY=1
+    TRIES=1
+    shift
+fi
+FIXED=""
+if [ -n "$RATIO_ONLY" ] && [ "${1:-}" = "--fixed-point" ]; then
+    FIXED="${2:?$USAGE}"
+    shift 2
+fi
 REF=""
 if [ "${1:-}" = "--reference" ]; then
     REF="${2:?$USAGE}"
@@ -66,12 +108,21 @@ if [ "${1:-}" = "--reference" ]; then
 fi
 BIN="${1:?$USAGE}"
 CORPUS="${2:-$(mktemp -d)/corpus.pcap}"
+SIP_CORPUS="${3:-}"
+AND_SIP=""
+if [ -n "$RATIO_ONLY" ] && [ -z "$SIP_ONLY" ] && { [ -z "${2:-}" ] || [ -n "$SIP_CORPUS" ]; }; then
+    AND_SIP=1
+fi
+# Seconds for all of the SIP part. It takes about one minute.
+SIP_LIMIT="${SIPNAB_BENCH_SIP_LIMIT:-300}"
 ROUNDS="${SIPNAB_BENCH_ROUNDS:-5}"
 # SIPNAB_BENCH_BASELINE_FILE names another baseline file, for the gate's own
 # tests: with the committed baseline, a stand-in on a loaded host can trip the
 # "too loaded to judge" refusal before the ratio is judged. Empty or unset reads
 # the committed file.
 BASELINE_FILE="${SIPNAB_BENCH_BASELINE_FILE:-bench/baseline.json}"
+# Another file for the load average, for the same tests.
+LOADAVG="${SIPNAB_BENCH_LOADAVG:-/proc/loadavg}"
 # Read from the baseline file, where the twelve lines of reasoning for this
 # number already live. It used to be a literal 80 here with an env override,
 # so `floor_pct` in bench/baseline.json was a knob nothing read: editing the
@@ -81,25 +132,42 @@ FLOOR_PCT="${SIPNAB_PERF_FLOOR_PCT:-}"
 
 [ -x "$BIN" ] || { echo "not executable: $BIN"; exit 2; }
 [ -z "$REF" ] || [ -x "$REF" ] || { echo "not executable: $REF"; exit 2; }
+[ -z "$FIXED" ] || [ -x "$FIXED" ] || { echo "not executable: $FIXED"; exit 2; }
+[ -z "$RATIO_ONLY" ] || [ -n "$REF" ] || { echo "--ratio-only needs --reference"; exit 2; }
 [ -r "$BASELINE_FILE" ] || { echo "missing $BASELINE_FILE"; exit 2; }
 
 # Regenerate rather than store: the generator is deterministic and a 128 MB
 # fixture has no business in git. Same parameters the benchmarks page uses.
+if [ -n "$SIP_ONLY" ]; then
+    NAME="SIP only"
+    PACKETS=70000
+    SHAPE="--calls 10000 --call-ids 0 --stream-pairs 0 --rtp-per-call 0"
+else
+    NAME="RTP and SIP"
+    PACKETS=535000
+    SHAPE="--calls 5000"
+fi
 if [ ! -r "$CORPUS" ]; then
     echo "generating corpus at $CORPUS"
-    python3 bench/carrier.py --calls 5000 --out "$CORPUS" -q || exit 2
+    # SHAPE is several words.
+    # shellcheck disable=SC2086
+    python3 bench/carrier.py $SHAPE --out "$CORPUS" -q || exit 2
 fi
-
-PACKETS=535000
 # The path is an argument, never text inside the python code.
 BASE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['cores_4_pkts_per_s'])" "$BASELINE_FILE")
 if [ -z "$FLOOR_PCT" ]; then
-	FLOOR_PCT=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['floor_pct'])" "$BASELINE_FILE")
+	KEY=floor_pct
+	[ -z "$RATIO_ONLY" ] || KEY=ratio_floor_pct
+	FLOOR_PCT=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])" "$BASELINE_FILE" "$KEY") || exit 2
 fi
 FLOOR=$(python3 -c "print($BASE * $FLOOR_PCT / 100)")
 
-echo "baseline  ${BASE} pkts/s @ 4 cores"
-echo "floor     ${FLOOR} pkts/s (${FLOOR_PCT}% of baseline)"
+if [ -n "$RATIO_ONLY" ]; then
+    echo "floor     ${FLOOR_PCT}% of each reference; the baseline is another machine's"
+else
+    echo "baseline  ${BASE} pkts/s @ 4 cores"
+    echo "floor     ${FLOOR} pkts/s (${FLOOR_PCT}% of baseline)"
+fi
 
 # Measure on a quiet host if one comes within the budget. The wait reports the
 # host's state; it never decides the result.
@@ -134,44 +202,113 @@ the new normal, which is exactly how the last one survived four releases.
 EOF
 }
 
-if [ -n "$REF" ]; then
-    echo "reference $("$REF" --version 2>&1 | sed -n 1p)"
-    echo "candidate $("$BIN" --version 2>&1 | sed -n 1p)"
-    PAIRS=""
-    i=1
-    while [ "$i" -le "$ROUNDS" ]; do
-        load=$(cut -d' ' -f1 /proc/loadavg)
-        # Alternate which binary goes first, so neither always meets the
-        # warmer or the colder moment of a round.
-        if [ $((i % 2)) -eq 1 ]; then
-            first=ref; r=$(measure "$REF"); c=$(measure "$BIN")
-        else
-            first=cand; c=$(measure "$BIN"); r=$(measure "$REF")
-        fi
-        [ -n "$r" ] || broken "the reference"
-        [ -n "$c" ] || broken "the candidate"
-        echo "round $i  load $load  first $first  ref $r  cand $c"
-        PAIRS="${PAIRS}${r} ${c}
+# Measure the binaries on the corpus, in turns, and judge the ratios.
+compare() {
+    local try rc i load order first which r c f PAIRS FIXED_PAIRS
+    echo "== $NAME"
+    try=1
+    while :; do
+        PAIRS=""
+        FIXED_PAIRS=""
+        i=1
+        while [ "$i" -le "$ROUNDS" ]; do
+            load=$(cut -d' ' -f1 "$LOADAVG")
+            # Change the places of the binaries, so none always meets the
+            # warmer or the colder moment of a round.
+            if [ -n "$FIXED" ]; then
+                case $((i % 3)) in
+                    1) order="ref cand fixed" ;;
+                    2) order="cand fixed ref" ;;
+                    *) order="fixed ref cand" ;;
+                esac
+            elif [ $((i % 2)) -eq 1 ]; then
+                order="ref cand"
+            else
+                order="cand ref"
+            fi
+            first=${order%% *}
+            f=""
+            for which in $order; do
+                case $which in
+                    ref) r=$(measure "$REF") ;;
+                    cand) c=$(measure "$BIN") ;;
+                    fixed) f=$(measure "$FIXED") ;;
+                esac
+            done
+            [ -n "$r" ] || broken "the reference"
+            [ -n "$c" ] || broken "the candidate"
+            if [ -n "$FIXED" ]; then
+                [ -n "$f" ] || broken "the fixed point"
+                FIXED_PAIRS="${FIXED_PAIRS}${f} ${c}
 "
-        i=$((i + 1))
+            fi
+            echo "round $i  load $load  first $first  ref $r  cand $c${f:+  fixed $f}"
+            PAIRS="${PAIRS}${r} ${c} ${load}
+"
+            i=$((i + 1))
+        done
+        # RATIO_ONLY is empty or one flag.
+        # shellcheck disable=SC2086
+        printf '%s' "$PAIRS" | python3 scripts/bench-verdict.py $RATIO_ONLY "$BASE" "$FLOOR_PCT"
+        rc=$?
+        # The same rule against the fixed point: small losses, each within the
+        # floor of the release before, must not add up.
+        if [ -n "$FIXED" ] && [ "$rc" -eq 0 ]; then
+            echo "against the fixed point:"
+            printf '%s' "$FIXED_PAIRS" | python3 scripts/bench-verdict.py --ratio-only "$BASE" "$FLOOR_PCT"
+            rc=$?
+        fi
+        if [ "$rc" -ne 1 ] || [ "$try" -ge "$TRIES" ]; then break; fi
+        try=$((try + 1))
+        echo "under the floor: measured once more, all $ROUNDS rounds"
     done
-    printf '%s' "$PAIRS" | python3 scripts/bench-verdict.py "$BASE" "$FLOOR_PCT"
-    rc=$?
+    if [ -n "$SIP_ONLY" ] && [ "$rc" -eq 1 ]; then
+        echo "::warning::SIP only: under ${FLOOR_PCT}% of the reference named last, in one measurement. This refuses nothing."
+        return 0
+    fi
     case $rc in
-        0) echo "OK"; exit 0 ;;
-        1) echo "FAIL: throughput is below ${FLOOR_PCT}% of the reference measured in the same run."
-           advice; exit 1 ;;
+        0) echo "OK"; return 0 ;;
+        1) echo "FAIL: throughput is below ${FLOOR_PCT}% of the reference named last on the $NAME corpus, measured in the same run."
+           advice; return 1 ;;
         3) cat <<EOF
 
 Not judged. The reference binary itself measured under ${FLOOR_PCT}% of the
-baseline, so the host was too busy for the ratio to mean anything -- see the
-load beside each round. If the load was low, the reference release itself is
-slow, and that is a regression which shipped: measure it against the commit
-in bench/baseline.json. Re-run the workflow; do not lower the baseline.
+baseline at a load of one per core or more, so the host was too busy for the
+ratio to mean anything -- see the load beside each round. Re-run the workflow;
+do not lower the baseline.
 EOF
-           exit 3 ;;
-        *) exit 2 ;;
+           return 3 ;;
+        4) cat <<EOF
+
+FAIL: the reference binary itself measured under ${FLOOR_PCT}% of the baseline, and
+the load beside each round says that the host was free. The last release is
+slow, which is a regression that shipped, or the host changed. Measure that
+release against the commit in bench/baseline.json; do not lower the baseline.
+EOF
+           return 1 ;;
+        *) return 2 ;;
     esac
+}
+
+if [ -n "$REF" ]; then
+    echo "reference $("$REF" --version 2>&1 | sed -n 1p)"
+    [ -z "$FIXED" ] || echo "fixed     $("$FIXED" --version 2>&1 | sed -n 1p)"
+    echo "candidate $("$BIN" --version 2>&1 | sed -n 1p)"
+    compare
+    RC=$?
+    if [ -n "$AND_SIP" ]; then
+        # The wait for a quiet host is over: this run had it.
+        SIPNAB_BENCH_QUIET_WAIT=0 timeout -k 10 "$SIP_LIMIT" \
+            bash bench/regression-gate.sh --ratio-only --sip-only ${FIXED:+--fixed-point "$FIXED"} \
+            --reference "$REF" "$BIN" ${SIP_CORPUS:+"$SIP_CORPUS"}
+        SIP_RC=$?
+        case $SIP_RC in
+            0) ;;
+            124 | 137) echo "::warning::SIP only: not measured, no end within $SIP_LIMIT seconds. This refuses nothing." ;;
+            *) echo "::warning::SIP only: not measured (exit $SIP_RC), the lines above say why. This refuses nothing." ;;
+        esac
+    fi
+    exit "$RC"
 fi
 
 MEASURED=$(measure "$BIN")

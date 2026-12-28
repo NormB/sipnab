@@ -155,9 +155,10 @@ fn crates_io_gets_a_release_only_after_its_github_release_exists() -> Result<(),
     let needs = job_key(&lines, "needs").unwrap_or_default();
     assert_eq!(
         needs.trim_matches(['[', ']']).trim(),
-        "preflight, build",
-        "the crates.io job starts once every build is green, beside the \
-         release job, so that it queues for a runner once"
+        "preflight, build, scan",
+        "the crates.io job starts once the files are built and scanned, or \
+         found built, beside the release job, so that it queues for a runner \
+         once"
     );
     let text = lines.join("\n");
     let at = |what: &str| {
@@ -201,11 +202,15 @@ fn the_crates_io_token_lives_for_one_job() -> Result<(), TestError> {
     assert_eq!(
         perms,
         [
-            ("contents".to_string(), "read".to_string()),
-            ("id-token".to_string(), "write".to_string()),
-        ],
-        "the crates.io job may read the tree and ask for an OIDC token, \
-         nothing more"
+            ("checks", "read"),
+            ("contents", "read"),
+            ("id-token", "write"),
+            ("pull-requests", "read"),
+            ("statuses", "read"),
+        ]
+        .map(|(name, grant)| (name.to_string(), grant.to_string())),
+        "the crates.io job may read the tree and the record of the macOS \
+         tests, and ask for an OIDC token, nothing more"
     );
     let text = lines.join("\n");
     assert!(
@@ -310,9 +315,20 @@ fn a_manual_run_releases_nothing() -> Result<(), TestError> {
     tag_gated.sort();
     assert_eq!(
         tag_gated,
-        ["advertise", "crates-io", "records", "release"],
+        [
+            "advertise",
+            "crates-io",
+            "macos-held",
+            "macos-record",
+            "macos-root",
+            "macos-tests",
+            "records",
+            "release",
+            "release-macos"
+        ],
         "the jobs that publish from a tag are the GitHub release, the crates.io \
-         upload, the site advertisement (pages.yml dispatched with expect) and \
+         upload, the macOS files with the jobs that decide on them, the site \
+         advertisement (pages.yml dispatched with expect) and \
          the release-records artifact (RELEASE-FAST C); the Homebrew tap bump \
          is scripts/post-release.py's (HOMEBREW-TAP-API-COMMIT-UNSIGNED); a \
          change here must be reviewed against this guard"

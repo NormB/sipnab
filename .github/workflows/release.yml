@@ -1,8 +1,16 @@
 name: Release
 
+# The release files are built once. A release pull request (a `release/` branch
+# of this repository) builds them from its head commit, scans them and measures
+# their speed. scripts/release-train.py puts the tag on that commit, and the tag
+# run takes the files of the pull request's run (scripts/release-build.py),
+# checks them, attests, signs and publishes them. A tag on a commit that no such
+# run built starts the builds here.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       build_only:
@@ -11,9 +19,15 @@ on:
         default: 'true'
         type: boolean
 
-# Read by default. Only the `release` job publishes, and it restates what it
-# needs in its own block. `preflight` and `build` just check out and upload
-# artifacts. No job here writes the Homebrew tap: scripts/post-release.py
+# A newer push to the pull request ends the builds of the older one. A tag's run
+# shares its group with nothing.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read by default. Only `release` and `release-macos` publish, and they restate
+# what they need in their own blocks. `preflight` and the builds just check out
+# and upload artifacts. No job here writes the Homebrew tap: scripts/post-release.py
 # commits the formula to NormB/homebrew-tap after the release, signed with the
 # SSH key of the machine that runs it, so no job needs write here.
 permissions:
@@ -42,10 +56,14 @@ jobs:
     # concurrency group indefinitely. Observed: 16.7 min slowest (aarch64-apple-darwin build).
     timeout-minutes: 45
     name: Tag matches crate version
+    # An ordinary pull request, and any from a fork, runs no job here: every
+    # other job needs this one.
+    if: ${{ github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # Reads when this run was created, for the crates.io job.
+      # Reads when this run was created, for the crates.io job, and the pull
+      # request's run that built the files.
       actions: read
       # The tier gate below reads the tagged commit's check runs and commit
       # statuses, and the merged pull request it is the merge commit of.
@@ -54,9 +72,16 @@ jobs:
       pull-requests: read
     outputs:
       created: ${{ steps.run.outputs.created }}
+      # The tag the files are named for: the pushed one, or the one a release
+      # pull request will get. Empty for a run by hand.
+      tag: ${{ steps.tag.outputs.tag }}
+      # The run that built this commit's files; empty when this run builds them.
+      prebuilt: ${{ steps.prebuilt.outputs.prebuilt }}
+      prebuilt-macos: ${{ steps.prebuilt.outputs.prebuilt-macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # Do not leave GITHUB_TOKEN in .git/config for later steps or
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
@@ -71,6 +96,21 @@ jobs:
             echo "::error::$GITHUB_REF_NAME is not a release tag: a release is vX.Y.Z, and this workflow publishes no pre-release"
             exit 1
           fi
+      # The files of a release pull request are ready before its merge, so a tag
+      # pushed by hand on its head would publish what nobody has merged.
+      - name: The tagged commit is on main
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release-build.py on-main --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+      # No half release: a record that says the macOS tests failed on this tree
+      # stops the tag before anything is published. A record that is missing
+      # does not.
+      - name: Refuse a tree whose macOS tests failed
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/mac-record.py state --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --refuse-failed
       # The crates.io job takes only a release this run published. A re-run
       # keeps the time the run was created.
       - name: Note when this run was created
@@ -99,9 +139,20 @@ jobs:
       # (the release job, "Render the release text"). A tag whose version has
       # no section, or an empty one, stops here, before the builds, and not
       # after them at the step that publishes.
+      #
+      # On the release pull request the version is the crate's.
+      - name: Name the tag the files are for
+        id: tag
+        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          crate=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          echo "tag=v$crate" >> "$GITHUB_OUTPUT"
       - name: Check that the release has its CHANGELOG section
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: python3 -I scripts/release-notes.py "${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY" > /dev/null
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: python3 -I scripts/release-notes.py "${TAG#v}" --repo "$GITHUB_REPOSITORY" > /dev/null
       - name: The tagged commit passed CI full
         # Branch protection requires tier 1 of CI only. A tag ships tier 3's
         # checks too (the crate package, the symbol split): `CI full success`
@@ -114,11 +165,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/tier-gate.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --check 'CI full success' --wait-secs 2400 --poll-secs 60
+      - name: Find the run that built this commit
+        id: prebuilt
+        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release-build.py find --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
 
   build:
     needs: preflight
+    if: needs.preflight.outputs.prebuilt == ''
     name: Build (${{ matrix.target }}${{ matrix.variant && format('-{0}', matrix.variant) || '' }})
     runs-on: ${{ matrix.os }}
+    env:
+      # What the files are named for. Not set for a run by hand: "dev".
+      RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
     # GitHub's default is six hours. A smoke test that hung once already held a
     # release for 37 minutes before it was canceled by hand; this is the
     # backstop that does not depend on any shell utility being present.
@@ -177,20 +238,13 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04
             cross: true
-          # The one macOS build. Up to 0.5.293 there was a second,
-          # x86_64-apple-darwin, built on the same arm64 image and never run
-          # there (no Rosetta on the runner). GitHub gives an account five
-          # macOS jobs at a time, its macOS runners are short of capacity, and
-          # a release waited on two of them; the Intel build was dropped on
-          # 2026-12-14. An Intel Mac builds from source: `cargo install
-          # sipnab` (docs/install.md).
-          - target: aarch64-apple-darwin
-            os: macos-26
-            cross: false
 
-    steps:
+    steps: &build-steps
+      # The head commit of a release pull request, not its merge with main:
+      # build.rs embeds the commit, and the tag goes on this one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # Do not leave GITHUB_TOKEN in .git/config for later steps or
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
@@ -206,6 +260,13 @@ jobs:
         if: matrix.container
         shell: bash
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # build.rs embeds the tag on the commit it builds. The release's tag is
+      # pushed after these files are built, on this same commit, so it is made
+      # here, in this checkout only.
+      - name: Put the release's tag on the checkout
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        run: git -c tag.gpgSign=false tag --force "$RELEASE_TAG" HEAD
       - name: Install Rust
         uses: ./.github/actions/rust-toolchain
         with:
@@ -581,8 +642,9 @@ jobs:
           SUFFIX: ${{ steps.features.outputs.suffix }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          [ "$version" = "${GITHUB_REF_NAME}" ] && version="dev"
+          tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          version="${tag#v}"
+          [ "$version" = "$tag" ] && version="dev"
           mkdir -p dist
           bash scripts/split-debuginfo.sh "target/${TARGET}/release/sipnab" "dist/sipnab-${version}-${TARGET}${SUFFIX}"
 
@@ -833,8 +895,9 @@ jobs:
         if: matrix.variant != 'noaudio'
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          [ "$version" = "${GITHUB_REF_NAME}" ] && version="dev"
+          tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          version="${tag#v}"
+          [ "$version" = "$tag" ] && version="dev"
           stage="sipnab-${version}-${{ matrix.target }}${{ steps.features.outputs.suffix }}"
           mkdir -p "dist/${stage}"
           cp "target/${{ matrix.target }}/release/sipnab" "dist/${stage}/"
@@ -863,8 +926,9 @@ jobs:
         if: matrix.target == 'x86_64-unknown-linux-gnu' || matrix.target == 'aarch64-unknown-linux-gnu'
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          [ "$version" = "${GITHUB_REF_NAME}" ] && version="dev"
+          tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          version="${tag#v}"
+          [ "$version" = "$tag" ] && version="dev"
           # Debian versions must start with a digit; for non-tag (dev) builds,
           # base it on the crate version so dpkg-deb accepts it (e.g. 0.4.1~dev).
           case "$version" in
@@ -911,8 +975,9 @@ jobs:
           $SUDO timeout 300 apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update || true
           $SUDO timeout 600 apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y rpm patchelf \
             || { echo "::error::FETCH failure, not a build failure: apt-get install rpm patchelf did not complete within 600s. The binary is already built and gated; only the .rpm packaging step needs these. Re-run the job."; exit 1; }
-          version="${GITHUB_REF_NAME#v}"
-          [ "$version" = "${GITHUB_REF_NAME}" ] && version="dev"
+          tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          version="${tag#v}"
+          [ "$version" = "$tag" ] && version="dev"
           # RPM versions must start with a digit too; mirror the .deb scheme
           # for non-tag (dev) builds (~ sorts before release in rpm as well).
           case "$version" in
@@ -938,27 +1003,168 @@ jobs:
           suffix="${{ steps.features.outputs.suffix }}"
           mv "sipnab-${rpm_version}-1.${rpm_arch}${suffix}.rpm" dist/
 
+      # The commit, its tree and the sha256 of each file, for the run that
+      # publishes them (scripts/release-build.py).
+      - name: Describe the release files
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          BUILD: ${{ matrix.target }}${{ steps.features.outputs.suffix }}
+        run: python3 scripts/release-build.py describe --build "$BUILD" --tag "$RELEASE_TAG" dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sipnab-${{ matrix.target }}${{ steps.features.outputs.suffix }}
           path: dist/
 
+  # The one macOS build, a job of its own so that nothing for Linux waits for
+  # it: .github/workflows/macos.yml says how short of runners GitHub's macOS is.
+  # A release pull request starts it early; the tag run builds again when that
+  # one has no files yet.
+  #
+  # Up to 0.5.293 there was a second, x86_64-apple-darwin, built on the same
+  # arm64 image and never run there (no Rosetta on the runner). A release waited
+  # on two of them; the Intel build was dropped on 2026-12-14. An Intel Mac
+  # builds from source: `cargo install sipnab` (docs/install.md).
+  build-macos:
+    needs: preflight
+    if: needs.preflight.outputs.prebuilt-macos == ''
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-26
+            cross: false
+    steps: *build-steps
+
+  # sipnab ships no ITU-T G.729 table values (docs/g729.md). The scan
+  # crates/g729/tests/no_itu_values.rs runs over the repository runs here over
+  # what is published: every binary, tarball, .deb and .rpm. The tag run used to
+  # do it, with 5 minutes of the release waiting for it. `release` publishes no
+  # file this job did not pass: it needs this job, or the pull request's run
+  # with it green.
+  scan:
+    name: No ITU-T table values in the release files
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Download the Linux files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: sipnab-*-linux-*
+          path: artifacts/
+          merge-multiple: true
+      - uses: ./.github/actions/g729-vectors
+      - uses: ./.github/actions/rust-toolchain
+      - name: Install the package extractors
+        uses: ./.github/actions/system-deps
+        with:
+          packages: rpm2cpio cpio
+      - name: Scan the release for ITU-T G.729 table values
+        run: bash scripts/scan-release-files.sh artifacts
+
+  # The speed of the binary that will be published, against the last release's
+  # and that of the fixed point which bench/baseline.json names, in one run on one machine (bench/regression-gate.sh --ratio-only). The
+  # nightly measures on our own hardware against a recorded figure, and that
+  # machine is not always on: 0.6.2's tag was refused for 5.5 hours because no
+  # runner took the night. The ratio needs no particular machine.
+  speed:
+    name: Speed against the last release
+    needs: [preflight, build]
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Download the aarch64 build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sipnab-aarch64-unknown-linux-gnu
+          path: candidate/
+      - name: Fetch the reference binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash bench/fetch-reference.sh "$RUNNER_TEMP/bench-reference"
+          bash bench/fetch-reference.sh "$RUNNER_TEMP/bench-fixed-point" fixed-point
+      - name: Measure against the last release and the fixed point
+        env:
+          # A hosted machine is this job's alone: a wait for a quiet one is
+          # short, and more rounds answer what is left (bench/README.md).
+          SIPNAB_BENCH_QUIET_WAIT: '30'
+          SIPNAB_BENCH_ROUNDS: '9'
+        run: |
+          set -euo pipefail
+          tar xzf candidate/sipnab-*-aarch64-unknown-linux-gnu.tar.gz -C candidate
+          bench/regression-gate.sh --ratio-only --fixed-point "$SIPNAB_BENCH_FIXED_POINT" \
+            --reference "$SIPNAB_BENCH_REFERENCE" \
+            candidate/sipnab-*-aarch64-unknown-linux-gnu/sipnab
+
+  # What the landing of a release pull request asks for beside the three tiers
+  # of CI (TIER_CHECKS in scripts/release-train.py), and what the tag run asks
+  # for before it publishes these files (scripts/release-build.py). The macOS
+  # build is not in it: `release-macos` asks for that one.
+  build-success:
+    timeout-minutes: 10
+    name: Release build success
+    needs: [preflight, build, scan, speed]
+    if: ${{ always() && github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Judge the release build jobs
+        env:
+          PREFLIGHT: ${{ needs.preflight.result }}
+          BUILD: ${{ needs.build.result }}
+          SCAN: ${{ needs.scan.result }}
+          SPEED: ${{ needs.speed.result }}
+        run: |
+          echo "preflight: $PREFLIGHT, build: $BUILD, scan: $SCAN, speed: $SPEED"
+          for r in "$PREFLIGHT" "$BUILD" "$SCAN" "$SPEED"; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a release build job did not succeed ($r). When the cause was not the code: gh run rerun $GITHUB_RUN_ID --failed"
+              exit 1
+            fi
+          done
+
   release:
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 16.7 min slowest (aarch64-apple-darwin build).
-    # The release itself takes about 7 minutes (0.6.0); the rest is the wait
-    # for the site deploy, bounded at its step.
+    # The release itself takes about 2 minutes; the rest is the wait for the
+    # site deploy, bounded at its step.
     timeout-minutes: 120
     name: Create Release
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [preflight, build, scan]
+    # The files are this run's, built and scanned, or the pull request's.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.preflight.result == 'success' && (needs.preflight.outputs.prebuilt != '' || needs.build.result == 'success' && needs.scan.result == 'success') }}
     runs-on: ubuntu-24.04
     # id-token + attestations power the sigstore provenance and signing
     # steps below; contents must be restated because a job-level block
     # replaces the workflow-level grant.
-    # actions:write starts the site deploy (scripts/advertise-site.sh) and
-    # reads its run.
+    # actions:write starts the site deploy (scripts/advertise-site.sh), reads
+    # its run, and reads the files of the pull request's run.
     permissions:
       contents: write
       id-token: write
@@ -976,44 +1182,21 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
-      - name: Download all artifacts
+      - name: Download the Linux files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: sipnab-*-linux-*
           path: artifacts/
           merge-multiple: true
-
-      # sipnab ships no ITU-T G.729 table values (docs/g729.md). The scan
-      # crates/g729/tests/no_itu_values.rs runs over the repository runs here
-      # over what is published: every binary, tarball, .deb and .rpm. One rule,
-      # in scripts/no-itu-values.py; the values it looks for are imported from
-      # the fetched ITU-T package by the sipnab-g729 crate's own importer.
-      - uses: ./.github/actions/g729-vectors
+          run-id: ${{ needs.preflight.outputs.prebuilt || github.run_id }}
+          github-token: ${{ github.token }}
+      # The commit, the tree, the tag and the sha256 of every file, against
+      # what each build wrote. A file of another commit stops the release here.
+      - name: Check that the files were built from this commit
+        env:
+          BUILT_BY: ${{ needs.preflight.outputs.prebuilt || github.run_id }}
+        run: python3 -I scripts/release-build.py check --sha "$GITHUB_SHA" --tag "$GITHUB_REF_NAME" --platform linux --run "$BUILT_BY" artifacts
       - uses: ./.github/actions/rust-toolchain
-      - name: Install the package extractors
-        uses: ./.github/actions/system-deps
-        with:
-          packages: rpm2cpio cpio
-      - name: Scan the release for ITU-T G.729 table values
-        shell: bash
-        run: |
-          set -euo pipefail
-          tables="$RUNNER_TEMP/g729-tables.bin"
-          cargo run --locked -p sipnab-g729 --features std --example import_tables -- \
-            crates/g729/test-vectors/itu-source "$tables"
-          unpacked="$RUNNER_TEMP/unpacked"
-          mkdir -p "$unpacked"
-          for deb in artifacts/*.deb; do
-            [ -e "$deb" ] || continue
-            dpkg-deb -x "$deb" "$unpacked/$(basename "$deb")"
-          done
-          for rpm in artifacts/*.rpm; do
-            [ -e "$rpm" ] || continue
-            dest="$unpacked/$(basename "$rpm")"
-            mkdir -p "$dest"
-            ( cd "$dest" && rpm2cpio "$GITHUB_WORKSPACE/$rpm" | cpio -idm --quiet )
-          done
-          python3 scripts/no-itu-values.py --tables "$tables" artifacts "$unpacked"
-          rm -rf "$unpacked" "$tables"
 
       # ---------------------------------------------------------------------
       # CycloneDX SBOMs. Two, because sipnab ships as two binaries.
@@ -1082,12 +1265,14 @@ jobs:
       - name: Generate combined checksums
         run: |
           cd artifacts
-          sha256sum *.tar.gz *.deb *.rpm *.cdx.json *.debug *.dSYM.zip > SHA256SUMS.txt
+          sha256sum *.tar.gz *.deb *.rpm *.cdx.json *.debug > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       # Sigstore build provenance for every artifact: cryptographic proof it
       # was built by THIS workflow from THIS commit, so a rehosted or tampered
-      # copy is detectable. Anyone can check a download with
+      # copy is detectable. The run it names is this one, which checked and
+      # published the files; the pull request's run of this workflow compiled
+      # them from the same commit (SECURITY.md). Anyone can check a download with
       #   gh attestation verify <file> --repo NormB/sipnab
       - name: Attest build provenance
         id: provenance
@@ -1099,7 +1284,6 @@ jobs:
             artifacts/*.rpm
             artifacts/*.cdx.json
             artifacts/*.debug
-            artifacts/*.dSYM.zip
             artifacts/SHA256SUMS.txt
 
       # Run the exact command the docs tell downloaders to run.
@@ -1221,7 +1405,7 @@ jobs:
           set -euo pipefail
           python3 -I scripts/release-notes.py "${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY" > release-body.md
           echo >> release-body.md
-          bash ops/release/platform-table.sh artifacts >> release-body.md
+          bash ops/release/platform-table.sh artifacts aarch64-apple-darwin >> release-body.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
@@ -1235,7 +1419,6 @@ jobs:
             artifacts/*.rpm
             artifacts/*.cdx.json
             artifacts/*.debug
-            artifacts/*.dSYM.zip
             artifacts/SHA256SUMS.txt
             artifacts/SHA256SUMS.txt.sigstore.json
             artifacts/*.intoto.jsonl
@@ -1272,6 +1455,264 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
 
+  # What the macOS tests did on a Mac of our own: passed, failed or none. A job
+  # of its own, after the release: a record posted later is read by running this
+  # job again, and with it the ones below and nothing above.
+  macos-record:
+    timeout-minutes: 10
+    name: Ask what the macOS tests did
+    needs: release
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    # The commit status on this commit, or on the head of its pull request.
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    outputs:
+      macos: ${{ steps.record.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Read the record
+        id: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/mac-record.py state --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
+  # The tests that need root, on this very tree. A Mac of our own runs the others
+  # as an ordinary user, and its record lists these as not run.
+  macos-root:
+    # Two test files and the build of the binary they start.
+    timeout-minutes: 45
+    name: macOS tests that need root
+    needs: macos-record
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos-record.result == 'success' && needs.macos-record.outputs.macos == 'passed' }}
+    runs-on: macos-26
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -Dwarnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+          fetch-tags: true
+          fetch-depth: 0
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+      # What macos.yml saved on main at night. A tag's run saves nothing.
+      - name: Restore the cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - uses: ./.github/actions/g729-vectors
+      - name: Install cargo-nextest
+        uses: ./.github/actions/nextest
+      - name: Test
+        run: bash scripts/mac-check.sh root
+
+  # The macOS tests on GitHub's runners, all of them and on this tree, for a
+  # release that no Mac of our own has tested. After the Linux release, which waits for nothing of macOS.
+  macos-tests:
+    name: macOS tests
+    needs: macos-record
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos-record.result == 'success' && needs.macos-record.outputs.macos == 'none' }}
+    uses: ./.github/workflows/macos.yml
+    # A called workflow gets no more than its caller has. Its report job asks
+    # for issues: write, and does not run here.
+    permissions:
+      contents: read
+      issues: write
+
+  # The macOS files, added to the release that already has the Linux ones.
+  #
+  # They used to be one more matrix row of the build, and every platform waited
+  # for the macOS runner: 34 minutes on 0.6.2. They are published only when the
+  # macOS tests passed on this very tree: on a Mac of our own (the record that
+  # scripts/mac-record.py posts) and in `macos-root`, or in `macos-tests`. Otherwise the release
+  # stays without them, macOS stays at the version before, and `macos-held`
+  # opens an issue.
+  #
+  # The checksum list, its signature and the provenance file are replaced by
+  # ones that name the macOS files too, by the same workflow at the same tag.
+  release-macos:
+    # The files and the scan take minutes; the site deploy is bounded below.
+    timeout-minutes: 120
+    name: Add the macOS files
+    needs: [preflight, build-macos, macos-record, macos-root, macos-tests]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos-record.result == 'success' && (needs.preflight.outputs.prebuilt-macos != '' || needs.build-macos.result == 'success') && (needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      # Starts the site deploy and reads the pull request's run.
+      actions: write
+      # Closes the issue that said the files were missing.
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Download the macOS files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: sipnab-aarch64-apple-darwin
+          path: artifacts/
+          run-id: ${{ needs.preflight.outputs.prebuilt-macos || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Check that the files were built from this commit
+        env:
+          BUILT_BY: ${{ needs.preflight.outputs.prebuilt-macos || github.run_id }}
+        run: python3 -I scripts/release-build.py check --sha "$GITHUB_SHA" --tag "$GITHUB_REF_NAME" --platform macos --run "$BUILT_BY" artifacts
+      - uses: ./.github/actions/g729-vectors
+      - uses: ./.github/actions/rust-toolchain
+      - name: Scan the macOS files for ITU-T G.729 table values
+        run: bash scripts/scan-release-files.sh artifacts
+      - name: Install cosign
+        uses: ./.github/actions/pinned-tool
+        with:
+          tool: cosign
+      # Only a list that this workflow made at this tag is added to. An upload
+      # that stopped half way leaves a list without its signature, or with that
+      # of the other list. Both lists were attested before they were uploaded, so
+      # then the attestation of the list decides, and all three files are made
+      # again below.
+      - name: Add the macOS files to the checksum list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: https://github.com/${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir published \
+            --pattern SHA256SUMS.txt --pattern SHA256SUMS.txt.sigstore.json --pattern "sipnab-${version}.intoto.jsonl"
+          for file in SHA256SUMS.txt "sipnab-${version}.intoto.jsonl"; do
+            if ! [ -s "published/$file" ]; then
+              echo "::error::$file is gone from the release. Run the job 'Create Release' again, which makes it anew: gh run rerun --job \$(gh run view $GITHUB_RUN_ID --json jobs --jq '.jobs[] | select(.name == \"Create Release\") | .databaseId')"
+              exit 1
+            fi
+          done
+          if ! cosign verify-blob \
+            --bundle published/SHA256SUMS.txt.sigstore.json \
+            --certificate-identity "$SIGNER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            published/SHA256SUMS.txt; then
+            echo "the signature is not the list's; asking for the attestation of the list"
+            gh attestation verify published/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF"
+          fi
+          cd artifacts
+          # A second try of this job finds its own lines in the list.
+          { grep -v -- '-apple-darwin' ../published/SHA256SUMS.txt; sha256sum *.tar.gz *.dSYM.zip; } > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Attest the macOS files
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            artifacts/*.tar.gz
+            artifacts/*.dSYM.zip
+            artifacts/SHA256SUMS.txt
+      - name: Sign the new checksum list and add the provenance
+        env:
+          PROVENANCE_BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cosign sign-blob --yes \
+            --bundle artifacts/SHA256SUMS.txt.sigstore.json \
+            artifacts/SHA256SUMS.txt
+          # One attestation on each line: the Linux files', then this one.
+          { sed -n 1p "published/sipnab-${version}.intoto.jsonl"; echo; cat "$PROVENANCE_BUNDLE"; } \
+            | sed '/^$/d' > "artifacts/sipnab-${version}.intoto.jsonl"
+      - name: Verify the new signature and the provenance file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNER: https://github.com/${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cosign verify-blob \
+            --bundle artifacts/SHA256SUMS.txt.sigstore.json \
+            --certificate-identity "$SIGNER" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            artifacts/SHA256SUMS.txt
+          for subject in artifacts/SHA256SUMS.txt artifacts/*.tar.gz; do
+            gh attestation verify "$subject" \
+              --bundle "artifacts/sipnab-${version}.intoto.jsonl" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      # The archive first: whoever finds it in the list can download it.
+      - name: Add the macOS files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            artifacts/*.tar.gz artifacts/*.tar.gz.sha256 artifacts/*.dSYM.zip
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
+            "artifacts/sipnab-${version}.intoto.jsonl" artifacts/SHA256SUMS.txt artifacts/SHA256SUMS.txt.sigstore.json
+          bash scripts/report-issue.sh close "$GITHUB_REF_NAME has no macOS files" "The macOS files of $GITHUB_REF_NAME are published."
+      - name: Advertise the macOS files on the site
+        timeout-minutes: 75
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
+
+  # A release without macOS files must not pass unseen: this job says so in an
+  # issue. `release-macos` closes it when a later try of this run succeeds.
+  macos-held:
+    timeout-minutes: 10
+    name: Report missing macOS files
+    needs: [preflight, release, build-macos, macos-record, macos-root, macos-tests, release-macos]
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' && needs.release-macos.result != 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWN: ${{ needs.macos-record.outputs.macos }}
+          ROOT: ${{ needs.macos-root.result }}
+          TESTS: ${{ needs.macos-tests.result }}
+          BUILT: ${{ needs.preflight.outputs.prebuilt-macos != '' && 'success' || needs.build-macos.result }}
+          ADDED: ${{ needs.release-macos.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # The job that asks again; the later macOS jobs follow it.
+          JQ: '.jobs[] | select(.name == "Ask what the macOS tests did") | .databaseId'
+        run: |
+          set -euo pipefail
+          again="gh run rerun -R $GITHUB_REPOSITORY --job \$(gh run view -R $GITHUB_REPOSITORY $GITHUB_RUN_ID --json jobs --jq '$JQ')"
+          bash scripts/report-issue.sh open "$GITHUB_REF_NAME has no macOS files" \
+            "The Linux files of $GITHUB_REF_NAME are published. The macOS archive and Homebrew stay at the version before. The macOS tests on our own Mac: $OWN; the ones that need root, on GitHub: $ROOT; all of them on GitHub: $TESTS; the macOS build: $BUILT; adding the files: $ADDED. $RUN. When the cause is out of the way: \`$again\`"
+
   crates-io:
     # Bounds a wedged job: an unbounded one holds its concurrency group
     # indefinitely. `cargo publish` verifies each crate with the cold
@@ -1280,14 +1721,14 @@ jobs:
     # The wait for the release comes first, 90 minutes at most.
     timeout-minutes: 130
     name: Publish to crates.io
-    # Starts beside the release job, once every build is green, so that it
+    # Starts beside the release job, once the files are there, so that it
     # queues for a runner once. The upload still comes after the GitHub
     # release exists: a crates.io version can never be replaced, so the step
     # "Wait for the GitHub release" stands before the token is asked for, and
     # a release that a check of the release job refused is never uploaded.
-    needs: [preflight, build]
+    needs: [preflight, build, scan]
     # workflow_dispatch builds without releasing, and must not publish either.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.preflight.result == 'success' && (needs.preflight.outputs.prebuilt != '' || needs.build.result == 'success' && needs.scan.result == 'success') }}
     runs-on: ubuntu-24.04
     # crates.io trusted publishing matches this workflow's file name and this
     # environment against the config recorded in
@@ -1295,9 +1736,13 @@ jobs:
     # workflow_run, so this job cannot move to a workflow of its own that
     # waits for this one.
     environment: crates-io
+    # The three reads are for the record of the macOS tests.
     permissions:
       contents: read
       id-token: write
+      checks: read
+      statuses: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -1305,9 +1750,8 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
-      - name: Free disk space
-        uses: ./.github/actions/free-disk
-
+      # No clean-up of the disk here: it took 3 minutes, and the one build this
+      # job makes is the default-feature build of each crate, without tests.
       - name: Install system deps
         uses: ./.github/actions/system-deps
         with:
@@ -1320,6 +1764,13 @@ jobs:
           # A tag that was moved has an older release, of another commit.
           CREATED: ${{ needs.preflight.outputs.created }}
         run: bash scripts/wait-for-release.sh "${GITHUB_REF_NAME}" 5400 "$CREATED"
+      # `preflight` asked this before the release; this is the last look. An
+      # upload to crates.io cannot be taken back, so a record posted meanwhile
+      # that says `failed` stops it. A record that is missing does not.
+      - name: Refuse a tree whose macOS tests failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/mac-record.py state --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --refuse-failed
       # Exchanges this job's OIDC identity for a crates.io token, and revokes
       # the token when the job ends. No crates.io credential is stored in the
       # repository.
@@ -1335,7 +1786,9 @@ jobs:
         run: python3 scripts/publish-crates.py --tag "${GITHUB_REF_NAME}"
 
   # The second try of the release job's step of the same name: it starts only
-  # when that step did not succeed.
+  # when that step did not succeed. `!cancelled()`, here and in every job after
+  # the builds: GitHub skips a job without a status function in its `if:` when
+  # any job before it was skipped, and a tag run skips the builds.
   #
   # RELEASE-FAST C: no phase-two pull request. Once the assets are published,
   # this dispatches pages.yml on main with `expect` set to this release and
@@ -1361,7 +1814,7 @@ jobs:
     timeout-minutes: 150
     name: Advertise the release on the site
     needs: release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs.site != 'success'
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' && needs.release.outputs.site != 'success' }}
     runs-on: ubuntu-24.04
     # actions:write dispatches pages.yml and reads its run; nothing else.
     permissions:
@@ -1390,7 +1843,7 @@ jobs:
     timeout-minutes: 15
     name: Record the binary size
     needs: release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs.size != 'success'
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' && needs.release.outputs.size != 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -1,0 +1,143 @@
+name: Outside links
+
+# Every link of the docs and the site to another host, once a night. A pull
+# request fails for a link in the tree, a page that is gone (404, 410) and a host
+# name that does not exist, and only warns when a host does not answer (quality.yml,
+# scripts/dead-links.py). This is where such a host is asked again, three times
+# ten minutes apart. A link that never answered opens an issue, and refuses no
+# tag (scripts/scheduled-runs.py, REPORTED): no release waits for another host.
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: outside-links
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    name: Ask every outside link
+    runs-on: ubuntu-24.04
+    # The two passes of quality.yml take 7 minutes together (2026-12-27), and
+    # hosts that do not answer more; then two waits of 10 minutes.
+    timeout-minutes: 60
+    outputs:
+      list: ${{ steps.night.outputs.list }}
+    env:
+      # The pins of quality.yml, held together by
+      # `a_tool_installed_by_more_than_one_workflow_is_pinned_identically`.
+      ZOLA_VERSION: '0.19.2'
+      ZOLA_SHA256: '0798e69b86c628ddcb264ebd86c8cc8dce7670b9049060bf94faa73f6857cd9c'
+      LYCHEE_VERSION: '0.24.2'
+      LYCHEE_SHA256: '1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      - name: Fetch lychee (pinned, cached)
+        id: lychee
+        uses: ./.github/actions/pinned-download
+        with:
+          name: lychee
+          version: ${{ env.LYCHEE_VERSION }}
+          sha256: ${{ env.LYCHEE_SHA256 }}
+          url: https://github.com/lycheeverse/lychee/releases/download/lychee-v${{ env.LYCHEE_VERSION }}/lychee-x86_64-unknown-linux-gnu.tar.gz
+          file: lychee.tar.gz
+      - name: Install lychee
+        env:
+          LYCHEE_TARBALL: ${{ steps.lychee.outputs.path }}
+        run: |
+          set -euo pipefail
+          unpack=$(mktemp -d)
+          tar xzf "$LYCHEE_TARBALL" -C "$unpack"
+          sudo install -m 0755 "$unpack/lychee-x86_64-unknown-linux-gnu/lychee" /usr/local/bin/lychee
+          rm -rf "$unpack"
+          lychee --version
+      - name: Fetch Zola (pinned, cached)
+        id: zola
+        uses: ./.github/actions/pinned-download
+        with:
+          name: zola
+          version: ${{ env.ZOLA_VERSION }}
+          sha256: ${{ env.ZOLA_SHA256 }}
+          url: https://github.com/getzola/zola/releases/download/v${{ env.ZOLA_VERSION }}/zola-v${{ env.ZOLA_VERSION }}-x86_64-unknown-linux-gnu.tar.gz
+          file: zola.tar.gz
+      - name: Install Zola
+        env:
+          ZOLA_TARBALL: ${{ steps.zola.outputs.path }}
+        run: |
+          set -euo pipefail
+          tar xzf "$ZOLA_TARBALL" zola
+          sudo install -m 0755 zola /usr/local/bin/zola
+          rm -f zola
+          zola --version
+
+      - name: Build site
+        working-directory: website
+        run: zola build
+
+      # The files of both passes of quality.yml. What is ours is left out: the
+      # pull request checked it against its own tree.
+      - name: Ask once
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          rc=0
+          lychee --no-progress --config lychee.toml \
+            --format json --output "$RUNNER_TEMP/links.json" \
+            --scheme https --scheme http \
+            --exclude '^https://sipnab\.com/' \
+            --exclude '^https://github\.com/NormB/sipnab/(blob|raw)/' \
+            --root-dir "$GITHUB_WORKSPACE/website/public" \
+            'docs/**/*.md' 'README.md' 'CONTRIBUTING.md' 'SECURITY.md' \
+            'website/public/**/*.html' || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || exit "$rc"
+      - name: Ask again for what failed
+        id: night
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/dead-links.py night "$RUNNER_TEMP/links.json"
+
+  report:
+    name: Report the links that never answered
+    needs: ask
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # issues: write is this job's own grant, not the workflow's (OpenSSF
+    # Baseline AC-04.02).
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      - name: Open the issue, or close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.ask.result }}
+          LIST: ${{ needs.ask.outputs.list }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='Outside links that do not answer'
+          case "$RESULT" in
+            failure)
+              bash scripts/report-issue.sh open "$title" "$RUN
+          ${LIST:-The check itself failed; its log says why.}
+
+          Asked three times, ten minutes apart. Correct a link whose page moved. A host that refuses this check and serves readers goes into \`exclude\` in lychee.toml, with its evidence. No pull request and no tag waits for this." ;;
+            success)
+              bash scripts/report-issue.sh close "$title" "Every outside link answered: $RUN" ;;
+          esac

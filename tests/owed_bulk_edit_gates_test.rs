@@ -202,6 +202,8 @@ fn the_full_workflow_set_is_accounted_for() -> Result<(), TestError> {
         "codeql.yml",
         "docker.yml",
         "fuzz.yml",
+        "links.yml",
+        "macos.yml",
         "memcheck.yml",
         "mutants.yml",
         "osv-scanner.yml",

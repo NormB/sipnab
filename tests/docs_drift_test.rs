@@ -66,6 +66,29 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // scripts/mac-record.py: the Mac that runs the tests, and the file of its record.
+    (
+        "on",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "record",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    // bench/regression-gate.sh judges the ratio alone on a release pull request.
+    (
+        "ratio-only",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // scripts/scheduled-runs.py reads saved runs in place of GitHub.
     (
         "runs-file",

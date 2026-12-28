@@ -210,8 +210,8 @@ CI = ".github/workflows/ci.yml"
 
 
 def test_success_the_workflows_with_jobs_no_pull_request_runs_have_their_push_runs_read():
-    assert sr.push_read_workflows(WORKFLOWS) == [".github/workflows/ci-full.yml", CI, ".github/workflows/quality.yml"], (
-        "the macOS legs and coverage; fuzz.yml has such a job and starts on no push")
+    assert sr.push_read_workflows(WORKFLOWS) == [".github/workflows/ci-full.yml", ".github/workflows/quality.yml"], (
+        "tier 3 and coverage; fuzz.yml has such a job and starts on no push")
 
 
 def test_success_a_job_condition_that_skips_pull_requests_is_found():
@@ -682,7 +682,7 @@ def test_success_a_pull_request_on_the_tree_of_main_clears_the_jobs_it_passed():
 @pytest.mark.parametrize("why,gh,proof", [
     ("no pull request proves main", world(), Proof(pull=None)),
     ("the proof has no run", world(), Proof(run_id=None)),
-    ("an ordinary pull request runs no macOS job", world(mine={"linux": "success"}), Proof()),
+    ("the pull request does not run the job", world(mine={"linux": "success"}), Proof()),
     ("it skipped the job", world(mine={"mac 1": "skipped", "mac 2": "success"}), Proof()),
     ("it failed the job", world(mine={"mac 1": "failure", "mac 2": "success"}), Proof()),
     ("it ran before the night", world(created="2026-12-25T07:05:03Z"), Proof()),
@@ -714,3 +714,197 @@ def test_edge_a_green_workflow_asks_github_nothing_more():
 
     (v,) = sr.clear_red(REPO, "main", sr.verdicts([CI], [run(CI, "success", "2026-12-25T07:05:04Z")]), gh, Proof())
     assert v.state == "green" and v.cleared_by is None
+
+
+# ── A night that no runner took ────────────────────────────────────────────
+#
+# 0.6.2: the machine of the nightly throughput measurement was off, its runs
+# ended canceled after a day in the queue, and the tag was refused for 5.5
+# hours over a measurement nobody had made.
+
+BENCH = ".github/workflows/bench.yml"
+SPEED = sr.TREE_CHECKS["bench.yml"]
+
+
+class HeadRules:
+    """The head rules of scripts/tag-push-proof.py: PR #9 made main's tip."""
+
+    def __init__(self, checks, same_tree=True):
+        self.checks, self.same_tree = checks, same_tree
+        self._proof = self
+
+    def read_pr_heads(self, repo, commit, gh):
+        return [(9, PRHEAD, self.same_tree)]
+
+    def read_checks(self, repo, commit, gh):
+        return self.checks.get(commit, {})
+
+    def _unmet(self, got, required):
+        return [c for c in required if (got or {}).get(c) != "success"]
+
+
+def night(*jobs, path=BENCH, checks=None, same_tree=True, answer=0):
+    """The verdict of one canceled night with JOBS, as (conclusion, steps,
+    names of the steps that did not pass)."""
+    def gh(path, jq=None, paginate=False):
+        if path.endswith("/commits/main"):
+            return 0, TIP + "\n"
+        # `_jobs` asks for names; its answer is not the one of `judged_nothing`.
+        return (answer, json.dumps([[*job, []][:3] for job in jobs])) if "steps" in jq else (1, "")
+    red = {**run(path, "cancelled", "2026-12-26T10:29:08Z"), "id": 500}
+    rules = HeadRules({PRHEAD: {SPEED: "success"}} if checks is None else checks, same_tree)
+    (v,) = sr.clear_red(REPO, "main", sr.verdicts([path], [red]), gh, rules)
+    return v
+
+
+def test_success_a_night_no_runner_took_is_answered_by_the_pull_request_that_measured_the_tree():
+    v = night(["cancelled", 0])
+    status, lines = sr.report([v])
+    assert v.state == "green" and status == 0
+    assert "no runner took it" in lines[0] and SPEED in lines[0] and "PR #9" in lines[0], lines
+
+
+LOADED = sr.NOT_JUDGED["bench.yml"]
+MEASURE = "Measure against the reference and the committed baseline"
+
+
+def test_success_a_night_too_loaded_to_judge_is_answered_by_the_pull_request_that_measured_the_tree():
+    v = night(["failure", 9, [LOADED]])
+    status, lines = sr.report([v])
+    assert v.state == "green" and status == 0
+    assert "its machine was too loaded to judge" in lines[0] and SPEED in lines[0], lines
+
+
+@pytest.mark.parametrize("why,v", [
+    ("a measured regression", night(["failure", 9, [MEASURE]])),
+    ("another step failed too", night(["failure", 9, [LOADED, "Record what was measured"]])),
+    ("a job failed without a step that did", night(["failure", 9, []])),
+    ("another job failed", night(["failure", 9, [LOADED]], ["failure", 9, [MEASURE]])),
+    ("too loaded, and the pull request did not measure", night(["failure", 9, [LOADED]], checks={PRHEAD: {SPEED: "failure"}})),
+    ("a workflow with no such step", night(["failure", 9, [LOADED]], path=".github/workflows/ci.yml", checks={PRHEAD: {"CI success": "success"}})),
+    ("a job had begun", night(["cancelled", 3])),
+    ("a job failed", night(["cancelled", 0], ["failure", 5])),
+    ("no job says why it is red", night(["success", 5])),
+    ("the jobs cannot be read", night(["cancelled", 0], answer=1)),
+    ("the pull request did not measure", night(["cancelled", 0], checks={PRHEAD: {SPEED: "skipped"}})),
+    ("it measured another tree", night(["cancelled", 0], same_tree=False)),
+    ("no pull request asks what this workflow asks", night(["cancelled", 0], path=".github/workflows/fuzz.yml")),
+], ids=lambda x: x if isinstance(x, str) else "")
+def test_failure_every_other_red_night_stays_red(why, v):
+    assert v.state == "red" and sr.report([v])[0] == 1, why
+
+
+@pytest.mark.parametrize("path", [".github/workflows/macos.yml", ".github/workflows/links.yml"])
+def test_success_a_red_night_that_only_opens_an_issue_is_named_and_refuses_nothing(path):
+    status, lines = sr.report(sr.verdicts([path], [run(path, "failure", "2026-12-26T01:00:00Z")]))
+    assert status == 0 and lines[0].startswith("RED") and "refuses no tag" in lines[0], lines
+
+
+def test_edge_each_named_check_and_workflow_exists():
+    text = "".join(p.read_text() for p in WORKFLOWS.glob("*.yml"))
+    for name, check in sr.TREE_CHECKS.items():
+        assert (WORKFLOWS / name).exists() and f"\n    name: {check}\n" in text, (name, check)
+    assert all((WORKFLOWS / name).exists() for name in sr.REPORTED)
+
+
+# ── Workflows whose runs do not all start the same jobs ────────────────────
+
+FUZZ = ".github/workflows/clusterfuzzlite.yml"
+
+
+def by_job(*runs):
+    """The verdict of clusterfuzzlite.yml from RUNS, newest first, each as
+    (conclusion, {job: conclusion}) or (conclusion, None) for unreadable jobs."""
+    made, listed, asked = [], {}, []
+    for i, (end, jobs) in enumerate(runs):
+        made.append({**run(FUZZ, end, f"2026-12-{26 - i:02}T05:00:00Z"), "id": 900 - i})
+        listed[900 - i] = jobs
+
+    def gh(path, jq=None, paginate=False):
+        rid = int(path.split("/runs/")[1].split("/")[0])
+        asked.append(rid)
+        jobs = listed[rid]
+        return (1, "") if jobs is None else (0, json.dumps({"total": len(jobs), "jobs": list(jobs.items())}))
+
+    (v,) = sr.verdicts([FUZZ], made)
+    return sr.by_job(REPO, v, gh), asked
+
+
+def did(**ends):
+    names = {"batch": "Batch fuzzing", "prune": "Corpus pruning", "coverage": "Coverage report"}
+    return {name: ends.get(key, "skipped") for key, name in names.items()}
+
+
+def test_failure_a_green_run_that_skipped_the_failed_job_clears_nothing():
+    v, _ = by_job(("success", did(prune="success")), ("failure", did(batch="failure")), ("success", did(batch="success")))
+    status, (line,) = sr.report([v])
+    assert v.state == "red" and v.owed == ("Batch fuzzing",) and status == 1, v
+    assert "Batch fuzzing" in line and "gh workflow run clusterfuzzlite.yml --ref main -f mode=batch" in line, line
+
+
+def test_failure_a_red_job_behind_another_ones_red_and_green_still_counts():
+    v, _ = by_job(("success", did(batch="success")), ("failure", did(batch="failure")), ("success", did(prune="success")),
+                  ("failure", did(coverage="failure")))
+    assert v.state == "red" and v.owed == ("Coverage report",), v
+
+
+def test_success_a_later_run_that_passed_the_failed_job_clears_it():
+    v, asked = by_job(("success", did(prune="success")), ("success", did(batch="success")), ("failure", did(batch="failure")))
+    assert v.state == "green", v
+
+
+def test_success_a_green_push_run_answers_for_the_jobs_it_ran():
+    # Coverage failed on a push on 2026-12-21, passed on 21 pushes after it, and
+    # no night runs it.
+    path = ".github/workflows/quality.yml"
+    made = [{**run(path, end, at), "event": event, "id": i} for i, end, at, event in (
+        (1, "failure", "2026-12-21T23:24:04Z", "push"), (2, "success", "2026-12-22T00:26:35Z", "push"),
+        (3, "success", "2026-12-23T11:39:54Z", "schedule"))]
+
+    def after(ran):
+        jobs = {1: "failure", 2: ran, 3: "skipped"}
+        gh = lambda path, jq=None: (0, json.dumps({"total": 1, "jobs": [["Coverage", jobs[int(path.split("/runs/")[1][0])]]]}))
+        (v,) = sr.verdicts([path], made, push=[path])
+        return sr.by_job(REPO, v, gh).state
+    assert after("success") == "green" and after("skipped") == "red"
+
+
+def test_success_a_job_that_the_workflow_no_longer_has_owes_nothing():
+    v, _ = by_job(("success", did(batch="success")), ("failure", {"Check (macos-26)": "failure"}))
+    assert v.state == "green", v
+
+
+def test_edge_jobs_that_cannot_be_read_are_owed_and_a_file_that_did_not_parse_is_not():
+    green = ("success", did(prune="success"))
+    assert by_job(green, ("failure", None))[0].state == "red"
+    assert by_job(green, ("startup_failure", None))[0].state == "green"
+
+
+def test_edge_the_reading_stops_once_each_job_that_tests_is_judged():
+    every = {**did(batch="success", prune="success", coverage="success"), "Main push proof (Fuzz)": "skipped"}
+    assert by_job(("success", every), ("failure", did(batch="failure")))[1] == [900]
+    assert any(f"    name: {sr.PROOF_JOB}" in p.read_text() for p in WORKFLOWS.glob("*.yml"))
+
+
+def test_edge_no_red_run_asks_github_nothing():
+    v, asked = by_job(("success", did(prune="success")), ("success", did(batch="success")))
+    assert v.state == "green" and asked == []
+
+
+def test_edge_a_red_run_older_than_the_window_is_not_read():
+    old = [("success", did(prune="success"))] * (sr.WINDOW_DAYS + 1)
+    assert by_job(*old, ("failure", did(batch="failure")))[1] == []
+
+
+def test_edge_the_partial_workflows_and_their_inputs_are_read_from_the_files():
+    some = {p.rsplit("/", 1)[-1] for p in sr.partial(WORKFLOWS)}
+    assert {"ci.yml", "quality.yml", "clusterfuzzlite.yml"} <= some and "bench.yml" not in some, some
+    for name, modes in sr.INPUTS.items():
+        text = (WORKFLOWS / name).read_text()
+        for job, mode in modes.items():
+            assert f"    name: {job}\n" in text and f"inputs.mode == '{mode}'" in text, (name, job, mode)
+
+
+def test_success_each_red_line_names_the_command_that_clears_it():
+    _, (line,) = sr.report(sr.verdicts([CI], [RED_RUN]))
+    assert "gh workflow run ci.yml --ref main" in line, line

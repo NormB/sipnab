@@ -710,7 +710,7 @@ def test_the_workflow_watches_every_ci_tier_and_release_by_the_names_they_carry(
     names = re.search(r"^    workflows: \[(.*)\]$", _code(_workflow()), re.M)
     assert names, "no `workflows:` list under workflow_run"
     watched = [n.strip().strip("'\"") for n in names.group(1).split(",")]
-    assert watched == [_workflow_name(f) for f in ("ci.yml", "ci-extended.yml", "ci-full.yml", "release.yml")]
+    assert watched == [_workflow_name(f) for f in ("ci.yml", "ci-extended.yml", "ci-full.yml", "macos.yml", "release.yml")]
 
 
 def test_the_workflow_watches_exactly_the_workflows_the_script_names():

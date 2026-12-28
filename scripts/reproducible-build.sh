@@ -26,6 +26,10 @@
 #       compare the stripped binaries and symbol files byte for byte. Exits
 #       non-zero, with evidence, when they differ. <workdir> is deleted on
 #       success; kept on failure for inspection.
+#   reproducible-build.sh copy <a|b> <target-triple> <features> <workdir> [<rev>]
+#       one of the two builds of `check`: leaves the split files in
+#       <workdir>/a-dist or <workdir>/b-dist. reproducible.yml makes the two on
+#       two runners at once and compares them after.
 #   reproducible-build.sh compare <file-a> <file-b>
 #       the verdict `check` uses: exit 0 when identical, else 1 and evidence
 #
@@ -196,26 +200,32 @@ cmd_compare() {
   return 1
 }
 
-cmd_check() {
-  [ $# -eq 3 ] || [ $# -eq 4 ] || die "usage: $0 check <target-triple> <features> <workdir> [<rev>]"
-  local target="$1" features="$2" work="$3" head d ok=0 cargo_home
-  [ ! -e "$work" ] || die "$work exists; give check a fresh directory"
-  head=$(git -C "$ROOT" rev-parse --verify "${4:-HEAD}^{commit}")
+cmd_copy() {
+  [ $# -eq 4 ] || [ $# -eq 5 ] || die "usage: $0 copy <a|b> <target-triple> <features> <workdir> [<rev>]"
+  local d="$1" target="$2" features="$3" work="$4" head cargo_home
+  case "$d" in a|b) ;; *) die "a copy is a or b, not '$d'" ;; esac
+  head=$(git -C "$ROOT" rev-parse --verify "${5:-HEAD}^{commit}")
   mkdir -p "$work"
   work=$(cd "$work" && pwd -P)
-  for d in a b; do
-    git clone --quiet --no-checkout "$ROOT" "$work/$d"
-    git -C "$work/$d" checkout --quiet --detach "$head"
-    # Different CARGO_HOMEs, so the registry path varies as well as the
-    # checkout's. rustup's toolchains are found through RUSTUP_HOME and stay.
-    if [ "$d" = a ]; then cargo_home="${CARGO_HOME:-$HOME/.cargo}"; else cargo_home="$work/cargo-home-b"; fi
-    printf '== build %s in %s (CARGO_HOME=%s)\n' "$d" "$work/$d" "$cargo_home"
-    CARGO_HOME="$cargo_home" bash "$work/$d/scripts/reproducible-build.sh" build "$target" "$features"
-    mkdir -p "$work/$d-dist"
-    cp "$work/$d/target/$target/release/sipnab" "$work/$d-dist/sipnab"
-    # One stem for both, since the symbol file's name is in .gnu_debuglink.
-    (cd "$work/$d-dist" && bash "$work/$d/scripts/split-debuginfo.sh" sipnab sipnab)
-  done
+  [ ! -e "$work/$d" ] || die "$work/$d exists; give each copy a fresh directory"
+  git clone --quiet --no-checkout "$ROOT" "$work/$d"
+  git -C "$work/$d" checkout --quiet --detach "$head"
+  # Different CARGO_HOMEs, so the registry path varies as well as the
+  # checkout's. rustup's toolchains are found through RUSTUP_HOME and stay.
+  if [ "$d" = a ]; then cargo_home="${CARGO_HOME:-$HOME/.cargo}"; else cargo_home="$work/cargo-home-b"; fi
+  printf '== build %s in %s (CARGO_HOME=%s)\n' "$d" "$work/$d" "$cargo_home"
+  CARGO_HOME="$cargo_home" bash "$work/$d/scripts/reproducible-build.sh" build "$target" "$features"
+  mkdir -p "$work/$d-dist"
+  cp "$work/$d/target/$target/release/sipnab" "$work/$d-dist/sipnab"
+  # One stem for both, since the symbol file's name is in .gnu_debuglink.
+  (cd "$work/$d-dist" && bash "$work/$d/scripts/split-debuginfo.sh" sipnab sipnab)
+}
+
+cmd_check() {
+  [ $# -eq 3 ] || [ $# -eq 4 ] || die "usage: $0 check <target-triple> <features> <workdir> [<rev>]"
+  local work="$3" d ok=0
+  [ ! -e "$work" ] || die "$work exists; give check a fresh directory"
+  for d in a b; do cmd_copy "$d" "$@"; done
   cmd_compare "$work/a-dist/sipnab" "$work/b-dist/sipnab" || ok=1
   cmd_compare "$work/a-dist/sipnab.debug" "$work/b-dist/sipnab.debug" || ok=1
   if [ "$ok" -ne 0 ]; then
@@ -232,8 +242,9 @@ main() {
     --cflags) [ $# -eq 1 ] || die "usage: $0 --cflags"; cflags ;;
     build) shift; cmd_build "$@" ;;
     check) shift; cmd_check "$@" ;;
+    copy) shift; cmd_copy "$@" ;;
     compare) shift; cmd_compare "$@" ;;
-    *) die "usage: $0 --rustflags | --cflags | --link-flags <target> | build <target> <features> [cargo|cross] | check <target> <features> <workdir> [<rev>] | compare <a> <b>" ;;
+    *) die "usage: $0 --rustflags | --cflags | --link-flags <target> | build <target> <features> [cargo|cross] | check <target> <features> <workdir> [<rev>] | copy <a|b> <target> <features> <workdir> [<rev>] | compare <a> <b>" ;;
   esac
 }
 

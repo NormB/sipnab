@@ -38,6 +38,7 @@ an unreadable table file.
 """
 
 import argparse
+import concurrent.futures
 import os
 import pathlib
 import struct
@@ -187,6 +188,27 @@ def members(path):
     yield str(path), path.read_bytes()
 
 
+# What every scan of one run shares, set in each worker by `_share`.
+_shared = ()
+
+
+def _share(windows, given):
+    global _shared
+    _shared = (windows, binary_keys(windows), lambda i: given[i] if i < len(given) else str(i))
+
+
+def scan_path(path):
+    """(files scanned, reports, why PATH could not be read or None)."""
+    found, scanned = [], 0
+    try:
+        for label, data in members(path):
+            scanned += 1
+            found += scan_bytes(label, data, *_shared)
+    except (OSError, tarfile.TarError, zipfile.BadZipFile) as e:
+        return scanned, found, f"{path}: cannot read: {e}"
+    return scanned, found, None
+
+
 def files_under(paths):
     for p in paths:
         p = pathlib.Path(p)
@@ -222,21 +244,21 @@ def main(argv=None):
         print(f"{args.tables}: {e}", file=sys.stderr)
         return 2
     given = [n for n in args.names.split(",") if n]
-    names = lambda i: given[i] if i < len(given) else str(i)  # noqa: E731
     windows = forbidden_windows(entries)
-    keys = binary_keys(windows)
     targets = list(files_under(args.paths))
     if args.git_repo:
         targets += [p for p in git_files(args.git_repo) if p.is_file()]
     found, scanned = [], 0
-    for path in targets:
-        try:
-            for label, data in members(path):
-                scanned += 1
-                found += scan_bytes(label, data, windows, keys, names)
-        except (OSError, tarfile.TarError, zipfile.BadZipFile) as e:
-            print(f"{path}: cannot read: {e}", file=sys.stderr)
-            return 2
+    # One process for each processor: a release is some dozens of files to read
+    # byte by byte, and took 289 s in one process (0.6.2).
+    with concurrent.futures.ProcessPoolExecutor(initializer=_share, initargs=(windows, given)) as pool:
+        for n, reports, unreadable in pool.map(scan_path, targets):
+            if unreadable:
+                print(unreadable, file=sys.stderr)
+                pool.shutdown(cancel_futures=True)
+                return 2
+            scanned += n
+            found += reports
     if found:
         print(f"ITU-T G.729 table values found in {len(found)} place(s):")
         print("\n".join(found))

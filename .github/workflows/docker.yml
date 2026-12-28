@@ -14,15 +14,26 @@ on:
   # so a change to it first ran on the commit it had already merged into.
   #
   # The paths are the Dockerfile, what it leaves out of the build context,
-  # the dependency lock, this file, the two sources the smoke test's capture
+  # the manifest and its lock, this file, the script that finds the image a
+  # tag publishes, the two sources the smoke test's capture
   # cases depend on, and the two tests that hold this file to its rules.
   # Not all of `src/`: the push to main still builds every commit.
+  #
+  # A release pull request always changes Cargo.lock, so it always runs this.
+  # The tag then publishes the image that run built, scanned and tested (the
+  # job `prebuilt`), and builds one itself only when there is no such run.
   pull_request:
     paths:
       - Dockerfile
       - .dockerignore
       - Cargo.lock
+      - Cargo.toml
       - .github/workflows/docker.yml
+      - scripts/mac-record.py
+      - scripts/tag-push-proof.py
+      - scripts/release-build.py
+      - scripts/release-notes.py
+      - scripts/tier-gate.py
       - src/main.rs
       - src/privilege.rs
       - tests/container_image_test.rs
@@ -75,6 +86,78 @@ env:
     type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
 
 jobs:
+  # On a tag: which pull request run built this commit's image? Empty when none
+  # did, or GitHub no longer keeps it, and the tag then builds it. The rule is
+  # scripts/release-build.py's: this repository's own run of this workflow, on
+  # this commit, in which the `manifest` job passed, and so both legs.
+  #
+  # It refuses a tag for every reason that `preflight` of release.yml has, with
+  # the same steps: no image goes out for a release that does not.
+  # `test_both_workflows_of_a_tag_refuse_it_for_the_same_reasons` holds the two
+  # lists together. The last of them can wait 40 minutes for `CI full success`.
+  prebuilt:
+    if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      # The record of the macOS tests, on the commit or its pull request's head.
+      checks: read
+      statuses: read
+      pull-requests: read
+    outputs:
+      prebuilt: ${{ steps.find.outputs.prebuilt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Refuse a tag that is not vX.Y.Z
+        run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a release tag: a release is vX.Y.Z, and this workflow publishes no pre-release"
+            exit 1
+          fi
+      - name: The tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release-build.py on-main --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+      # No half release: a record that says the macOS tests failed on this tree
+      # stops the tag before anything is published. A record that is missing
+      # does not.
+      - name: Refuse a tree whose macOS tests failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/mac-record.py state --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --refuse-failed
+      - name: Compare the tag against Cargo.toml
+        run: |
+          set -euo pipefail
+          crate=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          case "${GITHUB_REF_NAME}" in
+            v*) tag="${GITHUB_REF_NAME#v}" ;;
+            *)  echo "not a version tag (${GITHUB_REF_NAME}); nothing to compare"; exit 0 ;;
+          esac
+          echo "tag=$tag crate=$crate"
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} would ship artifacts named $tag containing a binary that reports $crate"
+            exit 1
+          fi
+      - name: Check that the release has its CHANGELOG section
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 -I scripts/release-notes.py "${TAG#v}" --repo "$GITHUB_REPOSITORY" > /dev/null
+      - name: The tagged commit passed CI full
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tier-gate.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --check 'CI full success' --wait-secs 2400 --poll-secs 60
+      - name: Find the run that built this commit's image
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/release-build.py find --what image --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"
+
   # One leg per platform, each on a runner of that architecture (OPS-3).
   #
   # The image was linux/amd64 only. buildx can build arm64 on an amd64 runner
@@ -87,6 +170,10 @@ jobs:
   # list and puts the tags on it. A leg never pushes a tag, so no tag can point
   # at one platform alone.
   docker:
+    needs: prebuilt
+    # `skipped` is every run but a tag's. A tag that `prebuilt` refused has no
+    # output either, and must build no image.
+    if: ${{ !cancelled() && (needs.prebuilt.result == 'success' || needs.prebuilt.result == 'skipped') && needs.prebuilt.outputs.prebuilt == '' }}
     strategy:
       # Both legs or no image: the manifest job needs every digest, and a leg
       # still building after the other failed is time spent on nothing.
@@ -127,6 +214,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # The pull request's own commit, not GitHub's merge of it: a release
+          # is tagged on that commit, and its image is the one built here.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # Do not leave GITHUB_TOKEN in .git/config for later steps or
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
@@ -165,6 +255,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The labels an image of this commit's tag has. On a pull request the
+      # action would name the merge commit and `pr-<number>`.
+      - name: Name the version and the commit of a release pull request
+        id: release
+        if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          crate=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          {
+            echo "labels<<END"
+            echo "org.opencontainers.image.version=$crate"
+            echo "org.opencontainers.image.revision=$HEAD_SHA"
+            echo "END"
+          } >> "$GITHUB_OUTPUT"
+
       # Labels only: a leg pushes no tag. See IMAGE_TAGS above.
       - name: Docker meta
         id: meta
@@ -173,6 +280,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: ${{ env.IMAGE_TAGS }}
+          labels: ${{ steps.release.outputs.labels }}
 
       # Build locally and RUN it before anything is published. This workflow
       # went straight from build to push to sigstore attestation without ever
@@ -187,6 +295,7 @@ jobs:
           push: false
           load: true
           tags: sipnab:smoke
+          labels: ${{ steps.meta.outputs.labels }}
           # One scope per leg. With a shared scope each leg's mode=max write
           # replaces the other's, and every run rebuilds both.
           cache-from: type=gha,scope=image-${{ matrix.arch }}
@@ -412,11 +521,14 @@ jobs:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}/image-${{ matrix.arch }}.tar
           if-no-files-found: error
-          retention-days: 1
+          # A release pull request's image is what its tag publishes.
+          retention-days: ${{ startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository && 14 || 1 }}
 
   # Joins the legs' digests into one manifest list, tags it, and attests it.
+  # The legs are this run's, or on a tag the pull request run's.
   manifest:
-    needs: docker
+    needs: [prebuilt, docker]
+    if: ${{ !cancelled() && (needs.docker.result == 'success' || needs.prebuilt.outputs.prebuilt != '') }}
     # Seconds of registry calls; bounds a wedged one.
     timeout-minutes: 10
     runs-on: ubuntu-24.04
@@ -425,17 +537,26 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    # On a pull request the list is assembled in a registry this job starts
-    # on localhost, so the same commands run with no credential and nothing
-    # reaches GHCR.
+      # The image files of the pull request's run.
+      actions: read
+    # Two ways for a leg to get here. A leg of a push to main or of a tag has
+    # pushed its image to GHCR by digest. A leg of a pull request left a file,
+    # for this run or for the tag's: those go into a registry this job starts
+    # on localhost (LEGS), and `imagetools create` copies them from there.
+    #
+    # On a pull request the list goes into that registry too (IMAGE), under
+    # another name, so the copy a tag needs runs there first, with no
+    # credential, and nothing reaches GHCR.
     env:
+      FROM_FILES: ${{ github.event_name == 'pull_request' || needs.prebuilt.outputs.prebuilt != '' }}
+      LEGS: ${{ (github.event_name == 'pull_request' || needs.prebuilt.outputs.prebuilt != '') && 'localhost:5000/legs/sipnab' || 'ghcr.io/normb/sipnab' }}
       IMAGE: ${{ github.event_name == 'pull_request' && 'localhost:5000/normb/sipnab' || 'ghcr.io/normb/sipnab' }}
     steps:
       # The registry image comes from mirror.gcr.io, as every other Docker
       # Hub image this workflow uses does, pinned by the digest of its
       # manifest list.
       - name: Start a local registry
-        if: github.event_name == 'pull_request'
+        if: env.FROM_FILES == 'true'
         run: |
           set -euo pipefail
           docker run -d --rm --name registry -p 127.0.0.1:5000:5000 \
@@ -450,36 +571,49 @@ jobs:
           exit 1
 
       - name: Download the images
-        if: github.event_name == 'pull_request'
+        if: env.FROM_FILES == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ${{ runner.temp }}/images
           pattern: image-*
           merge-multiple: true
+          run-id: ${{ needs.prebuilt.outputs.prebuilt || github.run_id }}
+          github-token: ${{ github.token }}
 
       # Each leg's image goes into the local registry under a tag of its
       # own, and its digest into the directory the steps below read, where
       # a push to main finds the digests the legs uploaded.
+      #
+      # On a tag each image has to name the tagged commit and its version.
       - name: Push the images to the local registry
-        if: github.event_name == 'pull_request'
+        if: env.FROM_FILES == 'true'
+        env:
+          BUILT_BY: ${{ needs.prebuilt.outputs.prebuilt || github.run_id }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/digests"
+          want=""
+          case "$GITHUB_REF" in refs/tags/v*) want="${GITHUB_REF_NAME#v} $GITHUB_SHA" ;; esac
           for tar in "$RUNNER_TEMP"/images/image-*.tar; do
             arch=${tar##*/image-}
             arch=${arch%.tar}
             docker load -q -i "$tar"
-            docker tag sipnab:smoke "${IMAGE}:leg-${arch}"
-            docker push -q "${IMAGE}:leg-${arch}"
+            have=$(docker image inspect sipnab:smoke --format '{{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')
+            if [ -n "$want" ] && [ "$have" != "$want" ]; then
+              echo "::error::the $arch image is labeled '$have', not '$want'. Build it again: gh run rerun $BUILT_BY; when it is green, start this job again"
+              exit 1
+            fi
+            docker tag sipnab:smoke "${LEGS}:leg-${arch}"
+            docker push -q "${LEGS}:leg-${arch}"
             docker rmi sipnab:smoke > /dev/null
-            digest=$(docker buildx imagetools inspect --raw "${IMAGE}:leg-${arch}" \
+            digest=$(docker buildx imagetools inspect --raw "${LEGS}:leg-${arch}" \
               | sha256sum | cut -d' ' -f1)
             echo "leg ${arch}: sha256:${digest}"
             touch "$RUNNER_TEMP/digests/${digest}"
           done
 
       - name: Download the digests
-        if: github.event_name != 'pull_request'
+        if: env.FROM_FILES != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: ${{ runner.temp }}/digests
@@ -502,8 +636,8 @@ jobs:
           flavor: latest=false
           tags: ${{ env.IMAGE_TAGS }}
 
-      # `imagetools` copies nothing: it writes a manifest list that names the
-      # legs' manifests by digest, once per tag. It runs in the Docker CLI's
+      # `imagetools` writes a manifest list that names the legs' manifests by
+      # digest, once per tag, and copies those that another repository holds. It runs in the Docker CLI's
       # buildx plugin and needs no BuildKit engine, so this job pulls nothing.
       - name: Create the manifest list
         id: manifest
@@ -512,7 +646,7 @@ jobs:
           set -euo pipefail
           mapfile -t tags < <(jq -r '.tags[] | "--tag=" + .' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           refs=()
-          for d in *; do refs+=("${IMAGE}@sha256:${d}"); done
+          for d in *; do refs+=("${LEGS}@sha256:${d}"); done
           echo "tags: ${tags[*]}"
           echo "legs: ${refs[*]}"
           docker buildx imagetools create "${tags[@]}" "${refs[@]}"

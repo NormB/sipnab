@@ -797,7 +797,7 @@ SECTION_COMMAND = 'python3 -I scripts/release-notes.py "${GITHUB_REF_NAME#v}" --
 def test_the_release_text_starts_with_the_section_and_then_holds_the_table():
     text = step(job("release", "crates-io"), "Render the release text")
     section_line = f"{SECTION_COMMAND} > release-body.md\n"
-    table_line = "bash ops/release/platform-table.sh artifacts >> release-body.md\n"
+    table_line = "bash ops/release/platform-table.sh artifacts aarch64-apple-darwin >> release-body.md\n"
     assert section_line in text, text
     assert table_line in text, text
     assert text.index(section_line) < text.index(table_line), "the section is first"
@@ -823,8 +823,11 @@ def test_the_release_text_is_written_before_the_release_is_published():
 def test_a_tag_with_no_changelog_section_stops_the_release_before_the_builds():
     preflight = job("preflight", "build")
     text = step(preflight, "Check that the release has its CHANGELOG section")
-    assert "        if: startsWith(github.ref, 'refs/tags/v')\n" in text, "a run by hand is not a release"
-    assert text.rstrip("\n").endswith(f"\n        run: {SECTION_COMMAND} > /dev/null"), text
+    assert "        if: steps.tag.outputs.tag != ''\n" in text, "a run by hand is not a release"
+    named = step(preflight, "Name the tag the files are for")
+    assert "        if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')\n" in named, named
+    command = SECTION_COMMAND.replace("GITHUB_REF_NAME", "TAG")
+    assert text.rstrip("\n").endswith(f"\n        run: {command} > /dev/null"), text
     workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "    needs: preflight\n" in job("build", "release"), "the builds wait for the check"
     assert workflow.count("scripts/release-notes.py") >= 2

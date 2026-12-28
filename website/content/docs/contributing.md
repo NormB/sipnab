@@ -559,11 +559,12 @@ merged pull request proves the same tree:
 - every check that `main` requires concluded `success` on the head.
 - every workflow run on the head succeeded: the newest of each name, with
   scheduled runs set aside. So a job that `CI success` leaves out still gates
-  the release. No pull request runs the macOS jobs of CI, so the head says
-  nothing of them: a macOS failure is a red run on the tagged commit, and
-  `scripts/scheduled-runs.py` refuses a `v*` tag while the newest finished CI
-  run on `main` has failed. The check leaves out two skipped runs, here and on
-  the tagged commit: the `pull_request` run of
+  the release. Nothing of macOS is a part of this: the macOS files of a release
+  follow the Linux ones once the macOS tests passed on its tree, and of the run
+  of `release.yml` on the head only `Release build success` counts. The check
+  leaves out three skipped runs, here and on the tagged commit: the
+  `pull_request` run of `release.yml`, which skips every job of an ordinary
+  pull request, the one of
   `.github/workflows/pr-closed.yml`, which skips its only job when a pull
   request merges, and the `workflow_run` run of
   `.github/workflows/rerun-not-acquired.yml`, which skips its only job when

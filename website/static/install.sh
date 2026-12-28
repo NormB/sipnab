@@ -242,6 +242,19 @@ verify_checksum() {
   return 0
 }
 
+# The newest release with a macOS archive, from GitHub's list of releases (one
+# JSON key on a line, newest first) on stdin. The macOS files are added to a
+# release after its Linux files, so the latest release may have none yet. A
+# prerelease is one that was withdrawn. It reads to the end: curl complains
+# about a reader that stops early.
+newest_macos_version() {
+  awk '
+    /"prerelease": / { withdrawn = /true/ }
+    /"browser_download_url": / && /-aarch64-apple-darwin\.tar\.gz"/ && !withdrawn && !found {
+      sub(/.*\/sipnab-/, ""); sub(/-aarch64-apple-darwin.*/, ""); print; found = 1
+    }'
+}
+
 main() {
   command -v curl >/dev/null 2>&1 || err "curl is required"
   command -v tar  >/dev/null 2>&1 || err "tar is required"
@@ -255,7 +268,10 @@ main() {
   fi
 
   version=${SIPNAB_VERSION:-}
-  if [ -z "$version" ]; then
+  if [ -z "$version" ] && [ "$os" = "darwin" ]; then
+    version=$(curl -fsSL "https://api.github.com/repos/${SIPNAB_REPO}/releases?per_page=20" | newest_macos_version)
+    [ -n "$version" ] || err "could not determine the latest version for macOS (set SIPNAB_VERSION to pin one)"
+  elif [ -z "$version" ]; then
     version=$(curl -fsSL "https://api.github.com/repos/${SIPNAB_REPO}/releases/latest" \
       | sed -n 's/.*"tag_name"[^"]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -1)
     [ -n "$version" ] || err "could not determine the latest version (set SIPNAB_VERSION to pin one)"

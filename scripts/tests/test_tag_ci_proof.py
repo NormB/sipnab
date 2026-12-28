@@ -398,23 +398,13 @@ def test_ci_success_needs_the_code_scanning_job_the_head_proof_relies_on():
     assert "code-scanning-clean" in needs, needs
 
 
-def test_the_macos_jobs_the_head_does_not_run_are_judged_by_the_newest_ci_run_on_main():
-    # An ordinary pull request does not run the macOS jobs, so its head says
-    # nothing of them. What gates a tag instead is scripts/scheduled-runs.py, which must
-    # therefore read ci.yml and ci-full.yml (tier 3, the macOS symbol split),
-    # their push runs included.
+def test_the_tag_gate_reads_the_push_runs_of_the_workflows_a_head_may_not_run_whole():
+    # An ordinary pull request does not run every job of these. What gates a
+    # tag instead is scripts/scheduled-runs.py, their push runs included.
     sr = load("scheduled-runs")
-    full = (REPO / ".github/workflows/ci-full.yml").read_text()
-    for text, job, on in ((_ci(), "check-macos", sr.RELEASE_PULL_REQUEST), (_ci(), "test-macos", sr.RELEASE_PULL_REQUEST),
-                          (full, "symbol-split-macos", sr.RELEASE_PULL_REQUEST)):
-        block = text[text.index(f"\n  {job}:\n"):]
-        block = block[: block.index("\n    steps:")]
-        assert f"\n    if: ${{{{ {sr.PROOF_GUARD}{on.removeprefix('if: ')} }}}}\n" in block, block
-        assert "continue-on-error" not in block, block
     workflows = REPO / ".github" / "workflows"
     assert ".github/workflows/ci.yml" in sr.scheduled_workflows(workflows)
-    assert sr.push_read_workflows(workflows) == [
-        ".github/workflows/ci-full.yml", ".github/workflows/ci.yml", ".github/workflows/quality.yml"]
+    assert {".github/workflows/ci-full.yml", ".github/workflows/quality.yml"} <= set(sr.push_read_workflows(workflows))
 
 
 # ── A push to main that its pull request proved ────────────────────────────

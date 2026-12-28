@@ -346,12 +346,21 @@ fn every_cargo_cache_save_is_main_only_after_a_miss_and_a_prune() -> Result<(), 
         }
     }
     for restore in steps.iter().filter(|s| s.variant == "/restore@") {
-        if !steps
-            .iter()
-            .any(|s| s.variant == "/save@" && s.origin == restore.origin)
-        {
+        // Its own job saves the cache, or one that restores the same key: a job
+        // of a tag's run has only what main's runs saved.
+        let saved = steps.iter().any(|s| {
+            s.variant == "/save@"
+                && (s.origin == restore.origin
+                    || steps.iter().any(|r| {
+                        r.variant == "/restore@"
+                            && r.origin == s.origin
+                            && r.key == restore.key
+                            && r.path == restore.path
+                    }))
+        });
+        if !saved {
             defects.push(format!(
-                "{}: restores a cargo cache that nothing in the job saves",
+                "{}: restores a cargo cache that no job saves",
                 restore.origin
             ));
         }

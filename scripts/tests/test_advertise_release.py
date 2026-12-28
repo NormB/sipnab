@@ -109,10 +109,10 @@ def test_a_later_release_is_judged_against_the_set_without_the_intel_mac_build()
     assert v == "0.5.294" and "sipnab_<v>_amd64.deb" in why
 
 
-def test_a_release_before_the_retirement_still_needs_the_intel_mac_build():
+def test_a_release_needs_no_macos_file_to_be_complete():
+    # macOS files follow a release, so they are no part of what completes it.
     rs = [rel("0.5.292", NAMES + INTEL_MAC), rel("0.5.293")]
-    v, why = ad.newest_to_advertise(rs, "0.5.293")
-    assert v == "0.5.292" and "x86_64-apple-darwin" in why
+    assert ad.newest_to_advertise(rs, "0.5.293")[0] == "0.5.293"
 
 
 def test_only_the_retired_names_may_go_with_the_intel_mac_build():
@@ -185,6 +185,7 @@ def test_expect_accepts_the_resolved_release():
 CONFIG = '''version = "0.5.241"
 # comment naming 0.5.239 stays
 published_version = "0.5.239"
+published_version_macos = "0.5.239"
 release_date = "2026-11-08"
 '''
 
@@ -201,8 +202,9 @@ MARKERS = ad.load_markers((REPO / "scripts/download-markers.txt").read_text())
 
 
 def test_the_config_moves_the_advertised_version_and_its_date():
-    out = ad.move_config(CONFIG, "0.5.240", "2026-11-09")
+    out = ad.move_config(CONFIG, "0.5.240", "2026-11-09", "0.5.239")
     assert 'published_version = "0.5.240"' in out
+    assert 'published_version_macos = "0.5.239"' in out
     assert 'release_date = "2026-11-09"' in out
     assert 'version = "0.5.241"' in out
     assert "comment naming 0.5.239 stays" in out
@@ -254,12 +256,34 @@ def test_a_version_with_no_changelog_heading_is_refused():
 
 def test_a_config_without_published_version_is_refused():
     with pytest.raises(ad.AdvertiseError, match="published_version"):
-        ad.move_config('version = "1.0.0"\nrelease_date = "2026-01-01"\n', "1.0.0", "2026-01-01")
+        ad.move_config('version = "1.0.0"\nrelease_date = "2026-01-01"\n', "1.0.0", "2026-01-01", "1.0.0")
 
 
 def test_a_config_without_release_date_is_refused():
     with pytest.raises(ad.AdvertiseError, match="release_date"):
-        ad.move_config('published_version = "1.0.0"\n', "1.0.0", "2026-01-01")
+        ad.move_config('published_version = "1.0.0"\npublished_version_macos = "1.0.0"\n', "1.0.0", "2026-01-01", "1.0.0")
+
+
+def test_a_config_without_published_version_macos_is_refused():
+    with pytest.raises(ad.AdvertiseError, match="published_version_macos"):
+        ad.move_config('published_version = "1.0.0"\nrelease_date = "2026-01-01"\n', "1.0.0", "2026-01-01", "1.0.0")
+
+
+MAC = ["sipnab-{v}-aarch64-apple-darwin.tar.gz"]
+
+
+@pytest.mark.parametrize("releases,want", [
+    ([rel("0.6.2", NAMES + MAC), rel("0.6.3", NAMES + MAC)], "0.6.3"),
+    ([rel("0.6.2", NAMES + MAC), rel("0.6.3")], "0.6.2"),
+    ([rel("0.6.1", NAMES + MAC), rel("0.6.2"), rel("0.6.3")], "0.6.1"),
+    # Withdrawn, unfinished, and newer than the one the site advertises.
+    ([rel("0.6.1", NAMES + MAC), rel("0.6.2", NAMES + MAC, pre=True), rel("0.6.3")], "0.6.1"),
+    ([rel("0.6.1", NAMES + MAC), rel("0.6.2", NAMES + MAC, state="open"), rel("0.6.3")], "0.6.1"),
+    ([rel("0.6.2", NAMES + MAC), rel("0.6.3"), rel("0.6.4", NAMES + MAC)], "0.6.2"),
+    ([rel("0.6.3")], "0.6.3"),
+])
+def test_the_macos_download_is_the_newest_release_that_has_it(releases, want):
+    assert ad.newest_with_macos(releases, "0.6.3") == want
 
 
 def test_a_marker_that_no_longer_matches_the_page_is_refused():

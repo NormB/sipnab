@@ -553,10 +553,6 @@ fn the_non_linux_check_runs_on_every_pull_request() -> Result<(), TestError> {
         .find(|s| s.contains("sh scripts/check-non-linux.sh"))
         .ok_or("ci.yml runs no `sh scripts/check-non-linux.sh`, so a platform split written twice reaches main")?;
     assert!(
-        step.contains("if: runner.os == 'Linux'"),
-        "the non-Linux check swaps Linux for another target and needs a Linux runner: {step}"
-    );
-    assert!(
         step.contains("bash scripts/rustup-retry.sh target add x86_64-unknown-freebsd"),
         "without the target its rustdoc phase says NOT CHECKED, and the target is \
          downloaded through the retry (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY): {step}"
@@ -571,8 +567,8 @@ fn the_non_linux_check_runs_on_every_pull_request() -> Result<(), TestError> {
     );
     let job_start = ci.find("\n  check:\n").ok_or("ci.yml has no `check` job")?;
     let job_end = ci[job_start + 1..]
-        .find("\n  check-macos:\n")
-        .ok_or("ci.yml has no `check-macos` job after `check`")?;
+        .find("\n  check-python:\n")
+        .ok_or("ci.yml has no `check-python` job after `check`")?;
     assert!(
         ci[job_start..job_start + 1 + job_end].contains("sh scripts/check-non-linux.sh"),
         "the non-Linux step is not in the `check` job, the one `CI success` needs"

@@ -16,6 +16,13 @@ name: Throughput
 # gets a gate muted -- and a muted gate catches nothing. Nightly, on a wide
 # band, catches the class of regression that actually shipped.
 #
+# When the host is off, no runner takes the night. Then nothing was measured, and
+# scripts/scheduled-runs.py says so. A release does not wait for it when its pull
+# request has measured the same tree against the last release on a hosted runner
+# (release.yml, "Speed against the last release"). The same holds for a night in
+# which the host was too loaded to judge: it is red, by a step of its own, and
+# says nothing of the code. A night that measured a regression refuses the tag.
+#
 # What it will NOT catch: slow erosion. A 5% drift stays inside the floor. That
 # is a deliberate trade, argued in bench/baseline.json.
 on:
@@ -75,22 +82,29 @@ jobs:
       - name: Fetch the reference binary (latest release)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          name="sipnab-${tag#v}-aarch64-unknown-linux-gnu"
-          dir="$RUNNER_TEMP/bench-reference"
-          rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" \
-            -p "$name.tar.gz" -p "$name.tar.gz.sha256"
-          sha256sum -c "$name.tar.gz.sha256"
-          tar xzf "$name.tar.gz"
-          echo "SIPNAB_BENCH_REFERENCE=$dir/$name/sipnab" >> "$GITHUB_ENV"
+        run: bash bench/fetch-reference.sh "$RUNNER_TEMP/bench-reference"
 
       - name: Measure against the reference and the committed baseline
-        run: >-
-          bench/regression-gate.sh --reference "$SIPNAB_BENCH_REFERENCE"
-          "${CARGO_TARGET_DIR:-target}/release/sipnab"
+        id: measure
+        run: |
+          rc=0
+          bench/regression-gate.sh --reference "$SIPNAB_BENCH_REFERENCE" \
+            "${CARGO_TARGET_DIR:-target}/release/sipnab" || rc=$?
+          # 3: the host was too loaded to judge, and the load of the rounds says
+          # so. The next step fails. A slow reference on a free host is 1.
+          if [ "$rc" -eq 3 ]; then
+            echo "loaded=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$rc"
+
+      # scripts/scheduled-runs.py knows this night by the name of this step
+      # (NOT_JUDGED).
+      - name: Fail a night that was too loaded to judge
+        if: steps.measure.outputs.loaded == 'true'
+        run: |
+          echo "::error::the host was too loaded to judge the speed; run the workflow again when it is quiet"
+          exit 3
 
       - name: Record what was measured
         if: always()

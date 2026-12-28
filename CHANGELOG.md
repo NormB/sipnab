@@ -14,6 +14,11 @@ entry that carries them.
 
 - **Dependencies move to newer releases.**
   - Effect: `rmcp` 3.17.0, `sevenz-rust2` 0.30.0, `zip` 9.10.1, `rustix` 1.1.7 and `thiserror` 2.0.24.
+- **The macOS files of a release follow the Linux files.**
+  - Was: the whole release waited for the macOS build.
+  - Effect: Linux, crates.io and the container image come first; the macOS archive and Homebrew follow once the macOS tests passed on that release.
+  - Limit: until then, the site and `install.sh` offer the older macOS archive, and `cargo install sipnab` compiles a version not yet tested on macOS.
+  - Docs: [Install in one command](docs/install.md#install-in-one-command), [Verifying a release](SECURITY.md#verifying-a-release)
 
 ### Fixed
 

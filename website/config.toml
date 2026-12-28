@@ -50,6 +50,10 @@ version = "0.6.2"
 # `site_advertises_only_a_released_version` requires a matching `v<x.y.z>` tag,
 # so advertising something unreleased fails the suite rather than the visitor.
 published_version = "0.6.1"
+# The release the macOS download links to. The macOS files are added to a release
+# after its Linux files, once the macOS tests have passed on its tree, so this
+# can be the version before. scripts/advertise-release.py moves both.
+published_version_macos = "0.6.1"
 # Release date of `published_version` above -- NOT of `version`, further up.
 # `download.html` renders this beside `published_version` in a single sentence,
 # so the date belongs to the release a reader can actually download.
