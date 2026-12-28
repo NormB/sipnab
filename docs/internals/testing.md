@@ -776,6 +776,7 @@ RTP CSRC / RTCP report counts (5-bit fields); all length-driven
 | HTTP connections, TLS handshakes included | `http_serve.rs` (`a_connection_past_the_cap_is_closed`, `a_tls_handshake_takes_one_of_the_places`) |
 | exported audio | `stream_store.rs` (`an_absurd_g711_clock_rate_does_not_size_the_export`), `timeline.rs` (`one_pass_puts_in_no_more_silence_than_its_limit`), `audio_export.rs` (`hours_of_capture_time_are_not_hours_of_silence`) |
 | TLS sessions and key tries | `decrypt.rs` (`fallback_sessions_never_evict_a_session_that_has_decrypted`, `an_unpaired_unsupported_server_hello_does_not_rescan_every_key`) |
+| values of an exec hook (`MAX_VARIABLE_BYTES`) | `hook_env.rs` (`long_values_do_not_stop_the_command`, `a_record_that_cannot_be_shortened_is_empty`), `event_exec.rs` (`a_long_identity_does_not_stop_the_hooks`) |
 | manager-interface sightings | `ami.rs` (`ami_sightings_are_capped_across_address_pairs`) |
 | TLS libraries for a uprobe | `reader.rs` (`one_unusable_discovered_library_does_not_stop_the_others`), `library.rs` (`an_oversized_library_is_refused`), `elf.rs` (`repeated_dynsym_sections_are_bounded`), `discover.rs` (`many_mapped_libraries_do_not_displace_the_host_s_own`) |
 

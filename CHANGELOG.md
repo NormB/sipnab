@@ -72,6 +72,34 @@ entry that carries them.
   - Was: 0.5.102 to 0.6.2 stopped at the first library it could not read, and read a file of any size.
   - Effect: sipnab warns and captures from the others. It reads at most 64 MiB of a library it found, and probes at most 64.
   - Docs: [Uprobe walkthrough](docs/uprobe-walkthrough.md)
+- **What an exec hook prints no longer reaches an MCP client on standard output.**
+  - Was: with `--mcp` on standard input and output, a hook's output was mixed into the answers.
+  - Effect: a hook's output goes to standard error there. In every mode a hook has no standard input.
+  - Do: change a hook that reads standard input. It gets the event in `SIPNAB_*` variables.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **A captured value can no longer keep an exec hook from starting.**
+  - Was: the system refused to start the command, and the event had no hook.
+  - Effect: U+FFFD stands for a byte that text does not have, and `SIPNAB_SHORTENED` names each value that sipnab shortened.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **A slow MCP call no longer stops REST, `/health`, `/metrics` and other MCP calls.**
+  - Was: a call that read a large capture or waited for a relay held the one thread of all servers.
+  - Effect: such calls run on threads of their own, and one call follows frame pointers for at most 10 seconds.
+  - Limit: one `evaluate_expectations` call judges at most 100 rules, and on a live capture other answers can wait until it ends.
+  - Docs: [`show_evidence`](docs/mcp-tools-captures.md#show_evidence), [`evaluate_expectations`](docs/mcp-tools-security.md#evaluate_expectations)
+- **All subscribers of an MCP resource share one read of it a second.**
+  - Was: on a busy capture sipnab read all calls ten times a second for each, outside the call limits.
+  - Effect: `resources/subscribe` and `resources/list` count against the call limits and leave an audit line.
+  - Limit: a server holds at most 256 subscriptions over all its connections.
+  - Docs: [MCP protocol](docs/mcp-protocol.md)
+- **`generate_repro` writes captured text as text, never as a SIPp keyword.**
+  - Was: SIPp read captured text in square brackets as one of its keywords, and some keywords act on the host that runs the scenario.
+  - Effect: each captured `[` is `\x5b` in the scenario, and SIPp sends it as `[`.
+  - Do: read a scenario from an older sipnab before you run it.
+  - Docs: [`generate_repro`](docs/mcp-tools-signaling.md#generate_repro)
+- **An MCP client can no longer write into sipnab's audit lines.**
+  - Was: a tool name, a request id or a saved finding could break its line in two.
+  - Effect: the audit line percent-encodes the name and the id, and a finding stays on one line.
+  - Docs: [MCP protocol](docs/mcp-protocol.md)
 
 ## [0.6.2] - 2026-12-26
 

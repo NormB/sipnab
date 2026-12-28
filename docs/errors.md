@@ -2662,6 +2662,14 @@ sipnab checks the file at startup and normally refuses it there with `--notes {p
 
 **Exit code:** 1.
 
+### `refusing: {e}`
+
+sipnab did not reach the frame in the time it had to read the capture. `{e}` is the full reason. Only an MCP call reads with such a limit, 10 seconds. `--show-frame` has none.
+
+**What to do:** Ask for fewer sources in one MCP call, or give the pointer to `sipnab --show-frame`.
+
+**Exit code:** 1.
+
 ### `refusing: {source} frame {ordinal} is not the frame this pointer was made against. The capture was rotated, truncated or rewritten since then. Showing you what is there now would look like an answer and be the wrong one.`
 
 The frame at position `{ordinal}` in `{source}` does not match the digest that sipnab recorded when it made the pointer. The digest is the checksum after `@` in the pointer.

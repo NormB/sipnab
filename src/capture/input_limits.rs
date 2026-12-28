@@ -54,6 +54,9 @@ pub enum InputLimit {
     RtpClockRates,
     /// A manager-interface sighting past `crate::security::ami::MAX_AMI_SIGHTINGS`.
     AmiSightings,
+    /// An event whose exec hook got a shortened value, by the bound of
+    /// `crate::security::hook_env`.
+    HookValues,
 }
 
 /// Drops by limit, indexed by [`InputLimit::index`].
@@ -68,7 +71,7 @@ impl InputLimit {
     pub const COUNT: usize = Self::ALL.len();
 
     /// Every limit, in the order of [`Self::index`].
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::NestedChannelData,
         Self::HeldTcpData,
         Self::SrtpKeys,
@@ -83,6 +86,7 @@ impl InputLimit {
         Self::HepConnections,
         Self::RtpClockRates,
         Self::AmiSightings,
+        Self::HookValues,
     ];
 
     /// The limit's place in [`Self::ALL`] and in a table of counts.
@@ -109,6 +113,7 @@ impl InputLimit {
             Self::HepConnections => "hep_connections",
             Self::RtpClockRates => "rtp_clock_rates",
             Self::AmiSightings => "ami_sightings",
+            Self::HookValues => "hook_values",
         }
     }
 
@@ -160,13 +165,15 @@ impl InputLimit {
             // that of a call that ended, and no media is known to be lost with
             // it. A TLS record that never opens is counted as one, an empty
             // fragment held nothing, a HEP connection is no part of the
-            // captured traffic, and a stream whose offered clock rate was not
-            // taken is analyzed at its codec's own.
+            // captured traffic, a stream whose offered clock rate was not
+            // taken is analyzed at its codec's own, and a value is whole
+            // everywhere but in its hook.
             Self::SrtpKeys
             | Self::EmptyIpFragments
             | Self::TlsLockonPairs
             | Self::HepConnections
-            | Self::RtpClockRates => None,
+            | Self::RtpClockRates
+            | Self::HookValues => None,
         }
     }
 
@@ -177,7 +184,6 @@ impl InputLimit {
 
     /// Count one drop, and return the run's total when it is due a WARN line,
     /// by the rule of `super::tally_warning_due`.
-    #[cfg(feature = "hep")]
     pub(crate) fn note_warning_due(self) -> Option<u64> {
         super::tally_warning_due(&DROPPED[self.index()], 1)
     }

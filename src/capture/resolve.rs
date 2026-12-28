@@ -83,6 +83,15 @@ pub enum ResolveError {
         /// How many frames the source actually holds.
         frames_present: u64,
     },
+    /// The read reached its deadline before the frame. The frame may be there.
+    OutOfTime {
+        /// The source the pointer named.
+        source: String,
+        /// The ordinal asked for.
+        ordinal: u64,
+        /// How many frames were read before the deadline.
+        frames_read: u64,
+    },
     /// The pointer names plaintext lifted out of a process, which never was a
     /// frame on any wire, so there is nothing to seek to — and saying "file not
     /// found" here would be a wrong answer about evidence rather than a missing
@@ -125,6 +134,17 @@ impl std::fmt::Display for ResolveError {
                 "'{source}' holds {frames_present} frame(s), so there is no \
                  frame {ordinal}. The capture may have been truncated since \
                  the pointer was made"
+            ),
+            Self::OutOfTime {
+                source,
+                ordinal,
+                frames_read,
+            } => write!(
+                f,
+                "the read of '{source}' reached its {} second limit after \
+                 {frames_read} frame(s), before frame {ordinal}. The frame may \
+                 be there: sipnab --show-frame reads with no limit",
+                READ_DEADLINE.as_secs()
             ),
             Self::NeverOnTheWire { comm, pid, ordinal } => write!(
                 f,
@@ -213,8 +233,20 @@ pub fn parse_pointer(text: &str) -> Result<FrameRef, ResolveError> {
 ///
 /// As [`resolve`].
 pub fn resolve_with_link_type(pointer: &FrameRef) -> Result<(Resolution, i32), ResolveError> {
-    resolve_from(pointer, None)
+    resolve_from(pointer, None, None)
 }
+
+/// How long one MCP call may read captures to follow its pointers.
+///
+/// A pointer names a frame by its number, so following one reads the capture
+/// from its start, and a number past the end reads all of it. The caller
+/// chooses the number and the file. Ten seconds reads several gigabytes from a
+/// local disk, and ends well inside the time an MCP client waits for a tool.
+pub const READ_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Frames read between two looks at the clock: a few milliseconds of reading,
+/// so the clock costs nothing and a deadline is kept closely.
+const FRAMES_PER_CLOCK_READ: u64 = 1024;
 
 /// What a pointer's source was opened as before the process dropped
 /// privileges ([`open_source_up_front`]). Nothing has been read from it.
@@ -266,12 +298,50 @@ impl OpenedSource {
 ///
 /// # Errors
 ///
-/// As [`resolve`].
+/// As [`resolve`], and [`ResolveError::OutOfTime`] past [`READ_DEADLINE`].
 pub fn resolve_opened_with_link_type(
     pointer: &FrameRef,
     opened: OpenedSource,
 ) -> Result<(Resolution, i32), ResolveError> {
-    resolve_from(pointer, Some(opened))
+    let deadline = std::time::Instant::now() + READ_DEADLINE;
+    resolve_from(pointer, Some(opened), Some(deadline))
+}
+
+/// Follow several pointers into ONE source, opened up front, in one pass over
+/// it: the frame of each of `wanted`, in their order.
+///
+/// The answers are what [`resolve_opened`] gives for each, with
+/// [`ResolveError::OutOfTime`] for every frame not reached by `deadline`.
+/// Past it the source is not opened at all: opening inflates a compressed
+/// capture, or reads an archive as far as its member. An open under way when
+/// `deadline` passes is not cut short.
+#[must_use]
+pub fn resolve_batch(
+    source: &str,
+    wanted: &[super::packet::FrameOrigin],
+    opened: OpenedSource,
+    deadline: std::time::Instant,
+) -> Vec<Result<Resolution, ResolveError>> {
+    if std::time::Instant::now() >= deadline {
+        return not_reached(source, wanted).map(Err).collect();
+    }
+    match open_opened_source(source, opened) {
+        Ok((mut cap, _guard)) => read_frames(source, wanted, &mut cap, Some(deadline)),
+        Err(e) => vec![Err(e); wanted.len()],
+    }
+}
+
+/// The [`ResolveError::OutOfTime`] of each frame of a source that the time ran
+/// out for before it was opened.
+pub fn not_reached<'a>(
+    source: &'a str,
+    wanted: &'a [super::packet::FrameOrigin],
+) -> impl Iterator<Item = ResolveError> + 'a {
+    wanted.iter().map(|origin| ResolveError::OutOfTime {
+        source: source.to_string(),
+        ordinal: origin.ordinal,
+        frames_read: 0,
+    })
 }
 
 /// [`resolve`] through a source opened up front: the capture, or the archive
@@ -284,13 +354,14 @@ pub fn resolve_opened(
     pointer: &FrameRef,
     opened: OpenedSource,
 ) -> Result<Resolution, ResolveError> {
-    resolve_from(pointer, Some(opened)).map(|(resolution, _)| resolution)
+    resolve_from(pointer, Some(opened), None).map(|(resolution, _)| resolution)
 }
 
-/// [`resolve_with_link_type`], by path or through `opened`.
+/// [`resolve_with_link_type`], by path or through `opened`, until `deadline`.
 fn resolve_from(
     pointer: &FrameRef,
     opened: Option<OpenedSource>,
+    deadline: Option<std::time::Instant>,
 ) -> Result<(Resolution, i32), ResolveError> {
     // Refuse before touching the filesystem. These bytes were read out of a
     // process and never existed as a frame, so every filesystem answer below
@@ -307,33 +378,74 @@ fn resolve_from(
         None => open_source(&pointer.source)?,
     };
     let link_type = cap.get_datalink().0;
+    read_frames(&pointer.source, &[pointer.origin], &mut cap, deadline)
+        .remove(0)
+        .map(|resolution| (resolution, link_type))
+}
+
+/// The frame of each of `wanted`, in their order, from one pass over `cap`
+/// that ends at the last of them, at the end of the capture or at `deadline`.
+fn read_frames(
+    source: &str,
+    wanted: &[super::packet::FrameOrigin],
+    cap: &mut pcap::Capture<pcap::Offline>,
+    deadline: Option<std::time::Instant>,
+) -> Vec<Result<Resolution, ResolveError>> {
+    let mut order: Vec<usize> = (0..wanted.len()).collect();
+    order.sort_unstable_by_key(|&at| wanted[at].ordinal);
+    let mut order = order.into_iter().peekable();
+    let mut found: Vec<Option<Result<Resolution, ResolveError>>> = Vec::new();
+    found.resize_with(wanted.len(), || None);
 
     let mut seen: u64 = 0;
-    while let Ok(pkt) = cap.next_packet() {
-        if seen == pointer.origin.ordinal {
+    let mut out_of_time = false;
+    while order.peek().is_some() {
+        if seen.is_multiple_of(FRAMES_PER_CLOCK_READ)
+            && deadline.is_some_and(|end| std::time::Instant::now() >= end)
+        {
+            out_of_time = true;
+            break;
+        }
+        let Ok(pkt) = cap.next_packet() else { break };
+        while let Some(at) = order.next_if(|&at| wanted[at].ordinal == seen) {
             let bytes = pkt.data.to_vec();
-            let resolution = match pointer.origin.digest {
+            found[at] = Some(match wanted[at].digest {
                 // Nothing to check against. Say so rather than implying a
                 // check happened.
-                None => Resolution::Unverified(bytes),
-                Some(want) if frame_digest(&bytes) == want => Resolution::Verified(bytes),
-                Some(_) => {
-                    return Err(ResolveError::Changed {
-                        source: pointer.source.to_string(),
-                        ordinal: pointer.origin.ordinal,
-                    });
-                }
-            };
-            return Ok((resolution, link_type));
+                None => Ok(Resolution::Unverified(bytes)),
+                Some(want) if frame_digest(&bytes) == want => Ok(Resolution::Verified(bytes)),
+                Some(_) => Err(ResolveError::Changed {
+                    source: source.to_string(),
+                    ordinal: seen,
+                }),
+            });
         }
         seen += 1;
     }
 
-    Err(ResolveError::NoSuchFrame {
-        source: pointer.source.to_string(),
-        ordinal: pointer.origin.ordinal,
-        frames_present: seen,
-    })
+    found
+        .into_iter()
+        .zip(wanted)
+        .map(|(answer, origin)| {
+            answer.unwrap_or_else(|| {
+                let source = source.to_string();
+                let ordinal = origin.ordinal;
+                Err(if out_of_time {
+                    ResolveError::OutOfTime {
+                        source,
+                        ordinal,
+                        frames_read: seen,
+                    }
+                } else {
+                    ResolveError::NoSuchFrame {
+                        source,
+                        ordinal,
+                        frames_present: seen,
+                    }
+                })
+            })
+        })
+        .collect()
 }
 
 /// Whatever [`open_source`] had to write out to open a capture, deleted on
@@ -523,6 +635,79 @@ mod archive_member_tests {
             Resolution::Unverified(b"one".to_vec()),
             "the frame was read through the descriptor"
         );
+        Ok(())
+    }
+
+    /// Several pointers into one source are answered from one pass, each in
+    /// its own place, whatever their order and with the same frame twice.
+    #[test]
+    fn a_batch_answers_each_pointer_in_its_place() -> Result<(), TestError> {
+        let (_tmp, path) = written("a.pcap", &pcap_of(1, &[b"zero", b"one", b"two"]))?;
+        let origin = |ordinal, digest| FrameOrigin {
+            ordinal,
+            digest,
+            verifiable: true,
+        };
+        let wanted = [
+            origin(2, None),
+            origin(9, None),
+            origin(0, Some(frame_digest(b"zero"))),
+            origin(1, Some(7)),
+            origin(2, None),
+        ];
+        let soon = std::time::Instant::now() + READ_DEADLINE;
+        let got = resolve_batch(&path, &wanted, open_source_up_front(&path), soon);
+        let two = Ok(Resolution::Unverified(b"two".to_vec()));
+        assert_eq!(
+            got,
+            [
+                two.clone(),
+                Err(ResolveError::NoSuchFrame {
+                    source: path.clone(),
+                    ordinal: 9,
+                    frames_present: 3,
+                }),
+                Ok(Resolution::Verified(b"zero".to_vec())),
+                Err(ResolveError::Changed {
+                    source: path.clone(),
+                    ordinal: 1,
+                }),
+                two,
+            ],
+            "one answer for each pointer, in the order asked"
+        );
+        Ok(())
+    }
+
+    /// A read past its deadline says so, and never that the frame is missing.
+    /// A source whose turn comes after it is not even opened.
+    #[test]
+    fn a_read_past_its_deadline_is_out_of_time() -> Result<(), TestError> {
+        let (tmp, path) = written("a.pcap", &pcap_of(1, &[b"zero"]))?;
+        let wanted = pointer(&path, 0).origin;
+        let past = std::time::Instant::now();
+        let (mut cap, _guard) = open_source(&path).map_err(|e| format!("{e:?}"))?;
+        let got = read_frames(&path, &[wanted], &mut cap, Some(past));
+
+        let absent = tmp.path().join("absent.pcap").display().to_string();
+        let unopened = resolve_batch(&absent, &[wanted], open_source_up_front(&absent), past);
+        assert!(
+            matches!(
+                unopened[..],
+                [Err(ResolveError::OutOfTime { frames_read: 0, .. })]
+            ),
+            "an open would have said that the file is absent: {unopened:?}"
+        );
+        let out = ResolveError::OutOfTime {
+            source: path,
+            ordinal: 0,
+            frames_read: 0,
+        };
+        assert!(
+            out.to_string().contains("10 second limit"),
+            "the reason names the limit: {out}"
+        );
+        assert_eq!(got, [Err(out)], "the clock is read before the first frame");
         Ok(())
     }
 

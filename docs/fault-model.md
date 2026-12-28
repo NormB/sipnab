@@ -192,10 +192,31 @@ Both dialog policies keep memory bounded.
   non-zero, because every report from the run rests on a partial read.
 - **Hook commands.** `--on-dialog-exec` and `--on-quality-exec` pass packet
   data as `$SIPNAB_*` environment variables, never interpolated into a shell
-  command line. At most 100 hook commands wait to run at once.
+  command line. At most 100 hook commands wait to run at once. A byte that a
+  variable cannot hold becomes U+FFFD, and sipnab shortens a value that is too
+  long for one. `$SIPNAB_SHORTENED` names what it shortened. A hook has no
+  standard input, and cannot write on the wire of an MCP server on standard
+  output.
+  - One variable takes at most 96 KiB, its name included. In a JSON value, each
+    string keeps at most 4096 bytes, then 512, then 64, until the value fits.
+  - All variables of one event together stay under 600 KiB. A captured value
+    can still keep a hook from starting where the stack limit (`ulimit -s`,
+    `LimitSTACK=`) is under about 2.5 MiB.
+  - A hook reads `/dev/null` as its standard input, so a `--chroot` directory
+    needs that device.
+- **MCP calls.** A tool that reads files or asks a relay runs on its own
+  thread, so REST, `/health` and `/metrics` answer meanwhile. Following frame
+  pointers stops after 10 seconds, and the answer names each pointer not
+  reached. sipnab opens no further capture after that limit, but it does not
+  cut short the one it is opening. One `evaluate_expectations` call judges at
+  most 100 rules. It reads the calls and streams of one moment, so on a live
+  capture new packets wait until it ends, and so do answers that read them.
+  A connection holds at most 16 resource subscriptions and the server 256. All
+  subscribers of one resource share one read of its content a second.
 - **Logs and JSON.** JSON output escapes every value. Alert log values have
   carriage returns and line feeds removed, so packet data cannot forge a log
-  line.
+  line. The MCP audit line percent-encodes the tool name and the request id a
+  client sends.
 - **Text outputs.** The text sipnab prints on standard output and standard
   error, and its reports, show U+FFFD in place of each control character and
   text-direction override a captured message holds. The direction marks of

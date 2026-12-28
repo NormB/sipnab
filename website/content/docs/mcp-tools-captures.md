@@ -690,7 +690,15 @@ the byte fields:
 |---|---|
 | `verified` | The frame is there and its bytes hash to what the pointer recorded. The capture has not changed under the claim. |
 | `unverified` | The frame is there, the pointer carried no `@digest`, so this checked **nothing**. The bytes could come from a rotated capture. |
-| `unresolvable` | No bytes. `reason` says why — a malformed pointer, a source outside the file root, a frame past the end, or a digest mismatch. |
+| `unresolvable` | No bytes. `reason` says why — a malformed pointer, a source outside the file root, a frame past the end, a digest mismatch, or a read that reached its time limit. |
+
+**One call reads for at most 10 seconds.** A pointer names a frame by its
+number, so sipnab reads the capture from its start, once per source for the
+whole batch. A pointer it does not reach in time is `unresolvable`, and its
+reason names the limit and the frames read. The frame may be there: ask for
+fewer sources in one call, or run
+[`sipnab --show-frame`](@/docs/cli.md#pcapng-metadata), which has no limit.
+`decode_evidence` and `decode_ng` have the same limit.
 
 A digest mismatch is `unresolvable`: the tool returns no bytes from a capture
 that changed after a run recorded the pointer.

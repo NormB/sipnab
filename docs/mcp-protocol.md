@@ -616,6 +616,8 @@ What causes a notification, and what does not:
   wake a subscriber to one.
 - **At most one per second per URI.** sipnab holds changes inside that
   second rather than dropping them. The next notification announces the content as it then stands.
+  All clients that watch one URI share one read of it a second, so a change
+  can take up to two seconds to reach a client.
   The notification carries no data: it tells the client to read the URI
   again.
 - **A capture swap always counts.** `open_capture` replaces every dialog, so
@@ -624,7 +626,10 @@ What causes a notification, and what does not:
 
 The state is **per connection and ends with it**.
 
-- Sixteen subscriptions per connection, refused past that.
+- Sixteen subscriptions per connection and 256 over all connections of the
+  server, refused past either.
+- `resources/subscribe` counts against `--mcp-rate-limit-per-peer` and
+  `--mcp-max-concurrent`, and leaves an audit line, as a tool call does.
 - A client that disconnects without unsubscribing leaves no subscription
   behind.
 

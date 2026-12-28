@@ -2215,7 +2215,12 @@ fn line_citations_point_at_the_code_they_name() -> Result<(), TestError> {
     // `wait_readable` beside its citation of src/capture/live.rs, which
     // defines it. Attributed by listing the citations the checker examines
     // before and after; that is the one line that differs.
-    let expected = 150;
+    // 150 -> 151 on 2026-12-28: docs/design/deferred-and-declined.md, with the
+    // same citations as before. The checker reads the word `crate` as the
+    // subject of one citation of src/mcp/server.rs, and now finds a line there
+    // that it takes for the definition. Attributed by listing the citations it
+    // examines before and after; that is the one line that differs.
+    let expected = 151;
     assert_eq!(
         checked, expected,
         "the drift checker examined {checked} citations, not the {expected} \

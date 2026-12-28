@@ -425,6 +425,8 @@ pub(crate) fn tally_warning_due(counter: &AtomicU64, n: u64) -> Option<u64> {
             Some(c.saturating_add(n))
         })
         .unwrap_or_else(|c| c);
+    #[cfg(test)]
+    test_ledger::record(counter, n);
     let after = before.saturating_add(n);
     count_warning_due(before, after).then_some(after)
 }

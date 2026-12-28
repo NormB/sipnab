@@ -428,24 +428,22 @@ impl Hook {
                 not_run += 1;
                 continue;
             }
-            let mut command = std::process::Command::new("sh");
-            command.arg("-c").arg(&self.command);
-            self.env.apply(&mut command);
-            command
-                .env("SIPNAB_FLEET_ALERT_STATE", change.state)
-                .env("SIPNAB_FLEET_ALERT_RULE", &change.rule)
-                .env(
-                    "SIPNAB_FLEET_ALERT_MEMBER",
-                    change.member.as_deref().unwrap_or_default(),
-                )
-                .env("SIPNAB_FLEET_ALERT_DETAIL", &change.detail)
-                .env(
-                    "SIPNAB_FLEET_ALERT_SINCE",
-                    change
-                        .since
-                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-                )
-                .stdin(std::process::Stdio::null());
+            let since = change
+                .since
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let mut command = self.env.command(
+                &self.command,
+                [
+                    ("SIPNAB_FLEET_ALERT_STATE", change.state),
+                    ("SIPNAB_FLEET_ALERT_RULE", change.rule.as_str()),
+                    (
+                        "SIPNAB_FLEET_ALERT_MEMBER",
+                        change.member.as_deref().unwrap_or_default(),
+                    ),
+                    ("SIPNAB_FLEET_ALERT_DETAIL", change.detail.as_str()),
+                    ("SIPNAB_FLEET_ALERT_SINCE", since.as_str()),
+                ],
+            );
             match command.spawn() {
                 Ok(child) => {
                     self.spawned = self.spawned.saturating_add(1);

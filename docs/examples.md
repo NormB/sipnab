@@ -1847,8 +1847,9 @@ Keep printed SIP messages out of a log that a jail reads.
 - A line of it can read as an event of sipnab, and the jail bans the address in it.
 - JSON output keeps the text as sent, inside a line. The filters on this page
   pass such a line over. A filter from 0.6.1 or older does not.
-- What a hook command prints, such as the one of `--alert-exec`, goes to the same
-  place as sipnab's own output. So do not let it print a `SIPNAB_*` value there.
+- What a hook command prints, such as the one of `--alert-exec`, goes to sipnab's
+  standard output, or to its standard error with `--mcp` on standard input and
+  output. So do not let it print a `SIPNAB_*` value there.
 
 `/etc/fail2ban/jail.d/sipnab.local`:
 
