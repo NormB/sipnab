@@ -14,11 +14,11 @@ a crash continues from there:
     ci-wait       wait for the checks
     land          land the pull request (land-queue, required-checks), only
                   when the release pull request's head has `CI extended
-                  success` and `CI full success` too
-    tag           pick the commit (main's tip, or the merge commit), move this
-                  checkout to it, wait for GitHub's proof of it, make the
-                  signed tag, push it in the lane
-    release-wait  wait for the release workflow on the tag
+                  success`, `CI full success` and `Release build success` too
+    tag           pick the commit (the pull request's head, or main's tip, or
+                  the merge commit), move this checkout to it, wait for
+                  GitHub's proof of it, make the signed tag, push it in the lane
+    release-wait  wait for the release workflow on the tag, its macOS jobs aside
     post          scripts/post-release.py run X.Y.Z --host USER@HOST
     done
 
@@ -65,7 +65,22 @@ passes a head whose tier 2 (`CI extended success`, ci-extended.yml) or tier 3
 release pull request; the train waits for each to appear in the rollup
 (`tier_states`: a missing one is still CI), and the landing requires each to
 have concluded `success` (`TIER_CHECKS`): `skipped`, which a fork's or a
-misnamed branch's run reports, stops the train before the merge.
+misnamed branch's run reports, stops the train before the merge. So does the
+gate of the release builds (`Release build success`, release.yml).
+
+Nothing waits for macOS. The macOS build of the release and the record of the
+macOS tests on our own Mac (MACOS_CHECKS in scripts/tag-push-proof.py) are not
+waited for, and a missing record stops nothing. A record that says the tests
+FAILED stops the train before the landing (`macos_failed`): the tag's run would
+refuse that tree too, and a tag is not taken back. The release is out when every
+other job of release.yml's run on the tag has ended (`release_state`).
+That workflow publishes the macOS files later, and only when the macOS tests
+passed on this tree.
+
+WHICH COMMIT IS TAGGED. The pull request's head, when it has the tree of the
+merge commit: release.yml built the release files from that commit while the
+pull request was open, and the commit id and the tag that `sipnab --version`
+prints are true of it. The tag's run then has nothing to build.
 
 On 0.5.244 the one pending check was a re-run macOS job, queued with no runner
 from 15:39:23Z until GitHub canceled it at 15:55:06Z. It counted as one of the
@@ -88,7 +103,7 @@ BEFORE THE TAG (RELEASE-TRAIN-TAG-RACE). On 0.5.243 the train pushed the tag
 one second after the pull request merged, and the pre-push hook refused it
 twice, about six minutes in all. So the tag stage does two things first:
 
-- `checkout_at_merge`: the hook's release-delivery test reads the checkout it
+- `checkout_at_tag`: the hook's release-delivery test reads the checkout it
   runs in, and this checkout predates the merge commit. With no uncommitted
   change to a tracked file it is moved there (`git checkout --detach`) and
   HEAD is read back; otherwise the train stops and prints the command.
@@ -192,6 +207,8 @@ class Facts:
     rerunning: tuple = ()
     # (name, state) of each TIER_CHECKS check whose state is not "success".
     tiers: tuple = ()
+    # Whether the record on the head says that the macOS tests failed.
+    macos_failed: bool = False
 
 
 @dataclasses.dataclass
@@ -393,7 +410,39 @@ def without_superseded(items) -> list:
 
 # The checks the landing requires beyond branch protection: the aggregators of
 # tiers 2 and 3 (ci-extended.yml, ci-full.yml). Exactly `success`.
-TIER_CHECKS = ("CI extended success", "CI full success")
+TIER_CHECKS = ("CI extended success", "CI full success", "Release build success")
+
+
+def without_macos(items) -> list:
+    """The items of a statusCheckRollup less those no landing waits for."""
+    return [c for c in items if (c.get("name") or c.get("context")) not in _proof.MACOS_CHECKS]
+
+
+def macos_failed(items) -> bool:
+    """Whether the record of the macOS tests (scripts/mac-record.py) in a
+    statusCheckRollup says `failed`. GitHub lists the newest one of a name."""
+    return any(c.get("context") == _proof.MACOS_STATUS and c.get("state") in ("FAILURE", "ERROR") for c in items)
+
+
+# The jobs of release.yml's run on a tag that end the release, and those that
+# follow it (scripts/tests/test_release_build.py holds the names).
+RELEASE_JOBS = ("Create Release", "Publish to crates.io")
+MACOS_JOBS = re.compile(r"Build \(aarch64-apple-darwin\)|Ask what the macOS tests did|macOS tests\b.*|"
+                        r"Add the macOS files|Report missing macOS files")
+
+
+def release_state(status: str, conclusion: str, jobs) -> tuple:
+    """(status, conclusion) of the release from its run's own and its jobs:
+    completed as soon as RELEASE_JOBS and every other job but the macOS ones
+    have ended. A run that ended without RELEASE_JOBS keeps its own answer."""
+    mine = [j for j in jobs if not MACOS_JOBS.fullmatch(j["name"])]
+    if {n for n in RELEASE_JOBS} - {j["name"] for j in mine}:
+        return status, conclusion
+    if any(j["status"] != "completed" for j in mine):
+        return "in_progress", ""
+    good = all(j["conclusion"] in ("success", "skipped") for j in mine) and all(
+        j["conclusion"] == "success" for j in mine if j["name"] in RELEASE_JOBS)
+    return "completed", "success" if good else "failure"
 
 
 def tier_states(items) -> tuple:
@@ -588,15 +637,20 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
     """The release's facts. With `now`, the checks that wait for a runner are
     counted (`stuck_queued`) and the longest pending check is estimated
     (`longest_remaining`); without it neither can be judged."""
+    # `--head` is a branch name in any repository: a fork can have one of the same
+    # name, and its pull request is not the release.
     prs = _read_json(run, ["gh", "pr", "list", "--repo", cfg.repo, "--head", f"release/{cfg.version}",
-                           "--state", "all", "--json", "number,state,headRefOid,mergeCommit", "--limit", "1"])
-    pr = prs[0] if prs else {}
+                           "--state", "all", "--json", "number,state,headRefOid,mergeCommit,isCrossRepository",
+                           "--limit", "100"])
+    pr = next((p for p in prs if not p["isCrossRepository"]), {})
     state = pr.get("state", "")
     pending, failed, first, stuck, long_remaining, reruns, tiers = 0, (), None, 0, None, (), ()
+    mac_red = False
     if state == "OPEN":
         rollup = _read_json(run, ["gh", "pr", "view", str(pr["number"]), "--repo", cfg.repo,
                                   "--json", "statusCheckRollup"])
-        items = without_advisory(cfg, run, without_superseded(rollup.get("statusCheckRollup") or []))
+        mac_red = macos_failed(rollup.get("statusCheckRollup") or [])
+        items = without_macos(without_advisory(cfg, run, without_superseded(rollup.get("statusCheckRollup") or [])))
         reruns = read_reruns(cfg, run, items, now)
         pending, failed, first = read_rollup(items, {url for url, _ in reruns})
         tiers = tier_states(items)
@@ -611,9 +665,10 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
     if tag.out.strip():
         runs = _read_json(run, ["gh", "run", "list", "--repo", cfg.repo, "--workflow", "release.yml",
                                 "--branch", f"v{cfg.version}", "--event", "push",
-                                "--json", "status,conclusion", "--limit", "1"])
+                                "--json", "databaseId,status,conclusion", "--limit", "1"])
         if runs:
-            status, conclusion = runs[0].get("status", ""), runs[0].get("conclusion", "")
+            answer = _read_json(run, ["gh", "api", f"repos/{cfg.repo}/actions/runs/{runs[0]['databaseId']}/jobs?per_page=100"])
+            status, conclusion = release_state(runs[0].get("status", ""), runs[0].get("conclusion", ""), answer["jobs"])
     post_rc = load_state(cfg).get("post_rc")
     if cfg.retry_post and post_rc in (3, 4):
         post_rc = None
@@ -621,7 +676,7 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
                  merge_sha=(pr.get("mergeCommit") or {}).get("oid", ""), pending=pending, failed=failed,
                  first_started=first, tag_exists=bool(tag.out.strip()), run_status=status,
                  run_conclusion=conclusion, post_rc=post_rc, stuck=stuck, long_remaining=long_remaining,
-                 rerunning=tuple(name for _, name in reruns), tiers=tiers)
+                 rerunning=tuple(name for _, name in reruns), tiers=tiers, macos_failed=mac_red)
 
 
 def sync_window(cfg: Config, run, want: bool, now: float) -> str:
@@ -650,13 +705,18 @@ def land(cfg: Config, run, f: Facts) -> None:
     """Land the pull request: `required-checks` on the head, and the merge
     only if it passes, both under the landing lock. The train waits for the
     check rollup; what may land is that script's rule and, beyond branch
-    protection, every TIER_CHECKS check concluded `success` on the head.
+    protection, every TIER_CHECKS check concluded `success` on the head and no
+    record that the macOS tests failed there.
 
     A landing that passed is recorded by `landing_record`."""
     if f.tiers:
         unmet = ", ".join(f"{name}: {state}" for name, state in f.tiers)
         raise Stopped(f"pull request {f.pr_number} is not landed: its head {f.head} lacks a passed "
-                      f"{unmet} (tiers 2 and 3 of CI must pass before a release)")
+                      f"{unmet} (tiers 2 and 3 of CI and the release builds must pass before a release)")
+    if f.macos_failed:
+        raise Stopped(f"pull request {f.pr_number} is not landed: `{_proof.MACOS_STATUS}` failed on its head {f.head}, and "
+                      f"the tag's run would refuse it. A fault of the code: push the fix. A fault of the Mac: test again "
+                      f"and post the record (scripts/mac-record.py), then re-run to resume")
     script = (f"{tool(cfg, 'required-checks')} {cfg.repo} {f.head} && "
               f"gh pr merge {f.pr_number} --repo {cfg.repo} --merge --match-head-commit {f.head}")
     r = run([tool(cfg, "land-queue"), "sipnab", "--", "bash", "-c", script], 1800)
@@ -682,17 +742,29 @@ def landing_record(repo: str, pr_number, head: str, out: str) -> list:
             f"land: pull request {pr_number} merged with --match-head-commit {head}"]
 
 
+def built_commit(run, f: Facts) -> str:
+    """The pull request's head when it has the tree of the merge commit, the
+    commit the release files were built from; else the merge commit."""
+    r = run(["git", "-C", str(REPO), "rev-parse", f"{f.head}^{{tree}}", f"{f.merge_sha}^{{tree}}"], 30)
+    trees = r.out.split()
+    if r.rc == 0 and len(trees) == 2 and trees[0] == trees[1]:
+        return f.head
+    print(f"tag: the head {f.head[:9]} has not the tree of the merge commit {f.merge_sha[:9]}; the release "
+          "workflow builds the files again")
+    return f.merge_sha
+
+
 def commit_to_tag(cfg: Config, run, f: Facts) -> str:
     """The commit the tag goes on: the tip of origin/main when it holds the
     release and what was merged after it for the same version, else the
-    release's merge commit. The caller has fetched main."""
+    release's `built_commit`. The caller has fetched main."""
     git = ["git", "-C", str(REPO)]
     r = run([*git, "rev-parse", "refs/remotes/origin/main"], 30)
     tip = r.out.strip()
     if r.rc != 0 or not re.fullmatch(r"[0-9a-f]{40}", tip):
         raise Stopped(f"the tip of origin/main could not be read: {tip}")
     if tip == f.merge_sha:
-        return tip
+        return built_commit(run, f)
     r = run([*git, "merge-base", "--is-ancestor", f.merge_sha, tip], 60)
     if r.rc != 0:
         raise Stopped(f"origin/main at {tip[:9]} does not contain the release's merge commit "
@@ -702,16 +774,15 @@ def commit_to_tag(cfg: Config, run, f: Facts) -> str:
     if found is None:
         raise Stopped(f"the version in Cargo.toml at {tip[:9]} could not be read: {r.out.strip()[:200]}")
     if found.group(1) != cfg.version:
-        print(f"tag: main is at {tip[:9]} with version {found.group(1)}; the tag goes on the release's "
-              f"merge commit {f.merge_sha[:9]}")
-        return f.merge_sha
+        print(f"tag: main is at {tip[:9]} with version {found.group(1)}; the tag goes on the release")
+        return built_commit(run, f)
     print(f"tag: main moved from the release's merge commit {f.merge_sha[:9]} to {tip[:9]}, still at "
           f"version {cfg.version}; the tag goes on {tip[:9]}")
     return tip
 
 
-def checkout_at_merge(run, f: Facts) -> None:
-    """Put this checkout at the merge commit. The pre-push hook's
+def checkout_at_tag(run, f: Facts) -> None:
+    """Put this checkout at the commit to tag. The pre-push hook's
     release-delivery test reads the files and the HEAD of the checkout it runs
     in, and the train starts before the merge commit exists."""
     git = ["git", "-C", str(REPO)]
@@ -726,17 +797,17 @@ def checkout_at_merge(run, f: Facts) -> None:
         raise Stopped(f"this checkout's state could not be read: {(head.out if head.rc else dirty.out).strip()}. "
                       f"{by_hand}")
     if dirty.out.strip():
-        raise Stopped(f"this checkout is at {at}, not the merge commit {f.merge_sha[:9]}, and it has "
+        raise Stopped(f"this checkout is at {at}, not the commit to tag {f.merge_sha[:9]}, and it has "
                       f"uncommitted changes, so the train did not move it. Commit or set them aside first. {by_hand}")
     r = run([*git, "checkout", "--detach", f.merge_sha], 120)
     if r.rc != 0:
-        raise Stopped(f"this checkout is at {at} and could not be moved to the merge commit "
+        raise Stopped(f"this checkout is at {at} and could not be moved to the commit to tag "
                       f"{f.merge_sha[:9]}: {r.out.strip()}. {by_hand}")
     after = run([*git, "rev-parse", "HEAD"], 30).out.strip()
     if after != f.merge_sha:
         raise Stopped(f"after `git checkout --detach` this checkout is still at {after[:9] or 'an unknown commit'}, "
-                      f"not the merge commit {f.merge_sha[:9]}. {by_hand}")
-    print(f"checkout: moved from {at} to the merge commit {f.merge_sha[:9]} (detached)")
+                      f"not the commit to tag {f.merge_sha[:9]}. {by_hand}")
+    print(f"checkout: moved from {at} to the commit to tag {f.merge_sha[:9]} (detached)")
 
 
 def wait_for_proof(cfg: Config, run, f: Facts, sleep, clock) -> None:
@@ -758,7 +829,7 @@ def wait_for_proof(cfg: Config, run, f: Facts, sleep, clock) -> None:
             print(f"tag: waiting for GitHub's proof of {f.merge_sha[:9]}, at most {cfg.proof_wait_s} s")
         if clock() >= deadline:
             raise Stopped(
-                f"GitHub's proof for the merge commit {f.merge_sha[:9]} did not resolve in {cfg.proof_wait_s} s, "
+                f"GitHub's proof for the commit to tag {f.merge_sha[:9]} did not resolve in {cfg.proof_wait_s} s, "
                 f"so the tag was not made or pushed. The last answer of `{' '.join(argv[1:])}`:\n"
                 f"{r.out.strip()}\nWhen that command exits 0, re-run the train; it resumes at the tag.")
         sleep(cfg.proof_poll_s)
@@ -770,14 +841,14 @@ def tag_and_push(cfg: Config, run, f: Facts, sleep=time.sleep, clock=time.time) 
     r = run([*git, "fetch", "origin", "main"], 300)
     if r.rc != 0:
         raise Stopped(f"git fetch failed: {r.out.strip()}")
-    # From here on the merge commit is the one the tag goes on.
+    # From here on `merge_sha` is the commit the tag goes on.
     f = dataclasses.replace(f, merge_sha=commit_to_tag(cfg, run, f))
-    checkout_at_merge(run, f)
+    checkout_at_tag(run, f)
     wait_for_proof(cfg, run, f, sleep, clock)
     local = run([*git, "rev-parse", "--verify", "--quiet", f"refs/tags/{name}^{{commit}}"], 30)
     if local.rc == 0:
         if local.out.strip() != f.merge_sha:
-            raise Stopped(f"the local tag {name} is on {local.out.strip()}, not the merge commit {f.merge_sha}")
+            raise Stopped(f"the local tag {name} is on {local.out.strip()}, not the commit to tag {f.merge_sha}")
     else:
         r = run([*git, "tag", "-s", "-m", f"sipnab {cfg.version}", name, f.merge_sha], 60)
         if r.rc != 0:
@@ -791,7 +862,8 @@ def tag_and_push(cfg: Config, run, f: Facts, sleep=time.sleep, clock=time.time) 
 
 
 def post_checks(cfg: Config, run) -> int:
-    r = run([sys.executable, str(SCRIPTS / "post-release.py"), "run", cfg.version, "--host", cfg.host], 1800)
+    r = run([sys.executable, str(SCRIPTS / "post-release.py"), "run", cfg.version, "--host", cfg.host],
+            int(_post.TAP_BUDGET) + 1800)
     print(r.out.rstrip())
     save_state(cfg, post_rc=r.rc)
     return r.rc

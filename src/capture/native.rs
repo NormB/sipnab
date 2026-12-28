@@ -109,6 +109,10 @@ pub struct UprobeTarget {
     pub library: String,
     /// Exported write function to probe.
     pub symbol: String,
+    /// The library's inode when sipnab found it mapped by a process, `None`
+    /// when the operator named it. One that cannot be probed is left out with
+    /// a warning in the first case, and stops the capture in the second.
+    pub discovered: Option<u64>,
 }
 
 /// Describes where packets come from.

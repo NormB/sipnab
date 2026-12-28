@@ -102,7 +102,7 @@ def has(*words):
 def cfg(tmp_path):
     return pr.Config(version=VERSION, host="releaser@vm.example.invalid", repo="NormB/sipnab",
                      units=("opensips", "vcon-server", "tfps"), workdir=tmp_path / "work",
-                     site_budget=0.0, site_interval=0.0)
+                     site_budget=0.0, site_interval=0.0, macos_budget=0.0)
 
 
 def write_downloads(cfg, deb=DEB_BYTES, sums_sha=DEB_SHA):
@@ -110,7 +110,8 @@ def write_downloads(cfg, deb=DEB_BYTES, sums_sha=DEB_SHA):
         d = pathlib.Path(argv[argv.index("--dir") + 1])
         d.mkdir(parents=True, exist_ok=True)
         (d / DEB).write_bytes(deb)
-        (d / "SHA256SUMS.txt").write_text(f"{sums_sha}  {DEB}\nffff  other.tar.gz\n")
+        (d / "SHA256SUMS.txt").write_text(
+            f"{sums_sha}  {DEB}\n{'a' * 64}  {pr.MACOS_ARCHIVE.format(VERSION)}\n")
         return (0, "")
     return act
 
@@ -747,6 +748,56 @@ def test_success_withdraw_runs_the_gh_on_path(tmp_path, monkeypatch):
     calls = log.read_text().splitlines()
     assert calls[0] == f"release edit v{VERSION} --prerelease --repo NormB/sipnab"
     assert calls[-1] == "workflow run pages.yml --ref main --repo NormB/sipnab"
+
+
+# ---------------------------------------------------------------------------
+# The macOS archive is added to a release after its Linux files.
+# ---------------------------------------------------------------------------
+
+
+def sums_in_turn(*lists):
+    """`gh release download` answers with each list of files in turn, then
+    with the last."""
+    left = list(lists)
+
+    def act(argv):
+        names = left.pop(0) if len(left) > 1 else left[0]
+        d = pathlib.Path(argv[argv.index("--dir") + 1])
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "SHA256SUMS.txt").write_text("".join(f"{'a' * 64}  {n}\n" for n in names))
+        return (0, "")
+    return act
+
+
+MAC = f"sipnab-{VERSION}-aarch64-apple-darwin.tar.gz"
+
+
+def test_success_the_tap_waits_for_the_macos_archive(cfg):
+    f, slept = healthy(cfg), []
+    f.on(has("gh", "release", "download"), sums_in_turn([DEB], [DEB], [DEB, MAC]))
+    f.on(has("gh", "run", "list", "--event=push"), (0, "in_progress\n"))
+    cfg.macos_budget = 600.0
+    r = pr.check_tap(cfg, f, slept.append, lambda: 0.0)
+    assert r.ok, r.detail
+    assert slept == [cfg.macos_interval] * 2
+
+
+def test_failure_a_release_run_that_ended_without_macos_files_leaves_the_tap(cfg):
+    f, slept = healthy(cfg), []
+    f.on(has("gh", "release", "download"), sums_in_turn([DEB]))
+    f.on(has("gh", "run", "list", "--event=push"), (0, "completed\n"))
+    r = pr.check_tap(cfg, f, slept.append, lambda: 0.0)
+    assert not r.ok and "stays at the version before" in r.detail
+    assert not slept and not tap_calls(f, "commit", "-S")
+
+
+def test_failure_a_macos_archive_that_never_comes_ends_the_wait(cfg):
+    f = healthy(cfg)
+    f.on(has("gh", "release", "download"), sums_in_turn([DEB]))
+    f.on(has("gh", "run", "list", "--event=push"), (1, "HTTP 502\n"))
+    r = pr.check_tap(cfg, f, lambda _s: None, lambda: 0.0)
+    assert not r.ok and "had no macOS archive after" in r.detail
+    assert not tap_calls(f, "commit", "-S")
 
 
 # ---------------------------------------------------------------------------

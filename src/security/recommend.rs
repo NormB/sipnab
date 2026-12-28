@@ -331,6 +331,7 @@ fn fail2ban(a: &AccusedSource, safe: &[String], rejected: &[String]) -> String {
     let jail = format!("sipnab-{name}");
     let alternation = safe.join("|");
     let _ = writeln!(out, "# /etc/fail2ban/filter.d/{jail}.conf");
+    let _ = writeln!(out, "{}", super::alerting::FILTER_TAG_NOTE);
     let _ = writeln!(out, "[Definition]");
     let _ = writeln!(
         out,

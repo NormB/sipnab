@@ -767,12 +767,18 @@ RTP CSRC / RTCP report counts (5-bit fields); all length-driven
 | `StreamStore` | same test (50k unique SSRCs) |
 | per-dialog messages | `dialog_store.rs` unit tests |
 | per-stream audio frames | `stream_store.rs` |
-| IP/TCP reassembly | `reassembly.rs` (`overflow_behind_a_hole_stays_bounded`, `held_segments_are_bounded`, `empty_fragments_are_not_stored`) |
+| IP/TCP reassembly | `reassembly.rs` (`overflow_behind_a_hole_stays_bounded`, `held_segments_are_bounded`, `held_data_does_not_keep_its_frames`, `empty_fragments_are_not_stored`) |
 | nested ChannelData | `pipeline.rs` (`nested_channel_data_does_not_recurse`) |
-| SRTP keys and key tries | `srtp.rs` (`learned_srtp_keys_are_bounded_and_a_key_in_use_stays`, `srtp_key_trials_are_bounded_per_packet`, `plain_rtp_does_not_spend_the_tries_of_a_new_stream`) |
-| TLS leftovers and lock-on floors | `tls.rs` (`garbage_after_a_record_is_not_held`), `decrypt.rs` (`lockon_floor_is_bounded_across_address_pairs`) |
+| SRTP keys and key tries | `srtp.rs` (`learned_srtp_keys_are_bounded_and_a_key_in_use_stays`, `srtp_key_trials_are_bounded_per_packet`, `plain_rtp_does_not_spend_the_tries_of_a_new_stream`, `a_key_dropped_before_its_call_began_is_reported`), `pipeline.rs` (`one_sdp_does_not_push_out_the_key_of_another_call`) |
+| TLS leftovers and lock-on floors | `tls.rs` (`garbage_after_a_record_is_not_held`), `decrypt.rs` (`lockon_floor_is_bounded_across_address_pairs`, `a_spent_lockon_budget_comes_back`) |
 | SDP timeline and forks of a dialog | `dialog.rs` (`sdp_timeline_and_forks_are_capped_per_dialog`) |
-| HEP stream connections | `hep.rs` (`silent_connections_release_their_slots`) |
+| HEP stream connections | `hep.rs` (`silent_connections_release_their_slots`, `one_address_that_delivered_once_cannot_keep_every_connection`) |
+| HTTP connections, TLS handshakes included | `http_serve.rs` (`a_connection_past_the_cap_is_closed`, `a_tls_handshake_takes_one_of_the_places`) |
+| exported audio | `stream_store.rs` (`an_absurd_g711_clock_rate_does_not_size_the_export`), `timeline.rs` (`one_pass_puts_in_no_more_silence_than_its_limit`), `audio_export.rs` (`hours_of_capture_time_are_not_hours_of_silence`) |
+| TLS sessions and key tries | `decrypt.rs` (`fallback_sessions_never_evict_a_session_that_has_decrypted`, `an_unpaired_unsupported_server_hello_does_not_rescan_every_key`) |
+| values of an exec hook (`MAX_VARIABLE_BYTES`) | `hook_env.rs` (`long_values_do_not_stop_the_command`, `a_record_that_cannot_be_shortened_is_empty`), `event_exec.rs` (`a_long_identity_does_not_stop_the_hooks`) |
+| manager-interface sightings | `ami.rs` (`ami_sightings_are_capped_across_address_pairs`) |
+| TLS libraries for a uprobe | `reader.rs` (`one_unusable_discovered_library_does_not_stop_the_others`), `library.rs` (`an_oversized_library_is_refused`), `elf.rs` (`repeated_dynsym_sections_are_bounded`), `discover.rs` (`many_mapped_libraries_do_not_displace_the_host_s_own`) |
 
 ### Capture, sink and concurrency audit
 

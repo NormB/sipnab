@@ -381,10 +381,16 @@ The start of the run names the transport, as in `HEP listener started on
   address may have delivered no accepted packet. At either limit, a new
   connection takes the place of one that is 30 seconds old and has delivered
   no accepted packet. sipnab closes the oldest of the address that holds the
-  most of them. When there is none, sipnab refuses the new one. A sender that
-  is quiet from its start keeps its connection while there is room. Hosts that
-  open new connections all the time can still keep the listener full, so list
-  your senders with `--hep-allow`.
+  most of them. A sender that is quiet from its start keeps its connection
+  while there is room.
+- From 0.6.3, on a listener without a shared secret, an address with more than
+  128 connections gives one up when the listener is full and every connection
+  has delivered a packet. sipnab closes
+  the one that was quiet longest: after 30 seconds for another address, and
+  after 5 minutes for the same one. Every other connection that delivered a
+  packet stays open. When none can go, sipnab refuses the new one. Several
+  hosts together, or one that keeps sending on every connection, can still keep
+  the listener full, so list your senders with `--hep-allow`.
 - Under the default TLS profile, `hybrid`, the key exchange prefers the
   hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical

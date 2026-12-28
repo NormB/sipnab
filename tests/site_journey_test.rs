@@ -6052,12 +6052,9 @@ fn ci_success_gates_every_job() -> Result<(), TestError> {
         .collect();
     assert!(!gated.is_empty(), "ci-success has no needs: list");
 
-    // The macOS-only jobs are left out on purpose; the test below holds that
-    // rule. Every other job is gated.
-    let macos = macos_only_jobs(&yaml)?;
     let expected: BTreeSet<String> = defined
         .iter()
-        .filter(|j| *j != "ci-success" && !macos.contains(*j))
+        .filter(|j| *j != "ci-success")
         .cloned()
         .collect();
     assert!(
@@ -6147,230 +6144,158 @@ fn job_needs(body: &str) -> Vec<String> {
     }
 }
 
-/// The jobs that run on macOS only: every runner they can select is a macOS
-/// image.
-fn macos_only_jobs(yaml: &str) -> Result<BTreeSet<String>, TestError> {
+/// The jobs of a workflow that run on macOS, on any of their legs, or call the
+/// workflow that does (macos.yml).
+fn macos_jobs(yaml: &str) -> Result<BTreeSet<String>, TestError> {
     Ok(workflow_jobs(yaml)?
         .into_iter()
         .filter(|(_, body)| {
-            let os = job_runners(body);
-            !os.is_empty() && os.iter().all(|o| o.starts_with("macos-"))
+            job_runners(body).iter().any(|o| o.starts_with("macos"))
+                || body.contains("\n    uses: ./.github/workflows/macos.yml")
         })
         .map(|(id, _)| id)
         .collect())
 }
 
-/// The macOS leg of CI blocks main and no pull request.
-///
-/// On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull
-/// request #601 for lack of capacity ("The job was not acquired by Runner of
-/// type hosted even after multiple attempts"), and each rerun cost about 28
-/// minutes. So the required `CI success` check does not need the macOS-only
-/// jobs, directly or through another job, and since 2026-12-14 no
-/// ordinary pull request runs them: GitHub gives an account five macOS jobs
-/// at a time, and every merge and release waited in that queue. They run on a
-/// release pull request, whose merge is proven by its head, on a nightly
-/// schedule, by hand and on a push to main that its pull request did not
-/// prove (scripts/main-push-proof.py), with that one `if:` and
-/// no `continue-on-error`, so on main a macOS failure fails the CI run, and
-/// the pre-push hook's tag gate refuses a `v*` tag while the newest finished
-/// CI run on main is red (scripts/scheduled-runs.py). The nightly run starts
-/// the macOS jobs alone: every other job skips the schedule. And each macOS job
-/// runs the very steps of a Linux job, through a YAML alias, so it checks
-/// what the Linux job checks; test-macos runs the whole suite in shards, as
-/// the Linux `test` job does (`macos_suite_problems` is that rule).
-///
-/// No job may have a macOS leg beside a Linux one: `needs` takes a matrix job
-/// whole, so such a job is either required, and blocks pull requests on
-/// macOS, or left out, and leaves its Linux leg ungated. Symbol split was such
-/// a job, and GitHub canceled its macOS leg for capacity on pull request #631
-/// (run 41725010284, 2026-11-03). Symbol split is tier 3 since 2026-12-17
-/// (ci-full.yml), and its macOS leg there follows the same rule.
-#[test]
-fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
-    let yaml = read(".github/workflows/ci.yml")?;
-    let jobs: BTreeMap<String, String> = workflow_jobs(&yaml)?.into_iter().collect();
-    let macos = macos_only_jobs(&yaml)?;
-    let mixed: Vec<&String> = jobs
-        .iter()
-        .filter(|(id, body)| {
-            !macos.contains(*id) && job_runners(body).iter().any(|o| o.starts_with("macos-"))
-        })
-        .map(|(id, _)| id)
-        .collect();
-    assert!(
-        mixed.is_empty(),
-        "ci.yml job(s) {mixed:?} run on macOS beside another OS; give the macOS leg \
-         its own job, through a YAML alias of the steps, that CI success does not need"
-    );
-    let want: BTreeSet<String> = ["check-macos", "test-macos"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    assert_eq!(
-        macos, want,
-        "the macOS-only jobs of ci.yml must be the macOS legs of Check and Test"
-    );
-
-    // Not needed by CI success, directly or through any job it needs.
+/// The jobs that `id` waits for, directly or through another job.
+fn waits_for(jobs: &BTreeMap<String, String>, id: &str) -> Result<BTreeSet<String>, TestError> {
     let mut seen = BTreeSet::new();
-    let mut queue = vec!["ci-success".to_string()];
+    let mut queue = vec![id.to_string()];
     while let Some(id) = queue.pop() {
         let body = jobs
             .get(&id)
-            .ok_or_else(|| format!("ci.yml needs a job {id:?} it does not define"))?;
+            .ok_or_else(|| format!("a job needs {id:?}, which the workflow does not define"))?;
         for need in job_needs(body) {
             if seen.insert(need.clone()) {
                 queue.push(need);
             }
         }
     }
-    let blocking: Vec<_> = macos.intersection(&seen).collect();
-    assert!(
-        blocking.is_empty(),
-        "CI success waits for the macOS-only job(s) {blocking:?}, so a pull request blocks on \
-         macOS again and a capacity cancellation turns the required check red"
+    Ok(seen)
+}
+
+/// macOS holds up no pull request, no merge, no tag and no Linux release.
+///
+/// GitHub gives an account five macOS jobs at a time, and its runners are short
+/// of capacity: on 2026-11-02 it canceled Check (macos-latest) on both runs of
+/// pull request #601, in December 2026 about one macOS job in three got no
+/// runner, and 0.6.2's pull request waited 24 minutes for one shard after
+/// everything for Linux was done. So the macOS tests are macos.yml's, at night,
+/// by hand and called by release.yml after the Linux files are published. The
+/// one other macOS job is the build of the release files, which nothing but the
+/// macOS files waits for.
+#[test]
+fn macos_holds_up_no_pull_request_and_no_linux_release() -> Result<(), TestError> {
+    let mut with_macos = BTreeMap::new();
+    for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows"))?
+    {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("a workflow's name is not UTF-8")?;
+        if !name.ends_with(".yml") {
+            continue;
+        }
+        let jobs = macos_jobs(&std::fs::read_to_string(&path)?)?;
+        if !jobs.is_empty() {
+            with_macos.insert(name.to_string(), jobs);
+        }
+    }
+    let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    assert_eq!(
+        with_macos,
+        BTreeMap::from([
+            (
+                "macos.yml".to_string(),
+                set(&["check", "test", "symbol-split"])
+            ),
+            (
+                "release.yml".to_string(),
+                set(&["build-macos", "macos-root", "macos-tests"])
+            ),
+        ]),
+        "the jobs that run on macOS"
     );
 
-    // CI starts on every pull request and every push to main; the macOS jobs
-    // run on a release pull request, on the nightly schedule, by hand and on
-    // a push nothing proved.
-    let on = yaml
+    let macos = read(".github/workflows/macos.yml")?;
+    let on: Vec<&str> = macos
         .split_once("\non:\n")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
         .map(|(on, _)| on)
-        .ok_or("ci.yml has no on: block")?;
-    assert!(
-        on.contains("\n  push:\n    branches: [main]")
-            || on.starts_with("  push:\n    branches: [main]"),
-        "ci.yml must run on every push to main:\n{on}"
+        .ok_or("macos.yml has no on: block")?
+        .lines()
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+        .collect();
+    assert_eq!(
+        on,
+        ["  schedule:", "  workflow_dispatch:", "  workflow_call:"],
+        "macos.yml must start for no push and no pull request"
     );
-    assert!(
-        on.contains("\n  pull_request:\n"),
-        "ci.yml must run on every pull request:\n{on}"
-    );
-    assert!(
-        on.contains("\n  schedule:\n    - cron: '") && on.contains("\n  workflow_dispatch:"),
-        "ci.yml must run the macOS jobs nightly and by hand:\n{on}"
-    );
-    let job_ifs = |body: &str| -> Vec<String> {
-        body.lines()
-            .filter(|l| l.starts_with("    if:"))
-            .map(str::to_string)
-            .collect()
-    };
-    for id in &macos {
-        let body = &jobs[id];
-        assert_eq!(
-            job_ifs(body),
-            vec![MACOS_SUITE_RUNS_ON.to_string()],
-            "{id} must run on no pull request but a release's, and on every other event of \
-             ci.yml but a push its pull request proved"
-        );
+
+    let release = read(".github/workflows/release.yml")?;
+    let jobs: BTreeMap<String, String> = workflow_jobs(&release)?.into_iter().collect();
+    for id in [
+        "build-success",
+        "release",
+        "crates-io",
+        "advertise",
+        "records",
+    ] {
+        let waits = waits_for(&jobs, id)?;
+        let blocking: Vec<_> = waits.intersection(&with_macos["release.yml"]).collect();
         assert!(
-            !body
-                .lines()
-                .any(|l| l.starts_with("    continue-on-error:")),
-            "{id} has a job-level `continue-on-error:`, which would keep a macOS \
-             failure from failing the CI run on main"
+            blocking.is_empty(),
+            "release.yml's {id} waits for the macOS job(s) {blocking:?}"
         );
-        assert_eq!(job_runners(body), vec!["macos-26".to_string()], "{id}");
     }
-    // The nightly run is for the macOS jobs: every other job skips it, and
-    // CI success, with nothing to report, does too.
-    for (id, body) in &jobs {
-        if macos.contains(id) || id == "main-proof" {
+    let files = waits_for(&jobs, "release-macos")?;
+    assert!(
+        with_macos["release.yml"].is_subset(&files)
+            && files.contains("macos-record")
+            && files.contains("release"),
+        "the macOS files must wait for their build, their tests and the Linux release: {files:?}"
+    );
+    let body = &jobs["release-macos"];
+    assert!(
+        body.contains(
+            "(needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success')"
+        ),
+        "the macOS files are published only when the macOS tests passed on this tree"
+    );
+    Ok(())
+}
+
+/// Each job of ci.yml runs on every event but a push that its pull request
+/// proved. The Sunday schedule, which saves main's caches, runs `check` and
+/// `test` alone.
+#[test]
+fn ci_jobs_skip_a_proven_push_and_the_schedule() -> Result<(), TestError> {
+    for (id, body) in workflow_jobs(&read(".github/workflows/ci.yml")?)? {
+        if id == "main-proof" {
             continue;
         }
-        // On Sundays `check` and `test` run too, to save main's caches.
-        let on = if ["check", "test"].contains(&id.as_str()) {
-            "(github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0')"
-        } else if id == "test-results" {
-            "needs.test.result == 'success' && github.event_name != 'schedule'"
-        } else {
-            "github.event_name != 'schedule'"
-        };
         let start = if id == "ci-success" {
             "always()"
         } else {
             "!cancelled()"
         };
-        let want = format!(
-            "    if: ${{{{ {start} && needs.main-proof.outputs.proven != 'true' && {on} }}}}"
-        );
+        let on = match id.as_str() {
+            "check" | "test" => "",
+            "test-results" => {
+                " && needs.test.result == 'success' && github.event_name != 'schedule'"
+            }
+            _ => " && github.event_name != 'schedule'",
+        };
+        let ifs: Vec<&str> = body.lines().filter(|l| l.starts_with("    if:")).collect();
         assert_eq!(
-            job_ifs(body),
-            vec![want],
-            "{id} must skip the nightly schedule and a push a pull request proved, and no \
-             other event"
+            ifs,
+            vec![format!(
+                "    if: ${{{{ {start} && needs.main-proof.outputs.proven != 'true'{on} }}}}"
+            )],
+            "{id}"
         );
     }
-
-    // The same steps as a gated Linux job, and on macOS the suite runs in
-    // shards through the Linux suite's own steps.
-    for (linux, mac, anchor) in [
-        ("check", "check-macos", "check-steps"),
-        ("test", "test-macos", "test-steps"),
-    ] {
-        let linux_body = jobs
-            .get(linux)
-            .ok_or_else(|| format!("ci.yml has no {linux} job"))?;
-        assert!(
-            linux_body.contains(&format!("\n    steps: &{anchor}\n")),
-            "{linux} must define its steps as the anchor &{anchor}"
-        );
-        assert!(
-            jobs[mac].contains(&format!("\n    steps: *{anchor}\n")),
-            "{mac} must run {linux}'s steps through the alias *{anchor}"
-        );
-        assert!(
-            seen.contains(linux),
-            "CI success must still need {linux}, the Linux half of {mac}"
-        );
-    }
-    let problems = macos_suite_problems(&yaml);
-    assert!(
-        problems.is_empty(),
-        "ci.yml does not run the whole suite on macOS in shards:\n{}",
-        problems.join("\n")
-    );
-    Ok(())
-}
-
-/// Tier 3's symbol split (ci-full.yml) follows the macOS rule of
-/// `the_macos_leg_blocks_main_and_no_pull_request`: the macOS leg runs the
-/// Linux leg's steps through a YAML alias, and of the pull requests on a
-/// release's alone. `CI full success` needs it on every event.
-#[test]
-fn the_macos_symbol_split_runs_for_a_release() -> Result<(), TestError> {
-    let job_ifs = |body: &str| -> Vec<String> {
-        body.lines()
-            .filter(|l| l.starts_with("    if:"))
-            .map(str::to_string)
-            .collect()
-    };
-    let full = read(".github/workflows/ci-full.yml")?;
-    let full_jobs: BTreeMap<String, String> = workflow_jobs(&full)?.into_iter().collect();
-    assert_eq!(
-        macos_only_jobs(&full)?,
-        BTreeSet::from(["symbol-split-macos".to_string()]),
-        "the macOS-only job of ci-full.yml must be the macOS leg of Symbol split"
-    );
-    let mac = full_jobs
-        .get("symbol-split-macos")
-        .ok_or("ci-full.yml has no symbol-split-macos job")?;
-    assert_eq!(
-        job_ifs(mac),
-        vec![MACOS_SUITE_RUNS_ON.to_string()],
-        "symbol-split-macos must run on no pull request but a release's"
-    );
-    assert!(
-        full_jobs
-            .get("symbol-split")
-            .is_some_and(|b| b.contains("\n    steps: &symbol-split-steps\n"))
-            && mac.contains("\n    steps: *symbol-split-steps\n"),
-        "symbol-split-macos must run symbol-split's steps through the alias *symbol-split-steps"
-    );
     Ok(())
 }
 
@@ -6443,171 +6368,83 @@ fn each_ci_tier_gates_every_job_and_skips_forks() -> Result<(), TestError> {
 
 include!("support/macos_suite.rs");
 
-/// A ci.yml that holds the macOS suite rule; each case below changes one
-/// part of it.
-const MACOS_SUITE_BASE: &str = "name: CI
-jobs:
-  check:
-    timeout-minutes: 45
-    steps: &check-steps
-      - name: Build
-        run: cargo build --all-features --bins --examples
-      - name: Clippy
-        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
-
-  check-macos:
-    timeout-minutes: 45
-    strategy:
-      matrix:
-        os: [macos-26]
-    steps: *check-steps
-
-  test:
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04]
-        shard: [1, 2]
-    steps: &test-steps
-      - name: Install cargo-nextest
-        uses: ./.github/actions/nextest
-      - name: Test
-        run: |
-          set -eu
-          python3 scripts/parallel-tests.py --shard-index ${{ strategy.job-index }} --shard-count ${{ strategy.job-total }} \\
-            --manifest \"$RUNNER_TEMP/test-shard/shard.json\" -- --all-features 2>&1 \\
-            | tee \"$RUNNER_TEMP/test-shard/test-output.txt\"
-      - name: Test the sipnab-bpf-types crate
-        run: cargo test -p sipnab-bpf-types --no-fail-fast
-
-  test-macos:
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
-        shard: [1, 2]
-    steps: *test-steps
-";
-
-/// Applies one case's change to the base: `from` must occur in it exactly
-/// once (a change that does not apply fails the case rather than testing the
-/// base), or be empty, which replaces the whole text with `to`.
-fn macos_suite_case(from: &str, to: &str) -> Result<String, TestError> {
-    if from.is_empty() {
-        return Ok(to.to_string());
-    }
-    let n = MACOS_SUITE_BASE.matches(from).count();
-    if n != 1 {
-        return Err(
-            format!("the case's text {from:?} occurs {n} times in the base, not once").into(),
-        );
-    }
-    Ok(MACOS_SUITE_BASE.replacen(from, to, 1))
-}
-
-/// One case: the problems of the changed base must be none (`want` empty) or
-/// include one that contains `want`.
-fn macos_suite_expect(from: &str, to: &str, want: &str) -> Result<(), TestError> {
-    let ci = macos_suite_case(from, to)?;
-    let problems = macos_suite_problems(&ci);
-    if want.is_empty() {
+/// The files as they are hold the rule, and each change below breaks it. A
+/// change whose text does not occur fails the case.
+#[test]
+fn macos_runs_the_whole_suite() -> Result<(), TestError> {
+    let workflow = read(".github/workflows/macos.yml")?;
+    let script = read("scripts/mac-check.sh")?;
+    let none: Vec<String> = Vec::new();
+    assert_eq!(
+        macos_suite_problems(&workflow, &script),
+        none,
+        "macos.yml and mac-check.sh do not run the whole suite"
+    );
+    for (from, to, want) in [
+        ("\n  test:\n", "\n  tests:\n", "no job `test`"),
+        ("\n  check:\n", "\n  # check:\n", "no job `check`"),
+        ("runs-on: macos-26", "runs-on: macos-latest", "macos-26"),
+        ("timeout-minutes: 45", "timeout-minutes: 60", "timeout"),
+        ("    timeout-minutes: 45\n", "", "timeout"),
+        (
+            "    name: Check (macos-26)\n",
+            "    name: Check (macos-26)\n    if: github.ref == 'refs/heads/main'\n",
+            "job-level `if:`",
+        ),
+        (
+            "    name: Check (macos-26)\n",
+            "    name: Check (macos-26)\n    continue-on-error: true\n",
+            "job-level `continue-on-error:`",
+        ),
+        ("shard: [1, 2]", "shard: [1]", "shards"),
+        ("shard: [1, 2]", "shard: [1, 3]", "shards"),
+        ("shard: [1, 2]", "shard: [0, 1]", "shards"),
+        ("shard: [1, 2]", "shard: [a, b]", "shards"),
+        ("        shard: [1, 2]\n", "", "shards"),
+        ("${{ strategy.job-index }} ", "0 ", "does not run"),
+        (
+            "mac-check.sh symbol-split",
+            "mac-check.sh check",
+            "does not run",
+        ),
+        (
+            "      - name: Test\n",
+            "      - name: Test\n        if: runner.os == 'Linux'\n",
+            "can be skipped",
+        ),
+        (
+            "      - name: Test\n",
+            "      - name: Test\n        continue-on-error: true\n",
+            "can be skipped",
+        ),
+    ] {
+        assert!(workflow.contains(from), "{from:?} is not in macos.yml");
+        let found = macos_suite_problems(&workflow.replace(from, to), &script);
         assert!(
-            problems.is_empty(),
-            "expected no problem, got:\n{}\nfor:\n{ci}",
-            problems.join("\n")
-        );
-    } else {
-        assert!(
-            problems.iter().any(|p| p.contains(want)),
-            "expected a problem containing {want:?}, got {problems:?} for:\n{ci}"
+            found.iter().any(|p| p.contains(want)),
+            "{from:?} => {to:?}: expected a problem with {want:?}, got {found:?}"
         );
     }
+    for (from, to) in [
+        ("-- --all-features", "-- --features full"),
+        ("-- --all-features", "-- --all-features --skip tui"),
+        ("--shard-count \"$2\"", "--shard-count 2"),
+        ("for part in check test symbol-split", "for part in check"),
+    ] {
+        assert!(script.contains(from), "{from:?} is not in mac-check.sh");
+        assert_ne!(
+            macos_suite_problems(&workflow, &script.replace(from, to)),
+            none,
+            "{from:?} => {to:?} broke nothing"
+        );
+    }
+    let crlf = workflow.replace('\n', "\r\n");
+    assert_eq!(
+        macos_suite_problems(&crlf, &script),
+        none,
+        "CRLF line ends in macos.yml changed the answer"
+    );
     Ok(())
-}
-
-macro_rules! macos_suite_cases {
-    ($($name:ident: $from:expr => $to:expr, $want:expr;)*) => {$(
-        #[test]
-        fn $name() -> Result<(), TestError> {
-            macos_suite_expect($from, $to, $want)
-        }
-    )*};
-}
-
-const MACOS_SHARDS: &str = "        shard: [1, 2]\n    steps: *test-steps";
-const MACOS_OS: &str = "        os: [macos-26]\n        shard";
-const MACOS_TIMEOUT: &str = "  test-macos:\n    timeout-minutes: 45\n";
-const SUITE_RUN: &str = "--shard-count ${{ strategy.job-total }}";
-
-// Success: the layout holds, in the shapes ci.yml may take.
-macos_suite_cases! {
-    macos_suite_ok_base: "name: CI" => "name: CI", "";
-    macos_suite_ok_three_shards: MACOS_SHARDS => "        shard: [1, 2, 3]\n    steps: *test-steps", "";
-    macos_suite_ok_four_shards: MACOS_SHARDS => "        shard: [1, 2, 3, 4]\n    steps: *test-steps", "";
-    macos_suite_ok_list_without_spaces: MACOS_SHARDS => "        shard: [1,2]\n    steps: *test-steps", "";
-    macos_suite_ok_shorter_timeout: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 30\n", "";
-    macos_suite_ok_another_job_after: "    steps: *test-steps\n" => "    steps: *test-steps\n\n  test-results:\n    needs: [test]\n    steps:\n      - run: true\n", "";
-    macos_suite_ok_comment_in_the_job: MACOS_TIMEOUT => "  test-macos:\n    # The macOS leg of the suite.\n    timeout-minutes: 45\n", "";
-    macos_suite_ok_env_on_the_test_step: "      - name: Test\n        run: |" => "      - name: Test\n        env:\n          SIPNAB_YANG_EXPORT_DIR: ''\n        run: |", "";
-    macos_suite_ok_linux_three_shards: "        os: [ubuntu-24.04]\n        shard: [1, 2]" => "        os: [ubuntu-24.04]\n        shard: [1, 2, 3]", "";
-    macos_suite_ok_without_check_macos: "  check-macos:\n" => "  check-other:\n", "";
-    macos_suite_ok_without_fail_fast: "      fail-fast: false\n      matrix:\n        os: [macos-26]" => "      matrix:\n        os: [macos-26]", "";
-    macos_suite_ok_step_after_test: "      - name: Test the sipnab-bpf-types crate\n" => "      - name: Prune\n        run: true\n      - name: Test the sipnab-bpf-types crate\n", "";
-    macos_suite_ok_job_order_test_macos_first: "" => &MACOS_SUITE_BASE.replace("\n  test-macos:", "\n  zz-moved:").replacen("jobs:\n", "jobs:\n  test-macos:\n    timeout-minutes: 45\n    strategy:\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n\n", 1).replace("  zz-moved:\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n", ""), "";
-    macos_suite_ok_timeout_one_minute: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 1\n", "";
-    macos_suite_ok_release_pull_request: MACOS_TIMEOUT => "  test-macos:\n    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}\n    timeout-minutes: 45\n", "";
-    macos_suite_ok_quoted_os: MACOS_OS => "        os: ['macos-26']\n        shard", "";
-    macos_suite_ok_extra_matrix_key: MACOS_SHARDS => "        shard: [1, 2]\n        include:\n          - shard: 1\n    steps: *test-steps", "";
-}
-
-// Failure: each part of the rule, broken on its own.
-macos_suite_cases! {
-    macos_suite_fails_without_the_job: "  test-macos:\n" => "  test-mac:\n", "no job `test-macos`";
-    macos_suite_fails_on_other_steps: "    steps: *test-steps\n" => "    steps: *check-steps\n", "through *test-steps";
-    macos_suite_fails_without_the_anchor: "    steps: &test-steps\n" => "    steps:\n", "anchor &test-steps";
-    macos_suite_fails_on_a_floating_image: MACOS_OS => "        os: [macos-latest]\n        shard", "macos-26 alone";
-    macos_suite_fails_on_linux: MACOS_OS => "        os: [ubuntu-24.04]\n        shard", "macos-26 alone";
-    macos_suite_fails_on_one_shard: MACOS_SHARDS => "        shard: [1]\n    steps: *test-steps", "at least two shards";
-    macos_suite_fails_without_shards: MACOS_SHARDS => "    steps: *test-steps", "no shard list";
-    macos_suite_fails_on_a_gap: MACOS_SHARDS => "        shard: [1, 3]\n    steps: *test-steps", "1 to N, each once";
-    macos_suite_fails_from_zero: MACOS_SHARDS => "        shard: [0, 1]\n    steps: *test-steps", "1 to N, each once";
-    macos_suite_fails_without_the_index: "--shard-index ${{ strategy.job-index }} " => "", "--shard-index";
-    macos_suite_fails_without_the_count: SUITE_RUN => "--shard-count 2", "--shard-count";
-    macos_suite_fails_without_every_feature: "-- --all-features 2>&1" => "-- --features full 2>&1", "-- --all-features";
-    macos_suite_fails_on_a_skip: "-- --all-features 2>&1" => "-- --all-features --skip tui 2>&1", "--skip";
-    macos_suite_fails_on_a_filter: "--manifest" => "-E 'not test(slow)' --manifest", "-E";
-    macos_suite_fails_on_a_step_condition: "      - name: Test\n" => "      - name: Test\n        if: runner.os == 'Linux'\n", "Test step has an `if:`";
-    macos_suite_fails_when_check_runs_the_suite: "      - name: Clippy\n" => "      - name: Test (macOS, every target)\n        run: python3 scripts/parallel-tests.py -- --all-features\n      - name: Clippy\n", "twice";
-    macos_suite_fails_without_a_timeout: MACOS_TIMEOUT => "  test-macos:\n", "no timeout-minutes";
-    macos_suite_fails_on_a_raised_cap: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 60\n", "45-minute cap";
-    macos_suite_fails_on_a_job_condition: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name == 'push'\n    timeout-minutes: 45\n", "job-level `if:`";
-    macos_suite_fails_on_a_longer_job_condition: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'\n    timeout-minutes: 45\n", "job-level `if:`";
-    macos_suite_fails_on_continue_on_error: MACOS_TIMEOUT => "  test-macos:\n    continue-on-error: true\n    timeout-minutes: 45\n", "job-level `continue-on-error:`";
-    macos_suite_fails_without_a_test_step: "      - name: Test\n" => "      - name: Run the suite\n", "no step named Test";
-}
-
-// Edge: inputs at the border of what the rule reads.
-macos_suite_cases! {
-    macos_suite_edge_crlf_lines: "" => &MACOS_SUITE_BASE.replace('\n', "\r\n"), "";
-    macos_suite_edge_empty_text: "" => "", "no job `test`";
-    macos_suite_edge_shard_twice: MACOS_SHARDS => "        shard: [1, 1, 2]\n    steps: *test-steps", "each once";
-    macos_suite_edge_trailing_comma: MACOS_SHARDS => "        shard: [1, 2,]\n    steps: *test-steps", "not a list of numbers";
-    macos_suite_edge_shard_names: MACOS_SHARDS => "        shard: [a, b]\n    steps: *test-steps", "not a list of numbers";
-    macos_suite_edge_job_named_in_a_comment: "  test-macos:\n" => "  # test-macos:\n  other:\n", "no job `test-macos`";
-    macos_suite_edge_longer_job_name: "  test-macos:\n" => "  test-macos-extra:\n", "no job `test-macos`";
-    macos_suite_edge_test_is_a_prefix: "      - name: Test\n" => "      - name: Tests\n", "no step named Test";
-    macos_suite_edge_alias_in_a_comment: "    steps: *test-steps\n" => "    # steps: *test-steps\n    steps: *check-steps\n", "through *test-steps";
-    macos_suite_edge_suite_named_in_a_check_comment: "      - name: Clippy\n" => "      # The suite (scripts/parallel-tests.py) runs in `test`.\n      - name: Clippy\n", "";
-    macos_suite_edge_eight_shards: MACOS_SHARDS => "        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n    steps: *test-steps", "";
-    macos_suite_edge_two_images: MACOS_OS => "        os: [macos-26, ubuntu-24.04]\n        shard", "macos-26 alone";
-    macos_suite_edge_timeout_not_a_number: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: abc\n", "no timeout-minutes";
-    macos_suite_edge_no_jobs_key: "jobs:\n" => "workflows:\n", "no job `test`";
-    macos_suite_edge_one_line_run: "        run: |\n          set -eu\n          python3" => "        run: python3", "";
-    macos_suite_edge_shards_out_of_order: MACOS_SHARDS => "        shard: [2, 1]\n    steps: *test-steps", "";
-    macos_suite_edge_timeout_at_the_cap: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 45\n", "";
-    macos_suite_edge_next_step_condition_is_its_own: "      - name: Test the sipnab-bpf-types crate\n" => "      - name: Test the sipnab-bpf-types crate\n        if: runner.os == 'Linux'\n", "";
 }
 
 // ---------------------------------------------------------------------------
@@ -9925,7 +9762,9 @@ fn every_workflow_that_builds_the_site_also_indexes_it() -> Result<(), TestError
         }
         let name = p.file_name().ok_or("name")?.to_string_lossy().to_string();
         let text = std::fs::read_to_string(&p).map_err(|e| format!("read workflow: {e}"))?;
-        if !text.contains("run: zola build") {
+        // links.yml renders the site only to read its outside links, on `main`
+        // at night, where quality.yml has proved that the index builds.
+        if !text.contains("run: zola build") || name == "links.yml" {
             continue;
         }
         builders.push(name.clone());

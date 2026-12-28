@@ -4,7 +4,11 @@
 
 # Emit the "which download do I want" table for a release body.
 #
-# Usage: ops/release/platform-table.sh <artifacts-dir>
+# Usage: ops/release/platform-table.sh <artifacts-dir> [<target that follows>]
+#
+# The second argument names a target whose archive is added to the release later
+# (the macOS one, release.yml). Its row says so, and stays true once the file is
+# there.
 #
 # Rows are derived from the artifacts that ACTUALLY EXIST in the directory, not
 # from a hand-kept list, so the table cannot advertise a build that failed or
@@ -22,7 +26,8 @@
 
 set -uo pipefail
 
-DIR=${1:?usage: platform-table.sh <artifacts-dir>}
+DIR=${1:?usage: platform-table.sh <artifacts-dir> [<target that follows>]}
+FOLLOWS=${2:-}
 
 if [ ! -d "$DIR" ]; then
   echo "platform-table: $DIR is not a directory" >&2
@@ -57,6 +62,17 @@ for path in "$DIR"/*.tar.gz; do
     unmapped="${unmapped}  ${file}"$'\n'
   fi
 done
+
+# The name comes from an archive that is here: the version is not an argument.
+if [ -n "$FOLLOWS" ] && [ -n "$rows" ]; then
+  one=$(printf '%s' "$rows" | sed -n '1s/.*`\(sipnab-[0-9][0-9.]*\)-.*/\1/p')
+  file="${one}-${FOLLOWS}.tar.gz"
+  if [ -n "$one" ] && desc=$(describe "$file"); then
+    rows="${rows}| ${desc%%|*} | \`${file}\` | follows the Linux files, once the macOS tests have passed on this commit; while it is not in the list below, macOS and Homebrew stay at the version before |"$'\n'
+  else
+    unmapped="${unmapped}  ${FOLLOWS}"$'\n'
+  fi
+fi
 
 if [ -n "$unmapped" ]; then
   echo "platform-table: no description for these artifacts:" >&2

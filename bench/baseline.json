@@ -110,6 +110,20 @@
   "_session_spread": "Two more sessions the same evening measured this build at 3.14-3.31M at 20,000 calls: the sweep moves about 8% between sessions, more than within one. In an interleaved session, 0.5.160, 0.5.211 and this build were within 5% of each other at every size: 0.5.160 was fastest at 500 calls and slowest at 20,000."
  },
  "floor_pct": 80,
+ "ratio_floor_pct": 90,
+ "_ratio_floor_rationale": [
+  "What a release pull request asks for (regression-gate.sh --ratio-only), of",
+  "the last release and of the fixed point below, each measured in the same",
+  "rounds as the candidate. Load falls out of a ratio, so the band can be",
+  "tighter than floor_pct: 24 nights that measured a release against itself or",
+  "its successor, at loads up to 18, gave ratios of 96.9 to 103.4%. Two",
+  "measurements under it in a row fail."
+ ],
+ "fixed_point": {
+  "version": "0.6.2",
+  "why": "0.6.2 was the newest release when this rule began, on 2026-12-27. It is slower than 0.5.211, the release that the figures above were measured on, with several cores, most on SIP alone; how much has not been measured on a quiet machine yet. The loss is known and under repair, and no later release may add to it by more than the floor allows. A gate against the last release alone lets losses add up: five releases of 9% each would pass it and end at 62%."
+ },
+ "_fixed_point_rule": "Every release stays within ratio_floor_pct of this release, however many there are between. Moving it accepts what was lost since, so do it in a commit of its own that says why, and name the new version in `why`.",
  "_floor_rationale": [
   "The regression this gate exists to catch was 40%. Run-to-run spread is ~2%",
   "on an idle host and ~10% when something else shares it, so 20% sits clear",
@@ -141,7 +155,9 @@
   "measures the latest release's binary alternately with the candidate and",
   "judges the median candidate/reference RATIO against floor_pct; the",
   "reference itself must reach floor_pct of cores_4_pkts_per_s, or the gate",
-  "refuses to judge (exit 3, host too loaded). Measured alone the gate read",
+  "refuses to judge (exit 3, host too loaded) when the load beside the rounds",
+  "is one per core or more, and fails when it is less: then the last release",
+  "is slow. Measured alone the gate read",
   "load as a regression: 30.7% on 2026-10-15, 34.7% on 10-28, 54.5% on 11-04.",
   "scripts/bench-verdict.py holds the rule."
  ]

@@ -61,7 +61,8 @@ pub(crate) struct Door {
     pub(crate) header_read: Duration,
     /// See [`WRITE_STALL_TIMEOUT`].
     pub(crate) write_stall: Duration,
-    /// Connections held open at once; one past it is closed as it arrives.
+    /// Connections held open at once, those in their TLS handshake included;
+    /// one past it is closed as it arrives.
     pub(crate) connections: usize,
 }
 
@@ -150,6 +151,29 @@ impl Places {
             host,
         })
     }
+
+    /// [`Self::take`] for a connection of `listener` from `peer`.
+    ///
+    /// # Side effects
+    ///
+    /// Counts and logs a connection that finds no place, which the caller
+    /// closes.
+    pub(crate) fn take_for(
+        self: &Arc<Self>,
+        listener: Listener,
+        peer: SocketAddr,
+    ) -> Option<Place> {
+        let place = self.take(peer.ip());
+        if place.is_none() {
+            note(listener, Reason::Full);
+            tracing::debug!(
+                "{listener:?} listener: {peer} closed, no place is free for it: there are {}, \
+                 half of them for one address",
+                self.most
+            );
+        }
+        place
+    }
 }
 
 impl Drop for Place {
@@ -180,16 +204,22 @@ enum Incoming {
 }
 
 impl Incoming {
-    /// The next connection: its stream, its peer, and the client certificate
-    /// its handshake verified. Safe to drop while it waits.
+    /// The next connection that has one of `places`: its stream, its peer, the
+    /// client certificate its handshake verified, and its place. One that
+    /// finds none is closed and counted. Safe to drop while it waits.
     async fn accept(
         &mut self,
         listener: Listener,
-    ) -> (Box<dyn Stream>, SocketAddr, Option<ClientIdentity>) {
+        places: &Arc<Places>,
+    ) -> (Box<dyn Stream>, SocketAddr, Option<ClientIdentity>, Place) {
         match self {
             Self::Plain(tcp) => loop {
                 match tcp.accept().await {
-                    Ok((io, peer)) => return (Box::new(io), peer, None),
+                    Ok((io, peer)) => {
+                        if let Some(place) = places.take_for(listener, peer) {
+                            return (Box::new(io), peer, None, place);
+                        }
+                    }
                     // One connection's failure is passed over. Any other, no
                     // file descriptor left above all, would spin.
                     Err(e) if is_connection_error(&e) => {}
@@ -201,10 +231,11 @@ impl Incoming {
                     }
                 }
             },
+            // It took its place before its handshake.
             Self::Tls(tls) => {
-                let (io, peer) = tls.accept().await;
-                let client = crate::tls_listener::verified_client(&io);
-                (Box::new(io), peer, client)
+                let ready = tls.accept().await;
+                let client = crate::tls_listener::verified_client(&ready.io);
+                (Box::new(ready.io), ready.peer, client, ready.place)
             }
         }
     }
@@ -322,6 +353,7 @@ pub(crate) async fn serve(
 ) {
     // Outermost: whichever layer or route gives the early answer.
     let router = crate::early_answer::close_after_early_answers(router);
+    let places = Places::new(door.connections);
     let mut incoming = match tls {
         None => Incoming::Plain(tcp),
         Some(config) => Incoming::Tls(TlsListener::new(
@@ -330,6 +362,7 @@ pub(crate) async fn serve(
             config,
             crate::tls_listener::HANDSHAKE_TIMEOUT,
             crate::tls_listener::MAX_HANDSHAKES,
+            Arc::clone(&places),
         )),
     };
     tracing::debug!(
@@ -337,25 +370,14 @@ pub(crate) async fn serve(
         door.listener,
         door.connections
     );
-    let places = Places::new(door.connections);
     let (stopping, stopped) = tokio::sync::watch::channel(false);
     // Closes when the last connection's task has ended.
     let (open, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
     tokio::pin!(stop);
     loop {
-        let (io, peer, client) = tokio::select! {
-            accepted = incoming.accept(door.listener) => accepted,
+        let (io, peer, client, place) = tokio::select! {
+            accepted = incoming.accept(door.listener, &places) => accepted,
             () = stop.as_mut() => break,
-        };
-        let Some(place) = places.take(peer.ip()) else {
-            note(door.listener, Reason::Full);
-            tracing::debug!(
-                "{:?} listener: {peer} closed, no place is free for it: there are {}, \
-                 half of them for one address",
-                door.listener,
-                door.connections
-            );
-            continue;
         };
         let held = Held {
             io,
@@ -590,6 +612,42 @@ mod tests {
         assert!(closed("full") > before, "it is counted");
         drop(holder);
         served_in_the_end(addr).await
+    }
+
+    /// SECURITY. A TLS handshake in progress is one of the listener's
+    /// connections, so handshakes do not take files beside its share: with
+    /// two places and two clients that never speak, a third is closed while
+    /// they are still waited for.
+    #[tokio::test]
+    async fn a_tls_handshake_takes_one_of_the_places() -> Result<(), TestError> {
+        let pki = crate::tls_files::tls_pki::test_pki("handshake-places")?;
+        let config = crate::tls_files::server_config_with_clients(
+            std::path::Path::new(&pki.cert),
+            std::path::Path::new(&pki.key),
+            "API TLS",
+            crate::cli::API_TLS_FLAGS,
+            Vec::new(),
+            None,
+        )?;
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = tcp.local_addr()?;
+        let door = Door {
+            listener: Listener::Api,
+            ..door(2)
+        };
+        let served = serve(door, tcp, Some(config), answers(), std::future::pending());
+        let serving = tokio::spawn(served);
+
+        // Taken in the order they were made.
+        let _first = TcpStream::connect(addr).await?;
+        let mut second = TcpStream::connect(addr).await?;
+        let mut third = TcpStream::connect(addr).await?;
+        assert_eq!(to_the_end(&mut third).await?, "", "closed unanswered");
+        let mut byte = [0u8; 1];
+        let kept = tokio::time::timeout(Duration::from_millis(200), second.read(&mut byte)).await;
+        assert!(kept.is_err(), "the second is still waited for: {kept:?}");
+        serving.abort();
+        Ok(())
     }
 
     /// One host gets half of the places and no more, however it writes its

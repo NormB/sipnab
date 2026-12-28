@@ -45,8 +45,10 @@
 //!    it unconditionally. So the rendered bytes are hashed and compared with
 //!    what was last announced, and identical content sends nothing.
 //!
-//! The render only runs when step 1 says something moved, which is what makes
-//! step 2 affordable. [`Watcher::tick`] takes the render as a closure so that
+//! The render only runs when step 1 says something moved, and at most once per
+//! [`DEBOUNCE`] window. On a busy capture step 1 says so at every look, so the
+//! window is what makes step 2 affordable there. [`Watcher::tick`] takes the
+//! render as a closure so that
 //! ordering is a property of the type rather than a convention a caller can
 //! forget — and so a test can prove the closure was never called.
 //!
@@ -60,6 +62,7 @@
 //! content as it then stands.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
@@ -106,6 +109,15 @@ pub const POLL: Duration = Duration::from_millis(100);
 /// process would notice.
 pub const MAX_SUBSCRIPTIONS: usize = 16;
 
+/// Most resources all connections of one server may subscribe to at once.
+///
+/// [`MAX_SUBSCRIPTIONS`] is per connection, and one client can open many MCP
+/// sessions over HTTP. The watchers of one resource share its render, but
+/// each of these can name a resource of its own, so the total is what bounds
+/// the renders in a [`DEBOUNCE`] window. Sixteen connections at their own
+/// ceiling reach it.
+pub const MAX_SERVER_SUBSCRIPTIONS: usize = 16 * MAX_SUBSCRIPTIONS;
+
 /// 64-bit FNV-1a over `bytes`.
 ///
 /// Written out rather than reached for because the requirement is narrow and
@@ -128,6 +140,22 @@ pub fn digest(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// What a resource held when it was last read for its watchers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rendered {
+    /// Store revision taken BEFORE the content was read, so a change that
+    /// lands during the read is looked at again rather than lost.
+    pub generation: u64,
+    /// [`digest`] of the content.
+    pub digest: u64,
+}
+
+/// The renders of the last [`DEBOUNCE`] window by URI, for every connection
+/// of one server: up to [`MAX_SERVER_SUBSCRIPTIONS`] clients can watch the
+/// same list, and each of them reading all of it would cost that many passes
+/// over the store a second.
+type SharedRenders = parking_lot::Mutex<HashMap<String, (Instant, Rendered)>>;
+
 /// What one watcher tick concluded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tick {
@@ -140,8 +168,9 @@ pub enum Tick {
     /// The store moved but the rendered content is byte-identical to what was
     /// last announced. Nothing is owed.
     SameContent,
-    /// The content differs, and [`DEBOUNCE`] has not elapsed since the last
-    /// notification. Held, not dropped: the next tick past the window sends it.
+    /// The store moved, and [`DEBOUNCE`] has not elapsed since the content was
+    /// last rendered, so nothing was. Held, not dropped: the next tick past the
+    /// window renders and sends it.
     Debounced,
     /// Send `notifications/resources/updated` for this URI now.
     Notify,
@@ -152,6 +181,12 @@ pub enum Tick {
 pub enum Refusal {
     /// This connection is already watching [`MAX_SUBSCRIPTIONS`] resources.
     TooMany {
+        /// The ceiling that was reached.
+        limit: usize,
+    },
+    /// All connections together already watch [`MAX_SERVER_SUBSCRIPTIONS`]
+    /// resources.
+    ServerFull {
         /// The ceiling that was reached.
         limit: usize,
     },
@@ -166,24 +201,56 @@ impl Refusal {
                 "this connection already holds the maximum of {limit} resource \
                  subscriptions; unsubscribe from one before subscribing to another"
             ),
+            Self::ServerFull { limit } => format!(
+                "this server already holds the maximum of {limit} resource \
+                 subscriptions over all connections; close a session that no \
+                 longer needs its own, or ask with tail_dialogs instead"
+            ),
         }
     }
 }
 
+/// One of the server's [`MAX_SERVER_SUBSCRIPTIONS`] places, given back when
+/// the subscription that holds it is dropped: by an unsubscribe, or with the
+/// connection's whole registry.
+#[derive(Debug)]
+struct Place(Arc<AtomicUsize>);
+
+impl Place {
+    /// Take a place, or `None` when the server has none left.
+    fn take(watching: &Arc<AtomicUsize>) -> Option<Self> {
+        watching
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
+                (held < MAX_SERVER_SUBSCRIPTIONS).then_some(held + 1)
+            })
+            .ok()
+            .map(|_| Self(Arc::clone(watching)))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// What is remembered about one watched URI.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 struct Watched {
     /// Store revision at the last look. An unchanged value means the content
     /// cannot have changed, so nothing is rendered.
     generation: u64,
     /// Digest of the content the client was last told about.
     announced: u64,
-    /// When that notification went out, or when the subscription was made.
+    /// When the content was last rendered: for a notification, to find that
+    /// nothing differed, or for the subscription itself.
     ///
     /// The window starts at subscribe rather than at the first change, so a
     /// burst that begins the instant a client subscribes is collapsed like any
     /// other burst.
-    announced_at: Instant,
+    rendered_at: Instant,
+    /// This subscription's place in the server's total.
+    _place: Place,
 }
 
 /// One connection's resource subscriptions.
@@ -194,6 +261,11 @@ struct Watched {
 pub struct Subscriptions {
     /// Watched URIs and their last-announced state.
     inner: Arc<parking_lot::Mutex<HashMap<String, Watched>>>,
+    /// Subscriptions held over ALL connections of this server. Every clone
+    /// shares this count and `renders`, and nothing else.
+    watching: Arc<AtomicUsize>,
+    /// What the resources held at their last read, over ALL connections.
+    renders: Arc<SharedRenders>,
 }
 
 impl Clone for Subscriptions {
@@ -210,8 +282,15 @@ impl Clone for Subscriptions {
     /// connection owns its registry outright, so when the connection's
     /// `SipnabMcp` drops, the registry drops, and every [`Watcher`] holding a
     /// weak handle to it reports [`Tick::Gone`] on its next tick.
+    ///
+    /// The count behind [`MAX_SERVER_SUBSCRIPTIONS`] and the last renders are
+    /// shared, because they bound the server and not one connection.
     fn clone(&self) -> Self {
-        Self::new()
+        Self {
+            inner: Arc::default(),
+            watching: Arc::clone(&self.watching),
+            renders: Arc::clone(&self.renders),
+        }
     }
 }
 
@@ -226,8 +305,38 @@ impl Subscriptions {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(parking_lot::Mutex::new(HashMap::new())),
+            inner: Arc::default(),
+            watching: Arc::default(),
+            renders: Arc::default(),
         }
+    }
+
+    /// What `uri` holds: read by `render`, or what any connection of this
+    /// server read less than a [`DEBOUNCE`] window before `now`.
+    ///
+    /// An answer from the window keeps the generation it was read at, so a
+    /// watcher that takes it sees the store as moved at its next look and
+    /// reads again. A change can then reach that client one window later than
+    /// its own read would have told it, and is never lost.
+    ///
+    /// The lock is held across `render`, so two threads cannot both read one
+    /// URI. `render` must not come back to this registry.
+    pub fn shared_render(
+        &self,
+        uri: &str,
+        now: Instant,
+        render: impl FnOnce() -> Rendered,
+    ) -> Rendered {
+        let mut renders = self.renders.lock();
+        // What is older than the window is of no use to anyone, and dropping
+        // it here is what keeps the map as small as the reads of one window.
+        renders.retain(|_, (at, _)| now.duration_since(*at) < DEBOUNCE);
+        if let Some((_, rendered)) = renders.get(uri) {
+            return *rendered;
+        }
+        let rendered = render();
+        renders.insert(uri.to_string(), (now, rendered));
+        rendered
     }
 
     /// How many resources this connection is watching.
@@ -250,9 +359,10 @@ impl Subscriptions {
 
     /// Start watching `uri` from the state it is in right now.
     ///
-    /// `generation` and `digest` describe the CURRENT content, so a
-    /// subscription never fires for data the client could already have read at
-    /// the moment it subscribed.
+    /// `rendered` describes the content at that moment. When it comes from
+    /// another client's read ([`Self::shared_render`]) it can be up to a
+    /// [`DEBOUNCE`] window old, and the client may be told once of a change it
+    /// could already have read.
     ///
     /// Returns `true` when a watcher must be started, and `false` when this
     /// connection was already subscribed. MCP makes `resources/subscribe`
@@ -272,15 +382,11 @@ impl Subscriptions {
     ///
     /// # Errors
     ///
-    /// [`Refusal::TooMany`] past [`MAX_SUBSCRIPTIONS`]. Re-subscribing to a
-    /// URI already held is never refused, because it adds nothing to count.
-    pub fn add(
-        &self,
-        uri: &str,
-        generation: u64,
-        digest: u64,
-        now: Instant,
-    ) -> Result<bool, Refusal> {
+    /// [`Refusal::TooMany`] past [`MAX_SUBSCRIPTIONS`], and
+    /// [`Refusal::ServerFull`] past [`MAX_SERVER_SUBSCRIPTIONS`].
+    /// Re-subscribing to a URI already held is never refused, because it adds
+    /// nothing to count.
+    pub fn add(&self, uri: &str, rendered: Rendered, now: Instant) -> Result<bool, Refusal> {
         let mut held = self.inner.lock();
         if held.contains_key(uri) {
             return Ok(false);
@@ -290,12 +396,16 @@ impl Subscriptions {
                 limit: MAX_SUBSCRIPTIONS,
             });
         }
+        let place = Place::take(&self.watching).ok_or(Refusal::ServerFull {
+            limit: MAX_SERVER_SUBSCRIPTIONS,
+        })?;
         held.insert(
             uri.to_string(),
             Watched {
-                generation,
-                announced: digest,
-                announced_at: now,
+                generation: rendered.generation,
+                announced: rendered.digest,
+                rendered_at: now,
+                _place: place,
             },
         );
         Ok(true)
@@ -343,14 +453,16 @@ impl Watcher {
     /// Decide what this tick owes the client, recording the decision.
     ///
     /// `generation` is the cheap test — an unchanged store cannot have changed
-    /// content — and `render` is only called when it moved. That ordering is
+    /// content — and `render` is only called when it moved and the last render
+    /// is a [`DEBOUNCE`] window old. That ordering is
     /// the whole cost model of this feature, so it is enforced by the
     /// signature: a caller cannot render first by accident.
     ///
-    /// On [`Tick::Notify`] the new digest and `now` are recorded, which is what
-    /// opens the next [`DEBOUNCE`] window. On [`Tick::Debounced`] NOTHING is
-    /// recorded — not even the generation — so the held change is retried on
-    /// the next tick rather than lost.
+    /// Every render records `now`, which is what opens the next [`DEBOUNCE`]
+    /// window, and the generation the render was made at, which is older than
+    /// `generation` when another client's render answered. On
+    /// [`Tick::Debounced`] NOTHING is recorded — not even the generation — so
+    /// the held change is retried on the next tick rather than lost.
     ///
     /// # What the lock covers, and the straggler it does not prevent
     ///
@@ -366,7 +478,7 @@ impl Watcher {
     /// client then receives one straggler for a subscription it has canceled.
     /// That is inherent to a message already on its way rather than a race
     /// worth locking against, and MCP has no rule a late notification breaks.
-    pub fn tick(&self, generation: u64, now: Instant, render: impl FnOnce() -> u64) -> Tick {
+    pub fn tick(&self, generation: u64, now: Instant, render: impl FnOnce() -> Rendered) -> Tick {
         let Some(inner) = self.inner.upgrade() else {
             return Tick::Gone;
         };
@@ -377,21 +489,22 @@ impl Watcher {
         if state.generation == generation {
             return Tick::Unchanged;
         }
-        let digest = render();
-        if digest == state.announced {
-            // The store moved and the answer did not: `get_mut` bumps the
-            // generation on a miss, and `compact_idle` bumps it whether or not
-            // it evicted anything. Record the generation so the same
-            // non-change is not rendered twice.
-            state.generation = generation;
-            return Tick::SameContent;
-        }
-        if now.duration_since(state.announced_at) < DEBOUNCE {
+        // Before the render, never after it: a busy capture moves the
+        // generation between every two looks, and a render thrown away here
+        // would scan the store ten times per window.
+        if now.duration_since(state.rendered_at) < DEBOUNCE {
             return Tick::Debounced;
         }
-        state.generation = generation;
-        state.announced = digest;
-        state.announced_at = now;
+        let rendered = render();
+        state.generation = rendered.generation;
+        state.rendered_at = now;
+        if rendered.digest == state.announced {
+            // The store moved and the answer did not: `get_mut` bumps the
+            // generation on a miss, and `compact_idle` bumps it whether or not
+            // it evicted anything.
+            return Tick::SameContent;
+        }
+        state.announced = rendered.digest;
         Tick::Notify
     }
 }
@@ -402,6 +515,91 @@ mod tests {
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
+
+    /// A render at store revision `generation` with the digest `digest`.
+    fn read(generation: u64, digest: u64) -> Rendered {
+        Rendered { generation, digest }
+    }
+
+    /// All clients that watch one URI share one read a window, and a change
+    /// that the shared read did not hold still reaches each of them.
+    #[test]
+    fn watchers_of_one_uri_share_one_render_a_window() -> Result<(), TestError> {
+        const URI: &str = "sipnab://live/dialogs";
+        let server = Subscriptions::new();
+        let t = Instant::now();
+        let connections: Vec<_> = (0..20).map(|_| server.clone()).collect();
+        for connection in &connections {
+            connection
+                .add(URI, read(0, 0), t)
+                .map_err(|e| format!("subscribe: {e:?}"))?;
+        }
+        // The store moves with every look and stops just after the second
+        // shared read, with a change that this read did not hold.
+        const LAST: u32 = 2_005;
+        let mut renders = 0_u64;
+        let mut last_told = vec![0_u64; connections.len()];
+        for look in 1..=60_u32 {
+            for (client, connection) in (0_u32..).zip(&connections) {
+                let now = t + POLL * look + Duration::from_millis(1) * client;
+                let revision = u64::from((look * 100 + client).min(LAST));
+                let mut seen = 0;
+                let tick = connection.watcher(URI).tick(revision, now, || {
+                    let rendered = connection.shared_render(URI, now, || {
+                        renders += 1;
+                        read(revision, revision)
+                    });
+                    seen = rendered.digest;
+                    rendered
+                });
+                if tick == Tick::Notify {
+                    last_told[usize::try_from(client)?] = seen;
+                }
+            }
+        }
+        assert_eq!(
+            renders, 3,
+            "one read a window for 20 clients, and none for a store at rest"
+        );
+        assert!(
+            last_told.iter().all(|&told| told == u64::from(LAST)),
+            "every client is told of the last change: {last_told:?}"
+        );
+        Ok(())
+    }
+
+    /// A render answers for its own URI only, and only inside its window.
+    #[test]
+    fn a_shared_render_is_for_one_uri_and_one_window() {
+        let subs = Subscriptions::new();
+        let t = Instant::now();
+        assert_eq!(
+            subs.shared_render("a", t, || read(1, 10)),
+            read(1, 10),
+            "the first answer for a URI is read"
+        );
+        assert_eq!(
+            subs.shared_render("b", t, || read(1, 20)),
+            read(1, 20),
+            "another URI is read for itself"
+        );
+        let inside = t + DEBOUNCE - Duration::from_millis(1);
+        assert_eq!(
+            subs.shared_render("a", inside, || read(2, 11)),
+            read(1, 10),
+            "inside the window the first answer is shared"
+        );
+        assert_eq!(
+            subs.shared_render("a", t + DEBOUNCE, || read(3, 12)),
+            read(3, 12),
+            "after the window the URI is read again"
+        );
+        assert_eq!(
+            subs.renders.lock().len(),
+            1,
+            "a render past its window is dropped, so the map cannot grow"
+        );
+    }
 
     /// A digest that ignores its input would make every change invisible.
     #[test]
@@ -438,7 +636,7 @@ mod tests {
     #[test]
     fn a_clone_starts_with_no_subscriptions() -> Result<(), TestError> {
         let subs = Subscriptions::new();
-        subs.add("sipnab://live/dialogs", 1, 7, Instant::now())
+        subs.add("sipnab://live/dialogs", read(1, 7), Instant::now())
             .map_err(|e| format!("first subscription fits: {e:?}"))?;
         assert_eq!(subs.len(), 1);
 
@@ -456,7 +654,7 @@ mod tests {
     #[test]
     fn one_connection_cannot_unsubscribe_another() -> Result<(), TestError> {
         let a = Subscriptions::new();
-        a.add("sipnab://live/dialogs", 1, 7, Instant::now())
+        a.add("sipnab://live/dialogs", read(1, 7), Instant::now())
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let b = a.clone();
         assert!(!b.remove("sipnab://live/dialogs"));
@@ -472,9 +670,9 @@ mod tests {
     fn a_repeated_subscribe_does_not_start_a_second_watcher() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        assert_eq!(subs.add("sipnab://live/dialogs", 1, 7, t), Ok(true));
+        assert_eq!(subs.add("sipnab://live/dialogs", read(1, 7), t), Ok(true));
         assert_eq!(
-            subs.add("sipnab://live/dialogs", 1, 7, t),
+            subs.add("sipnab://live/dialogs", read(1, 7), t),
             Ok(false),
             "each repeat would spawn another task waking every DEBOUNCE and \
              rendering the resource, for the life of the connection, with \
@@ -490,11 +688,11 @@ mod tests {
         let subs = Subscriptions::new();
         let t = Instant::now();
         for i in 0..MAX_SUBSCRIPTIONS {
-            subs.add(&format!("sipnab://live/dialogs/{i}"), 1, 7, t)
+            subs.add(&format!("sipnab://live/dialogs/{i}"), read(1, 7), t)
                 .map_err(|e| format!("inside the ceiling: {e:?}"))?;
         }
         assert_eq!(
-            subs.add("sipnab://live/dialogs/one-too-many", 1, 7, t),
+            subs.add("sipnab://live/dialogs/one-too-many", read(1, 7), t),
             Err(Refusal::TooMany {
                 limit: MAX_SUBSCRIPTIONS
             }),
@@ -512,12 +710,12 @@ mod tests {
     fn an_unchanged_store_is_never_rendered() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 9, 7, t)
+        subs.add("sipnab://live/dialogs", read(9, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let mut rendered = false;
         let tick = subs.watcher("sipnab://live/dialogs").tick(9, t, || {
             rendered = true;
-            7
+            read(9, 7)
         });
         assert_eq!(tick, Tick::Unchanged);
         assert!(
@@ -532,11 +730,11 @@ mod tests {
     fn a_generation_bump_with_identical_content_sends_nothing() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 9, 7, t)
+        subs.add("sipnab://live/dialogs", read(9, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         assert_eq!(
             subs.watcher("sipnab://live/dialogs")
-                .tick(10, t + DEBOUNCE * 2, || 7),
+                .tick(10, t + DEBOUNCE * 2, || read(10, 7)),
             Tick::SameContent,
             "DialogStore::get_mut bumps the generation on a MISS; notifying on \
              that would wake a client for nothing"
@@ -549,13 +747,13 @@ mod tests {
     fn a_change_past_the_window_notifies_once() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 9, 7, t)
+        subs.add("sipnab://live/dialogs", read(9, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let w = subs.watcher("sipnab://live/dialogs");
         let later = t + DEBOUNCE + Duration::from_millis(1);
-        assert_eq!(w.tick(10, later, || 42), Tick::Notify);
+        assert_eq!(w.tick(10, later, || read(10, 42)), Tick::Notify);
         assert_eq!(
-            w.tick(10, later + Duration::from_millis(1), || 42),
+            w.tick(10, later + Duration::from_millis(1), || read(10, 42)),
             Tick::Unchanged,
             "the same change must not be announced twice"
         );
@@ -567,7 +765,7 @@ mod tests {
     fn a_burst_inside_the_window_collapses_to_one_notification() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 0, 7, t)
+        subs.add("sipnab://live/dialogs", read(0, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let w = subs.watcher("sipnab://live/dialogs");
 
@@ -575,7 +773,7 @@ mod tests {
         let mut notifications = 0;
         for i in 1..=20_u64 {
             let at = t + Duration::from_millis(i * 40);
-            if w.tick(i, at, || 1000 + i) == Tick::Notify {
+            if w.tick(i, at, || read(i, 1000 + i)) == Tick::Notify {
                 notifications += 1;
             }
         }
@@ -586,11 +784,87 @@ mod tests {
 
         // Past the window the accumulated change is announced, once.
         let past = t + DEBOUNCE + Duration::from_millis(1);
-        assert_eq!(w.tick(21, past, || 9999), Tick::Notify);
+        assert_eq!(w.tick(21, past, || read(21, 9999)), Tick::Notify);
         assert_eq!(
-            w.tick(21, past + Duration::from_millis(1), || 9999),
+            w.tick(21, past + Duration::from_millis(1), || read(21, 9999)),
             Tick::Unchanged,
             "the burst must produce one notification, not one per mutation"
+        );
+        Ok(())
+    }
+
+    /// A store that changes at every look is rendered once per window, whether
+    /// or not the content differs.
+    #[test]
+    fn watcher_renders_at_most_once_per_debounce_window() -> Result<(), TestError> {
+        for same_content in [false, true] {
+            let subs = Subscriptions::new();
+            let t = Instant::now();
+            subs.add("sipnab://live/dialogs", read(0, 7), t)
+                .map_err(|e| format!("subscribe: {e:?}"))?;
+            let w = subs.watcher("sipnab://live/dialogs");
+            let mut renders = 0;
+            // Five windows, looked at as often as the server looks.
+            for look in 1..=50_u32 {
+                w.tick(u64::from(look), t + POLL * look, || {
+                    renders += 1;
+                    let content = if same_content { 7 } else { 1000 + renders };
+                    read(u64::from(look), content)
+                });
+            }
+            assert_eq!(
+                renders, 5,
+                "five windows, same content {same_content}: each further render is a \
+                 scan of the whole store for an answer nobody gets"
+            );
+        }
+        Ok(())
+    }
+
+    /// The server's total is one count over every connection, and a place is
+    /// given back by an unsubscribe and by a connection that goes away.
+    #[test]
+    fn the_server_ceiling_counts_every_connection() -> Result<(), TestError> {
+        let server = Subscriptions::new();
+        let t = Instant::now();
+        let mut connections = Vec::new();
+        for _ in 0..MAX_SERVER_SUBSCRIPTIONS / MAX_SUBSCRIPTIONS {
+            let connection = server.clone();
+            for i in 0..MAX_SUBSCRIPTIONS {
+                connection
+                    .add(&format!("sipnab://live/dialogs/{i}"), read(1, 7), t)
+                    .map_err(|e| format!("inside the ceiling: {e:?}"))?;
+            }
+            connections.push(connection);
+        }
+        let late = server.clone();
+        let full = Err(Refusal::ServerFull {
+            limit: MAX_SERVER_SUBSCRIPTIONS,
+        });
+        assert_eq!(
+            late.add("sipnab://live/dialogs", read(1, 7), t),
+            full.clone(),
+            "a new connection must not get around the server's ceiling"
+        );
+        assert!(
+            connections[0].remove("sipnab://live/dialogs/0"),
+            "the first connection watches it"
+        );
+        assert_eq!(
+            late.add("sipnab://live/dialogs", read(1, 7), t),
+            Ok(true),
+            "an unsubscribe gives its place back"
+        );
+        assert_eq!(
+            late.add("sipnab://live/dialogs/x", read(1, 7), t),
+            full,
+            "one place came back, not two"
+        );
+        connections.pop();
+        assert_eq!(
+            late.add("sipnab://live/dialogs/x", read(1, 7), t),
+            Ok(true),
+            "a connection that goes away gives its places back"
         );
         Ok(())
     }
@@ -604,15 +878,15 @@ mod tests {
     fn a_debounced_change_is_retried_rather_than_lost() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 1, 7, t)
+        subs.add("sipnab://live/dialogs", read(1, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let w = subs.watcher("sipnab://live/dialogs");
         assert_eq!(
-            w.tick(2, t + Duration::from_millis(10), || 42),
+            w.tick(2, t + Duration::from_millis(10), || read(2, 42)),
             Tick::Debounced
         );
         assert_eq!(
-            w.tick(2, t + DEBOUNCE + Duration::from_millis(10), || 42),
+            w.tick(2, t + DEBOUNCE + Duration::from_millis(10), || read(2, 42)),
             Tick::Notify,
             "a change suppressed by the window must still reach the client"
         );
@@ -624,12 +898,12 @@ mod tests {
     fn an_unsubscribed_uri_notifies_nothing() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 1, 7, t)
+        subs.add("sipnab://live/dialogs", read(1, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let w = subs.watcher("sipnab://live/dialogs");
         assert!(subs.remove("sipnab://live/dialogs"));
         assert_eq!(
-            w.tick(2, t + DEBOUNCE * 5, || 42),
+            w.tick(2, t + DEBOUNCE * 5, || read(2, 42)),
             Tick::Gone,
             "an unsubscribed URI must not produce another notification"
         );
@@ -652,12 +926,12 @@ mod tests {
     fn a_watcher_stops_when_its_connection_is_dropped() -> Result<(), TestError> {
         let subs = Subscriptions::new();
         let t = Instant::now();
-        subs.add("sipnab://live/dialogs", 1, 7, t)
+        subs.add("sipnab://live/dialogs", read(1, 7), t)
             .map_err(|e| format!("subscribe: {e:?}"))?;
         let w = subs.watcher("sipnab://live/dialogs");
         drop(subs);
         assert_eq!(
-            w.tick(2, t + DEBOUNCE * 5, || 42),
+            w.tick(2, t + DEBOUNCE * 5, || read(2, 42)),
             Tick::Gone,
             "a watcher must not outlive the connection that asked for it"
         );

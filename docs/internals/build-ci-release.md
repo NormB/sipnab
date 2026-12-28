@@ -84,26 +84,28 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-six workflows
+## The twenty-eight workflows
 
 [What runs when](#what-runs-when) says which of them start for a change, for a merge and at night.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on a release pull request and on no other, nightly, where they are the only jobs but on Sundays, on a manual run, and on a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved). See [The macOS jobs](#the-macos-jobs). |
+| `ci.yml` | push to main, PR, weekly cron (Sundays 00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The Sunday run starts `check` and `test` alone, which save main's cargo caches. Nothing in it runs on macOS: see [The macOS tests](#the-macos-tests). |
+| `macos.yml` | nightly cron (00:52 UTC), manual, and called by `release.yml` after it published the Linux files | The macOS tests on GitHub's runners. No pull request, merge or tag waits for them; a red night opens an issue. See [The macOS tests](#the-macos-tests). |
 | `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), weekly cron (Sundays 01:37 UTC), manual | Tier 2 of CI: the feature matrix and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
 | `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
 | `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](testing.md#kani-proofs) and [Miri](testing.md#miri). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on a push to `main` that changes it or a file it reads | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
 | `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule and on a manual run. Line coverage and the benchmarks run on the schedule too, because an ordinary pull request does not run them. Not required by `ci-success`. |
+| `links.yml` | nightly cron (06:41 UTC), manual | Asks every outside link of the docs and the site, up to three times, ten minutes apart. A link that never answered opens the issue "Outside links that do not answer". No pull request and no tag waits for it. See [The prose gates](#the-prose-gates). |
 | `codeql.yml` | push to main, PR, nightly cron (02:34 UTC), manual | GitHub's static analysis. The nightly run keeps main's list of alerts current. |
 | `fuzz.yml` | weekly cron (Mondays 05:17 UTC), manual, and a PR that changes a target or a parser it reads | Coverage-guided `cargo-fuzz` runs; crash reproducers upload as artifacts. A pull request runs one job, every target for 20 seconds. |
 | `clusterfuzzlite.yml` | daily (batch 02:23 UTC, pruning 05:23 UTC), weekly (coverage Sundays 06:23 UTC) + manual | Continuous fuzzing with a corpus that survives between runs, which `fuzz.yml` cannot do: batch fuzzing grows it, pruning keeps it minimal, and the coverage job reports which code it reaches. Builds in the OSS-Fuzz Rust builder image from `.clusterfuzzlite/`, which compiles the targets the way ClusterFuzzLite runs them. No pull-request fuzzing: without continuous builds on every push it would report pre-existing crashes as though the change introduced them. |
-| `docker.yml` | push to main, `v*` tags, pull requests that change the Dockerfile, the workflow or the files its `paths:` list names | Builds the image natively on an amd64 and an arm64 runner, smoke-tests and scans each, pushes each by digest, and joins them into one manifest list on GHCR with sigstore provenance. `latest` moves only on a release tag, and `edge` follows main. Each tag has one writing trigger: the tag push writes the version tags and `latest`, the push to main writes `edge` and `sha-<commit>`, and the `manifest` job reads its list back by the run's own tag (`sha-<commit>` on main, the full version on a tag). On a pull request it logs in nowhere and pushes nothing to GHCR: each leg hands its image to the `manifest` job, which assembles and checks the list in a registry it starts on localhost. |
+| `docker.yml` | push to main, `v*` tags, pull requests that change the Dockerfile, the workflow or the files its `paths:` list names | Builds the image natively on an amd64 and an arm64 runner, smoke-tests and scans each, pushes each by digest, and joins them into one manifest list on GHCR with sigstore provenance. `latest` moves only on a release tag, and `edge` follows main. Each tag has one writing trigger: the tag push writes the version tags and `latest`, the push to main writes `edge` and `sha-<commit>`, and the `manifest` job reads its list back by the run's own tag (`sha-<commit>` on main, the full version on a tag). On a tag it publishes the image that the release pull request built, scanned and tested, and builds one only when there is none. On a pull request it logs in nowhere and pushes nothing to GHCR: each leg hands its image to the `manifest` job, which assembles and checks the list in a registry it starts on localhost. |
 | `pages.yml` | push to main (path-filtered) | Builds and deploys the Zola website, with the homepage test count taken from CI's run of the same commit. |
 | `scorecard.yml` | push to main, weekly cron (Mondays 07:20 UTC), branch-protection change | OpenSSF Scorecard posture analysis → Security tab. Report-only. |
 | `wiki-sync.yml` | push to main (path-filtered) | Regenerates the wiki from `docs/` via [`scripts/build-wiki.py`](../../scripts/build-wiki.py). |
-| `release.yml` | `v*` tags | The release. See below. |
+| `release.yml` | `v*` tags, a release pull request, manual | Builds the release files on the release pull request, and publishes them from the tag. An ordinary pull request's run skips every job. See [Built once](#built-once). |
 | `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a PR or a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
 | `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a PR or a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
 | `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a PR or a push to `main` that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a change of its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
@@ -112,10 +114,10 @@ That is exactly why CI has a feature matrix.
 | `contract.yml` | PR | Advisory: compares the pull request's REST API, report schemas and `tests/contract/` snapshots with the newest release tag (`scripts/contract-diff.py --against`), and fails on a breaking change. Branch protection does not require it. See [Check what a release keeps compatible](../stability.md). |
 | `pr-closed.yml` | PR closed or merged | Ends the `CI` run of a closed pull request. `ci.yml` groups a pull request's runs as `ci-CI-<number>`; this workflow enters that group with `cancel-in-progress`, so GitHub cancels the run still in progress. Before it, a closed pull request's run went on to its end and held the self-hosted runners other pull requests waited for. It checks out nothing, calls no action and asks for no permission. A merge also sends `closed`; GitHub creates the run and marks its job skipped (`merged == false`), since a merged pull request's run is already over. GitHub's documentation has not stated whether a skipped job's run still enters the group; the group names only the pull request's number, so it is never main's group `ci-CI-refs/heads/main`. Limit: GitHub runs no `pull_request` workflow for a pull request with a merge conflict, so closing such a pull request leaves its run going. [`scripts/tests/test_ci_cancel_on_close.py`](../../scripts/tests/test_ci_cancel_on_close.py) holds the two group names together. |
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
-| `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
-| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
-| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
-| `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
+| `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. A release pull request measures the ratio to the last release alone, on a hosted runner (`release.yml`). See [The speed of a release](#the-speed-of-a-release). |
+| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Not on a release pull request, where `release.yml` builds and measures the same binary. Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
+| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, on two runners at once, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
+| `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full`, `macOS` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
 ### What runs when
 
@@ -125,13 +127,14 @@ Until 0.6.1 a merge started every workflow again on the tree the pull request ha
 | When | What runs | Jobs |
 |---|---|---|
 | A pull request | `ci.yml`, `ci-extended.yml`, `quality.yml`, `codeql.yml`, `osv-scanner.yml`, `contract.yml`, `pr-text.yml` | 32, and 2 more when `src/` or the manifests change (`binary-size.yml`, `reproducible.yml`) |
-| A pull request from `release/<version>` | The same, with macOS (`ci.yml`), `ci-full.yml` and the benchmarks | 8 more |
+| A pull request from `release/<version>` | The same, with `ci-full.yml`, the benchmarks, the image (`docker.yml`) and the release builds with their scan and speed test (`release.yml`), without `binary-size.yml` | 20 more, one of them on macOS |
 | A pull request that changes what a heavy check reads | `proofs.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml` or the smoke job of `fuzz.yml`, each by its own `paths:` list | 1 or 2 each |
 | A merge whose tree the pull request proved | One `main-proof` job for each of `ci.yml`, `ci-extended.yml`, `ci-full.yml`, `quality.yml` and `codeql.yml`, and what belongs to `main`: the edge image, the site, the wiki, Scorecard and OSV-Scanner | 15, before 48 |
 | Any other push to `main` | Everything, as before | 51 |
-| Every night | macOS (`ci.yml`), tier 3 (`ci-full.yml`), `codeql.yml`, `proofs.yml`, `bench.yml`, `cert-expiry.yml`, ClusterFuzzLite | 16 |
+| Every night | macOS (`macos.yml`), tier 3 (`ci-full.yml`), `codeql.yml`, `proofs.yml`, `bench.yml`, `cert-expiry.yml`, the outside links (`links.yml`), ClusterFuzzLite | 18 |
 | Once a week | `fuzz.yml`, `sanitizers.yml`, `memcheck.yml`, `mutants.yml`, `reproducible.yml`, `binary-size.yml`, `osv-scanner.yml`, Scorecard, coverage and benchmarks (`quality.yml`), and the Linux jobs that fill the caches (`ci.yml` and `ci-extended.yml`, Sundays) | |
-| A `v*` tag | `release.yml` and `docker.yml` | 10 and 3 |
+| A `v*` tag whose release pull request built the files | `release.yml` and `docker.yml` | 5 and 2; 4 more when GitHub has to run the macOS tests |
+| Any other `v*` tag | The same, with the builds | 13 and 4 |
 
 - A red scheduled run blocks the next release. See [Scheduled workflows](#scheduled-workflows).
 - Start a heavy check by hand with `gh workflow run <file> --ref <branch>`.
@@ -165,7 +168,7 @@ Everything else runs the whole workflow:
 The run of a workflow on the head speaks for that workflow alone.
 So `ci-full.yml` runs on `main` after a pull request whose branch is not `release/<version>`, which skipped it, and the others need not.
 
-A release pull request runs all but line coverage. Any other also leaves out macOS, the benchmarks and tier 3.
+A release pull request runs all but line coverage and the macOS tests. Any other also leaves out the benchmarks, tier 3 and the release builds.
 Those run at night or once a week, and [`test_main_push_proof_workflows.py`](../../scripts/tests/test_main_push_proof_workflows.py) refuses a job that a proven push skips and nothing else runs.
 
 So some faults show later than they did when every merge ran everything:
@@ -173,7 +176,7 @@ So some faults show later than they did when every merge ran everything:
 | What | Found |
 |---|---|
 | A fault only Kani or Miri sees, in a file outside the `paths:` list of `proofs.yml` | The next night |
-| A macOS fault of an ordinary pull request | The next night, or on the release pull request |
+| A macOS fault | The next night, or on a Mac of the maintainer before the release pull request, or before the macOS files of a release |
 | Line coverage below its floor | Up to a week later |
 | A benchmark that no longer runs | Up to a week later, or on the release pull request |
 
@@ -366,6 +369,14 @@ That is the whole argument for it being a script.
   - once over the Markdown
   - once over the site Zola builds from it
 
+  [`scripts/dead-links.py`](../../scripts/dead-links.py) judges what failed. These fail the job:
+  - a link to a file, or to a page of the site under test, that does not resolve
+  - an address that answers 404 or 410, on our own site too
+  - a host name that does not exist
+
+  Any other failure is a warning, such as a timeout, a 5xx, a 403 or a refused connection: it says nothing of the change.
+  `links.yml` asks those hosts again every night.
+
 The built-site pass matters.
 
 - It is the only place the generated pages get checked.
@@ -508,19 +519,29 @@ Which workflows and which runs:
   A run on another branch, manual or not, does not count.
 - A scheduled workflow with a job that an ordinary pull request does not run also has its push runs on `main` read, the newest 100, in one more read.
   The script finds such a workflow by a job-level `if:` that lets in no pull request, or a release's alone, beside the condition of `main-proof`.
-  They are `ci.yml` and `ci-full.yml`, for [the macOS jobs](#the-macos-jobs), and `quality.yml`, for line coverage.
+  They are `ci-full.yml`, for tier 3, and `quality.yml`, for line coverage.
   - Only a failed push run counts. A push that [its pull request proved](#a-push-to-main-that-its-pull-request-proved) skips those jobs and is green, so it must not hide a red night.
   - A later green scheduled or manual run clears it.
 - The pull request that made the newest commit of `main` clears a red night too, when all of these hold:
   - [The proof](#a-push-to-main-that-its-pull-request-proved) holds for that commit and that workflow: this repository, the branch of the pull request, the same tree.
   - Its run is younger than each red run since the last green one.
-  - Its run passed every job that failed in those red runs, by name. An ordinary pull request runs no macOS job, so it clears no macOS night.
+  - Its run passed every job that failed in those red runs, by name. A job that the pull request does not run it does not clear.
   - The report then names the pull request, its run and the jobs. An answer that the script cannot read clears nothing.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
   - A scheduled run that ended `"cancelled"` fails too. A job that reaches its time limit, or that no runner takes, ends its run so, and that night checked nothing.
   - The script skips a run still going, a manual or push run that ended `"cancelled"`, and the conclusions `skipped` and `action_required`.
-- For a failed workflow the report gives its newest run and the date it began to fail.
+- A night that no runner took is no failure of the code: GitHub canceled each job of it that is not green before its first step.
+- A night of `bench.yml` on a host too loaded to judge is none either: the reference release was slow, and the median load average beside the rounds was one per core or more. The run fails, in the step `Fail a night that was too loaded to judge` alone (`NOT_JUDGED`).
+  - For `bench.yml`, `ci.yml` and `ci-full.yml`, a check of the release pull request asks the same of the same tree (`TREE_CHECKS`).
+    When every red run since the last green one is a night of these two kinds, and that check passed on the tree of `main`, the report says so and the tag may go.
+  - The machine of `bench.yml` was off for the release of 0.6.2, and the tag waited 5.5 hours for a measurement that nobody had made.
+  - A slow reference at a lower load is a plain red: the last release itself is slow.
+  - Any other failed night stays red, and so does one whose jobs had begun. A measured regression refuses the tag.
+- The report names a red `macos.yml` or `links.yml`, which refuses no tag (`REPORTED`). The first holds the macOS files of a release instead, and each opens an issue.
+- A green run says nothing of a job it skipped. `ci.yml`, `quality.yml` and `clusterfuzzlite.yml` start other jobs by the time or by an input,
+  so there the newest run that started a job decides for that job.
+- For a failed workflow the report gives its newest run, the date it began to fail, and the command that clears it after a fix.
   When no passing run falls in the window, the date reads "at or before" the oldest run it read.
 
 Before you start:
@@ -640,17 +661,16 @@ Most of that time went to waiting for a runner, not to running.
   - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
     It does not block the merge; it blocks the release.
   - Every job runs on GitHub's runners.
-- **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
+- **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package` and `symbol-split`.
   - It runs nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved.
     The merge of an ordinary pull request is such a push, because that pull request skipped it.
     An ordinary pull request starts the workflow and skips every job, the aggregator too.
   - None of these failed on a pull request in the window, and each checks what a release ships.
-  - `symbol-split-macos` runs on a release pull request too, and `CI full success` needs it there, for the reason in [The macOS jobs](#the-macos-jobs).
   - `quality.yml`'s `bench` job is tier 3 too: of the pull requests, a release's alone runs it.
 - **Branch protection** requires `CI success`, `Commit messages and PR title name no private identity` and `DCO`, unchanged.
   `CI extended success` and `CI full success` are not required: each reports on the pull request.
-- **The release** requires all three tiers.
-  - [`scripts/release-train.py`](../../scripts/release-train.py) waits until both aggregators appear in the release pull request's checks, and lands only when each concluded `success` on its head.
+- **The release** requires all three tiers, and `Release build success` ([Built once](#built-once)).
+  - [`scripts/release-train.py`](../../scripts/release-train.py) waits until the aggregators appear in the release pull request's checks, and lands only when each concluded `success` on its head.
     `skipped` stops the train.
   - `release.yml`'s preflight runs [`scripts/tier-gate.py`](../../scripts/tier-gate.py) on the tagged commit.
     `CI full success` must have passed on that commit, or on the head of the merged pull request with the same tree.
@@ -658,59 +678,69 @@ Most of that time went to waiting for a runner, not to running.
 - `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_skips_forks` in
   [`site_journey_test`](../../tests/site_journey_test.rs) hold each aggregator to every job of its file, and each tier's jobs to the events above.
 
-#### The macOS jobs
+#### The macOS tests
 
-`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose.
-Of the pull requests, a release's alone runs them and tier 3's `symbol-split-macos`: one from a `release/` branch of this repository.
-From 2026-12-14 to 0.6.0 none did.
+No pull request, merge or tag waits for macOS, and `ci.yml` and `ci-full.yml` have no macOS job.
 
-- GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
-  - On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601
-    (41510139494 and 41514782896) with "The job was not acquired by Runner of type hosted even after
-    multiple attempts".
-    The rerun of the second took 27 minutes (20:22:04 to 20:49:15 UTC).
-  - GitHub canceled the macOS half of the symbol split for capacity on pull request #631 (run 41725010284).
-  - `CI success` did not wait for the macOS jobs, but until 2026-12-14 each push to each pull request still started four of them.
-    They filled the queue that pushes to `main` and release builds wait in.
-- The three macOS jobs have one condition, after that of `main-proof`. They run on four events:
-  - a release pull request. Its head proves the merge, which runs nothing again, so its head has to show macOS.
-    `CI success` does not wait for `check-macos` and `test-macos`, but a failed one fails the CI run, and then the head proves neither the merge nor the tag;
-  - a push to `main` that [no pull request proved](#a-push-to-main-that-its-pull-request-proved);
-  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone, and on Sundays `check` and `test` too, to fill the caches.
-    `CI success` skips the schedule;
-  - a manual run, `gh workflow run ci.yml --ref main`, which starts every job.
-    With `--ref <branch>` it tries a branch on macOS before it merges.
-    There the job `Code scanning has no open alerts` fails after its 10-minute wait when CodeQL has no analysis of the branch.
-- An ordinary pull request therefore shows no macOS check.
-  A change that breaks macOS shows on `main` in the night after the merge, or on the release pull request.
-  The Linux `check` job still lints and documents the macOS arm of every `target_os` split
-  ([`scripts/check-non-linux.sh`](../../scripts/check-non-linux.sh)), which catches what does not compile.
-- A nightly run and a manual run each take a concurrency group of their own, the group of a push to `main` with the event's name at its end.
-  A group holds one waiting run, so a nightly run in the group of `main` would cancel the run of a push waiting there.
-- A macOS failure on `main` blocks the next release in two ways:
-  - A failed job fails its run whether or not another job needs it, so the CI run of that commit fails.
-    The pre-push hook's tag gate refuses to tag a commit whose CI run failed.
-  - [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses a `v*` tag while a CI run on `main` has failed, a push's, the nightly one or a manual one,
-    and no later nightly or manual one passed. See [Scheduled workflows](#scheduled-workflows).
-    This covers a tag on a later commit whose own run is still going, which the merged pull request's head would otherwise prove
-    without a word about macOS.
-  - To clear it, fix the cause on `main` through a pull request, or run `gh workflow run ci.yml --ref main`, and wait for a green run.
-- `rerun-not-acquired.yml` reads every CI run that ends without success, whatever started it, so a macOS job no runner took
-  is re-run on a push to `main`, on the nightly run and on a manual run alike. See [A job no runner took](#a-job-no-runner-took).
-- `the_macos_leg_blocks_main_and_no_pull_request` in
-  [`site_journey_test`](../../tests/site_journey_test.rs) holds the layout:
-  - No job `CI success` needs, directly or through another job, runs on macOS only.
-  - No job runs on macOS beside another OS: `needs` takes a matrix job whole, so such a job would either block pull requests on macOS or leave its other leg out of the required check.
-  - Each macOS job has that one job-level `if:` and no `continue-on-error`. Every other job skips the schedule and no other event.
-  - `ci.yml` runs on every push to `main`, every pull request, a schedule and a manual run.
-  - `check-macos` runs `check`'s steps through the YAML alias `*check-steps`, `test-macos` runs `test`'s through `*test-steps`, and in `ci-full.yml` `symbol-split-macos` runs `symbol-split`'s through `*symbol-split-steps`, so the legs cannot drift.
+- Why: GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
+  - On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601 with "The job was not acquired by Runner of type hosted even after multiple attempts".
+  - In December 2026 about one macOS job in three at the time of a release got no runner, and GitHub canceled it after 15 to 24 minutes.
+  - The pull request of 0.6.2 took 55 minutes, and its Linux jobs ended after 31.
+- What they are: [`scripts/mac-check.sh`](../../scripts/mac-check.sh), the one rule for the places that run them.
+  - `check`: the build of all binaries and examples, Clippy, the tests of the other crates, and the TUI tests in a tmux terminal.
+  - `test`: the whole suite with every feature, or one shard of it.
+  - `symbol-split`: the release profile, split and checked with `dwarfdump`.
+  - `root`: the two test files with tests that need root, for a job of the release run.
+  - `all RECORD.json`: the first three without root, and a record with the commit, its tree, the time, the macOS version, the result of each part,
+    and each test that did not run with what it needs.
+- Where they run:
+  - on a Mac of the maintainer, before a release pull request. See the steps below.
+    That Mac is no GitHub runner: the repository is public, and a runner would execute what a pull request from outside brings.
+    The tests run there as an ordinary user, and none becomes root: `mac-check.sh all` puts a `sudo` that refuses before the real one.
+    The tests that need root skip there, each with a `NOT RUN here` line, and run on a GitHub runner in the release run;
+  - in [`macos.yml`](../../.github/workflows/macos.yml) every night, and by hand with `gh workflow run macos.yml --ref main` or `--ref <branch>`.
+    A red run on `main` opens the issue `The macOS tests are red on main`, and a green one closes it;
+  - in the release run of a tag that has no record, after it published the Linux files. See [The macOS files](#the-macos-files).
+- The Linux `check` job lints and documents the macOS arm of every `target_os` split
+  ([`scripts/check-non-linux.sh`](../../scripts/check-non-linux.sh)), so what does not compile on macOS shows on every pull request.
+- `rerun-not-acquired.yml` starts a job of `macos.yml` again that no runner took.
+- `macos_holds_up_no_pull_request_and_no_linux_release` and `macos_runs_the_whole_suite` in
+  [`site_journey_test`](../../tests/site_journey_test.rs) hold the layout.
+
+**Test a release on the Mac.**
+
+Prerequisites, once:
+
+- An account on the Mac with your SSH key: your own, or a standard user for the tests. It needs no administrator right and no `sudo`.
+- The Xcode Command Line Tools, `tmux` and `cmake` on the Mac, and for the account `rustup`, the cargo-nextest that [`.config/nextest.toml`](../../.config/nextest.toml) pins, and `rustup target add wasm32-unknown-unknown`.
+
+Steps, from a clean checkout at the release commit:
+
+```sh
+python3 scripts/mac-record.py run --on <user>@<mac> --record .git/mac-record.json
+```
+
+Push the branch, open the pull request, and post the record on its head commit:
+
+```sh
+python3 scripts/mac-record.py post --repo NormB/sipnab --record .git/mac-record.json HEAD
+```
+
+Verify: the commit has the status `macOS tests`, whose text holds the tree, the time, the macOS version and how many tests did not run. The record file names those tests.
+The tag can go out before the record: the release run reads it after it published the Linux files.
+
+Troubleshooting:
+
+- Exit 1: a test failed. The Linux release may go out, and the macOS files wait for a fix. Post the record all the same.
+- Exit 3: the Mac could not run the tests, and there is no record. The release run then tests on GitHub's runners.
+- `the record is of the tree <tree>, and the commit has <tree>`: the commit changed after the test. Run the first command again.
 
 The rest of this section describes five of them.
 Their contents are worth spelling out.
 
-- **`check`** (Linux; `check-macos` runs the same steps on macOS):
+- **`check`**:
   - `cargo build --all-features`
-  - The suite runs in `test` and `test-macos`, below, not here.
+  - The suite runs in `test`, below, not here.
   - `cargo clippy --workspace --all-features --all-targets -D warnings`
   - [`scripts/check-rustfmt.sh`](../../scripts/check-rustfmt.sh) (the pinned nightly rustfmt)
   - `cargo doc --no-deps --all-features --workspace`
@@ -769,7 +799,6 @@ Their contents are worth spelling out.
     goes green over nothing.
 - **`test`** and **`test-results`**: the `--all-features` suite on Linux, under cargo-nextest, split into shards.
   See [The suite in shards](#the-suite-in-shards).
-- **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
 - **`kani`** (`proofs.yml`, not a merge gate): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
@@ -808,12 +837,12 @@ The `test` job runs the Linux suite on three runners at once.
   - The job installs the pinned cargo-nextest through [`.github/actions/nextest`](../../.github/actions/nextest/action.yml) first.
 - Each job's `shard:` matrix list is the only place that states its N.
   The step reads its index and count from `strategy.job-index` and `strategy.job-total`.
-- `test-macos` runs the macOS suite in shards through the same steps.
-  - The suite ran whole in `check-macos` until main's run 43880888975 (2026-11-16) canceled Check (macos-26) at its 45-minute cap.
+- `macos.yml` runs the macOS suite in shards by the same rule.
+  - The suite ran whole in one macOS job until main's run 43880888975 (2026-11-16) canceled Check (macos-26) at its 45-minute cap.
   - In that run the suite step took 38.2 of the job's 45.5 minutes, and Clippy had run 1.8 minutes when the cap ended it.
   - On the three runs before it the suite step took 22.3 to 32.5 minutes.
   - Its shards do not upload their outputs: the published test count describes the Linux suite.
-  - [`tests/support/macos_suite.rs`](../../tests/support/macos_suite.rs) holds the layout, and its cap stays at 45 minutes.
+  - [`tests/support/macos_suite.rs`](../../tests/support/macos_suite.rs) holds the layout, and the cap stays at 45 minutes.
 - Each Linux shard uploads its output, a manifest of what it ran and the YANG exports.
 - `test-results` runs once all three shards pass.
   - `parallel-tests.py merge` refuses the set unless every shard reported exactly once and every target ran in exactly one shard.
@@ -835,7 +864,7 @@ Its run ends as failed although no test ran red.
 On 2026-11-12 that happened six times on the hosted macOS runners.
 Main's CI turned red three times, and a release waited 43 minutes for a person to re-run one build job.
 
-[`.github/workflows/rerun-not-acquired.yml`](../../.github/workflows/rerun-not-acquired.yml) starts when a `CI`, `CI extended`, `CI full` or `Release` run completes without success.
+[`.github/workflows/rerun-not-acquired.yml`](../../.github/workflows/rerun-not-acquired.yml) starts when a `CI`, `CI extended`, `CI full`, `macOS` or `Release` run completes without success.
 The script looks into a run that concluded `failure` or `"cancelled"`, and leaves every other conclusion.
 It runs [`scripts/rerun-not-acquired.py`](../../scripts/rerun-not-acquired.py) from `main`, which reads the jobs of that attempt and their annotations.
 The script re-runs the run's failed jobs when every job of the attempt is in one of these states:
@@ -2209,7 +2238,7 @@ the GitHub release exists.**
 - A tag push starts every tag workflow at once.
 - A crates.io version is permanent.
   `cargo yank` only stops new dependency resolution from choosing it, and nothing removes it.
-- So the job `needs: build`, and a tag whose build fails never reaches crates.io.
+- So the job needs the builds and the scan of this run, or the pull request's run that has them, and a tag without either never reaches crates.io.
 - It starts beside the release job, so that it queues for a runner once. On 0.6.0 it waited hours for one after the release job had ended.
 - Its step "Wait for the GitHub release" ([`scripts/wait-for-release.sh`](../../scripts/wait-for-release.sh)) stands before the token and the upload.
   When a check of the release job refuses a release, no release appears. The wait then ends after 90 minutes and the job uploads nothing.
@@ -2350,12 +2379,12 @@ A hook enforces this rather than merely advising it.
   proves the same tree: the commit is on `main`, GitHub reports the same tree for both, every
   required check concluded `success` on the head, every workflow run on the head succeeded,
   and no run on the merge commit itself concluded red.
-  - A release pull request runs [the macOS jobs](#the-macos-jobs), so a macOS failure is a failed run on its head.
-    The head of any other says nothing of macOS: there a failure on the commit itself fails its CI run, which refuses the tag.
-    [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses the tag while a night's or an earlier push's CI run on `main` has failed and none has passed since.
+  - Nothing of macOS is a part of this proof. The run of `release.yml` on the head counts as passed when `Release build success` has,
+    even while its macOS build runs, waits or has failed (`linux_passed`). See [The macOS files](#the-macos-files).
   - A commit whose jobs GitHub skipped because [its pull request proved the tree](#a-push-to-main-that-its-pull-request-proved) passes the same way, through the head.
   - A workflow that the head skipped has to be green on the commit itself. `ci-full.yml` is the case: no pull request runs it but a release's.
-  - Two skipped runs do not count, on the head or on the commit itself: the `pull_request` run
+  - Three skipped runs do not count, on the head or on the commit itself: the `pull_request` run of
+    `release.yml`, which skips every job of an ordinary pull request, the one
     of [`pr-closed.yml`](../../.github/workflows/pr-closed.yml), which skips its only job on a
     merge, and the `workflow_run` run of `rerun-not-acquired.yml`, which skips its only job
     when the CI run it watches succeeded. The script reads the workflow file from GitHub's run
@@ -2402,6 +2431,87 @@ It stayed a prompt rather than becoming another gate.
   The new artifacts do not exist yet.
 - A refusal there would block the correct state.
 
+### Built once
+
+Until 0.6.2 the tag built every release file again, from a tree that the pull request had just built and tested: 0.6.2 took 44 minutes from its tag to the end.
+Now the release pull request builds them, and the tag publishes those files.
+
+- `release.yml` runs on a pull request from a `release/` branch of this repository. It checks out the head commit, not GitHub's merge of it.
+  - It runs the seven builds with all their checks: the smoke test, the glibc floor, the size ceiling, the symbol split.
+  - It scans the files for G.729 table values and measures the speed ([The speed of a release](#the-speed-of-a-release)).
+  - `Release build success` passes only when all of that did, the macOS build aside. The train does not land the pull request without it.
+  - Each build writes `BUILD-<target>.json`: the commit, its tree, the tag, and the sha256 of each file.
+- [`scripts/release-train.py`](../../scripts/release-train.py) puts the tag on that head commit. See [Before the tag](#before-the-tag).
+- The tag's run asks [`scripts/release-build.py`](../../scripts/release-build.py) `find` for the pull request's run that built the tagged commit.
+  - It must be a run of `release.yml` for a pull request from a `release/` branch of this repository, on this very commit, with `Release build success` passed and the files still kept (90 days).
+  - It reads the newest attempt of that run. Each file has to be the one its build job left when it passed there: a run can be green on a second try and
+    still hold files of an attempt that failed. A skipped job has not passed.
+  - `release-build.py check` then compares every file with its manifest. One other byte, another commit or tree, a missing or an extra file stops the release, and the refusal names the command that builds the files again.
+  - The job signs the checksum list, attests every file and publishes.
+  - When there is no such run, the tag's run builds, scans and publishes, as before. The speed test is not in that path.
+- Before that, both workflows of a tag refuse it for the same reasons, so no image goes out for a release that does not (`preflight` and `prebuilt`). One reason is a commit that `main` does not contain. The files exist before the merge, and only the merge makes them a release.
+- `docker.yml` does the same with the image: the tag publishes the image files of the pull request's run, whose labels must name the tagged commit and version.
+- A pull request from a fork runs none of this, and no job of a pull request gets a secret or a permission to write.
+
+**What the commit in `sipnab --version` says.**
+It names the commit that the build compiled, and the tag is on that same commit.
+The files are older than the tag by the time the pull request took to land.
+The build job creates the tag in its own checkout, so the binary prints it, as a rebuild at the tag does.
+The provenance names the tag's run: that run checked the files and published them, and did not compile them.
+Its log names the pull request's run that did.
+
+[`test_release_build.py`](../../scripts/tests/test_release_build.py) holds the script to the workflow.
+
+### The macOS files
+
+The Linux files, crates.io, the image and the site have a release first. The macOS files follow in the same run, and hold up nothing.
+
+| The macOS tests on the tagged tree | What the release run does |
+|---|---|
+| Passed on a Mac of the maintainer (the status `macOS tests`) | Runs the tests that need root (`macOS tests that need root`), and adds the files when they pass |
+| No record | Runs `macos.yml`'s tests, and adds the files when they pass |
+| Failed, in any of these places | Adds nothing, and opens the issue "v<version> has no macOS files" |
+| Failed on a Mac of the maintainer before the tag | Publishes nothing at all: `preflight` of `release.yml` and `prebuilt` of `docker.yml` refuse the tag |
+
+- The record counts on the tagged commit, or on the head of its merged pull request with the same tree.
+- The tests on that Mac leave out the ones that need root, so a GitHub runner runs those on the tagged tree itself. No night stands for them.
+- The job `Add the macOS files` checks the archive against its manifest, scans it, and replaces `SHA256SUMS.txt`, its signature and the provenance file with ones that name the macOS files too.
+  It first verifies that this workflow signed the old list at this tag.
+  An upload that stopped half way can leave the list without its own signature. The attestation of the list then decides, so the job can run again.
+  When the release lacks the list, the job names the command that runs `Create Release` again.
+- Then it deploys the site again. Until that, the download page offers the macOS archive of the version before and says so, `install.sh` picks that version on a Mac, and Homebrew stays there.
+- After a red test: fix it on `main` and release again. After a macOS runner that failed, run the job `Ask what the macOS tests did` again; the later macOS jobs follow it.
+
+**A release without a macOS test on its tree** has no macOS files, so nobody installs an untested macOS binary.
+One gap stays: crates.io holds the source for every platform, and goes out with the Linux files.
+`cargo install sipnab` on a Mac can therefore compile a version whose macOS tests have not run yet. When they fail later, the issue names the version.
+
+**A failed record stops the whole release**, and a missing one stops nothing:
+
+- The release train refuses to land a pull request whose head has a failed record.
+- The tag's runs refuse it before they publish anything.
+- The crates.io job reads the record once more right before its upload, because nobody can take an upload back. It stops only for a record that says `failed` since the tag's first look.
+- After a fault of the Mac, test again, post the new record, and run the failed jobs again. After a fault of the code, release the next version.
+
+### The speed of a release
+
+A 40% regression once shipped in four releases with every test green, so each release has to keep up with the one before.
+
+- On the release pull request, on a GitHub-hosted arm64 runner: the ratio alone, `bench/regression-gate.sh --ratio-only`.
+  - The candidate is the release file itself. It has two references: the last release, and the fixed point that [`bench/baseline.json`](../../bench/baseline.json) names (`fixed_point`).
+  - The binaries run in turn in 9 rounds, and the median ratio decides. The candidate has to reach 90% of each (`ratio_floor_pct`).
+    Under that the whole measurement runs once more, and two in a row fail.
+  - The corpus is the one of the benchmarks page, 93.5% RTP. It hides what signaling loses, so a second run measures SIP alone, with a Call-ID per call.
+    SIP alone refuses nothing yet. A ratio under the limit is a warning, and so is a measurement that breaks or does not end within 5 minutes.
+    First, a release measured against itself on that runner has to show how far apart two equal binaries come out.
+- The limit: a release is at most 10% below the last one, and at most 10% below the fixed point, whatever the number of releases between.
+  Against the last release alone, small losses add up unseen.
+- The fixed point moves only by a commit of its own that says why. Moving it accepts what the releases since have lost.
+- The fixed point starts at 0.6.2, the newest release when this rule began, on December 27, 2026. With several cores, 0.6.2 is slower than 0.5.211, the release behind the figures in [`bench/baseline.json`](../../bench/baseline.json), and most of all on SIP alone. No quiet machine has measured yet by how much.
+  Work to win that speed back goes on. When the speed is back, the fixed point moves up to the release that has it.
+- At night on the reference host (`bench.yml`): the ratio, and the reference against [`bench/baseline.json`](../../bench/baseline.json), which shows a host that is too loaded or has changed.
+- A night in which that host is off refuses no tag when the pull request has measured the same tree. See [Scheduled workflows](#scheduled-workflows).
+
 ### Advertising a release
 
 Until 0.5.239 a release finished in a second pull request, "phase two".
@@ -2417,9 +2527,10 @@ RELEASE-FAST C removes that pull request.
   - has the tag `vX.Y.Z`, with `X.Y.Z` no newer than the crate version of the tree the deploy builds;
   - is neither a draft nor a prerelease;
   - is complete: GitHub lists every asset as uploaded, and its asset names, with the version written as `<v>`,
-    include every name of the newest older complete release.
+    include every name of the newest older complete release, the macOS names aside: those files follow.
+- The macOS download stays on the newest release that has the macOS archive (`published_version_macos`).
 - `pages.yml` runs `advertise-release.py site` before `zola build`, on every deploy.
-  It moves `published_version`, `release_date` and the markers in its own checkout, then
+  It moves `published_version`, `published_version_macos`, `release_date` and the markers in its own checkout, then
   regenerates the mirrors with `build-site-pages.py`.
   So a push to `main` after a release cannot put the site back on the previous one.
 - A failed read of GitHub's releases fails the deploy rather than guessing.
@@ -2649,7 +2760,7 @@ Troubleshooting:
 - Every bump made with `git push` before 0.5.241 carries no signature (HOMEBREW-TAP-UNSIGNED).
   This change leaves the history of the tap as it is.
 
-A release is a pushed `v*` tag. `release.yml` then runs a matrix of seven builds:
+A release is a pushed `v*` tag. Before it, on the release pull request, `release.yml` runs a matrix of seven builds:
 
 - `x86_64` and `aarch64` for `linux-gnu`
   - each also in a `noaudio` packages-only variant, shipping a `.deb` and an `.rpm` but no tarball
@@ -2663,7 +2774,7 @@ Seven builds, five tarballs — the number of builds is not the number of artifa
 - That is how a hand-restated count comes to be wrong on the day someone types it,
   rather than drifting there later.
 - `release_artifact_counts_match_the_build_matrix` derives every count on this
-  page from the matrix itself.
+  page from the matrix itself. The macOS build is a job of its own, with the same steps.
 - Up to 0.5.293 the matrix had an eighth build, for Intel Macs: see [The Intel macOS build ended](#the-intel-macos-build-ended).
 
 The gnu targets build inside a `rust:1-bookworm` container, so their glibc floor is 2.36.
@@ -2709,8 +2820,8 @@ fails the release instead of publishing.
 step stops signing, verifying or uploading either file, or names one with a
 suffix Scorecard does not count.
 
-There is no dry run. The tag-push `release` job is the only one with an OIDC
-identity that can sign, so the first end-to-end run is the next real release.
+The builds, the scan and the speed test run on each release pull request. The signature has no dry run: the tag-push
+`release` and `release-macos` jobs are the only ones with an OIDC identity that can sign.
 
 The macOS build carries the same kind of floor, arrived at the other way round.
 
@@ -2780,7 +2891,7 @@ That is the union of every feature set the build matrix compiles.
 
 The workflow leaves the Homebrew formula alone: the `tap` check of [`scripts/post-release.py`](../../scripts/post-release.py) bumps it once the assets exist.
 
-The tag is what starts it, and everything after is automatic.
+After the tag everything is automatic.
 
 ```mermaid
 sequenceDiagram
@@ -2791,12 +2902,17 @@ sequenceDiagram
     participant GH as GitHub release
     participant GHCR
 
-    Dev->>Dev: land the release PR once its head is green
-    Dev->>Rel: git push origin v0.5.x (pre-push accepts the same-tree PR head)
+    Dev->>Rel: open the release pull request
     Rel->>Rel: build matrix (7 builds, bookworm for gnu)
     Rel->>Gate: readelf -V each gnu binary
     Gate-->>Rel: max GLIBC symbol <= 2.36 or fail
+    Rel->>Rel: G.729 scan, speed against the last release
+    Dev->>Dev: land the release PR once its head is green
+    Dev->>Rel: git push origin v0.5.x (pre-push accepts the same-tree PR head)
+    Rel->>Rel: take the pull request's files, check commit, tree and sha256
     Rel->>GH: SHA256SUMS.txt + attest-build-provenance
+    Rel->>Rel: macOS tests passed on this tree?
+    Rel->>GH: add the macOS files
     Dev->>GHCR: same tag triggers docker.yml in parallel
     Note over GHCR: image + sigstore provenance
 ```
@@ -2835,7 +2951,7 @@ The homepage's test count is not a marker.
 
 - The deploy generates it from CI's Linux run (see [Hooks](#hooks)).
 - It is Linux-only.
-  - Platform-gated tests mean the macOS leg runs a handful fewer.
+  - Platform-gated tests mean the macOS suite runs a handful fewer.
   - So one advertised number cannot be true of both.
   - The figure describes the Linux run.
 
@@ -2874,7 +2990,7 @@ python3 scripts/release-train.py <version> --host <user>@<host>
 ```
 
 The checkout can be at any commit when the train starts.
-The train moves it to the merge commit before the tag. See [Before the tag](#before-the-tag).
+The train moves it to the commit to tag before the tag. See [Before the tag](#before-the-tag).
 
 The train writes each line of its output when it prints it, into a file or a pipe as on a terminal, so `python3 -u` is not needed to follow it.
 
@@ -2882,10 +2998,10 @@ It runs these stages, each only when the facts say it is due:
 
 | Stage | What happens | Window |
 |---|---|---|
-| `ci-wait` | Waits for the pull request's checks. The train posts no status for the retired `license/cla` check, which DCO sign-off replaced on 2026-11-20. | Closed, then open for the last 15 minutes of the longest pending check |
-| `land` | Lands the pull request through `land-queue` and `required-checks`, and prints what the two printed. | Open |
+| `ci-wait` | Waits for the pull request's checks, the two macOS ones aside: `Build (aarch64-apple-darwin)` and the status `macOS tests`. The train posts no status for the retired `license/cla` check, which DCO sign-off replaced on 2026-11-20. | Closed, then open for the last 15 minutes of the longest pending check |
+| `land` | Lands the pull request through `land-queue` and `required-checks`, and prints what the two printed. Stops when the status `macOS tests` on the head says `failed`. | Open |
 | `tag` | Picks [the commit to tag](#before-the-tag), moves the checkout to it, waits for GitHub's proof of that commit, then makes the signed tag and pushes it in the lane. | Open |
-| `release-wait` | Waits for `release.yml` on the tag. | Closed |
+| `release-wait` | Waits for `Create Release` and `Publish to crates.io` of `release.yml` on the tag, and for every other job of it but the macOS ones (`release_state`). | Closed |
 | `post` | Runs `scripts/post-release.py run <version> --host <user>@<host>`. | Closed |
 
 **The window rule.** The release window stops ordinary main-slot jobs from starting, and cannot stop one that is running.
@@ -2922,25 +3038,27 @@ So it has to be open for about one hook's length before a local step, and it mus
 The tag goes on the tip of `main` when that tip contains the release's merge commit and has the release's version in `Cargo.toml`.
 So a pull request that repairs the release after its merge is in the tag.
 
-- When the tip has another version, the tag goes on the release's merge commit.
+- When the tip is the merge commit, or has another version, the tag goes on the head of the pull request, when that has the tree of the merge commit.
+  The release files come from that commit, and it is an ancestor of `main`. See [Built once](#built-once).
+- When the head has another tree, the tag goes on the merge commit, and the tag's run builds the files itself.
 - When the tip does not contain the merge commit, or the train cannot read it, the train stops.
 - When the tip is not green, the train stops at the second step below. It does not tag the older commit.
 - On 0.6.0 a second pull request repaired a release test, and the train tagged the commit before it.
 
-In the steps below, "the merge commit" is the commit the tag goes on.
+In the steps below, "the commit to tag" is that commit.
 The `tag` stage does two things before it makes or pushes the tag.
 Both come from the 0.5.243 release, where the train pushed the tag one second after the pull request merged, and the pre-push hook refused it twice.
 That cost about six minutes.
 
-1. **It puts the checkout at the merge commit.**
+1. **It puts the checkout at the commit to tag.**
    - The pre-push hook runs `release_delivery_test`, and that test reads the files and the `HEAD` of the checkout it runs in.
    - The train starts before the merge commit exists, so its checkout is at an older commit.
-   - After `git fetch origin main`, the train runs `git checkout --detach <merge commit>` and then reads `HEAD` back.
+   - After `git fetch origin main`, the train runs `git checkout --detach <commit>` and then reads `HEAD` back.
    - It moves nothing when tracked files have uncommitted changes. It stops and prints the command to run.
-   - It stops when the checkout does not end at the merge commit.
-2. **It waits for GitHub's proof of the merge commit.**
+   - It stops when the checkout does not end at that commit.
+2. **It waits for GitHub's proof of the commit to tag.**
    - The hook's fast path needs GitHub to list the merged pull request for the merge commit. GitHub does that some time after the merge.
-   - The train runs `python3 scripts/tag-push-proof.py --ready <merge commit>` every 10 seconds, for at most 300 seconds.
+   - The train runs `python3 scripts/tag-push-proof.py --ready <commit>` every 10 seconds, for at most 300 seconds.
    - That command makes the hook's two queries: the one that skips the tree gates, and the tag CI gate. It exits 0 when both pass.
    - When the proof does not resolve in that time, the train stops before it makes the tag, and prints the command's last answer.
    - `--proof-wait <seconds>` changes the limit.
@@ -2990,9 +3108,9 @@ To close it by hand:
   The train keeps waiting and keeps the release window closed.
   When the re-run has not started 600 seconds after the run completed, the train stops at `ci-failed`: re-run the jobs by hand, then run the train again.
 - After an exit of 3 or 4 the train does not run the post checks again. To retry them, add `--retry-post`.
-- `the local tag v<version> is on <sha>, not the merge commit <sha>`: delete the stale local tag, then run the train again.
-- `this checkout is at <sha>, not the merge commit <sha>, and it has uncommitted changes`: commit the changes or set them aside, run the printed `git checkout --detach` command, then run the train again.
-- `GitHub's proof for the merge commit <sha> did not resolve in 300 s`: read the answer the train printed.
+- `the local tag v<version> is on <sha>, not the commit to tag <sha>`: delete the stale local tag, then run the train again.
+- `this checkout is at <sha>, not the commit to tag <sha>, and it has uncommitted changes`: commit the changes or set them aside, run the printed `git checkout --detach` command, then run the train again.
+- `GitHub's proof for the commit to tag <sha> did not resolve in 300 s`: read the answer the train printed.
   - `the proof is not found yet` means GitHub still lists no merged pull request for the commit. Run the printed `tag-push-proof.py --ready` command until it exits 0, then run the train again.
   - A failed or running workflow on the pull request's head needs that run fixed or finished first.
 - [`scripts/tests/test_release_train.py`](../../scripts/tests/test_release_train.py) runs a whole release on a fake clock.
@@ -3005,7 +3123,7 @@ None of them builds anything, so none of them goes through heavy-run.
 
 **Prerequisites.**
 
-- The release workflow of the tag is green, so the assets exist and the release run has deployed the site.
+- The Linux jobs of the tag's release run are green, so the assets exist and the run has deployed the site.
 - `gh` has a login with write access to the releases and the workflows of `NormB/sipnab`.
 - `ssh <user>@<host>` to the x86_64 OpenSIPS VM works without a password prompt (`BatchMode`), and `sudo` there needs no password.
   That VM has kernel BTF.
@@ -3035,6 +3153,8 @@ It runs four checks at once:
 - **site.** Runs `scripts/verify-site-advertises.sh <version>`.
   It retries a STALE page for up to 10 minutes and fails at once on anything else.
 - **tap.**
+  - Waits until the release's `SHA256SUMS.txt` names the macOS archive, at most five hours.
+    When the release's run has ended without it, the check fails and the tap stays at the version before. Run the check again once the files are there.
   - Renders the formula with [`packaging/homebrew/update-formula.sh`](../../packaging/homebrew/update-formula.sh) from the release's `SHA256SUMS.txt`.
   - Commits it in a fresh clone of the tap with `git commit -S`, and runs `git verify-commit` before any push.
   - Pushes to the branch `sipnab-bump-<version>` and reads GitHub's verification of that commit.
@@ -3088,6 +3208,7 @@ The release page on GitHub holds three parts, in this order.
    It says what changed and what an operator must do before an upgrade.
 2. The download table, "Which download do I want?".
    [`ops/release/platform-table.sh`](../../ops/release/platform-table.sh) derives it from the artifacts that built.
+   Its macOS row says that the archive follows, and stays true once the archive is there.
 3. The notes GitHub generates: one line for each merged pull request, and the link that compares the two tags.
 
 Through 0.5.256 the workflow wrote only parts 2 and 3, so an instruction in the changelog did not reach a reader of the release page.
@@ -3229,12 +3350,8 @@ It does not publish a symbol file nothing can use.
   holds the workflow to the step order, the uploads and the checksums.
   It runs the split step's own shell.
 
-The release runs only on a tag.
-The macOS half of the split runs on no other job there.
-So a break in it would first show on a tag that is already public.
-
-The `symbol-split` job in `ci-full.yml` closes that gap for Linux, and `symbol-split-macos` for macOS: nightly, on a manual run, on a release pull request, and on a push to `main` that no pull request proved
-([The macOS jobs](#the-macos-jobs)).
+Two more jobs run the split outside a release: `symbol-split` in `ci-full.yml` for Linux, and `symbol-split` in `macos.yml` for macOS
+([The macOS tests](#the-macos-tests)).
 
 - They build the release profile with the same `--rustflags` flags on
   `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`.
@@ -3374,7 +3491,8 @@ Checked and not a cause:
 - the release workflow
 
 On GitHub's `ubuntu-24.04-arm` it runs
-`bash scripts/reproducible-build.sh check aarch64-unknown-linux-gnu full,bpf <dir>`:
+`bash scripts/reproducible-build.sh copy a aarch64-unknown-linux-gnu full,bpf <dir>`, the same with `copy b` on a second runner at the same time, and `compare` on the results.
+`check` does all three on one machine:
 
 - two clean clones of the commit in two directories
 - the second with its own `$CARGO_HOME`
@@ -3389,7 +3507,7 @@ that differ, and fails.
   for the gnu build with the eBPF object in it.
 - It does not vary the `rustup` home.
   The remap of the toolchain's own directory covers it, unmeasured.
-- It does not vary the host or the container.
+- The two builds run on two machines of one runner image. It does not vary the image.
 - It does not build the musl or macOS legs.
 
 **Reproducing a published binary.** [Rebuild a release and compare it](../install.md#rebuild-a-release-and-compare-it)

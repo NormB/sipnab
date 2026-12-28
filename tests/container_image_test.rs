@@ -1263,6 +1263,7 @@ fn run_readback(
         .env("RUNNER_TEMP", dir.path())
         .env("GITHUB_OUTPUT", at("output"))
         .env("IMAGE", "ghcr.io/normb/sipnab")
+        .env("LEGS", "ghcr.io/normb/sipnab")
         .env(
             "DOCKER_METADATA_OUTPUT_JSON",
             r#"{"tags":["ghcr.io/normb/sipnab:0.5.301"]}"#,
@@ -1524,7 +1525,7 @@ fn multi_arch_problems(wf: &str) -> Vec<String> {
         problems.push("no `manifest` job joins the legs".into());
         return problems;
     };
-    if input(manifest, "needs").as_deref() != Some("docker") {
+    if input(manifest, "needs").as_deref() != Some("[prebuilt, docker]") {
         problems.push("the manifest job does not wait for the build legs".into());
     }
     if !manifest.contains("docker buildx imagetools create") {
@@ -1900,22 +1901,29 @@ const PUBLISHING: &[(&str, &str)] = &[
     ("docker", "Build and push"),
     ("docker", "Export the digest"),
     ("docker", "Upload the digest"),
-    ("manifest", "Download the digests"),
     ("manifest", "Login to GHCR"),
     ("manifest", "Attest image provenance"),
     ("manifest", "Verify the attestation we just created"),
 ];
 
-/// The steps that stand in for them on a pull request: each leg hands its
-/// image to the `manifest` job as a file, and that job pushes both to a
+/// The steps of a leg that stand in for them on a pull request: each leg hands
+/// its image to the `manifest` job as a file, and that job pushes both to a
 /// registry it starts itself, on `localhost`.
-const REHEARSAL: &[(&str, &str)] = &[
-    ("docker", "Save the image"),
-    ("docker", "Upload the image"),
+const REHEARSAL: &[(&str, &str)] = &[("docker", "Save the image"), ("docker", "Upload the image")];
+
+/// The condition on the steps that take the legs' images from files: on a pull
+/// request, and on the tag of a release whose pull request built them.
+const FROM_FILES: &str = "env.FROM_FILES == 'true'";
+
+/// Those steps.
+const FILES: &[(&str, &str)] = &[
     ("manifest", "Start a local registry"),
     ("manifest", "Download the images"),
     ("manifest", "Push the images to the local registry"),
 ];
+
+/// The step that takes them from GHCR, where the legs of this run pushed them.
+const DIGESTS: &[(&str, &str)] = &[("manifest", "Download the digests")];
 
 /// The steps both runs share, so a pull request exercises the same lines a
 /// push to `main` does.
@@ -2024,6 +2032,12 @@ fn pull_request_problems(wf: &str) -> Vec<String> {
     for (set, want, why) in [
         (PUBLISHING, Some(NOT_PR), "publishes or needs credentials"),
         (REHEARSAL, Some(ONLY_PR), "exists for the pull-request run"),
+        (FILES, Some(FROM_FILES), "takes the images from files"),
+        (
+            DIGESTS,
+            Some("env.FROM_FILES != 'true'"),
+            "takes the images from GHCR",
+        ),
         (SHARED, None, "is shared by both runs"),
     ] {
         for (j, s) in set {
@@ -2068,6 +2082,18 @@ fn pull_request_problems(wf: &str) -> Vec<String> {
                 .to_string(),
         );
     }
+    // A pull request has no prebuilt run, so its images are always files.
+    let files = "github.event_name == 'pull_request' || needs.prebuilt.outputs.prebuilt != ''";
+    for line in [
+        format!("FROM_FILES: ${{{{ {files} }}}}"),
+        format!(
+            "LEGS: ${{{{ ({files}) && 'localhost:5000/legs/sipnab' || 'ghcr.io/normb/sipnab' }}}}"
+        ),
+    ] {
+        if !manifest.lines().any(|l| l.trim() == line) {
+            problems.push(format!("the `manifest` job lacks `{line}`"));
+        }
+    }
     let meta = step(manifest, "Docker meta").unwrap_or_default();
     if input(&meta, "images").as_deref() != Some("${{ env.IMAGE }}") {
         problems.push(
@@ -2100,6 +2126,70 @@ fn pull_request_problems(wf: &str) -> Vec<String> {
 fn the_workflow_runs_on_a_pull_request_without_publishing() -> Result<(), TestError> {
     let problems = pull_request_problems(&read(".github/workflows/docker.yml")?);
     assert!(problems.is_empty(), "{problems:#?}");
+    Ok(())
+}
+
+/// Runs the step that loads the legs' image files, on a tag, with images
+/// labeled `version` and `revision`; whether it passed, and what it pushed.
+#[cfg(target_os = "linux")]
+fn run_load(version: &str, revision: &str) -> Result<(bool, String), TestError> {
+    let wf = read(".github/workflows/docker.yml")?;
+    let load = job(&wf, "manifest")
+        .and_then(|j| step(j, "Push the images to the local registry"))
+        .ok_or("no step loads the image files")?;
+    let script = block(&load, "run").ok_or("the step has no run block")?;
+    let dir = tempfile::tempdir()?;
+    let at = |name: &str| dir.path().join(name);
+    std::fs::create_dir(at("bin"))?;
+    std::fs::create_dir(at("images"))?;
+    std::fs::write(at("images/image-amd64.tar"), "")?;
+    std::fs::write(at("images/image-arm64.tar"), "")?;
+    let docker = "#!/bin/sh\ncase \"$1 $2\" in\n'image inspect') echo \"$LABELS\" ;;\n\
+         'push -q') echo \"$3\" >> \"$RUNNER_TEMP/pushed\" ;;\n'buildx imagetools') echo '{}' ;;\nesac\n";
+    executable::write_executable(&at("bin/docker"), docker)?;
+    let run = std::process::Command::new("bash")
+        .args(["-c", &script.join("\n")])
+        .env(
+            "PATH",
+            format!("{}:{}", at("bin").display(), std::env::var("PATH")?),
+        )
+        .env("RUNNER_TEMP", dir.path())
+        .env("LEGS", "localhost:5000/legs/sipnab")
+        .env("LABELS", format!("{version} {revision}"))
+        .env("GITHUB_REF", "refs/tags/v0.6.3")
+        .env("GITHUB_REF_NAME", "v0.6.3")
+        .env("GITHUB_SHA", "abc")
+        .output()?;
+    Ok((
+        run.status.success(),
+        std::fs::read_to_string(at("pushed")).unwrap_or_default(),
+    ))
+}
+
+/// GIVEN image files that a pull request's run left for a tag
+/// WHEN they are of the tagged commit and its version, or of another
+/// THEN both legs are pushed in the first case, and none in the others.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tag_takes_only_the_image_of_its_own_commit() -> Result<(), TestError> {
+    let (passed, pushed) = run_load("0.6.3", "abc")?;
+    assert!(passed, "the images of the tagged commit were refused");
+    assert_eq!(
+        pushed, "localhost:5000/legs/sipnab:leg-amd64\nlocalhost:5000/legs/sipnab:leg-arm64\n",
+        "the tag did not push both legs, once each"
+    );
+    for (version, revision) in [
+        ("0.6.2", "abc"),
+        ("0.6.3", "def"),
+        ("pr-9", "abc"),
+        ("", ""),
+    ] {
+        assert_eq!(
+            run_load(version, revision)?,
+            (false, String::new()),
+            "an image labeled {version:?} {revision:?} was taken"
+        );
+    }
     Ok(())
 }
 
@@ -2191,6 +2281,16 @@ fn a_step_on_the_wrong_run_is_refused() -> Result<(), TestError> {
             problems
                 .iter()
                 .any(|p| p.starts_with(&format!("`{s}` in `{j}` exists for"))),
+            "{s} in {j} on every run was accepted: {problems:#?}"
+        );
+    }
+    let always = workflow_with(&format!("        if: {FROM_FILES}\n"), "")?;
+    let problems = pull_request_problems(&always);
+    for (j, s) in FILES {
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with(&format!("`{s}` in `{j}` takes the images from files"))),
             "{s} in {j} on every run was accepted: {problems:#?}"
         );
     }

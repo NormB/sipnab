@@ -984,45 +984,144 @@ fn no_test_returns_early_without_the_prerequisite_helper() -> Result<(), TestErr
     Ok(())
 }
 
-#[test]
-fn the_ci_require_list_names_only_known_prerequisites() -> Result<(), TestError> {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let ci = std::fs::read_to_string(repo.join(".github/workflows/ci.yml"))?;
+/// The prerequisites that the Linux suite of ci.yml requires.
+fn linux_required(ci: &str) -> BTreeSet<String> {
     let assignment = format!("{}=", test_prereq::REQUIRE_VAR);
-    let mut names = BTreeSet::new();
-    let mut lists = 0usize;
-    for line in ci.lines() {
-        let Some((_, rest)) = line.split_once(&assignment) else {
-            continue;
-        };
-        let value: String = rest
-            .chars()
-            .take_while(|c| !c.is_whitespace() && *c != ';')
-            .collect();
-        if value.is_empty() {
-            continue;
-        }
-        lists += 1;
-        names.extend(
-            value
-                .split(',')
-                .filter(|n| !n.is_empty())
-                .map(str::to_owned),
-        );
+    ci.lines()
+        .filter_map(|line| line.split_once(&assignment))
+        .flat_map(|(_, rest)| {
+            let end = rest
+                .find(|c: char| c.is_whitespace() || c == ';')
+                .unwrap_or(rest.len());
+            rest[..end].split(',')
+        })
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The prerequisites that the macOS suite requires: macos.yml runs
+/// `scripts/mac-check.sh test`, whose `suite` collects them in `needs` and
+/// exports them before it starts the tests. An error says which link is gone.
+fn macos_required(workflow: &str, script: &str) -> Result<BTreeSet<String>, String> {
+    let runs =
+        |l: &str| !l.trim_start().starts_with('#') && l.contains("bash scripts/mac-check.sh test ");
+    if !workflow.lines().any(runs) {
+        return Err("macos.yml does not run `scripts/mac-check.sh test`".into());
     }
+    let suite = script
+        .split_once("\nsuite() {\n")
+        .and_then(|(_, rest)| rest.split_once("\n}\n"))
+        .map(|(body, _)| body)
+        .ok_or("mac-check.sh has no function `suite`")?;
+    let export = format!("export {}=\"$needs\"", test_prereq::REQUIRE_VAR);
+    let mut names = BTreeSet::new();
+    for line in suite.lines().map(str::trim) {
+        if line == export {
+            return if names.is_empty() {
+                Err("`suite` exports an empty list".into())
+            } else {
+                Ok(names)
+            };
+        }
+        if line.contains("parallel-tests.py") {
+            break;
+        }
+        if let Some((_, value)) = line.split_once("needs=")
+            && !line.starts_with('#')
+        {
+            names.extend(
+                value
+                    .trim_matches('"')
+                    .split(',')
+                    .filter(|n| !n.is_empty() && *n != "$needs")
+                    .map(str::to_owned),
+            );
+        }
+    }
+    Err(format!("`suite` does not run `{export}` before the tests"))
+}
+
+#[test]
+fn the_ci_require_lists_name_only_known_prerequisites() -> Result<(), TestError> {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| std::fs::read_to_string(repo.join(path));
+    let linux = linux_required(&read(".github/workflows/ci.yml")?);
+    let macos = macos_required(
+        &read(".github/workflows/macos.yml")?,
+        &read("scripts/mac-check.sh")?,
+    )?;
     assert!(
-        lists >= 2,
-        "ci.yml sets {} for the Linux and the macOS suite, so CI fails when a \
-         prerequisite its runners have goes missing; found {lists} lists",
+        !linux.is_empty(),
+        "ci.yml sets no {} for the Linux suite, so CI passes when a \
+         prerequisite its runners have goes missing",
         test_prereq::REQUIRE_VAR
     );
-    let unknown: Vec<&String> = names
-        .iter()
+    let unknown: Vec<&String> = linux
+        .union(&macos)
         .filter(|n| n.as_str() != "all" && !test_prereq::KNOWN.contains(&n.as_str()))
         .collect();
     assert!(
         unknown.is_empty(),
-        "ci.yml requires names no test asks for: {unknown:?}"
+        "the suites require names no test asks for: {unknown:?}"
     );
+    // The list of the macOS suite when it was a job of ci.yml: what a macOS
+    // runner of GitHub has. A test that needs one fails there without it.
+    for name in [
+        "sudo",
+        "non-root",
+        "ca-bundle",
+        "non-loopback-address",
+        "git-checkout",
+        "git-dir",
+        "release-history",
+    ] {
+        assert!(
+            macos.contains(name),
+            "the macOS suite no longer requires {name}"
+        );
+    }
+    Ok(())
+}
+
+/// GIVEN the real macos.yml and mac-check.sh
+/// WHEN one link between the workflow and the list is cut
+/// THEN the reader of the list says so.
+#[test]
+fn a_macos_suite_without_its_require_list_is_refused() -> Result<(), TestError> {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let workflow = std::fs::read_to_string(repo.join(".github/workflows/macos.yml"))?;
+    let script = std::fs::read_to_string(repo.join("scripts/mac-check.sh"))?;
+    let run = "bash scripts/mac-check.sh test ";
+    let export = "\texport SIPNAB_REQUIRE_PREREQS=\"$needs\"\n";
+    assert!(workflow.contains(run), "{run:?} is not in macos.yml");
+    assert!(script.contains(export), "{export:?} is not in mac-check.sh");
+    for (workflow, script, want) in [
+        (
+            workflow.replace(run, "true "),
+            script.clone(),
+            "does not run",
+        ),
+        (
+            workflow.clone(),
+            script.replace(export, ""),
+            "before the tests",
+        ),
+        (
+            workflow.clone(),
+            script.replace("\nsuite() {", "\nother() {"),
+            "no function",
+        ),
+        (
+            workflow.clone(),
+            script.replace("needs=", "wants="),
+            "an empty list",
+        ),
+    ] {
+        match macos_required(&workflow, &script) {
+            Err(e) => assert!(e.contains(want), "expected {want:?}, got: {e}"),
+            Ok(names) => return Err(format!("{want:?} was not seen: {names:?}").into()),
+        }
+    }
     Ok(())
 }

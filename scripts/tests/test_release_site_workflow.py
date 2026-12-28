@@ -36,7 +36,7 @@ RELEASE = (REPO / ".github/workflows/release.yml").read_text()
 PAGES = (REPO / ".github/workflows/pages.yml").read_text()
 SITE = (REPO / "scripts/advertise-site.sh").read_text()
 SIZE = (REPO / "scripts/record-release-size.sh").read_text()
-RETRY = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.outputs."
+RETRY = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' && needs.release.outputs."
 
 
 def job(src, name):
@@ -73,7 +73,7 @@ def test_a_step_that_did_not_succeed_is_tried_again_by_a_job_of_its_own():
     assert "site: ${{ steps.site.outcome }}" in body and "size: ${{ steps.size-upload.outcome }}" in body
     for name, output, script in (("advertise", "site", "advertise-site.sh"), ("records", "size", "record-release-size.sh")):
         again = job(RELEASE, name)
-        assert "needs: release" in again and f"if: {RETRY}{output} != 'success'\n" in again, again
+        assert "needs: release" in again and f"if: ${{{{ !cancelled() && {RETRY}{output} != 'success' }}}}\n" in again, again
         assert f"bash scripts/{script} " in again and "continue-on-error" not in again, again
 
 

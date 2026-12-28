@@ -64,4 +64,6 @@ def test_every_workflow_has_a_trigger_and_jobs_with_a_runner(path):
     flow = read(path.read_text())
     assert flow["on"] and flow["jobs"]
     for name, job in flow["jobs"].items():
-        assert "runs-on" in job and job["steps"], (path.name, name)
+        # A job that calls a workflow has the runners and steps of that file.
+        called = job.get("uses", "").removeprefix("./")
+        assert (REPO / called).is_file() if called else "runs-on" in job and job["steps"], (path.name, name)

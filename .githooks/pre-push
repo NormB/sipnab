@@ -522,11 +522,9 @@ for commit in $tag_commits; do
 	# offline, an API error, a pending, neutral, skipped or missing check --
 	# means the commit's own runs decide, as before.
 	#
-	# A release pull request runs CI's macOS jobs, so its head shows a macOS
-	# failure as a red run. The head of any other says nothing of macOS: a
-	# failure is then a red run on the commit itself, refused above, and the
-	# scheduled-workflows gate below refuses the tag while a CI run on main
-	# is red and no later nightly or manual one passed.
+	# Nothing here waits for macOS. The macOS files of a release are published
+	# after the Linux ones, and only when the macOS tests passed on this tree
+	# (release.yml, release-macos).
 	printf '  tag -> %s: checking CI ... ' "$short"
 	TAG_CI_RC=0
 	TAG_CI_OUT=$(python3 "$TAG_PROOF" --tag-ci "$commit" 2>&1) || TAG_CI_RC=$?
@@ -632,10 +630,11 @@ done
 # October 2026 one was red every week for three weeks before anyone looked.
 # scripts/scheduled-runs.py derives the scheduled workflows from
 # .github/workflows and reads the newest finished scheduled or manual run of
-# each on main. For ci.yml, whose macOS jobs an ordinary pull request does
-# not run, it reads the red push runs on main as well: a macOS failure there
+# each on main. For ci-full.yml and quality.yml, some of whose jobs an ordinary
+# pull request does not run, it reads the red push runs on main as well: one
 # holds the next tag until a later nightly run or one by hand
-# (gh workflow run ci.yml --ref main) is green. A v* tag is refused while one is red, or while GitHub cannot
+# (gh workflow run ci-full.yml --ref main) is green. macos.yml is named when red
+# and refuses nothing. A v* tag is refused while one is red, or while GitHub cannot
 # be read: nothing ships over a red scheduled check. Any other push only
 # prints the report: refusing it would block the push that fixes the red run,
 # and a push must work without the network. --no-retry keeps an offline push

@@ -36,6 +36,22 @@ use crate::sip::sdp::SdpCrypto;
 /// it.
 pub(crate) const MAX_LEARNED_SRTP_KEYS: usize = 16_384;
 
+/// Most keys learned from one SDP, all of its media together. An `a=crypto`
+/// line without a usable key does not count.
+///
+/// Sixteen media with four suites each. A line takes some 80 bytes, so one
+/// large body could otherwise offer hundreds of keys, and a few dozen of them
+/// drop the keys of every call that is being set up.
+pub(crate) const MAX_KEYS_PER_SDP: usize = 64;
+
+/// How long after its offer an unused key may still be the key of a call.
+///
+/// A call may ring for three minutes ([RFC 3261 section 16.6](https://www.rfc-editor.org/rfc/rfc3261.html#section-16.6), timer C). One
+/// dropped sooner that no packet used is reported as a loss. A later one, as a
+/// rule, is that of a suite the answer did not choose, or of a call that was
+/// not answered.
+const KEY_SETUP_TIME: Duration = Duration::from_secs(3 * 60);
+
 /// Keys remembered per media address of an offer, for the first try on a
 /// packet from or to it. RFC 4568 offers carry one key per suite, and three
 /// suites are supported.
@@ -1151,6 +1167,8 @@ struct LearnedKey {
     serial: u64,
     /// When it last opened a packet or was last offered.
     used: Instant,
+    /// Whether it ever opened a packet.
+    opened: bool,
 }
 
 /// How far a stream that no key opened has come through the learned keys.
@@ -1344,18 +1362,38 @@ impl SrtpContext {
     ///
     /// Releases the keys unused for `KEY_IDLE_RELEASE`. At
     /// `MAX_LEARNED_SRTP_KEYS` each new key drops the one longest without use,
-    /// and counts it.
+    /// and counts it, separately when its call may not have begun. Counts and
+    /// leaves out the keys past `MAX_KEYS_PER_SDP`.
     pub fn add_sdes(
         &mut self,
         media_addr: Option<String>,
         media_port: Option<u16>,
         cryptos: &[SdpCrypto],
     ) -> usize {
-        let now = Instant::now();
+        let mut room = MAX_KEYS_PER_SDP;
+        self.add_sdes_at(media_addr, media_port, cryptos, &mut room, Instant::now())
+    }
+
+    /// [`Self::add_sdes`] at `now`, for one media section of an SDP whose
+    /// sections share `room` for keys.
+    pub(crate) fn add_sdes_at(
+        &mut self,
+        media_addr: Option<String>,
+        media_port: Option<u16>,
+        cryptos: &[SdpCrypto],
+        room: &mut usize,
+        now: Instant,
+    ) -> usize {
         self.release_idle(now);
         let mut added = 0;
         let mut offered = Vec::new();
         for material in cryptos.iter().filter_map(|c| extract_srtp_keys(c).ok()) {
+            if *room == 0 {
+                InputLimit::SrtpKeys.note(1);
+                InputLimit::SrtpKeysUnused.note(1);
+                continue;
+            }
+            *room -= 1;
             let id = self.fingerprints.hash_one((
                 &material.master_key,
                 &material.master_salt,
@@ -1370,7 +1408,11 @@ impl SrtpContext {
             }
             if self.learned.len() >= self.learned.capacity() {
                 InputLimit::SrtpKeys.note(1);
-                self.forget_oldest();
+                if self.forget_oldest().is_some_and(|key| {
+                    !key.opened && now.saturating_duration_since(key.used) < KEY_SETUP_TIME
+                }) {
+                    InputLimit::SrtpKeysUnused.note(1);
+                }
             }
             let serial = self.next_serial;
             self.next_serial += 1;
@@ -1381,6 +1423,7 @@ impl SrtpContext {
                     candidate: Candidate::new(material),
                     serial,
                     used: now,
+                    opened: false,
                 },
             );
             added += 1;
@@ -1406,11 +1449,11 @@ impl SrtpContext {
         }
     }
 
-    /// Drop the learned key longest without use.
-    fn forget_oldest(&mut self) {
-        if let Some((_, key)) = self.learned.pop_lru() {
-            self.by_age.remove(&key.serial);
-        }
+    /// Drop the learned key longest without use, and return it.
+    fn forget_oldest(&mut self) -> Option<LearnedKey> {
+        let (_, key) = self.learned.pop_lru()?;
+        self.by_age.remove(&key.serial);
+        Some(key)
     }
 
     /// The key `packet` authenticates under, and its rollover counter.
@@ -1518,6 +1561,7 @@ impl SrtpContext {
             // Marks the key as used, so the offers of others do not drop it.
             KeyId::Learned(id) => self.learned.get_mut(&id).map(|key| {
                 key.used = Instant::now();
+                key.opened = true;
                 &key.candidate
             }),
         }?;
@@ -1552,6 +1596,12 @@ pub(crate) mod test_support {
 
     /// Any error a fixture builder can fail with; `?` converts into it.
     pub(crate) type TestError = Box<dyn std::error::Error>;
+
+    /// A context without a key, as a run has one that learns them from SDP.
+    #[cfg(feature = "native")]
+    pub(crate) fn keyless_context() -> SrtpContext {
+        SrtpContext::new(Vec::new(), Box::new(AwsLcCryptoBackend))
+    }
 
     /// Build a fully valid SRTP packet (AES-CM-encrypted payload + correct
     /// 80-bit HMAC-SHA1 auth tag) for the given master key/salt and identifiers.
@@ -2305,6 +2355,43 @@ mod tests {
         assert!(
             ctx.decrypt(&packet_under(1, 8, 1)?, 12, ENDS).is_none(),
             "the oldest key nothing used"
+        );
+        Ok(())
+    }
+
+    /// SECURITY. A key dropped before its call could begin is told apart from
+    /// one of a call that ended: a flood of offers shows in the account of the
+    /// capture, and the turnover of a busy site does not.
+    #[test]
+    fn a_key_dropped_before_its_call_began_is_reported() -> Result<(), TestError> {
+        let mut ctx = SrtpContext::new(
+            Vec::new(),
+            Box::new(crate::analysis_crypto::AwsLcCryptoBackend),
+        );
+        offer(&mut ctx, 0..MAX_LEARNED_SRTP_KEYS);
+        let at = |ctx: &mut SrtpContext, n: usize, now: Instant| {
+            let cryptos = [offered_key(MAX_LEARNED_SRTP_KEYS + n).1];
+            InputLimit::SrtpKeysUnused.counted_during(|| {
+                ctx.add_sdes_at(None, None, &cryptos, &mut 1, now);
+            })
+        };
+        let now = Instant::now();
+        assert_eq!(at(&mut ctx, 0, now), 1, "its call may be ringing");
+        assert_eq!(
+            at(&mut ctx, 1, now + KEY_SETUP_TIME),
+            0,
+            "unused for longer than a call rings"
+        );
+        // Key 2 is the oldest now. Its call begins and it goes to the end.
+        assert!(
+            ctx.decrypt(&packet_under(2, 7, 1)?, 12, ENDS).is_some(),
+            "the call of key 2 begins"
+        );
+        let used = ctx.learned.iter().last().map(|(_, key)| key.opened);
+        assert_eq!(used, Some(true), "the key is known to be used");
+        assert!(
+            InputLimit::SrtpKeysUnused.missing(1).is_some(),
+            "the account of the capture says it"
         );
         Ok(())
     }

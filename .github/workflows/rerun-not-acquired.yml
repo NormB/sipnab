@@ -1,6 +1,6 @@
 name: Re-run jobs no runner took
 
-# Re-runs the failed jobs of a CI, CI extended, CI full or Release run that
+# Re-runs the failed jobs of a CI, CI extended, CI full, macOS or Release run that
 # failed only because jobs never started.
 #
 # GitHub cancels a job when no hosted runner takes it. The job ends with the
@@ -28,7 +28,7 @@ name: Re-run jobs no runner took
 #     reaches the time first). The job then prints a warning that names the
 #     run, so a person re-runs it;
 #   - a self-hosted runner that did not take a job (another message);
-#   - a workflow other than the four named under `workflows:`.
+#   - a workflow other than the five named under `workflows:`.
 #
 # `workflow_run` runs the workflow file of the default branch, with
 # GITHUB_SHA the last commit on the default branch, whatever started the run
@@ -44,7 +44,7 @@ name: Re-run jobs no runner took
 
 on:
   workflow_run:
-    workflows: [CI, CI extended, CI full, Release]
+    workflows: [CI, CI extended, CI full, macOS, Release]
     types: [completed]
   workflow_dispatch:
     inputs:

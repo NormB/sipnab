@@ -2836,14 +2836,26 @@ fn sdp_links_in_sdp(
 /// Add every SDES `a=crypto` key an SDP offers to the SRTP context. Keyed by
 /// the media's effective address even when it is not a parseable IP
 /// (hostname or absent), so key learning is never narrower than the SDP.
+///
+/// # Side effects
+///
+/// Counts the keys past `MAX_KEYS_PER_SDP`, which it leaves out.
 #[cfg(feature = "tls")]
 fn learn_sdes_keys(ctx: &mut crate::rtp::srtp::SrtpContext, sdp: &sip::sdp::SdpSession) {
+    let now = std::time::Instant::now();
+    let mut room = crate::rtp::srtp::MAX_KEYS_PER_SDP;
     for media in &sdp.media {
         if media.crypto.is_empty() {
             continue;
         }
         let addr = sip::sdp::effective_address(media, sdp);
-        let added = ctx.add_sdes(addr.clone(), Some(media.port), &media.crypto);
+        let added = ctx.add_sdes_at(
+            addr.clone(),
+            Some(media.port),
+            &media.crypto,
+            &mut room,
+            now,
+        );
         if added > 0 {
             tracing::info!(
                 "SRTP: +{added} SDES key(s) from SDP for {}:{}",
@@ -4065,6 +4077,66 @@ mod quiet_bad_parse_tests {
         let mut out = lines.join("\r\n");
         out.push_str("\r\n");
         out.into_bytes()
+    }
+
+    /// SECURITY. One SDP with a thousand keys does not push out the key of a
+    /// call that is being set up: sipnab learns the first keys of it and
+    /// counts the rest. Lines without a usable key in front take no place.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn one_sdp_does_not_push_out_the_key_of_another_call() -> Result<(), TestError> {
+        use crate::capture::input_limits::InputLimit;
+        use crate::rtp::srtp::{MAX_KEYS_PER_SDP, MAX_LEARNED_SRTP_KEYS};
+        use base64::Engine as _;
+
+        let offer = |unusable: usize, keys: std::ops::Range<usize>| {
+            let mut body = sdp_body(&[
+                "v=0",
+                "o=- 1 1 IN IP4 10.0.0.1",
+                "s=-",
+                "c=IN IP4 10.0.0.1",
+                "t=0 0",
+                "m=audio 20000 RTP/SAVP 0",
+            ]);
+            for _ in 0..unusable {
+                body.extend_from_slice(b"a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:no-key\r\n");
+            }
+            for n in keys {
+                let mut key = n.to_be_bytes().repeat(4);
+                key.truncate(30);
+                let key = base64::engine::general_purpose::STANDARD.encode(key);
+                let line = format!("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:{key}\r\n");
+                body.extend_from_slice(line.as_bytes());
+            }
+            sip::sdp::parse_sdp(&body).map_err(|e| format!("the offer parses: {e:?}"))
+        };
+        let mut ctx = crate::rtp::srtp::test_support::keyless_context();
+        let ringing = offer(0, 0..1)?;
+        learn_sdes_keys(&mut ctx, &ringing);
+        let mut next = 1;
+        while next < MAX_LEARNED_SRTP_KEYS - MAX_KEYS_PER_SDP {
+            let end = (next + MAX_KEYS_PER_SDP).min(MAX_LEARNED_SRTP_KEYS - MAX_KEYS_PER_SDP);
+            learn_sdes_keys(&mut ctx, &offer(0, next..end)?);
+            next = end;
+        }
+
+        let flood = offer(MAX_KEYS_PER_SDP, next..next + 1000)?;
+        assert_eq!(
+            flood.media[0].crypto.len(),
+            MAX_KEYS_PER_SDP + 1000,
+            "all of them parse"
+        );
+        let left_out =
+            InputLimit::SrtpKeysUnused.counted_during(|| learn_sdes_keys(&mut ctx, &flood));
+
+        assert_eq!(left_out, 1000 - MAX_KEYS_PER_SDP as u64, "and are counted");
+        assert_eq!(ctx.key_count(), MAX_LEARNED_SRTP_KEYS, "the list is full");
+        assert_eq!(
+            ctx.add_sdes(None, None, &ringing.media[0].crypto),
+            0,
+            "the key of the call that rings is still held"
+        );
+        Ok(())
     }
 
     /// A media description with port zero is not a stream.

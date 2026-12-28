@@ -20,7 +20,8 @@ number on the benchmarks page.
 | `scaling.sh` | sipnab throughput + peak RSS across `--cores` values |
 | `compare.sh` | sipnab against the terminal viewer / the CLI matcher / voipmonitor on one corpus |
 | `live-capture.sh` | live-capture loss under synthetic load in a private netns (root) |
-| `regression-gate.sh` | the nightly throughput gate: a build against the latest release, measured alternately |
+| `regression-gate.sh` | the throughput gate: a build against the latest release, measured alternately; at night on the reference host, and on each release pull request on a hosted runner (`--ratio-only`) |
+| `fetch-reference.sh` | fetches the latest release's aarch64 binary, the gate's reference |
 
 ## Reproducing the published tables
 
@@ -99,8 +100,9 @@ it ran at.
 |---|---|---|
 | 0 | the candidate is within the floor of the reference | nothing |
 | 1 | the candidate is slower than the floor ratio, or the harness produced no figure | bisect; do not lower the baseline |
+| 1 | the reference measured under the floor of the baseline, at a load of less than one per core: the last release itself is slow | measure that release against the commit in `bench/baseline.json` |
 | 2 | usage error | read the usage line |
-| 3 | the reference measured under the floor of the baseline: too loaded to judge | re-run on a quieter host; if the load was low, the release itself is slow |
+| 3 | the reference measured under the floor of the baseline, at a load of one per core or more: too loaded to judge | re-run on a quieter host |
 
 `SIPNAB_BENCH_ROUNDS` (default 5) sets the rounds. `SIPNAB_BENCH_QUIET_WAIT`
 (default 1200 s) and `SIPNAB_BENCH_IDLE_PCT` (default 90) bound the wait for a
@@ -109,6 +111,16 @@ names another baseline file in place of `bench/baseline.json`; the gate's own
 tests use it, so that a stand-in slowed by host load is not refused as too
 loaded to judge before its ratio is read. Without `--reference` the gate
 compares the candidate against the baseline alone.
+
+A release pull request runs it with `--ratio-only` on a hosted runner. That
+leaves the baseline out, asks for `ratio_floor_pct` of the reference, and with
+`--fixed-point <binary>` for the same share of the release that
+`bench/baseline.json` names in `fixed_point`. `fetch-reference.sh DIR
+fixed-point` fetches that one. It measures two corpora: the one above, 93.5%
+RTP, whose ratios decide, and one of SIP alone with a Call-ID per call, because
+signaling can lose speed that the first does not show. SIP alone refuses nothing
+yet and only warns: how far apart two equal binaries come out on that runner has
+to be measured first. `--ratio-only --sip-only` measures it alone.
 
 ## Live capture
 

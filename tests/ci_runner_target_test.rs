@@ -412,11 +412,11 @@ fn the_per_push_jobs_run_on_github_hosted_runners() -> Result<(), TestError> {
             "ci.yml {id}: the Linux leg must run on ubuntu-24.04-arm (runs-on: {value})"
         );
     }
-    let mac = runs_on(job(&jobs, "ci.yml", "check-macos")?)?;
+    let mac = runs_on(job(&jobs, "macos.yml", "check")?)?;
     assert_eq!(
         runner_labels(mac, "macos-26")?,
         vec!["macos-26".to_string()],
-        "ci.yml check-macos: the macOS leg must run on macos-26 (runs-on: {mac})"
+        "macos.yml check must run on macos-26 (runs-on: {mac})"
     );
     for (workflow, id) in [
         ("quality.yml", "coverage"),

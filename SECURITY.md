@@ -314,6 +314,17 @@ gh attestation verify "sipnab-$VERSION-x86_64-unknown-linux-gnu.tar.gz" \
 
 The release job runs both checks before it creates the release, so a release
 whose files do not verify is never published.
+
+The provenance names the workflow run of the tag. That run publishes the files
+and does not always compile them: the release pull request built them before the
+merge, from the same commit, in a run of the same workflow. The tag's run checks
+each file against the sha256, the commit and the source tree that the build
+wrote down, and only then signs. The commit in `sipnab --version` is the
+tagged one, and the binary was compiled from it.
+
+The macOS files follow the Linux files. The job that adds them replaces
+`SHA256SUMS.txt`, its signature and the provenance file with ones that name them
+too, so a copy of the list you took before that is shorter and still valid.
 [docs/install.md](docs/install.md#verify-a-download-is-genuine) has the full
 procedure.
 

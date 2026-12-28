@@ -19,7 +19,10 @@ through heavy-run, because none of them builds anything:
 - site: scripts/verify-site-advertises.sh, retried while the page is only
         STALE, inside a time budget.
 - tap:  renders the Homebrew formula from the release's SHA256SUMS.txt and
-        commits it to the tap with this machine's SSH signing key.
+        commits it to the tap with this machine's SSH signing key. The formula
+        names the macOS archive, which release.yml adds after the Linux files:
+        the check waits until it is in the list, or until the release's run
+        ended without it. Then the tap stays at the version before.
 
 THE TAP. On 0.5.241 the release job committed the bump through the contents
 API with a personal access token, on the assumption that GitHub signs such a
@@ -84,6 +87,8 @@ WITHDRAW_DELAY = 10.0
 BPF_TIMEOUT = 240
 INSTALL_TIMEOUT = 600
 SITE_STALE = 1
+TAP_BUDGET = 5 * 3600.0
+MACOS_ARCHIVE = "sipnab-{}-aarch64-apple-darwin.tar.gz"
 
 
 @dataclasses.dataclass
@@ -96,6 +101,10 @@ class Config:
     site_budget: float = 600.0
     site_interval: float = 30.0
     tap_repo: str = "NormB/homebrew-tap"
+    # release.yml's macOS jobs: the tests on GitHub's runners, when there is no
+    # record of our own Mac, and the wait for those runners.
+    macos_budget: float = TAP_BUDGET
+    macos_interval: float = 60.0
 
 
 @dataclasses.dataclass
@@ -430,18 +439,46 @@ def _push_tap(cfg, run, tap, branch) -> CheckResult:
     return CheckResult("tap", True, f"{cfg.tap_repo} main is {sha}, verified on GitHub{note}")
 
 
-def check_tap(cfg, run) -> CheckResult:
+def release_run_ended(cfg, run) -> bool:
+    """Whether release.yml's run on the tag is over. A failed read is no end."""
+    r = run(["gh", "run", "list", "--repo", cfg.repo, "--workflow", "release.yml", "--branch", f"v{cfg.version}",
+             "--event=push", "--limit", "1", "--json", "status", "--jq", ".[0].status"], 60)
+    return r.rc == 0 and r.out.strip() == "completed"
+
+
+def fetch_sums(cfg, run, work, sleep, clock) -> str:
+    """SHA256SUMS.txt with the macOS archive in WORK, or why there is none."""
+    start = clock()
+    while True:
+        # Read before the list: a run that ends between the two is asked again.
+        ended = release_run_ended(cfg, run)
+        r = run(["gh", "release", "download", f"v{cfg.version}", "--repo", cfg.repo, "--pattern", "SHA256SUMS.txt",
+                 "--dir", str(work), "--clobber"], 120)
+        # The list is replaced once, when the macOS files are added.
+        if r.rc == 0 and sha_from_sums((work / "SHA256SUMS.txt").read_text(encoding="utf-8"),
+                                       MACOS_ARCHIVE.format(cfg.version)):
+            return ""
+        late = clock() - start + cfg.macos_interval > cfg.macos_budget
+        if r.rc != 0 and (ended or late):
+            return f"downloading SHA256SUMS.txt failed: {r.out.strip()}"
+        if ended:
+            return (f"v{cfg.version} has no macOS archive, and its release run has ended: Homebrew stays at the "
+                    "version before (an open issue names the cause)")
+        if late:
+            return f"v{cfg.version} had no macOS archive after {cfg.macos_budget:.0f} s"
+        sleep(cfg.macos_interval)
+
+
+def check_tap(cfg, run, sleep=time.sleep, clock=time.monotonic) -> CheckResult:
     work = tap_dir(cfg)
-    tag = f"v{cfg.version}"
     tap = work / "tap"
     sums = work / "SHA256SUMS.txt"
     rendered = work / "sipnab.rb"
     try:
         work.mkdir(parents=True, exist_ok=True)
-        r = run(["gh", "release", "download", tag, "--repo", cfg.repo, "--pattern", "SHA256SUMS.txt",
-                 "--dir", str(work), "--clobber"], 120)
-        if r.rc != 0:
-            return _tap_fail(f"downloading SHA256SUMS.txt failed: {r.out.strip()}")
+        why = fetch_sums(cfg, run, work, sleep, clock)
+        if why:
+            return _tap_fail(why)
         r = run(["bash", "-c", 'bash "$1" "$2" "$3" > "$4"', "render", str(UPDATE_FORMULA),
                  cfg.version, str(sums), str(rendered)], 60)
         if r.rc != 0:
@@ -487,7 +524,7 @@ def run_all(cfg, run, sleep=time.sleep) -> tuple[list, int]:
         "bpf": lambda: check_bpf(cfg, run, sleep),
         "deb": lambda: check_deb(cfg, run),
         "site": lambda: check_site(cfg, run, sleep),
-        "tap": lambda: check_tap(cfg, run),
+        "tap": lambda: check_tap(cfg, run, sleep),
     }
 
     def guarded(name, fn):

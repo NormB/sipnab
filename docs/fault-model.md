@@ -53,6 +53,10 @@ Each parser has fixed upper bounds on what it reads:
 | STUN message | read up to its first `FINGERPRINT` attribute |
 | STUN `SOFTWARE` and `REALM` text | 127 characters |
 | Codec names of one SDP body | 128 |
+| RTP clock rate that SDP gives a codec sipnab decodes | 8,000 to 48,000 Hz; outside that, the codec's own rate |
+| RTP clock rate that SDP gives any other format | 1,000 to 148,500,000 Hz; outside that, the stream keeps the rate it had |
+| Silence in one direction of exported audio | 345,600,000 samples: 2 hours at 48 kHz, 12 hours at 8 kHz |
+| TLS library found in use, for a uprobe | 64 MiB, and one symbol table |
 
 ### Check that a run read the whole capture
 
@@ -154,15 +158,20 @@ them has a ceiling:
 | Messages per dialog | none | 500 | Drops messages past the cap. |
 | Audio frames per stream | none | 1500 | Keeps the most recent frames. |
 | IP fragment and TCP reassembly | none | 10,000 entries, 30 s | Evicts entries past the cap or older than 30 seconds. |
-| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. sipnab counts the data; each segment also keeps the packet it came in. |
+| Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. sipnab holds the data without its packets. For each blocked direction it also keeps the last packet, with its whole frame. |
 | SDP offers, answers and transfers per dialog | none | 500 | Keeps the first 100 and the newest 400 on the timeline. |
 | Answered forks per dialog | none | 64 | Does not list later ones. |
-| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. |
+| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. When no packet used the dropped key and its offer is less than 3 minutes old, sipnab says so, because its call may still ring. A flood of offers can do that. |
+| SRTP keys in one SDP | none | 64 | Learns the first 64 usable keys. |
 | SRTP key tries | none | 16 for each packet, saved up to 2 million | A new stream tries every key at its first packet. Without saved tries, it goes on with the next keys at its next packet. |
 | Incomplete TLS record per direction | none | one record | Drops bytes that begin no record. |
 | Address pairs per TLS session that joined late | none | 64 | Forgets the pair longest without a record. |
-| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain, so about two dozen forged pairs can use up all of it. |
-| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. Without one, refuses the new connection, so hosts that renew theirs all the time can keep the listener full. |
+| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain, so about two dozen forged pairs can use up all of it. Each TLS data record gives 64 tries back. While forged records keep coming, a session that joined late can stay closed. |
+| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. When there is none and the listener has no shared secret, an address with more than 128 gives up the connection that was quiet longest, after 30 seconds to another address and after 5 minutes to itself. Otherwise refuses the new connection, so several hosts together can keep the listener full. |
+| TLS sessions | none | 16,384 | Drops the sessions of keys that no handshake confirmed, then the session longest without a record. |
+| Sightings of an Asterisk manager interface | none | 256 | Goes on counting the ones it lists, and does not list later ones. |
+| TLS libraries found in use, for a uprobe | none | 64 | Probes root's own files first, then the ones that the most processes use, and says how many it left out. |
+| TLS writes the eBPF backend holds for their send | none | 4096 | Loses new messages and does not count them. The [uprobe page](uprobe-walkthrough.md#what-this-cannot-do) says when. |
 
 sipnab counts what it drops at the fixed limits in
 `sipnab_input_limit_drops_total{limit}` on `/metrics`. When such a drop leaves
@@ -183,10 +192,31 @@ Both dialog policies keep memory bounded.
   non-zero, because every report from the run rests on a partial read.
 - **Hook commands.** `--on-dialog-exec` and `--on-quality-exec` pass packet
   data as `$SIPNAB_*` environment variables, never interpolated into a shell
-  command line. At most 100 hook commands wait to run at once.
+  command line. At most 100 hook commands wait to run at once. A byte that a
+  variable cannot hold becomes U+FFFD, and sipnab shortens a value that is too
+  long for one. `$SIPNAB_SHORTENED` names what it shortened. A hook has no
+  standard input, and cannot write on the wire of an MCP server on standard
+  output.
+  - One variable takes at most 96 KiB, its name included. In a JSON value, each
+    string keeps at most 4096 bytes, then 512, then 64, until the value fits.
+  - All variables of one event together stay under 600 KiB. A captured value
+    can still keep a hook from starting where the stack limit (`ulimit -s`,
+    `LimitSTACK=`) is under about 2.5 MiB.
+  - A hook reads `/dev/null` as its standard input, so a `--chroot` directory
+    needs that device.
+- **MCP calls.** A tool that reads files or asks a relay runs on its own
+  thread, so REST, `/health` and `/metrics` answer meanwhile. Following frame
+  pointers stops after 10 seconds, and the answer names each pointer not
+  reached. sipnab opens no further capture after that limit, but it does not
+  cut short the one it is opening. One `evaluate_expectations` call judges at
+  most 100 rules. It reads the calls and streams of one moment, so on a live
+  capture new packets wait until it ends, and so do answers that read them.
+  A connection holds at most 16 resource subscriptions and the server 256. All
+  subscribers of one resource share one read of its content a second.
 - **Logs and JSON.** JSON output escapes every value. Alert log values have
   carriage returns and line feeds removed, so packet data cannot forge a log
-  line.
+  line. The MCP audit line percent-encodes the tool name and the request id a
+  client sends.
 - **Text outputs.** The text sipnab prints on standard output and standard
   error, and its reports, show U+FFFD in place of each control character and
   text-direction override a captured message holds. The direction marks of
@@ -208,12 +238,11 @@ Both dialog policies keep memory bounded.
 
 - The first three keep to a share of the files the process may open: a quarter
   for the API and for MCP, three quarters for a fleet center.
+- A TLS handshake in progress counts as a connection of the first three.
 - One address holds at most half of the connections of the first three, and
   half of the TLS handshakes in progress. An IPv6 address counts as its `/64`.
   Loopback, where a reverse proxy connects from, has no such share. A proxy on
   another machine counts as one address.
-- Over HTTPS, up to 256 TLS handshakes in progress come on top, outside that
-  share of the files.
 - At most 32 live-audio WebSockets are open at once; one more gets `503`.
 - The API and MCP open two vCon containers at once, on threads of their own.
   What one inflates to is at most 8 MiB.

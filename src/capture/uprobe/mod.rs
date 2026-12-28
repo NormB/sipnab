@@ -29,6 +29,8 @@ pub mod btf;
 pub mod discover;
 pub mod elf;
 #[cfg(feature = "native")]
+pub mod library;
+#[cfg(feature = "native")]
 pub mod perf;
 #[cfg(feature = "native")]
 pub mod reader;

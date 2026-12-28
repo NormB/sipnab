@@ -69,8 +69,9 @@ fn listed(list: &Path) -> Result<String, TestError> {
 }
 
 /// Descriptor 3, as a supervisor hands it over, and standard input, as a
-/// shell pipeline does. Each run without `--keylog-fd` shows that the program
-/// would hold the pipe, so the list can show it.
+/// shell pipeline does. The run without `--keylog-fd` shows that the program
+/// would hold descriptor 3, so the list can show the pipe. A hook never gets
+/// the standard input of sipnab, with the option or without it.
 #[test]
 fn a_hook_does_not_hold_the_keylog_fd() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
@@ -78,10 +79,11 @@ fn a_hook_does_not_hold_the_keylog_fd() -> Result<(), TestError> {
         let held = dir.path().join(format!("held-{fd}"));
         let hook = list_descriptors(&held);
         let pipe = sipnab_with_key_pipe(redirect, &["--on-dialog-exec", &hook])?;
-        assert!(
+        assert_eq!(
             listed(&held)?.contains(&pipe),
-            "descriptor {fd}: a hook inherits what sipnab is not told about, \
-             or this test cannot see the pipe"
+            fd == "3",
+            "descriptor {fd}: a hook inherits what sipnab is not told about, except \
+             standard input, or this test cannot see the pipe"
         );
 
         let kept = dir.path().join(format!("kept-{fd}"));

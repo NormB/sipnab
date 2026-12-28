@@ -15,7 +15,8 @@
 //!    without opening the file.
 //! 2. **A runner.** One of:
 //!    - a workflow under `.github/workflows/` passes `--ignored` (or
-//!      `--include-ignored`) to a `--test` target that is the test's file;
+//!      `--include-ignored`) to a `--test` target that is the test's file, itself
+//!      or in the part of a script that it runs (`scripts/mac-check.sh check`);
 //!    - the test is a CHILD ROLE: its own file spawns it with `"--ignored"` and
 //!      names it in a string literal, so the parent test runs it every time the
 //!      suite runs;
@@ -143,6 +144,37 @@ fn ci_ignored_targets(workflow: &str) -> Vec<String> {
     out
 }
 
+/// The parts of scripts that a workflow runs, as `(script, part)`: `bash`, a
+/// shell script of `scripts/`, and its first argument. A comment runs nothing.
+fn script_parts(workflow: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in workflow.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        for w in words.windows(3) {
+            if w[0] == "bash" && w[1].starts_with("scripts/") && w[1].ends_with(".sh") {
+                out.push((w[1].to_string(), w[2].to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// The commands of the shell function `part` in `script`, without its comments;
+/// empty when there is no such function.
+fn shell_function(script: &str, part: &str) -> String {
+    let head = format!("{part}() {{");
+    script
+        .lines()
+        .skip_while(|l| *l != head)
+        .skip(1)
+        .take_while(|l| *l != "}")
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .fold(String::new(), |all, l| all + l + "\n")
+}
+
 /// Whether `file_src` spawns `test` itself as an `#[ignore]`d child role, by
 /// its name or (a unit test in the lib's binary) by its module path.
 fn is_self_spawned_child(file_src: &str, test: &str) -> bool {
@@ -177,9 +209,9 @@ fn violation(
         None
     } else {
         Some(format!(
-            "{at}: `{test}` is ignored and nothing runs it: no workflow passes \
-             `--ignored` to `--test {stem}`, its file does not spawn it, and it \
-             is not in MANUAL_ONLY"
+            "{at}: `{test}` is ignored and nothing runs it: no workflow, and no part \
+             of a script that a workflow runs, passes `--ignored` to `--test {stem}`, \
+             its file does not spawn it, and it is not in MANUAL_ONLY"
         ))
     }
 }
@@ -206,13 +238,18 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every workflow's `--ignored` targets, read off the real files.
+/// Every workflow's `--ignored` targets, read off the real files, with those of
+/// the script parts it runs.
 fn tree_ci_targets() -> Result<Vec<String>, TestError> {
     let mut targets = Vec::new();
     let dir = repo().join(".github/workflows");
     for entry in std::fs::read_dir(&dir)?.flatten() {
         let text = std::fs::read_to_string(entry.path())?;
         targets.extend(ci_ignored_targets(&text));
+        for (script, part) in script_parts(&text) {
+            let script = std::fs::read_to_string(repo().join(script))?;
+            targets.extend(ci_ignored_targets(&shell_function(&script, &part)));
+        }
     }
     Ok(targets)
 }
@@ -256,6 +293,33 @@ fn a_mention_in_a_string_or_comment_is_not_an_attribute() -> Result<(), TestErro
 fn ci_targets_come_only_from_ignored_invocations() -> Result<(), TestError> {
     let wf = "      run: |\n          cargo test --features tui --test tui_e2e_test -- --ignored\n          cargo test --test plain_test\n          cargo test --test inc_test -- --include-ignored\n";
     assert_eq!(ci_ignored_targets(wf), vec!["tui_e2e_test", "inc_test"]);
+    Ok(())
+}
+
+/// GIVEN a script with two parts, each with an ignored test
+/// WHEN a workflow runs one part, or names it only in a comment
+/// THEN that part's test alone has a runner, and none has in the second case.
+#[test]
+fn a_script_gives_a_runner_only_to_the_part_a_workflow_runs() -> Result<(), TestError> {
+    let script = "one() {\n\tcargo test --test a_test -- --ignored\n\t# cargo test --test c_test -- --ignored\n}\n\ntwo() {\n\tcargo test --test b_test -- --ignored\n}\n";
+    let targets = |workflow: &str| -> Vec<String> {
+        script_parts(workflow)
+            .iter()
+            .flat_map(|(_, part)| ci_ignored_targets(&shell_function(script, part)))
+            .collect()
+    };
+    assert_eq!(
+        targets("        run: bash scripts/mac-check.sh one\n"),
+        vec!["a_test"],
+        "only the part that the workflow runs counts"
+    );
+    for nothing in [
+        "      # bash scripts/mac-check.sh one\n",
+        "        run: bash scripts/mac-check.sh three\n",
+        "        run: bash scripts/mac-check.sh\n",
+    ] {
+        assert!(targets(nothing).is_empty(), "{nothing:?} runs no part");
+    }
     Ok(())
 }
 

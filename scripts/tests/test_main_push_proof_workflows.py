@@ -179,26 +179,10 @@ def test_the_gate_judges_each_job_but_the_proof(flow, job, results, code, tmp_pa
     assert r.returncode == code, r.stdout + r.stderr
 
 
-@pytest.mark.parametrize("flow,job", [("ci.yml", "check-macos"), ("ci.yml", "test-macos"), ("ci-full.yml", "symbol-split-macos")])
-def test_macos_runs_for_a_release_pull_request_and_for_no_other(flow, job):
-    cond = condition(flow, job)
-    assert holds(cond, "pull_request", head_ref="release/1.2.3")
-    assert not holds(cond, "pull_request", head_ref="feat/release/1.2.3")
-    assert holds(cond, "schedule", "52 0 * * 1-6"), "and every night"
-    # A fork may name its branch as it likes.
-    fork = cond.replace("github.event.pull_request.head.repo.full_name", "'fork/r'")
-    assert not holds(fork, "pull_request", head_ref="release/1.2.3")
-    # It counts for the proof by failing the run. `CI success` does not wait
-    # for it, and `CI full success` does.
-    assert "continue-on-error" not in FLOWS[flow]["jobs"][job]
-    gate = "ci-success" if flow == "ci.yml" else "ci-full-success"
-    assert (job in FLOWS[flow]["jobs"][gate]["needs"]) == (flow == "ci-full.yml")
-
-
-@pytest.mark.parametrize("mac,code", [("success", 0), ("skipped", 1), ("failure", 1), ("cancelled", 1)])
-def test_tier_three_passes_only_with_the_macos_split(mac, code):
+@pytest.mark.parametrize("split,code", [("success", 0), ("skipped", 1), ("failure", 1), ("cancelled", 1)])
+def test_tier_three_passes_only_with_the_symbol_split(split, code):
     (step,) = FLOWS["ci-full.yml"]["jobs"]["ci-full-success"]["steps"]
-    env = {"PATH": "/usr/bin:/bin", "EVENT": "pull_request", "CRATE_PACKAGE": "success", "SYMBOL_SPLIT": "success", "SYMBOL_SPLIT_MACOS": mac}
+    env = {"PATH": "/usr/bin:/bin", "EVENT": "pull_request", "CRATE_PACKAGE": "success", "SYMBOL_SPLIT": split}
     r = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True)
     assert r.returncode == code, r.stdout + r.stderr
 
@@ -217,7 +201,7 @@ def test_a_tag_that_is_no_release_stops_before_the_builds(tag, code):
 
 def test_the_upload_takes_only_a_release_of_its_own_run():
     jobs = FLOWS["release.yml"]["jobs"]
-    assert jobs["preflight"]["outputs"] == {"created": "${{ steps.run.outputs.created }}"}
+    assert jobs["preflight"]["outputs"]["created"] == "${{ steps.run.outputs.created }}"
     assert "actions/runs/$GITHUB_RUN_ID" in preflight("Note when this run was created")["run"]
     wait = next(s for s in jobs["crates-io"]["steps"] if "wait-for-release.sh" in s.get("run", ""))
     assert wait["env"]["CREATED"] == "${{ needs.preflight.outputs.created }}" and wait["run"].endswith('"$CREATED"')

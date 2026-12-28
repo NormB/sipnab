@@ -837,15 +837,15 @@ impl AlertEngine {
             return;
         }
 
-        use std::process::Command;
-        let mut command = Command::new("sh");
-        if let Some(cmd) = &self.exec_cmd {
-            command.arg("-c").arg(cmd);
-        }
-        self.hook_env.apply(&mut command);
-        command.env("SIPNAB_SRC", src_ip.to_string());
-        command.env("SIPNAB_RULE", alert_type);
-        command.env("SIPNAB_DETAIL", detail);
+        let source = src_ip.to_string();
+        let mut command = self.hook_env.command(
+            self.exec_cmd.as_deref().unwrap_or_default(),
+            [
+                ("SIPNAB_SRC", source.as_str()),
+                ("SIPNAB_RULE", alert_type),
+                ("SIPNAB_DETAIL", detail),
+            ],
+        );
 
         match command.spawn() {
             Ok(child) => {
@@ -1110,6 +1110,11 @@ pub fn alert_failregex(rule: &str) -> String {
         r"^\s*(?:(?:[\w.:@/-]+ sipnab\[\d+\]: )?(?:[\w.:-]+\s+)?WARN {ALERT_TARGET}: |[\w.:@/-]+ sipnab\[\d+\]: )\[ALERT\] {rule} src=<HOST> .*$"
     )
 }
+
+/// The comment each generated filter carries, because a filter that matches
+/// nothing looks like a quiet network.
+pub const FILTER_TAG_NOTE: &str = "# In syslog or the journal the tag must be sipnab[<pid>]. Check this filter on\n\
+     # your own log with fail2ban-regex.";
 
 /// Format one alert as a single JSON line for the `--alert-json` machine channel.
 ///

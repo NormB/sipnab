@@ -532,7 +532,8 @@ affect anyone else:
 
 - Each handshake runs on its own.
 - Each gets 10 seconds to finish.
-- At most 256 run at once.
+- At most 256 run at once, and each counts as one of the connections
+  that sipnab keeps open.
 - sipnab closes a connection that
   arrives while 256 handshakes are in progress straight away.
 
@@ -592,8 +593,7 @@ sipnab also bounds the connections themselves:
 
 - It keeps at most 256 open at once, or `--api-max-conn` when that is more,
   and at most a quarter of the files the process may open. It closes a
-  connection past that. Over HTTPS, up to 256 TLS handshakes in progress come
-  on top, outside that share.
+  connection past that. A TLS handshake in progress counts as one of them.
 - One client address holds at most half of them. An IPv6 address counts as its
   `/64`. Loopback has no such share, so a reverse proxy on the same machine can
   use them all. For a proxy on another machine that needs more than 128
@@ -2125,7 +2125,9 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" 'https://
   - silence where the RTP timestamps show no audio arrived (lost packets, or
     the sender pausing), with its length in milliseconds,
   - repeated packets sipnab dropped, and timestamp jumps longer than the
-    stream that sipnab did not fill.
+    stream that sipnab did not fill,
+  - from 0.6.3, gaps that sipnab did not fill because one direction of a file
+    holds at most 2 hours of silence at 48 kHz, and 12 hours at 8 kHz.
 
 So a `.wav` forwarded and played months later
 still says what it is and what it leaves out.

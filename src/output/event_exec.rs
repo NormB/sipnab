@@ -8,7 +8,7 @@
 //! interpolated into the command string) to prevent command injection.
 //! Supports rate limiting and non-blocking execution with queue depth caps.
 
-use std::process::{Command, ExitStatus};
+use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -723,12 +723,9 @@ impl EventExecEngine {
             return;
         }
 
-        let mut command = Command::new("sh");
-        command.arg("-c").arg(cmd.as_ref());
-        self.hook_env.apply(&mut command);
-        for (key, value) in env_vars {
-            command.env(key, value);
-        }
+        let mut command = self
+            .hook_env
+            .command(cmd, env_vars.iter().map(|(name, value)| (*name, value)));
 
         match command.spawn() {
             Ok(child) => {
@@ -888,6 +885,7 @@ fn migrate_template_vars(template: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     type TestError = Box<dyn std::error::Error>;
 
     /// A child whose status check errors must be cleaned up (killed and
@@ -1036,6 +1034,47 @@ mod tests {
             ],
             "{text}"
         );
+        Ok(())
+    }
+
+    /// A long identity does not leave an event without its hook, and the hook
+    /// still gets a record that parses.
+    #[test]
+    fn a_long_identity_does_not_stop_the_hooks() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (dialogs, streams) = (dir.path().join("dialogs"), dir.path().join("streams"));
+        let mut engine = EventExecEngine::new(
+            Some(format!(
+                "printf '%s' \"$SIPNAB_JSON\" > '{}'",
+                dialogs.display()
+            )),
+            Some(format!(
+                "printf '%s' \"$SIPNAB_STREAM_JSON\" > '{}'",
+                streams.display()
+            )),
+            0,
+            5.0,
+            100,
+        );
+        let long = "\u{1}".repeat(22 * 1024);
+        let mut dialog = make_dialog()?;
+        dialog.call_id = long.clone();
+        engine.fire_dialog_event(&dialog);
+        let mut stream = make_stream()?;
+        stream.codec = Some(long.clone());
+        engine.fire_quality_event(&stream, quality::MosDelay::unknown());
+        drop(engine);
+        for (file, field) in [(&dialogs, "call_id"), (&streams, "codec")] {
+            let record = std::fs::read_to_string(file)
+                .map_err(|e| format!("the hook for {field} did not run: {e}"))?;
+            let record: serde_json::Value = serde_json::from_str(&record)?;
+            let kept = record[field].as_str().ok_or("the field is missing")?;
+            assert!(
+                !kept.is_empty() && long.starts_with(kept),
+                "{field} keeps its start: {} bytes",
+                kept.len()
+            );
+        }
         Ok(())
     }
 

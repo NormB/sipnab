@@ -2295,6 +2295,14 @@ impl DialogStore {
         self.rebuild_first_units();
     }
 
+    /// Whether [`SipDialog::call_id`] names one tracked unit, so that
+    /// [`Self::get_call`] is the whole answer for it. In `Branch` mode each
+    /// transaction of a call is a unit of its own with the same Call-ID.
+    #[must_use]
+    pub fn one_unit_per_call_id(&self) -> bool {
+        self.tracking == DialogTracking::CallId
+    }
+
     /// The Call-ID part of a `Branch` unit key `Call-ID` + newline + branch;
     /// `None` for a key without a newline (the bare Call-ID).
     fn unit_call_id(key: &str) -> Option<&str> {

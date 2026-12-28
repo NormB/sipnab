@@ -125,6 +125,24 @@ namespace.
   - Otherwise it returns `None`.
   - It does not probe a file that merely has the right name.
 
+**A discovered library is input from any local user.** Whoever maps a file
+named `libssl.so.3` chooses its bytes, its size and what the path names a moment
+later. [`library::locate`](../../src/capture/uprobe/library.rs) treats it so:
+
+- It takes hold of the file with `O_PATH`, which opens no FIFO and no device.
+- It checks that file: a regular file, the inode discovery found, and at most
+  `MAX_DISCOVERED_LIBRARY_BYTES`. Then it opens and reads the same file.
+- It hands the kernel `/proc/self/fd/<n>`, not the path.
+  - The kernel follows that link to the open file (`kern_path` with
+    `LOOKUP_FOLLOW`, for `uprobe_events`, `perf_event_open` and a multi-uprobe
+    link).
+  - So an offset from one file never lands in another file put in its place.
+- It does not compare the device number. On an overlay or `btrfs` mount,
+  `/proc/<pid>/maps` and `stat` can disagree about it.
+
+When a discovered library fails, sipnab warns and goes on with the others. When
+one that the operator named fails, the capture ends, as before.
+
 ### Flavors
 
 | Flavor | Write symbol | Notes |
@@ -544,6 +562,7 @@ Each successful run gets a row here.
 | 0.5.304 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-24 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.0 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-25 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.1 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-26 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.2 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-27 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

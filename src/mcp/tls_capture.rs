@@ -172,6 +172,7 @@ fn run(
         .map(|t| Target {
             library: std::path::PathBuf::from(&t.library),
             symbol: t.symbol.clone(),
+            discovered: t.discovered,
         })
         .collect();
 
@@ -320,6 +321,7 @@ mod tests {
         let target = UprobeTarget {
             library: "/nonexistent/libssl.so.0".to_string(),
             symbol: "SSL_write".to_string(),
+            discovered: Some(1),
         };
 
         let cap = spawn(vec![target], "cap-fail", dialogs, streams)

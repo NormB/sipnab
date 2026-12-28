@@ -179,6 +179,11 @@ const STDERR_HANDLES: &[(&str, usize, &str)] = &[
         "`--alert-json`: one JSON object a line, its values defused before",
     ),
     (
+        "src/security/hook_env.rs",
+        1,
+        "handed to a hook as its standard output, where MCP owns sipnab's own",
+    ),
+    (
         "src/app/bootstrap.rs",
         8,
         "fixed refusals of a flag this build lacks, and the result line of a \
@@ -311,6 +316,116 @@ fn every_text_that_keeps_its_ban_marks_is_named() -> Result<(), TestError> {
         "clean the text with answer_text, or name the file and its reason"
     );
     Ok(())
+}
+
+/// The files that write to standard output without `emit_text`, how often, and
+/// why the text needs no `answer_text` there, or where it gets it. `emit_text`
+/// cleans what it prints, so it is not counted.
+const STDOUT_WRITERS: &[(&str, usize, &str)] = &[
+    (
+        "src/app/batch.rs",
+        21,
+        "`write_stdout` and `write_text` themselves; JSON; digests of vCons; \
+         filters for Wireshark, which break the marks on their own; \
+         `--recommend-block`; tables and `--lint` lines cleaned by the caller",
+    ),
+    (
+        "src/app/bootstrap.rs",
+        23,
+        "JSON of a relay; what the operator set or asked for: configuration, \
+         completions, YANG module, token, spool, named probes; a frame as a \
+         hexdump, whose lines hold too little of it for a mark and an address; \
+         a found probe and an unread container cleaned by the caller; a test",
+    ),
+    ("src/app/cert.rs", 1, "the operator's own certificate"),
+    (
+        "src/app/fleet.rs",
+        3,
+        "keys and manifests of the operator; the table cleaned before it",
+    ),
+    ("src/app/fleet_query.rs", 1, "the table cleaned before it"),
+    ("src/app/g729_install.rs", 2, "sipnab's own table file"),
+    ("src/app/journal_cli.rs", 2, "each line cleaned before it"),
+    (
+        "src/app/queries/mod.rs",
+        1,
+        "JSON, or an answer cleaned before it",
+    ),
+    ("src/crash.rs", 1, "escape codes that restore the terminal"),
+    ("src/mcp/transport.rs", 1, "the JSON-RPC wire"),
+    (
+        "src/output/cli_print.rs",
+        2,
+        "the messages of `-N`, printed as they came; a terminal check",
+    ),
+    (
+        "src/output/sink.rs",
+        1,
+        "the messages and JSON lines of a batch run",
+    ),
+    ("src/output/stdout.rs", 7, "where the writers live"),
+    (
+        "src/process_isolation/worker_process.rs",
+        2,
+        "the wire between a worker and its parent",
+    ),
+    ("src/security/evidence.rs", 1, "JSON lines"),
+    ("src/tui/clipboard.rs", 1, "the TUI's terminal"),
+    ("src/tui/mod.rs", 7, "the TUI's terminal"),
+    ("src/tui/terminal_input.rs", 4, "the TUI's terminal"),
+];
+
+/// How often `text` writes to standard output on a way that cleans nothing:
+/// `out!`, `outln!`, `write_stdout`, the checked handle, or a call of
+/// `stdout()` that is no method (`child.stdout()` is one).
+fn stdout_writers(text: &str) -> usize {
+    let tokens = code_tokens(text);
+    (0..tokens.len())
+        .filter(|&i| {
+            let is = |parts: &[&str]| tokens_are(&tokens, i, parts);
+            let method = i > 0 && tokens_are(&tokens, i - 1, &["."]);
+            is(&["out", "!", "("])
+                || is(&["outln", "!", "("])
+                || is(&["write_stdout"])
+                || is(&["stdout", "::", "lock"])
+                || is(&["stdout", "::", "handle"])
+                || is(&["stdout", "::", "emit"])
+                || (is(&["stdout", "(", ")"]) && !method)
+        })
+        .count()
+}
+
+/// A new writer to standard output goes through `emit_text`, or is named above.
+#[test]
+fn every_writer_to_stdout_that_cleans_nothing_is_named() -> Result<(), TestError> {
+    assert_eq!(
+        uses_in_src(stdout_writers)?,
+        named_uses(STDOUT_WRITERS),
+        "print the text with emit_text, or name the file and its reason"
+    );
+    Ok(())
+}
+
+/// The count sees each way to standard output and no other name.
+#[test]
+fn the_stdout_count_reads_code_only() {
+    let source = r#"
+        // outln!("a comment")
+        outln!("outln!()");
+        out!("{x}");
+        if out != other {}
+        render(&value, write_stdout);
+        let mut lock = crate::output::stdout::lock();
+        let _ = writeln!(std::io::stdout(), "std::io::stdout()");
+        crate::output::stdout::emit_text(&report);
+        let pipe = child.stdout();
+        command.stdout(Stdio::null());
+    "#;
+    assert_eq!(
+        stdout_writers(source),
+        5,
+        "two macros, one function, one lock and one handle"
+    );
 }
 
 /// The count sees each way to the handle and no other name.

@@ -333,18 +333,32 @@ Other stores:
 - The names of these limits, by file:
   - `reassembly.rs`: `MAX_HELD_SEGMENTS` (1024) and
     `MAX_FRAGMENTS_PER_DATAGRAM` (1366).
-  - `srtp.rs`: `MAX_LEARNED_SRTP_KEYS` (16384), `MAX_KEYS_PER_MEDIA` (8),
+  - `srtp.rs`: `MAX_LEARNED_SRTP_KEYS` (16384), `MAX_KEYS_PER_SDP` (64),
+    `KEY_SETUP_TIME` (3 minutes), `MAX_KEYS_PER_MEDIA` (8),
     `MAX_TRACKED_SRTP_SSRCS` (16384), `KEY_TRIALS_PER_PACKET` (16),
     `KEY_RETRIES_PER_PACKET` (8), `KEY_TRIAL_RESERVE` (2 million) and
     `KEY_IDLE_RELEASE` (4 hours).
   - `decrypt.rs`: `MAX_LOCKON_PAIRS` (64), `MAX_LOCKON_SPENDERS` (1024) and
-    `LOCKON_TRIAL_BUDGET` (8 million for a run).
+    `LOCKON_TRIAL_BUDGET` (8 million for a run), of which each TLS data record
+    gives back `LOCKON_TRIALS_PER_RECORD` (64).
   - `sdp_timeline.rs`: `MAX_SDP_EXCHANGES_PER_DIALOG` (500), of which
     `FIRST_SDP_EXCHANGES_KEPT` (100), and `MAX_CODECS_PER_EXCHANGE` (128).
   - `dialog.rs`: `MAX_FORKED_ANSWERS_PER_DIALOG` (64).
   - `stun.rs`: `MAX_TEXT_CHARS` (127).
-  - `hep.rs`: `HEP_MAX_UNPROVEN_PER_PEER` (128) and
-    `HEP_FIRST_PACKET_TIMEOUT` (30 seconds).
+  - `hep.rs`: `HEP_MAX_UNPROVEN_PER_PEER` (128), `HEP_FIRST_PACKET_TIMEOUT`
+    (30 seconds) and `HEP_QUIET_TIMEOUT` (5 minutes).
+  - `rtp/stream.rs`: `DECODED_CLOCK_HZ` (8,000 to 48,000) and
+    `MEDIA_CLOCK_HZ` (1,000 to 148,500,000).
+  - `rtp/timeline.rs`: `MAX_SILENCE_SAMPLES` (345,600,000 for one direction, a
+    late start included).
+  - `security/ami.rs`: `MAX_AMI_SIGHTINGS` (256).
+  - `uprobe/library.rs`: `MAX_DISCOVERED_LIBRARY_BYTES` (64 MiB), and
+    `uprobe/discover.rs`: `MAX_DISCOVERED_LIBRARIES` (64).
+- A cap in bytes counts what the store keeps alive. A payload is a slice of its
+  frame, so reassembly copies the data that has to wait.
+- What a stranger can spend must come back, or the stranger must pay for it.
+- A cap must not let a guess push out a fact. `MAX_TLS_SESSIONS` (16,384) drops
+  the sessions that nothing confirmed before one that opened a record.
 - The packet processor remembers at most `MAX_RESYNCED_STREAMS` (1024) TCP directions
   that resumed behind a gap, between two reads by the TLS layer. The oldest goes first.
 - Heuristic RTP discovery tracks at most `MAX_CANDIDATES` (8192) source and destination

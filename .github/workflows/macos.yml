@@ -1,0 +1,217 @@
+name: macOS
+
+# The macOS tests on GitHub's runners. No pull request, merge or tag waits for
+# them. GitHub gives an account five macOS jobs at a time, and its macOS runners
+# are short of capacity: in December 2026 about one job in three got no runner
+# and was canceled after 15 to 24 minutes, and 0.6.2's pull request waited 24
+# minutes for one shard after everything for Linux was done.
+#
+# They run
+# - every night and by hand (`gh workflow run macos.yml --ref main`); a red run
+#   opens an issue, and scripts/scheduled-runs.py names it and refuses no tag;
+# - from release.yml, after the Linux files are published, when no record says
+#   that the tests passed on a Mac of our own (scripts/mac-record.py). The macOS
+#   files of a release are published only when the tests passed on its tree in
+#   one of the two places.
+#
+# What each job runs is scripts/mac-check.sh, the script that runs there too.
+on:
+  schedule:
+    - cron: '52 0 * * *'
+  workflow_dispatch:
+  workflow_call:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+permissions:
+  contents: read
+
+# By event: a run by hand does not end the night's.
+concurrency:
+  group: macos-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # The slowest of these steps in Check (macos-26) until December 2026: 11.3
+    # min with a warm cache.
+    timeout-minutes: 45
+    name: Check (macos-26)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+          # Some tests ask git for the tags and the history.
+          fetch-tags: true
+          fetch-depth: 0
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      # Restored on every run and saved, at the end of this job, from main only:
+      # tests/ci_cache_policy_test.rs says why.
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - uses: ./.github/actions/g729-vectors
+      - name: Install tmux
+        run: brew install tmux
+      - name: Lints, crate tests and terminal tests
+        run: bash scripts/mac-check.sh check
+      # The workspace's own executables are rebuilt by any change to the
+      # sources, so they are removed before the save; see the script.
+      - name: Prune the cargo cache
+        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
+      - name: Save the cargo cache
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # The whole suite, in shards by the rule of ci.yml's `test` job
+  # (scripts/parallel-tests.py). In one job it took 22.3 to 38.2 min and once
+  # reached the 45-minute cap (run 43880888975, 2026-11-16).
+  test:
+    timeout-minutes: 45
+    name: Test (macos-26, shard ${{ matrix.shard }})
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+          fetch-tags: true
+          fetch-depth: 0
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy, rustfmt
+          # plugin_example_test builds the example plugin for wasm32.
+          targets: wasm32-unknown-unknown
+      # One cache serves both shards, and only the first saves it.
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - uses: ./.github/actions/g729-vectors
+      - name: Install cargo-nextest
+        uses: ./.github/actions/nextest
+      - name: Test
+        run: bash scripts/mac-check.sh test ${{ strategy.job-index }} ${{ strategy.job-total }}
+      - name: Prune the cargo cache
+        if: strategy.job-index == 0
+        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
+      - name: Save the cargo cache
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && strategy.job-index == 0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  symbol-split:
+    timeout-minutes: 40
+    name: Symbol split (aarch64-apple-darwin)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          targets: aarch64-apple-darwin
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-symbol-split-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-symbol-split-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - name: Build the release profile, split and prove the symbols
+        run: bash scripts/mac-check.sh symbol-split
+      - name: Prune the cargo cache
+        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
+      - name: Save the cargo cache
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # A red night is seen by nobody unless something says it. A job that no
+  # runner took says nothing of the code: rerun-not-acquired.yml starts it again.
+  report:
+    timeout-minutes: 10
+    name: Report a red macOS run
+    needs: [check, test, symbol-split]
+    # Of a call, github.event_name is the caller's: release.yml writes its own.
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.workflow == 'macOS' }}
+    runs-on: ubuntu-24.04
+    # issues: write is this job's own grant, not the workflow's (OpenSSF
+    # Baseline AC-04.02).
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Open the issue, or close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ needs.check.result }} ${{ needs.test.result }} ${{ needs.symbol-split.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='The macOS tests are red on main'
+          echo "check, test, symbol-split: $RESULTS"
+          case " $RESULTS " in
+            *' failure '*)
+              bash scripts/report-issue.sh open "$title" "$RUN on $GITHUB_SHA. Check, test, symbol split: $RESULTS. No tag is refused for it; the macOS files of a release are held until the tests pass on its tree." ;;
+            ' success success success ')
+              bash scripts/report-issue.sh close "$title" "Green again: $RUN on $GITHUB_SHA." ;;
+          esac

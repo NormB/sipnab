@@ -61,6 +61,15 @@ pub const AMI_DEFAULT_PORT: u16 = 5038;
 /// secret is never echoed at any length.
 pub const MAX_AMI_VALUE_CHARS: usize = 64;
 
+/// Most sightings kept: one for each source, destination, port and kind.
+///
+/// A sighting costs one TCP segment and nothing checks that a connection
+/// exists, so whoever can send past the capture point chooses the addresses.
+/// A network with more manager interfaces than this is told so by the first
+/// ones. Sightings already kept go on counting; one past the limit is counted
+/// as `InputLimit::AmiSightings`.
+pub const MAX_AMI_SIGHTINGS: usize = 256;
+
 /// What one TCP payload showed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
@@ -254,7 +263,8 @@ pub fn record(
     Some(observation)
 }
 
-/// Count one observation into a caller's own map.
+/// Count one observation into a caller's own map, which holds at most
+/// [`MAX_AMI_SIGHTINGS`].
 ///
 /// The global is a thin wrapper over this. Tests drive the map directly and
 /// never touch process-wide state — which they cannot share safely: two of
@@ -275,8 +285,14 @@ fn record_into(
         } => AmiObservationKey::CleartextLogin,
         AmiObservation::CleartextLogin { .. } => AmiObservationKey::LoginNoSecret,
     };
-    *map.entry((src.to_string(), dst.to_string(), dst_port, key))
-        .or_insert(0) += 1;
+    let sighting = (src.to_string(), dst.to_string(), dst_port, key);
+    if let Some(count) = map.get_mut(&sighting) {
+        *count += 1;
+    } else if map.len() < MAX_AMI_SIGHTINGS {
+        map.insert(sighting, 1);
+    } else {
+        crate::capture::input_limits::InputLimit::AmiSightings.note(1);
+    }
 }
 
 /// Everything recorded so far, busiest first.
@@ -404,6 +420,41 @@ mod tests {
             !found[0].default_port,
             "the port is reported as non-default rather than the finding being \
              withheld"
+        );
+        Ok(())
+    }
+
+    /// SECURITY. Forged segments from ever new addresses do not grow the
+    /// list: the first sightings stay and go on counting, and the rest are
+    /// counted as not listed.
+    #[test]
+    fn ami_sightings_are_capped_across_address_pairs() -> Result<(), TestError> {
+        let mut map = SightingCounts::default();
+        let dst: std::net::IpAddr = "198.51.100.20".parse()?;
+        let login = observe(b"Action: login\r\nUsername: admin\r\nSecret: x\r\n")
+            .ok_or("a login is recognized")?;
+        let source = |n: usize| -> Result<std::net::IpAddr, TestError> {
+            let host = u32::try_from(n)?;
+            Ok(std::net::Ipv4Addr::from_bits(0x0A00_0000 | host).into())
+        };
+        let sources = (0..MAX_AMI_SIGHTINGS + 100)
+            .map(source)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let dropped = crate::capture::input_limits::InputLimit::AmiSightings.counted_during(|| {
+            for src in &sources {
+                record_into(&mut map, &login, *src, dst, AMI_DEFAULT_PORT);
+            }
+            record_into(&mut map, &login, sources[0], dst, AMI_DEFAULT_PORT);
+        });
+
+        let found = findings_from(&map);
+        assert_eq!(found.len(), MAX_AMI_SIGHTINGS, "the list is at its limit");
+        assert_eq!(dropped, 100, "the rest are counted");
+        assert_eq!(
+            (found[0].src.as_str(), found[0].count),
+            ("10.0.0.0", 2),
+            "a sighting already listed goes on counting"
         );
         Ok(())
     }

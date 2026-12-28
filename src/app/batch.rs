@@ -1216,9 +1216,10 @@ fn build_alert_engine(
     // so an operator polling `security_findings` on a busy registrar silently
     // lost the oldest detections at 1000 with no way to ask for more.
     engine.set_findings_capacity(cli.findings_history(config));
-    engine.set_hook_env(crate::security::hook_env::HookEnv::from_process(
-        &cli.exec_pass_env(config),
-    ));
+    engine.set_hook_env(
+        crate::security::hook_env::HookEnv::from_process(&cli.exec_pass_env(config))
+            .with_stdout_as_wire(cli.mcp_owns_stdout()),
+    );
     engine
 }
 

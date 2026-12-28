@@ -1640,10 +1640,20 @@ impl SipnabMcp {
         // nobody can grep.
         let elapsed = started.elapsed();
         let elapsed_ms = elapsed.as_millis() as u64;
+        // The caller writes the name, the request id and, inside a refusal,
+        // text the error repeats. None of it may forge a field or a line. A
+        // method name such as `resources/read` keeps its slash.
+        let shown_tool = tool
+            .split('/')
+            .map(audit_token)
+            .collect::<Vec<_>>()
+            .join("/");
+        let shown_id = audit_token(&request_id.to_string());
+        let shown_error = crate::text::terminal_line(error);
         tracing::info!(
             target: "mcp_audit",
-            "tool={tool} id={request_id} caller=\"{caller}\" outcome={outcome} \
-             elapsed_ms={elapsed_ms} args={args}{error}"
+            "tool={shown_tool} id={shown_id} caller=\"{caller}\" outcome={outcome} \
+             elapsed_ms={elapsed_ms} args={args}{shown_error}"
         );
         // Counted HERE rather than beside each return, so the scrape and
         // the audit trail are the same observation seen twice: a refusal
@@ -1683,7 +1693,7 @@ impl SipnabMcp {
                 // result that never happened as far as the file knows.
                 tracing::error!(
                     target: "mcp_audit",
-                    "audit sink {} failed: {e}; refusing tool={tool} to avoid \
+                    "audit sink {} failed: {e}; refusing tool={shown_tool} to avoid \
                      answering a call this run cannot account for",
                     sink.path().display()
                 );
@@ -5151,10 +5161,12 @@ impl SipnabMcp {
     fn live_page(&self, view: &super::live::Live) -> Result<DialogPage, rmcp::ErrorData> {
         match view {
             super::live::Live::DialogList => {
-                self.dialog_page(None, self.row_cap, |_, _, _, _| true)
+                self.dialog_page(None, None, self.row_cap, |_, _, _, _| true)
             }
             super::live::Live::Dialog(call_id) => {
-                self.dialog_page(None, self.row_cap, |d, _, _, _| d.call_id == *call_id)
+                self.dialog_page(Some(call_id), None, self.row_cap, |d, _, _, _| {
+                    d.call_id == *call_id
+                })
             }
         }
     }
@@ -5195,6 +5207,23 @@ impl SipnabMcp {
             return 0;
         };
         super::subscribe::digest(format!("{}\n{rows}", page.capture_identity.instance).as_bytes())
+    }
+
+    /// What `view`, whose URI is `uri`, holds for its watchers, from a read
+    /// that every connection of this server shares for a
+    /// [`DEBOUNCE`](super::subscribe::DEBOUNCE) window.
+    fn live_render(&self, view: &super::live::Live, uri: &str) -> super::subscribe::Rendered {
+        self.subscriptions
+            .shared_render(uri, std::time::Instant::now(), || {
+                // The generation BEFORE the content: one taken after it could
+                // describe a store the digest has not seen, and a watcher
+                // would then treat a real change as already announced.
+                let generation = self.dialog_generation();
+                super::subscribe::Rendered {
+                    generation,
+                    digest: self.live_fingerprint(view),
+                }
+            })
     }
 
     /// The live vocabulary behind one completion source.
@@ -5321,7 +5350,8 @@ impl SipnabMcp {
     /// The task holds a `Watcher`, which is a WEAK handle to this connection's
     /// registry, and a CLONE of this server. The clone is what lets it render;
     /// its own `subscriptions` field is a fresh empty registry (see
-    /// [`super::subscribe::Subscriptions::clone`]) and is never consulted —
+    /// [`super::subscribe::Subscriptions::clone`]), used for the render all
+    /// connections share and never for what this one watches —
     /// the watcher's handle points at the original, so dropping the connection
     /// drops the registry and the task stops on its next tick with nobody
     /// having to tell it.
@@ -5334,7 +5364,7 @@ impl SipnabMcp {
                 tokio::time::sleep(super::subscribe::POLL).await;
                 let generation = server.dialog_generation();
                 let decision = watcher.tick(generation, std::time::Instant::now(), || {
-                    server.live_fingerprint(&view)
+                    server.live_render(&view, &uri)
                 });
                 match decision {
                     super::subscribe::Tick::Gone => break,
@@ -5470,11 +5500,19 @@ impl SipnabMcp {
     /// the sweep. `created_at` never changes, so a page boundary stays where it
     /// was put.
     ///
+    /// `only` names the one Call-ID the page can hold. It is looked up by key,
+    /// with its own streams: a subscription to one call renders its page once
+    /// a second, and a pass over every dialog and stream would make each one
+    /// cost what the whole list costs. Under `--dialog-track branch` one
+    /// Call-ID has a row for each transaction and no key names them all, so
+    /// the pass over the dialogs stays there.
+    ///
     /// # Errors
     ///
     /// `invalid_params` (-32602) when `cursor`'s timestamp half is not RFC 3339.
     fn dialog_page(
         &self,
+        only: Option<&str>,
         cursor: Option<&str>,
         limit: usize,
         select: impl Fn(
@@ -5505,11 +5543,18 @@ impl SipnabMcp {
         // every dialog to count one; it now reads a per-call index.
         let mut by_call: std::collections::HashMap<&str, Vec<&crate::rtp::stream::RtpStream>> =
             std::collections::HashMap::new();
-        for s in ss.iter() {
-            if let Some(id) = s.associated_dialog.as_deref() {
-                by_call.entry(id).or_default().push(s);
+        if let Some(id) = only {
+            by_call.insert(id, ss.streams_for(id).collect());
+        } else {
+            for s in ss.iter() {
+                if let Some(id) = s.associated_dialog.as_deref() {
+                    by_call.entry(id).or_default().push(s);
+                }
             }
         }
+        let key = only.filter(|_| ds.one_unit_per_call_id());
+        let one = key.and_then(|id| ds.get_call(id));
+        let all = key.is_none().then(|| ds.iter()).into_iter().flatten();
 
         // Every match, not the first `limit` of them: `total_matched` is the
         // whole point and cannot be known from a truncated scan.
@@ -5519,8 +5564,9 @@ impl SipnabMcp {
         // And the other: `rtp.mos` in a caller's filter is scored on the delay
         // the capture's RTCP supports, the same one `rtp_stats` reports.
         let delay = crate::rtp::quality::MosDelay::from_capture(&ss);
-        let mut matched: Vec<&crate::sip::dialog::SipDialog> = ds
-            .iter()
+        let mut matched: Vec<&crate::sip::dialog::SipDialog> = one
+            .into_iter()
+            .chain(all)
             .filter(|d| {
                 let streams = by_call
                     .get(d.call_id.as_str())
@@ -5762,6 +5808,7 @@ impl SipnabMcp {
         let limit = resolve_limit_with_cap(params.limit, self.row_cap);
         let filter = self.compile_selected(params.filter.as_deref(), params.named.as_deref())?;
         let mut page = self.dialog_page(
+            None,
             params.cursor.as_deref(),
             limit,
             |d, streams, capture, delay| {
@@ -6207,6 +6254,7 @@ impl SipnabMcp {
         // interesting", the filter answers "is it the one I am looking at" —
         // ORing them instead would widen the triage sweep rather than narrow it.
         let mut page = self.dialog_page(
+            None,
             params.cursor.as_deref(),
             limit,
             |d, streams, capture, delay| {
@@ -7501,6 +7549,7 @@ impl SipnabMcp {
             .map(|t| crate::capture::UprobeTarget {
                 library: t.library.display().to_string(),
                 symbol: t.symbol,
+                discovered: t.discovered,
             })
             .collect())
     }
@@ -8717,6 +8766,7 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<ShowEvidenceParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        use crate::capture::packet::FrameOrigin;
         const MAX_REFS: usize = 64;
         const MAX_HEX_BYTES: usize = 4096;
         const DEFAULT_HEX_BYTES: usize = 256;
@@ -8747,12 +8797,17 @@ impl SipnabMcp {
             .unwrap_or(DEFAULT_HEX_BYTES)
             .min(MAX_HEX_BYTES);
 
-        let mut entries = Vec::with_capacity(params.refs.len());
+        let mut entries = vec![serde_json::Value::Null; params.refs.len()];
         let mut resolved = 0usize;
         let mut verified = 0usize;
+        // The pointers of one source, by their place in `refs`. Each source is
+        // opened and read once, however many pointers lead into it: a batch
+        // used to read the file from its start for every one.
+        type Wanted = Vec<(usize, FrameOrigin)>;
+        let mut sources: Vec<(Arc<str>, Wanted)> = Vec::new();
 
-        for text in &params.refs {
-            let entry = match crate::capture::resolve::parse_pointer(text) {
+        for (at, text) in params.refs.iter().enumerate() {
+            entries[at] = match crate::capture::resolve::parse_pointer(text) {
                 Err(e) => serde_json::json!({
                     "pointer": text,
                     "status": "unresolvable",
@@ -8799,70 +8854,88 @@ impl SipnabMcp {
                                 pointer.source
                             ),
                         }),
-                        Some(_) => match self.confine_pointer_source(&pointer.source) {
-                            Err(e) => serde_json::json!({
-                                "pointer": text,
-                                "status": "unresolvable",
-                                "reason": format!(
-                                    "source '{}' is not reachable from the \
-                                     configured file root: {}",
-                                    pointer.source, e.message
-                                ),
-                            }),
-                            Ok(ConfinedSource {
-                                source: confined_source,
-                                name,
-                                opened,
-                            }) => {
-                                // Resolve against the CONFINED path, never the
-                                // one the pointer carried.
-                                let confined = crate::capture::packet::FrameRef {
-                                    bytes: None,
-                                    source: confined_source.into(),
-                                    origin: pointer.origin,
-                                    // Confining rewrites the PATH, never what
-                                    // kind of thing the pointer named.
-                                    kind: pointer.kind.clone(),
-                                };
-                                match crate::capture::resolve::resolve_opened(&confined, opened) {
-                                    Err(e) => serde_json::json!({
-                                        "pointer": text,
-                                        "status": "unresolvable",
-                                        "reason": e.to_string(),
-                                    }),
-                                    Ok(res) => {
-                                        resolved += 1;
-                                        if res.is_verified() {
-                                            verified += 1;
-                                        }
-                                        let bytes = res.bytes();
-                                        let shown = bytes.len().min(hex_bytes);
-                                        serde_json::json!({
-                                            "pointer": text,
-                                            "status": if res.is_verified() {
-                                                "verified"
-                                            } else {
-                                                "unverified"
-                                            },
-                                            "source": name,
-                                            "ordinal": pointer.origin.ordinal,
-                                            "frame_bytes": bytes.len(),
-                                            "hex_bytes_shown": shown,
-                                            "truncated": shown < bytes.len(),
-                                            "hex": bytes[..shown]
-                                                .iter()
-                                                .map(|b| format!("{b:02x}"))
-                                                .collect::<Vec<_>>()
-                                                .join(" "),
-                                        })
-                                    }
-                                }
+                        Some(_) => {
+                            let wanted = (at, pointer.origin);
+                            match sources.iter_mut().find(|s| s.0 == pointer.source) {
+                                Some((_, group)) => group.push(wanted),
+                                None => sources.push((pointer.source, vec![wanted])),
                             }
-                        },
+                            // Filled below, once its source is read.
+                            continue;
+                        }
                     }
                 }
             };
-            entries.push(entry);
+        }
+
+        let deadline = std::time::Instant::now() + crate::capture::resolve::READ_DEADLINE;
+        for (pointed, wanted) in sources {
+            let origins: Vec<FrameOrigin> = wanted.iter().map(|(_, origin)| *origin).collect();
+            // Opened when its turn comes, so a call holds one source open at a
+            // time, and not at all past the deadline. Read through the CONFINED
+            // source, never the one the pointers carried.
+            let (name, found) = if std::time::Instant::now() >= deadline {
+                let late = crate::capture::resolve::not_reached(&pointed, &origins);
+                (String::new(), late.map(|e| Err(e.to_string())).collect())
+            } else {
+                match self.confine_pointer_source(&pointed) {
+                    Ok(ConfinedSource {
+                        source,
+                        name,
+                        opened,
+                    }) => (
+                        name,
+                        crate::capture::resolve::resolve_batch(&source, &origins, opened, deadline)
+                            .into_iter()
+                            .map(|found| found.map_err(|e| e.to_string()))
+                            .collect(),
+                    ),
+                    Err(e) => {
+                        let reason = format!(
+                            "source '{pointed}' is not reachable from the configured file \
+                             root: {}",
+                            e.message
+                        );
+                        (String::new(), vec![Err(reason); origins.len()])
+                    }
+                }
+            };
+            for ((at, origin), found) in wanted.into_iter().zip(found) {
+                let text = &params.refs[at];
+                entries[at] = match found {
+                    Err(reason) => serde_json::json!({
+                        "pointer": text,
+                        "status": "unresolvable",
+                        "reason": reason,
+                    }),
+                    Ok(res) => {
+                        resolved += 1;
+                        if res.is_verified() {
+                            verified += 1;
+                        }
+                        let bytes = res.bytes();
+                        let shown = bytes.len().min(hex_bytes);
+                        serde_json::json!({
+                            "pointer": text,
+                            "status": if res.is_verified() {
+                                "verified"
+                            } else {
+                                "unverified"
+                            },
+                            "source": name,
+                            "ordinal": origin.ordinal,
+                            "frame_bytes": bytes.len(),
+                            "hex_bytes_shown": shown,
+                            "truncated": shown < bytes.len(),
+                            "hex": bytes[..shown]
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        })
+                    }
+                };
+            }
         }
 
         Ok(CallToolResult::success(vec![ContentBlock::json(
@@ -10129,7 +10202,7 @@ impl SipnabMcp {
 /// honestly rather than inventing an identity the transport cannot prove.
 ///
 /// A verified token is named by its `id`, so the record answers WHICH
-/// credential and not merely that one verified — see [`audit_token_id`] for
+/// credential and not merely that one verified — see [`audit_token`] for
 /// what is recorded and why. A credential with no id (a static shared secret)
 /// gets NO `token=` key at all: an empty or placeholder value would be
 /// indistinguishable from a real id, and would put credentials that never had
@@ -10152,7 +10225,7 @@ fn caller_of(extensions: &rmcp::model::Extensions) -> String {
             let admission = match parts.extensions.get::<McpAuth>() {
                 Some(McpAuth::BearerVerified { scope, token_id }) => {
                     let named = match token_id {
-                        Some(id) => format!(" token={}", audit_token_id(id)),
+                        Some(id) => format!(" token={}", audit_token(id)),
                         None => String::new(),
                     };
                     format!("{addr} bearer-verified scope={scope}{named}")
@@ -10168,7 +10241,7 @@ fn caller_of(extensions: &rmcp::model::Extensions) -> String {
                 .get::<crate::tls_listener::ClientIdentity>()
             {
                 Some(client) => {
-                    format!("{admission} client-cert={}", audit_token_id(client.label()))
+                    format!("{admission} client-cert={}", audit_token(client.label()))
                 }
                 None => admission,
             }
@@ -10177,7 +10250,8 @@ fn caller_of(extensions: &rmcp::model::Extensions) -> String {
     }
 }
 
-/// Render a verified token's id for the audit line's `token=` field.
+/// Render a verified token's id for the audit line's `token=` field, and a
+/// tool name or request id a caller wrote for theirs.
 ///
 /// # What is recorded, and why it is the id itself
 ///
@@ -10217,8 +10291,7 @@ fn caller_of(extensions: &rmcp::model::Extensions) -> String {
 /// cut can never land inside a `%XX` triple and leave a half-escape behind.
 /// Shortening is marked, so a reader cannot take a prefix for a whole id and
 /// then fail to find it in the issuance record.
-#[cfg(feature = "mcp-http")]
-fn audit_token_id(id: &str) -> String {
+fn audit_token(id: &str) -> String {
     /// Characters of the id kept before encoding. Comfortably longer than
     /// anything sipnab mints (an auto-derived `tok-<micros>` is 24 and a UUID
     /// is 36) so the real cases render whole, and short enough that the caller
@@ -10385,6 +10458,70 @@ pub struct RuntimeStatsParams {
 /// carries. A capture with more messages than this gets a note inside the
 /// diagram saying so.
 const MERMAID_MAX_MESSAGES: usize = crate::mermaid::MAX_MESSAGES;
+
+/// Tools that read a file, scan `/proc`, ask a relay over the network, or
+/// judge the whole capture once per rule, all without giving the thread back.
+///
+/// Every server of the process shares one thread, so a call run on it holds
+/// up `/health`, `/metrics`, the REST API and every other MCP session until
+/// it is done. These run on a thread of their own
+/// ([`SipnabMcp::call_off_thread`]). The tools that already use
+/// `spawn_blocking`, or that wait with `.await`, are not here.
+///
+/// A tool that asks the client ([`Confirm`](super::elicit::Confirm)) or
+/// reports to it ([`Progress`](super::progress::Progress)) must not be here:
+/// rmcp keeps the request such a message belongs to in a task-local, which
+/// does not reach the other thread. Over HTTP the message would leave on the
+/// wrong stream, and the client that made the call would not see it.
+const OFF_THREAD_TOOLS: &[&str] = &[
+    "analyze_vcon",
+    "build_evidence_package",
+    "decode_evidence",
+    "decode_ng",
+    "evaluate_expectations",
+    "export_audio",
+    "export_capture",
+    "export_vcon",
+    "list_captures",
+    "list_tls_libraries",
+    "query_relay",
+    "reconcile_orphans",
+    "relay_compare",
+    "relay_stats",
+    "show_evidence",
+    "validate_vcon",
+    "vcon_directory_report",
+];
+
+impl SipnabMcp {
+    /// Run one of the [`OFF_THREAD_TOOLS`] on a blocking thread.
+    ///
+    /// `permit` goes with it: a client that cancels the call or closes the
+    /// connection does not stop the thread, and giving the slot back then
+    /// would let it start more than `--mcp-max-concurrent` of them.
+    ///
+    /// # Errors
+    ///
+    /// What the tool returned, or `internal_error` when it panicked.
+    async fn call_off_thread(
+        &self,
+        request: rmcp::model::CallToolRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let server = self.clone();
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let tcc = rmcp::handler::server::tool::ToolCallContext::new(&server, request, context);
+            runtime.block_on(server.tool_router.call(tcc))
+        })
+        .await
+        .map_err(|e| {
+            rmcp::ErrorData::internal_error(format!("the tool did not finish: {e}"), None)
+        })?
+    }
+}
 
 /// Take a concurrency permit for a tool call, or return the refusal to send
 /// when the server is already at its cap.
@@ -10786,11 +10923,14 @@ impl ServerHandler for SipnabMcp {
     async fn list_resources(
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListResourcesResult, rmcp::ErrorData> {
-        Ok(rmcp::model::ListResourcesResult::with_all_items(
-            self.resource_list()?,
-        ))
+        // Limited, because it reads the whole file root from the disk.
+        self.limited_request("resources/list", "", &context, || {
+            Ok(rmcp::model::ListResourcesResult::with_all_items(
+                self.resource_list()?,
+            ))
+        })
     }
 
     /// The URI shapes a client may build and read, with the variable inside
@@ -10881,44 +11021,46 @@ impl ServerHandler for SipnabMcp {
     ///
     /// # Errors
     ///
-    /// `invalid_params` (-32602) for a URI that is not a live view, and for a
+    /// `invalid_params` (-32602) for a URI that is not a live view, for a
     /// connection already holding
-    /// [`MAX_SUBSCRIPTIONS`](super::subscribe::MAX_SUBSCRIPTIONS).
+    /// [`MAX_SUBSCRIPTIONS`](super::subscribe::MAX_SUBSCRIPTIONS), and for a
+    /// server already holding
+    /// [`MAX_SERVER_SUBSCRIPTIONS`](super::subscribe::MAX_SERVER_SUBSCRIPTIONS);
+    /// and the refusal of a call limit, as for a tool call.
     async fn subscribe(
         &self,
         request: rmcp::model::SubscribeRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        let Some(view) = super::live::Live::parse(&request.uri) else {
-            return Err(errors::refuse_param(
-                Reason::InvalidValue,
-                "uri",
-                format!(
-                    "'{}' cannot be subscribed to. Only the live views change \
-                     while this run is answering: {}, and \
-                     {}<Call-ID>. A reference page is compiled into the \
-                     binary and a file under --mcp-file-root is not watched, \
-                     so a subscription to either could never fire.",
-                    request.uri,
-                    super::live::DIALOG_LIST_URI,
-                    super::live::DIALOG_URI_PREFIX
-                ),
-            ));
-        };
-        // Read the state BEFORE recording it, in this order: a generation
-        // taken after the fingerprint could describe a store the fingerprint
-        // has not seen, and the watcher would then treat a real change as
-        // already announced.
-        let generation = self.dialog_generation();
-        let digest = self.live_fingerprint(&view);
-        let started = self
-            .subscriptions
-            .add(&request.uri, generation, digest, std::time::Instant::now())
-            .map_err(|refusal| errors::refuse(Reason::LimitExceeded, refusal.explain()))?;
-        if started {
-            self.spawn_watcher(view, context.peer.clone());
-        }
-        Ok(())
+        // Under the call limits and on the audit line, as a read of the same
+        // resource is: the first render below costs what that read costs.
+        self.limited_request("resources/subscribe", &request.uri, &context, || {
+            let Some(view) = super::live::Live::parse(&request.uri) else {
+                return Err(errors::refuse_param(
+                    Reason::InvalidValue,
+                    "uri",
+                    format!(
+                        "'{}' cannot be subscribed to. Only the live views change \
+                         while this run is answering: {}, and \
+                         {}<Call-ID>. A reference page is compiled into the \
+                         binary and a file under --mcp-file-root is not watched, \
+                         so a subscription to either could never fire.",
+                        request.uri,
+                        super::live::DIALOG_LIST_URI,
+                        super::live::DIALOG_URI_PREFIX
+                    ),
+                ));
+            };
+            let rendered = self.live_render(&view, &request.uri);
+            let started = self
+                .subscriptions
+                .add(&request.uri, rendered, std::time::Instant::now())
+                .map_err(|refusal| errors::refuse(Reason::LimitExceeded, refusal.explain()))?;
+            if started {
+                self.spawn_watcher(view, context.peer.clone());
+            }
+            Ok(())
+        })
     }
 
     /// Stop watching one resource for THIS connection (PB4).
@@ -11060,7 +11202,7 @@ impl ServerHandler for SipnabMcp {
         // built from part of the file `source_exhausted: true`.
         let exhausted_before = self.source_is_exhausted();
 
-        let _permit = match acquire_call_permit(&self.call_limiter) {
+        let permit = match acquire_call_permit(&self.call_limiter) {
             Ok(permit) => permit,
             Err(refusal) => {
                 audit("refused", " error=at capacity")?;
@@ -11101,8 +11243,17 @@ impl ServerHandler for SipnabMcp {
                 context
                     .extensions
                     .insert(super::elicit::Confirm::to(context.peer.clone()));
-                let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-                self.tool_router.call(tcc).await
+                if OFF_THREAD_TOOLS.contains(&&*tool) {
+                    self.call_off_thread(request, context, permit).await
+                } else {
+                    // `permit` stays in this frame, so the slot is held until
+                    // the answer is ready.
+                    let tcc =
+                        rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+                    let answered = self.tool_router.call(tcc).await;
+                    drop(permit);
+                    answered
+                }
             }
         };
 
@@ -13776,6 +13927,59 @@ mod tests {
             err.message.contains("at least one"),
             "the refusal must say what was wrong: {}",
             err.message
+        );
+        Ok(())
+    }
+
+    /// SECURITY. A call holds one source open at a time, however many names its
+    /// pointers give one file: a second descriptor is the reader's own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn show_evidence_opens_one_source_at_a_time() -> Result<(), TestError> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let root = crate::test_scratch::ScratchDir::new("sipnab-show-evidence-open-")
+            .map_err(|e| format!("scratch dir: {e}"))?;
+        let mut capture = crate::test_utils::one_record_pcap(60, 60);
+        let record = capture[24..].to_vec();
+        capture.extend(record.repeat(20_000));
+        let path = root.join("one.pcap");
+        std::fs::write(&path, capture).map_err(|e| format!("write: {e:?}"))?;
+        let path = path
+            .canonicalize()
+            .map_err(|e| format!("the path as the kernel names it: {e:?}"))?;
+        let srv = server_with_dialog("open@test")?.with_file_root(&root);
+
+        let ended = Arc::new(AtomicBool::new(false));
+        let watch = std::thread::spawn({
+            let ended = ended.clone();
+            move || {
+                let mut most = 0;
+                while !ended.load(Ordering::Relaxed) {
+                    let open = std::fs::read_dir("/proc/self/fd").map_or(0, |fds| {
+                        fds.flatten()
+                            .filter(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == path))
+                            .count()
+                    });
+                    most = most.max(open);
+                }
+                most
+            }
+        });
+        let result = srv
+            .show_evidence(Parameters(ShowEvidenceParams {
+                refs: (0..64).map(|n| format!("d{n}/one.pcap#9999999")).collect(),
+                max_bytes: None,
+            }))
+            .await;
+        ended.store(true, Ordering::Relaxed);
+        let most = watch.join().map_err(|_| "the watching thread panicked")?;
+        let v: serde_json::Value = serde_json::from_str(&text_of(
+            &result.map_err(|e| format!("show_evidence: {e:?}"))?,
+        )?)?;
+        assert_eq!(v["requested"], 64, "every pointer has its answer: {v}");
+        assert!(
+            (1..=2).contains(&most),
+            "one call held {most} descriptors of one capture at once"
         );
         Ok(())
     }
@@ -21795,6 +21999,8 @@ mod in_process_handler_tests {
     use super::*;
     use crate::capture::parse::{InputOrigin, ParsedPacket, TransportProto};
     use crate::mcp::elicit::wire::{Client, connect};
+    use crate::relay::types::ControlReply;
+    use crate::security::transmit_guard::TransmitPermit;
     use serde_json::{Value, json};
     use std::net::{IpAddr, Ipv4Addr};
 
@@ -22354,6 +22560,174 @@ mod in_process_handler_tests {
             }
         }
         Err(format!("no response to {method} among the next 32 messages").into())
+    }
+
+    /// The page of one call has a row for each of its tracked units, in both
+    /// tracking modes, and a new one is told to a subscriber.
+    #[test]
+    fn a_page_of_one_call_has_every_tracked_unit() -> Result<(), TestError> {
+        use crate::mcp::subscribe::{DEBOUNCE, Rendered, Subscriptions, Tick};
+        use crate::sip::dialog_store::DialogTracking;
+
+        let request = |method: &str, branch: &str, call_id: &str| {
+            let headers = [
+                format!("Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK{branch}"),
+                "From: <sip:alice@example.com>;tag=a1".to_string(),
+                "To: <sip:bob@example.com>".to_string(),
+                format!("Call-ID: {call_id}"),
+                format!("CSeq: 1 {method}"),
+                "Content-Length: 0".to_string(),
+            ];
+            crate::sip::parser::parse_sip(
+                &crate::test_utils::build_sip_message(
+                    &format!("{method} sip:bob@example.com SIP/2.0"),
+                    &headers.each_ref().map(String::as_str),
+                    b"",
+                ),
+                ts(),
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10)),
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, 20)),
+                5060,
+                5060,
+                TransportProto::Udp,
+            )
+            .map_err(|e| format!("the {method} parses: {e:?}"))
+        };
+        for (tracking, rows) in [(DialogTracking::CallId, 1), (DialogTracking::Branch, 2)] {
+            let mut store = DialogStore::new(64, false);
+            store.set_tracking(tracking);
+            store.process_message(request("INVITE", "one", "watched@x")?);
+            store.process_message(request("INVITE", "other", "another@x")?);
+            let server = server_over(store, StreamStore::new(64));
+            let view = crate::mcp::live::Live::Dialog("watched@x".to_string());
+            let uri = view.uri();
+            let start = std::time::Instant::now();
+            let read = || Rendered {
+                generation: server.dialog_generation(),
+                digest: server.live_fingerprint(&view),
+            };
+            let subscriptions = Subscriptions::new();
+            subscriptions
+                .add(&uri, read(), start)
+                .map_err(|e| format!("subscribe: {e:?}"))?;
+
+            server
+                .dialog_store
+                .write()
+                .process_message(request("BYE", "two", "watched@x")?);
+            let page = server
+                .live_page(&view)
+                .map_err(|e| format!("the page: {e:?}"))?;
+            assert_eq!(page.dialogs.len(), rows, "rows under {tracking:?}");
+            let told = subscriptions.watcher(&uri).tick(
+                server.dialog_generation(),
+                start + DEBOUNCE,
+                read,
+            );
+            assert_eq!(told, Tick::Notify, "a BYE changes the page: {tracking:?}");
+        }
+        Ok(())
+    }
+
+    /// A relay whose answer waits until the test lets it go.
+    struct HeldRelay {
+        /// Told once, when a question arrives.
+        asked: std::sync::mpsc::Sender<()>,
+        /// Ends the wait.
+        release: parking_lot::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl HeldRelay {
+        /// Hold the thread, for ten seconds at most so the test always ends.
+        fn hold(&self) -> anyhow::Result<ControlReply> {
+            let _ = self.asked.send(());
+            let _ = self
+                .release
+                .lock()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            Err(anyhow::anyhow!("no reply within 1000 ms"))
+        }
+    }
+
+    impl crate::relay::reconcile::ReadOnlyRelay for HeldRelay {
+        fn list(&self, _: &TransmitPermit, _: u32) -> anyhow::Result<ControlReply> {
+            self.hold()
+        }
+        fn query(&self, _: &TransmitPermit, _: &str) -> anyhow::Result<ControlReply> {
+            self.hold()
+        }
+        fn statistics(&self, _: &TransmitPermit) -> anyhow::Result<ControlReply> {
+            self.hold()
+        }
+        fn call_statistics(&self, _: &TransmitPermit, _: &str) -> anyhow::Result<ControlReply> {
+            self.hold()
+        }
+        fn describe(&self) -> String {
+            "held relay at 127.0.0.1:22222".to_string()
+        }
+    }
+
+    /// A tool that waits for a relay leaves the server's one thread free:
+    /// another request is answered while the relay is silent.
+    ///
+    /// `#[tokio::test]` runs one thread, as the run's servers do. The order of
+    /// the two answers is the proof, so no time is measured.
+    #[tokio::test]
+    async fn health_answers_during_slow_mcp_tools() -> Result<(), TestError> {
+        let (asked, was_asked) = std::sync::mpsc::channel();
+        let (let_go, release) = std::sync::mpsc::channel();
+        let relay = HeldRelay {
+            asked,
+            release: parking_lot::Mutex::new(release),
+        };
+        let permit = TransmitPermit::for_source(&crate::capture::CaptureSource::Live {
+            device: "eth0".to_string(),
+        })
+        .ok_or("a live source grants a permit")?;
+        let server = empty().with_relay_query("127.0.0.1:22222".parse()?, Arc::new(relay), permit);
+        let (running, mut client) = connect(server, json!({})).await?;
+        for (id, tool, arguments) in [
+            (2, "query_relay", json!({"call_id": "held@x"})),
+            (3, "server_capabilities", json!({})),
+        ] {
+            client
+                .send(json!({
+                    "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments}
+                }))
+                .await?;
+        }
+        let first = client.next().await?;
+        assert_eq!(
+            first["id"], 3,
+            "the silent relay held up every other request of the server: {first}"
+        );
+        was_asked
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(|e| format!("the relay was never asked, so nothing was held: {e}"))?;
+        let_go.send(())?;
+        let second = client.next().await?;
+        assert_eq!(second["id"], 2, "the held call is answered too: {second}");
+        drop(running);
+        Ok(())
+    }
+
+    /// Every name in [`OFF_THREAD_TOOLS`] is a tool this build has: a renamed
+    /// tool would otherwise go back to the shared thread and nothing would say
+    /// so.
+    #[test]
+    fn every_off_thread_tool_is_a_tool() {
+        let server = empty();
+        for tool in OFF_THREAD_TOOLS {
+            // `validate_vcon` and its like exist only with their feature.
+            if tool.contains("vcon") && !cfg!(feature = "vcon") {
+                continue;
+            }
+            assert!(
+                server.tool_router.has_route(tool),
+                "{tool} is not a registered tool"
+            );
+        }
     }
 
     /// Every served prompt is listed, one can be fetched by name, and a name

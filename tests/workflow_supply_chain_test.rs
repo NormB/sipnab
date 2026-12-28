@@ -643,7 +643,13 @@ fn every_workflow_job_bounds_its_runtime() -> Result<(), TestError> {
                 current = Some(trimmed.trim_end_matches(':').to_string());
                 has_timeout = false;
                 checked += 1;
-            } else if current.is_some() && trimmed.starts_with("timeout-minutes:") && indent == 4 {
+            } else if current.is_some()
+                && indent == 4
+                // A job that calls a workflow of this repository takes no
+                // timeout; the jobs of that workflow are read here too.
+                && (trimmed.starts_with("timeout-minutes:")
+                    || trimmed.starts_with("uses: ./.github/workflows/"))
+            {
                 has_timeout = true;
             }
         }
@@ -1205,9 +1211,8 @@ fn nextest_is_installed_through_one_pinned_rule() -> Result<(), TestError> {
             );
         }
     }
-    // Two since 2026-11-16: the macOS suite left `check` for `test-macos`,
-    // which runs `test`'s steps through the alias *test-steps, so its text is
-    // the `test` job's (tests/support/macos_suite.rs holds that).
+    // Two: the macOS suite runs through scripts/mac-check.sh
+    // (tests/support/macos_suite.rs holds that).
     assert!(
         suite_jobs >= 2,
         "only {suite_jobs} job(s) found running the suite; ci.yml's test and features \

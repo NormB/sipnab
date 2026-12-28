@@ -1019,26 +1019,28 @@ fn the_system_bash_on_macos_is_32() -> Result<(), TestError> {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("version 3.2"),
-        "{BASH} is no longer 3.2, so no CI leg runs the script on it: {text}"
+        "{BASH} is no longer 3.2, so nothing runs the script on it: {text}"
     );
     Ok(())
 }
 
 include!("support/macos_suite.rs");
 
-/// The macOS leg of CI runs the whole suite, this file included: its shards
-/// run every target with every feature and name no target to leave out
-/// (tests/support/macos_suite.rs is the rule). That leg is the one place the
-/// script meets bash 3.2.
+/// macOS runs the whole suite, this file included: its shards run every target
+/// with every feature and name no target to leave out
+/// (tests/support/macos_suite.rs is the rule). That is the one place the script
+/// meets bash 3.2.
 #[test]
-fn the_macos_leg_of_ci_runs_the_whole_suite() -> Result<(), TestError> {
-    let ci = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/ci.yml"),
-    )?;
-    let problems = macos_suite_problems(&ci);
+fn macos_runs_the_whole_suite_with_this_file() -> Result<(), TestError> {
+    let read =
+        |path: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path));
+    let problems = macos_suite_problems(
+        &read(".github/workflows/macos.yml")?,
+        &read("scripts/mac-check.sh")?,
+    );
     assert!(
         problems.is_empty(),
-        "the macOS leg no longer runs the whole suite with every feature:\n{}",
+        "macOS no longer runs the whole suite with every feature:\n{}",
         problems.join("\n")
     );
     Ok(())

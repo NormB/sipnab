@@ -182,6 +182,10 @@ here is a more serious exposure than the SIP digest `--digest-leak` reports.
 not SIP, so this traffic never appears in `unanalysed_sip_messages`. Read this
 field to find it.
 
+From 0.6.3, the list holds the first 256 entries. sipnab counts what it saw
+after that as `ami_sightings` in `sipnab_input_limit_drops_total`, and
+`capture_quality` says so.
+
 | Field | Type | Description |
 |---|---|---|
 | `observation` | object | One key: `banner` (the server greeted a client) or `cleartext-login` |

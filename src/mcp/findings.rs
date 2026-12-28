@@ -231,7 +231,9 @@ impl FindingsLog {
             dialog_generation,
             stream_generation,
             detail = detail.as_deref().unwrap_or(""),
-            "MCP agent recorded a finding: {summary}"
+            // The agent's words, on this line and no other.
+            "MCP agent recorded a finding: {}",
+            crate::text::terminal_line(&summary)
         );
 
         Some(Recorded {

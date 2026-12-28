@@ -306,7 +306,7 @@ def test_with_bsd_stat_a_symlink_is_measured_by_its_file(tmp_path):
     assert rc == 1 and f"is {26 * MB} bytes" in out, out + err
 
 
-# ---- release.yml: the one rule, at the tag ---------------------------------
+# ---- release.yml: the one rule, in the release build ---------------------------------
 
 
 def steps_of(text, job):
@@ -317,7 +317,7 @@ def steps_of(text, job):
     test_the_step_reader_reads_every_kind_of_key holds it."""
     lines = text.splitlines()
     start = lines.index(f"  {job}:")
-    at = next(k for k in range(start + 1, len(lines)) if lines[k] == "    steps:")
+    at = next(k for k in range(start + 1, len(lines)) if lines[k].split(" &")[0] == "    steps:")
     out, cur, key = [], None, None
     for line in lines[at + 1:]:
         stripped = line.strip()

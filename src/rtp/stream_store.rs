@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 
 use super::parser::RtpHeader;
 use super::rtcp::{ExtendedReport, ReceptionReport, RtcpPacket, RttSource, VoipMetrics, XrBlock};
-use super::stream::{RetainedFrame, RtpStream, StreamKey};
+use super::stream::{RetainedFrame, RtpStream, StreamKey, clock_rate_from_rtpmap};
 use crate::capture::ParsedPacket;
 use crate::sip::sdp::SdpMedia;
 
@@ -2293,7 +2293,9 @@ impl StreamStore {
             {
                 let was = stream.clock_rate;
                 stream.codec = Some(encoding.clone());
-                stream.clock_rate = *clock_rate;
+                if let Some(hz) = clock_rate_from_rtpmap(encoding, *clock_rate) {
+                    stream.clock_rate = hz;
+                }
                 self.generation += 1;
                 // A stream created before its SDP accumulated jitter against
                 // the placeholder clock, and RFC 3550's estimator is a running
@@ -2303,7 +2305,7 @@ impl StreamStore {
                 // stream is 11.25x too large), and remember where, so
                 // `measured_jitter_ms` withholds the estimate until it has
                 // re-converged instead of publishing the zero seed.
-                if was != *clock_rate && stream.packet_count > 1 {
+                if was != stream.clock_rate && stream.packet_count > 1 {
                     stream.jitter = 0.0;
                     let at = stream.packet_count;
                     self.provenance
@@ -2440,7 +2442,9 @@ impl StreamStore {
                     .find(|(pt, _, _)| *pt == stream.payload_type)
             {
                 stream.codec = Some(encoding.clone());
-                stream.clock_rate = *clock_rate;
+                if let Some(hz) = clock_rate_from_rtpmap(encoding, *clock_rate) {
+                    stream.clock_rate = hz;
+                }
             }
             // After the codec, because the packing is only meaningful once we
             // know this is AMR — and only from an endpoint that actually
@@ -4199,6 +4203,80 @@ a=rtpmap:96 H264/90000\r\n";
         // somewhere else.
         assert_eq!(stream.amr_packing, None);
         Ok(())
+    }
+
+    /// SECURITY. One SDP line cannot size the export: a clock rate no G.711
+    /// sender has is not taken, whichever of the SDP and the RTP came first,
+    /// so two packets a second apart stay two packets of audio and at most
+    /// that second of silence.
+    #[test]
+    fn an_absurd_g711_clock_rate_does_not_size_the_export() -> Result<(), TestError> {
+        for (rtpmap, sdp_first) in [
+            ("96 PCMU/96000000", true),
+            ("96 PCMU/96000000", false),
+            ("96 PCMA/1", true),
+            ("96 PCMA/1", false),
+        ] {
+            let mut store = StreamStore::new(100);
+            let media = sdp_media(rtpmap, None)?;
+            let refused = crate::capture::input_limits::InputLimit::RtpClockRates;
+            let mut played: Result<(), TestError> = Ok(());
+            let counted = refused.counted_during(|| {
+                if sdp_first {
+                    link_media(&mut store, &media);
+                }
+                // The step is longer than a second at 8 kHz, and a fiftieth
+                // of one at 96 MHz.
+                for (seq, stamp) in [(0u16, 0u32), (1, 2_000_000)] {
+                    let parsed = make_parsed_with_payload(20000, 30000, &[0xFF; 160]);
+                    let rtp = rtp_pkt(0xB1, seq, 96, stamp);
+                    store.process_rtp(&parsed, &rtp, ts(i64::from(seq)));
+                    if !sdp_first {
+                        link_media(&mut store, &media);
+                    }
+                }
+                played = only_stream(&store, 0xB1).and_then(|stream| {
+                    assert_eq!(stream.clock_rate, 8000, "{rtpmap}, SDP first: {sdp_first}");
+                    let audio = crate::rtp::audio_export::decode_dialog_audio(&[stream])?;
+                    assert_eq!(audio.sample_rate, 8000, "{rtpmap}: G.711's own rate");
+                    assert!(
+                        audio.duration_secs < 1.1,
+                        "{rtpmap}: {} s of audio from one second",
+                        audio.duration_secs
+                    );
+                    Ok(())
+                });
+            });
+            played?;
+            assert_eq!(counted, 1, "{rtpmap}: the refused rate is counted once");
+        }
+        Ok(())
+    }
+
+    /// EDGE. A rate at either end of what a decoded codec can have is taken as
+    /// offered; a format sipnab does not decode keeps rates of its own kind,
+    /// and one no format has leaves the stream's rate alone.
+    #[test]
+    fn a_clock_rate_a_format_can_have_is_taken_as_offered() {
+        for (encoding, offered, taken) in [
+            ("PCMU", 8_000, Some(8_000)),
+            ("pcma", 16_000, Some(16_000)),
+            ("opus", 48_000, Some(48_000)),
+            ("PCMU", 7_999, Some(8_000)),
+            ("opus", 48_001, Some(48_000)),
+            ("G7291", 1, Some(16_000)),
+            ("t140", 1_000, Some(1_000)),
+            ("H264", 90_000, Some(90_000)),
+            ("SMPTE292M", 148_500_000, Some(148_500_000)),
+            ("H264", 148_500_001, None),
+            ("L16", 999, None),
+        ] {
+            assert_eq!(
+                clock_rate_from_rtpmap(encoding, offered),
+                taken,
+                "{encoding}/{offered}"
+            );
+        }
     }
 
     /// A non-AMR stream that already existed when its SDP arrived learns no

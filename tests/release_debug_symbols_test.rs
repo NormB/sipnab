@@ -425,22 +425,35 @@ fn the_split_step_and_the_strip_check_run_on_a_real_binary() -> Result<(), TestE
 /// (d) The release job publishes, checksums and attests the symbol files.
 #[test]
 fn the_release_publishes_checksums_and_attests_the_symbol_files() -> Result<(), TestError> {
-    let files = step_block("Create GitHub Release")?.join("\n");
-    let sums = step_script("Generate combined checksums")?;
-    let attest = step_block("Attest build provenance")?.join("\n");
-    for pattern in ["artifacts/*.debug", "artifacts/*.dSYM.zip"] {
+    // The macOS files follow the Linux files, in a job of their own.
+    for (publish, sum, attest, glob) in [
+        (
+            "Create GitHub Release",
+            "Generate combined checksums",
+            "Attest build provenance",
+            "*.debug",
+        ),
+        (
+            "Add the macOS files to the release",
+            "Add the macOS files to the checksum list",
+            "Attest the macOS files",
+            "*.dSYM.zip",
+        ),
+    ] {
+        let files = step_block(publish)?.join("\n");
+        let sums = step_script(sum)?;
+        let attest = step_block(attest)?.join("\n");
+        let pattern = format!("artifacts/{glob}");
         assert!(
-            files.contains(pattern),
+            files.contains(&pattern),
             "the release does not upload {pattern}:\n{files}"
         );
         assert!(
-            attest.contains(pattern),
+            attest.contains(&pattern),
             "provenance does not cover {pattern}:\n{attest}"
         );
-    }
-    for glob in ["*.debug", "*.dSYM.zip"] {
         assert!(
-            sums.split_whitespace().any(|w| w == glob),
+            sums.split([' ', '\n', ';']).any(|w| w == glob),
             "SHA256SUMS.txt does not cover {glob}:\n{sums}"
         );
     }
@@ -569,14 +582,13 @@ fn ci_job_holding(step: &str) -> Result<String, TestError> {
     Ok(rest[..end].to_string())
 }
 
-/// The macOS half of the split exists only on the release's darwin runners,
-/// which run at tag time, when a failure costs a published tag. So ordinary
-/// CI, on every push, builds the release profile with the SAME symbol flags
-/// (taken from `split-debuginfo.sh --rustflags`, as release.yml does) on
-/// one Linux x86_64 and one macOS runner, runs the split, and checks what the
-/// release relies on.
+/// Tier 3 of CI builds the release profile with the SAME symbol flags (taken
+/// from `split-debuginfo.sh --rustflags`, as release.yml does) on a Linux
+/// x86_64 runner, runs the split, and checks what the release relies on. The
+/// macOS half is a part of the macOS tests (scripts/mac-check.sh
+/// `symbol-split`), without which no macOS file is published.
 #[test]
-fn ci_proves_the_split_on_linux_and_macos_before_a_tag() -> Result<(), TestError> {
+fn ci_proves_the_split_on_linux_and_macos() -> Result<(), TestError> {
     let job = ci_job_holding(CI_PROVE_STEP)?;
     assert_eq!(
         job,
@@ -587,25 +599,17 @@ fn ci_proves_the_split_on_linux_and_macos_before_a_tag() -> Result<(), TestError
         job.contains("os: ubuntu-24.04") && job.contains("target: x86_64-unknown-linux-gnu"),
         "the split job must run x86_64 Linux on ubuntu-24.04:\n{job}"
     );
-    // The macOS half is its own job, `symbol-split-macos`, which runs these
-    // same steps through a YAML alias and which no pull request runs
-    // (the_macos_leg_blocks_main_and_no_pull_request in
-    // tests/site_journey_test.rs says why).
+    let mac = read("scripts/mac-check.sh")?;
     assert!(
-        job.contains("\n    steps: &symbol-split-steps\n"),
-        "the split job must define its steps as the anchor &symbol-split-steps:\n{job}"
-    );
-    let text = read(CI)?;
-    let mac = text
-        .split_once("\n  symbol-split-macos:\n")
-        .map(|(_, rest)| rest.split("\n\n  ").next().unwrap_or_default())
-        .ok_or("ci-full.yml has no symbol-split-macos job")?;
-    assert!(
-        mac.contains("os: macos-26")
-            && mac.contains("target: aarch64-apple-darwin")
-            && mac.contains("\n    steps: *symbol-split-steps"),
-        "symbol-split-macos must run the split's steps for aarch64 macOS on \
-         macos-26:\n{mac}"
+        mac.contains("target=aarch64-apple-darwin\n")
+            && mac.contains(
+                "RUSTFLAGS=\"$RUSTFLAGS $(bash scripts/split-debuginfo.sh --rustflags \"$target\")\""
+            )
+            && mac.contains("cargo build --release --target \"$target\"")
+            && mac.contains("bash scripts/split-debuginfo.sh \"$bin\" \"$stem\"")
+            && mac.contains("dwarfdump --uuid"),
+        "mac-check.sh symbol-split must build with the release's symbol flags, split, and \
+         compare the UUIDs:\n{mac}"
     );
     assert!(
         job.contains("components: llvm-tools"),
@@ -635,8 +639,6 @@ fn ci_proves_the_split_on_linux_and_macos_before_a_tag() -> Result<(), TestError
         "Build ID",
         ".symtab",
         ".gnu_debuglink",
-        "dwarfdump --uuid",
-        ".dSYM.zip",
     ] {
         assert!(
             prove.contains(needle),
@@ -771,15 +773,14 @@ fn the_ci_proof_step_catches_what_it_must() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Executed: the CI proof step's macOS branch, run on this host with stub
-/// `dwarfdump` and split scripts standing in for Xcode's tools. It passes a
+/// Executed: `scripts/mac-check.sh symbol-split`, run on this host with stub
+/// `cargo`, `dwarfdump` and split scripts standing in for the real tools. It passes a
 /// zip beside a bundle whose UUID matches the binary, and fails a missing zip
-/// or a mismatched UUID. The real tools run on the macOS CI leg; this proves
-/// the step's own logic can go red, which reading its text cannot.
+/// or a mismatched UUID. The real tools run on macOS; this proves
+/// the script's own logic can go red, which reading its text cannot.
 #[test]
 #[cfg(unix)]
-fn the_ci_proof_step_macos_branch_checks_the_zip_and_the_uuid() -> Result<(), TestError> {
-    let prove = step_script_in(CI, CI_PROVE_STEP)?;
+fn the_macos_symbol_split_checks_the_zip_and_the_uuid() -> Result<(), TestError> {
     let target = "aarch64-apple-darwin";
     let run = |make_zip: bool,
                dsym_uuid: &str,
@@ -798,11 +799,15 @@ fn the_ci_proof_step_macos_branch_checks_the_zip_and_the_uuid() -> Result<(), Te
         executable::write_executable(&rel.join("sipnab"), body)?;
         std::fs::create_dir_all(w.join("scripts"))?;
         let split = if make_zip {
-            "mkdir -p \"$(dirname \"$2\")\"; echo zip > \"$2.dSYM.zip\"\n"
+            "[ \"$1\" = --rustflags ] || echo zip > \"$2.dSYM.zip\"\n"
         } else {
             "exit 0\n"
         };
         std::fs::write(w.join("scripts/split-debuginfo.sh"), split)?;
+        std::fs::copy(
+            repo().join("scripts/mac-check.sh"),
+            w.join("scripts/mac-check.sh"),
+        )?;
         let bin = w.join("bin");
         std::fs::create_dir_all(&bin)?;
         let stub = format!(
@@ -811,16 +816,16 @@ fn the_ci_proof_step_macos_branch_checks_the_zip_and_the_uuid() -> Result<(), Te
         );
         let dd = bin.join("dwarfdump");
         executable::write_executable(&dd, &stub)?;
+        executable::write_executable(&bin.join("cargo"), "#!/bin/sh\nexit 0\n")?;
         let path = format!(
             "{}:{}",
             bin.display(),
             std::env::var("PATH").unwrap_or_default()
         );
         let out = Command::new("bash")
-            .arg("-c")
-            .arg(&prove)
+            .args(["scripts/mac-check.sh", "symbol-split"])
             .current_dir(&w)
-            .env("TARGET", target)
+            .env_remove("CARGO_TARGET_DIR")
             .env("PATH", path)
             .output()?;
         Ok((out, dir))

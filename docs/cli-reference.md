@@ -2549,6 +2549,20 @@ variables.
   under its own name, never `SIPNAB_JSON`.
 - `--alert-exec` hooks set `SIPNAB_SRC` (the source address), `SIPNAB_RULE` and
   `SIPNAB_DETAIL`.
+- In place of a byte that a variable cannot hold, a value has U+FFFD.
+- sipnab shortens a value that is too long for a variable. In a JSON value it
+  shortens the strings, so the value stays JSON. A JSON value that is still too
+  long is empty.
+- `SIPNAB_SHORTENED` names each shortened variable, and for a JSON value the
+  field too, such as `SIPNAB_JSON.call_id`. sipnab sets it only then.
+  The lengths are in the [fault model](fault-model.md#capture-output-and-shutdown-classes-4-to-6).
+
+**What a hook reads and writes.**
+
+- A hook has nothing on standard input.
+- What it prints goes to sipnab's standard output. With `--mcp` on standard
+  input and output it goes to standard error, because standard output carries
+  the MCP messages.
 
 **A hook gets only the environment it needs.**
 

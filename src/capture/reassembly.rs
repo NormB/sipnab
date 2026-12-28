@@ -93,6 +93,15 @@ pub(crate) const MAX_FRAGMENTS_PER_DATAGRAM: usize = MAX_REASSEMBLED_SIZE.div_ce
 /// ceiling does: data in order is handed on, and a hole is given up.
 const MAX_HELD_SEGMENTS: usize = 1024;
 
+/// The data of `parsed`, to be held after its packet is gone.
+///
+/// A copy. A payload is a slice of its frame, and a frame read from a file is
+/// a slice of a 64 KiB block, so holding the slice would keep all of that: one
+/// byte in a padded frame would keep 1,500 that no ceiling counts.
+fn to_hold(parsed: &ParsedPacket) -> bytes::Bytes {
+    bytes::Bytes::copy_from_slice(&parsed.payload)
+}
+
 /// Default maximum number of tracked entries (fragments or TCP streams).
 const DEFAULT_MAX_ENTRIES: usize = 10_000;
 
@@ -491,7 +500,7 @@ impl FragmentReassembler {
         entry.held_bytes += parsed.payload.len();
         entry
             .fragments
-            .push((byte_offset, parsed.payload.clone(), !parsed.more_fragments));
+            .push((byte_offset, to_hold(parsed), !parsed.more_fragments));
 
         // If MF=0 (no more fragments), we can compute the total length
         if !parsed.more_fragments {
@@ -733,7 +742,14 @@ impl TcpStream {
         // Buffer the segment (skip empty payloads from pure ACKs)
         if !parsed.payload.is_empty() {
             self.buffered_bytes += parsed.payload.len();
-            if let Some(replaced) = self.buffer.insert(seq, parsed.payload.clone()) {
+            // A segment that is next and pushed is delivered before the caller
+            // returns, as most SIP is, so it needs no copy of its own.
+            let data = if seq == self.expected_seq && (flags.psh || flags.fin) {
+                parsed.payload.clone()
+            } else {
+                to_hold(parsed)
+            };
+            if let Some(replaced) = self.buffer.insert(seq, data) {
                 self.buffered_bytes = self.buffered_bytes.saturating_sub(replaced.len());
             }
         }
@@ -1517,6 +1533,50 @@ mod tests {
                 assert_eq!(r.gaps_skipped(), given_up, "each is counted as a hole");
             }
         }
+    }
+
+    /// Put `parsed`'s payload into a frame of `frame` bytes, as a captured
+    /// packet has it, and return a handle on that frame.
+    fn in_a_frame(parsed: &mut ParsedPacket, frame: usize) -> bytes::Bytes {
+        let mut bytes = parsed.payload.to_vec();
+        let data = bytes.len();
+        bytes.resize(frame, 0);
+        let whole = bytes::Bytes::from(bytes);
+        parsed.payload = whole.slice(..data);
+        parsed.frame_bytes = Some(whole.clone());
+        whole
+    }
+
+    /// SECURITY. A byte in a padded frame is held as a byte: neither a TCP
+    /// segment behind a hole nor an IP fragment keeps the frame it came in,
+    /// which no ceiling counts. Nor does a segment that fills its frame.
+    #[test]
+    fn held_data_does_not_keep_its_frames() -> Result<(), TestError> {
+        const FRAME: usize = 1500;
+        let (src, dst): (IpAddr, IpAddr) = ("10.0.0.1".parse()?, "10.0.0.2".parse()?);
+        let mut tcp = TcpReassembler::new();
+        syn_at(&mut tcp, 1000);
+        let mut ip = FragmentReassembler::new();
+        let mut frames = Vec::new();
+        for n in 0..100u16 {
+            let seq = 1002 + 2 * u32::from(n);
+            let mut segment = make_tcp_segment(5060, 5061, seq, default_tcp_flags(), b"x");
+            frames.push(in_a_frame(&mut segment, FRAME));
+            tcp.insert(&segment);
+            let mut fragment = make_fragment(src, dst, 96, 2 * n + 1, true, &[1; 8]);
+            frames.push(in_a_frame(&mut fragment, FRAME));
+            assert!(ip.insert(&fragment).is_none(), "nothing is complete");
+        }
+        let mut full = make_tcp_segment(5060, 5061, 5000, default_tcp_flags(), &[b'x'; 1446]);
+        frames.push(in_a_frame(&mut full, FRAME));
+        tcp.insert(&full);
+        drop(full);
+        assert_eq!(held(&tcp), (1546, 101), "every segment waits");
+        let kept = frames.iter().filter(|f| !f.is_unique()).count();
+        // The stream remembers the packet that waited last, for the end of the
+        // input.
+        assert!(kept <= 1, "{kept} frames of {FRAME} bytes are still held");
+        Ok(())
     }
 
     /// A stream of one-byte segments behind a hole is held to a number of

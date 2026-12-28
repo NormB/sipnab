@@ -36,6 +36,7 @@ import json
 import pathlib
 import re
 
+import workflow_yaml
 from conftest import load
 
 tp = load("tag-push-proof")
@@ -47,6 +48,7 @@ REQ = ["CI success", "Commit messages and PR title name no private identity", "l
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PR_CLOSED = ".github/workflows/pr-closed.yml"
 PR_CLOSED_NAME = "Cancel CI of a closed pull request"
+RELEASE = ".github/workflows/release.yml"
 RERUN = ".github/workflows/rerun-not-acquired.yml"
 RERUN_NAME = "Re-run jobs no runner took"
 # Each excused file, and the `if:` each of its jobs must carry for the run to
@@ -237,14 +239,29 @@ def test_every_job_of_each_excused_workflow_carries_its_skip_condition():
         assert jobs >= 1 and skips == jobs, (path, jobs, skips)
 
 
-def test_the_excused_files_are_the_close_and_rerun_workflows_with_their_events():
-    assert tp.SKIPPED_BY_DESIGN == {PR_CLOSED: "pull_request", RERUN: "workflow_run"}, tp.SKIPPED_BY_DESIGN
+def test_an_ordinary_pull_request_skips_every_job_of_the_release_workflow():
+    jobs = workflow_yaml.read((REPO / RELEASE).read_text(encoding="utf-8"))["jobs"]
+    own = "startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository"
+    assert jobs["preflight"]["if"] == f"${{{{ github.event_name != 'pull_request' || {own} }}}}"
+    for name, job in jobs.items():
+        if name == "preflight":
+            continue
+        needs, cond = job["needs"], job.get("if", "")
+        assert "preflight" in needs or needs in ("release", "macos-record") or "release" in needs, name
+        # A condition with a status function decides for itself, so it has to
+        # leave the ordinary pull request out.
+        if "always()" in cond or "cancelled()" in cond:
+            assert "github.event_name == 'push' &&" in cond or own in cond, (name, cond)
+
+
+def test_the_excused_files_are_these_three_with_their_events():
+    assert tp.SKIPPED_BY_DESIGN == {PR_CLOSED: "pull_request", RELEASE: "pull_request", RERUN: "workflow_run"}, tp.SKIPPED_BY_DESIGN
 
 
 def test_every_excused_workflow_file_exists_and_starts_on_its_event():
     for path, event in tp.SKIPPED_BY_DESIGN.items():
         text = (REPO / path).read_text(encoding="utf-8")
-        assert re.search(rf"^on:\s*\n\s+{event}:", text, re.M), (path, event)
+        assert re.search(rf"^on:\s*\n(?:  .*\n)*?  {event}:", text, re.M), (path, event)
 
 
 def test_the_merge_commits_own_runs_with_the_skipped_rerun_are_green():

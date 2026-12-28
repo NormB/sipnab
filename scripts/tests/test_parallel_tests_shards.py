@@ -230,16 +230,19 @@ def test_merge_exits_non_zero_and_writes_nothing_for_an_incomplete_set(tmp_path)
 
 
 def ci_shard_counts():
-    """The shard count of each job in ci.yml that runs the sharded Test step.
+    """The shard count of each job of ci.yml and macos.yml that runs the suite.
 
     A job's count is the length of its `shard:` matrix list, which must be
     1..N in order; the Test step takes its index and count from
     `strategy.job-index` and `strategy.job-total`, so the list is the only
     place N is written.
     """
-    text = CI.read_text()
     counts = {}
-    for job, body in re.findall(r"(?m)^  ([a-z0-9_-]+):\n((?:(?:    .*)?\n)*)", text):
+    for flow, job, body in [
+        (flow, *found)
+        for flow in ("ci", "macos")
+        for found in re.findall(r"(?m)^  ([a-z0-9_-]+):\n((?:(?:    .*)?\n)*)", CI.with_name(f"{flow}.yml").read_text())
+    ]:
         m = re.search(r"(?m)^\s+shard: \[([^\]]*)\]", body)
         if m:
             values = [int(v) for v in m.group(1).split(",")]
@@ -248,7 +251,7 @@ def ci_shard_counts():
             # has no other dimension with more than one value.
             others = re.findall(r"(?m)^        (?!shard:)[a-z_-]+: \[([^\]]*)\]", body)
             assert all("," not in o for o in others), (job, others)
-            counts[job] = len(values)
+            counts[f"{flow}.yml {job}"] = len(values)
     return counts
 
 
@@ -264,8 +267,7 @@ def real_targets():
 
 def test_ci_runs_the_sharded_suite_with_the_index_and_count_strategy_gives_it():
     counts = ci_shard_counts()
-    # The Linux suite and, through the same steps, the macOS suite.
-    assert set(counts) == {"test", "test-macos"}, counts
+    assert set(counts) == {"ci.yml test", "macos.yml test"}, counts
     text = CI.read_text()
     assert (
         "--shard-index ${{ strategy.job-index }} --shard-count ${{ strategy.job-total }}" in text

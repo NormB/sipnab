@@ -2,35 +2,35 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 //
 // The rule that keeps the whole suite running on macOS, read from the text of
-// .github/workflows/ci.yml. Included (`include!`) by the tests that hold it,
-// so the rule is written once.
+// .github/workflows/macos.yml and of scripts/mac-check.sh, the script that runs
+// the tests there and on a Mac of our own. Included (`include!`) by the tests
+// that hold it, so the rule is written once.
 //
-// The suite ran whole inside `check-macos` until 2026-11-16, when main's CI
-// run 43880888975 canceled "Check (macos-26)" at its 45-minute cap: the
-// suite step alone took 38.2 of the job's 45.5 minutes (22.3 to 38.2 over the
-// four runs before it), against 2.9 to 4.6 for Clippy. It now runs in shards,
-// as on Linux, in the macOS-only job `test-macos`, through the `test` job's
-// own steps.
+// The suite ran whole in one macOS job until 2026-11-16, when main's CI run
+// 43880888975 canceled it at its 45-minute cap: the suite step alone took 38.2
+// of the job's 45.5 minutes. It runs in shards on GitHub's runners since.
 
-/// The cap no macOS suite job may exceed: the cap `check-macos` had when it
-/// ran the suite. The fix was to split the work, not to raise the cap.
-const MACOS_SUITE_CAP_MINUTES: u32 = 45;
+/// The cap no macOS job may exceed. The fix was to split the work, not to
+/// raise the cap.
+const MACOS_CAP_MINUTES: u32 = 45;
 
-/// The one job-level condition a macOS job has: it runs on the nightly
-/// schedule, on a run by hand and on a push to main that no pull request
-/// proved (scripts/main-push-proof.py), and of the pull requests on a
-/// release's alone.
-#[allow(dead_code)]
-const MACOS_SUITE_RUNS_ON: &str = "    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}";
+/// The jobs of macos.yml that test, by id, and what each runs.
+const MACOS_JOBS: [(&str, &str); 3] = [
+    ("check", "bash scripts/mac-check.sh check"),
+    (
+        "test",
+        "bash scripts/mac-check.sh test ${{ strategy.job-index }} ${{ strategy.job-total }}",
+    ),
+    ("symbol-split", "bash scripts/mac-check.sh symbol-split"),
+];
 
-/// The jobs of a workflow's text, as (id, body) in file order. A job starts
+/// The jobs of a workflow's text, as (id, lines) in file order. A job starts
 /// at a two-space-indented `id:` line under `jobs:`; comment lines are left
-/// out of each body, so a name in a comment is never read as a setting.
-fn macos_suite_jobs(ci: &str) -> Vec<(String, Vec<String>)> {
+/// out, so a name in a comment is never read as a setting.
+fn macos_suite_jobs(workflow: &str) -> Vec<(String, Vec<String>)> {
     let mut jobs: Vec<(String, Vec<String>)> = Vec::new();
     let mut in_jobs = false;
-    // `lines` also ends a line at "\r\n".
-    for line in ci.lines() {
+    for line in workflow.lines() {
         let trimmed = line.trim_start();
         if trimmed.starts_with('#') || trimmed.is_empty() {
             continue;
@@ -42,16 +42,11 @@ fn macos_suite_jobs(ci: &str) -> Vec<(String, Vec<String>)> {
         if !in_jobs {
             continue;
         }
-        // A deeper line keeps a space after the two, which no id holds.
+        // A deeper line keeps a space after the two, which no id starts with.
         let header = line
             .strip_prefix("  ")
-            .and_then(|r| r.strip_suffix(':'))
-            .filter(|id| {
-                !id.is_empty()
-                    && id
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            });
+            .filter(|r| !r.starts_with(' '))
+            .and_then(|r| r.strip_suffix(':'));
         match (header, jobs.last_mut()) {
             (Some(id), _) => jobs.push((id.to_string(), Vec::new())),
             (None, Some((_, body))) => body.push(line.to_string()),
@@ -61,147 +56,100 @@ fn macos_suite_jobs(ci: &str) -> Vec<(String, Vec<String>)> {
     jobs
 }
 
-/// The values of a matrix list `key: [a, b]` in a job body; `Err` when the
-/// line is there but is not such a list.
-fn macos_suite_list(body: &[String], key: &str) -> Option<Result<Vec<String>, String>> {
-    let prefix = format!("        {key}: ");
-    let value = body.iter().find_map(|l| l.strip_prefix(&prefix))?;
-    let Some(inner) = value
-        .trim()
-        .strip_prefix('[')
-        .and_then(|r| r.strip_suffix(']'))
-    else {
-        return Some(Err(value.to_string()));
-    };
-    // An empty item (`[1, 2,]`) stays in the list, where it matches no image
-    // and parses as no shard number.
-    Some(Ok(inner
-        .split(',')
-        .map(|s| s.trim().trim_matches(|c| c == '\'' || c == '"').to_string())
-        .collect()))
-}
-
-/// The lines of the step named exactly `name` in a job body, from its
-/// `- name:` line to the next line indented less than the step's fields
-/// (the next step's `- ` line or the end of the steps).
-fn macos_suite_step<'a>(body: &'a [String], name: &str) -> Option<&'a [String]> {
-    let head = format!("      - name: {name}");
-    let start = body.iter().position(|l| *l == head)?;
-    let len = body[start + 1..]
+/// The lines of a step that hold `run`, from its `- ` line to the next one's.
+fn macos_suite_step<'a>(body: &'a [String], run: &str) -> Option<&'a [String]> {
+    let want = format!("run: {run}");
+    let at = body
         .iter()
-        .position(|l| !l.starts_with("        "))
-        .unwrap_or(body.len() - start - 1);
-    Some(&body[start..=start + len])
+        .position(|l| l.trim_start().trim_start_matches("- ") == want)?;
+    let step = |l: &String| l.starts_with("      - ");
+    let start = body[..=at].iter().rposition(step)?;
+    let end = body[at + 1..]
+        .iter()
+        .position(step)
+        .map_or(body.len(), |n| at + 1 + n);
+    Some(&body[start..end])
 }
 
-/// Every problem with the macOS suite's layout in `ci` (the workflow's text);
-/// empty when the layout holds.
-#[allow(dead_code)]
-fn macos_suite_problems(ci: &str) -> Vec<String> {
-    let jobs = macos_suite_jobs(ci);
-    let find = |id: &str| jobs.iter().find(|(j, _)| j == id).map(|(_, b)| b);
+/// What keeps macOS from running the whole suite; empty when nothing does.
+fn macos_suite_problems(workflow: &str, script: &str) -> Vec<String> {
     let mut problems = Vec::new();
-    let Some(test) = find("test") else {
-        problems.push("ci.yml has no job `test`, whose steps the macOS suite runs".to_string());
-        return problems;
-    };
-    if !test.iter().any(|l| l == "    steps: &test-steps") {
-        problems.push("`test` does not define its steps as the anchor &test-steps".to_string());
-    }
-    match macos_suite_step(test, "Test") {
-        None => problems.push("the `test` job has no step named Test".to_string()),
-        Some(step) => {
-            let text = step.join("\n");
-            for needle in [
-                "python3 scripts/parallel-tests.py",
-                "--shard-index ${{ strategy.job-index }}",
-                "--shard-count ${{ strategy.job-total }}",
-                "-- --all-features",
-            ] {
-                if !text.contains(needle) {
-                    problems.push(format!("the Test step lacks `{needle}`:\n{text}"));
+    let jobs = macos_suite_jobs(workflow);
+    for (id, run) in MACOS_JOBS {
+        let Some((_, body)) = jobs.iter().find(|(j, _)| j == id) else {
+            problems.push(format!("macos.yml has no job `{id}`"));
+            continue;
+        };
+        let field = |name: &str| {
+            let prefix = format!("    {name}: ");
+            body.iter()
+                .find_map(|l| l.strip_prefix(&prefix).map(str::to_string))
+        };
+        if field("runs-on").as_deref() != Some("macos-26") {
+            problems.push(format!("`{id}` does not run on macos-26"));
+        }
+        match field("timeout-minutes").map(|v| v.parse::<u32>()) {
+            Some(Ok(m)) if m <= MACOS_CAP_MINUTES => {}
+            other => problems.push(format!(
+                "`{id}` has the timeout {other:?}, not {MACOS_CAP_MINUTES} minutes or less"
+            )),
+        }
+        for skips in ["if", "continue-on-error"] {
+            if field(skips).is_some() {
+                problems.push(format!("`{id}` has a job-level `{skips}:`"));
+            }
+        }
+        match macos_suite_step(body, run) {
+            None => problems.push(format!("`{id}` does not run `{run}`")),
+            Some(step) => {
+                if step.iter().any(|l| {
+                    let l = l.trim_start().trim_start_matches("- ");
+                    l.starts_with("if:") || l.starts_with("continue-on-error:")
+                }) {
+                    problems.push(format!("the step of `{id}` that tests can be skipped"));
                 }
             }
-            for (needle, shown) in [("--skip", "--skip"), (" -E ", "-E")] {
-                if text.contains(needle) {
-                    problems.push(format!("the Test step leaves tests out with `{shown}`"));
-                }
-            }
-            if step.iter().any(|l| l.starts_with("        if:")) {
-                problems.push(
-                    "the Test step has an `if:`, which would skip the suite on one OS".to_string(),
-                );
+        }
+        if id == "test" {
+            let shards: Option<Vec<u32>> = body
+                .iter()
+                .find_map(|l| l.strip_prefix("        shard: [")?.strip_suffix(']'))
+                .and_then(|l| l.split(',').map(|s| s.trim().parse().ok()).collect());
+            let want = |n: usize| (1..).take(n).collect::<Vec<u32>>();
+            if !shards
+                .as_ref()
+                .is_some_and(|s| s.len() >= 2 && *s == want(s.len()))
+            {
+                problems.push(format!(
+                    "the shards of `test` are {shards:?}, not 1 to N with N at least 2"
+                ));
             }
         }
     }
-    if find("check").is_some_and(|check| check.iter().any(|l| l.contains("parallel-tests.py"))) {
-        problems
-            .push("`check` runs parallel-tests.py, so macOS would run the suite twice".to_string());
+    let code: Vec<&str> = script
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect();
+    let runs = code
+        .join("\n")
+        .replace("\\\n", "")
+        .lines()
+        .filter(|l| l.contains("scripts/parallel-tests.py"))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>();
+    for want in [
+        "python3 scripts/parallel-tests.py -- --all-features",
+        "python3 scripts/parallel-tests.py --shard-index \"$1\" --shard-count \"$2\" --manifest \"$out/shard.json\" -- --all-features",
+    ] {
+        if !runs.iter().any(|r| r == want) {
+            problems.push(format!("mac-check.sh does not run `{want}`, but {runs:?}"));
+        }
     }
-    let Some(mac) = find("test-macos") else {
-        problems.push("ci.yml has no job `test-macos`, the macOS suite in shards".to_string());
-        return problems;
-    };
-    if !mac.iter().any(|l| l == "    steps: *test-steps") {
-        problems.push(
-            "`test-macos` does not run the `test` job's steps through *test-steps".to_string(),
-        );
-    }
-    match macos_suite_list(mac, "os") {
-        Some(Ok(os)) if os == ["macos-26"] => {}
-        other => problems.push(format!(
-            "`test-macos` must run on macos-26 alone, not {other:?}"
-        )),
-    }
-    match macos_suite_list(mac, "shard") {
-        None => problems.push("`test-macos` has no shard list".to_string()),
-        Some(Err(v)) => problems.push(format!("the shard list {v:?} is not a list of numbers")),
-        Some(Ok(items)) => match items
-            .iter()
-            .map(|s| s.parse::<u32>())
-            .collect::<Result<Vec<_>, _>>()
-        {
-            Err(_) => problems.push(format!("the shard list {items:?} is not a list of numbers")),
-            Ok(mut shards) => {
-                let n = shards.len();
-                shards.sort_unstable();
-                let want: Vec<u32> = (1..).take(n).collect();
-                if shards != want {
-                    problems.push(format!(
-                        "shards {items:?} must be numbered 1 to N, each once"
-                    ));
-                }
-                if n < 2 {
-                    problems.push("`test-macos` needs at least two shards".to_string());
-                }
-            }
-        },
-    }
-    match mac
+    if !code
         .iter()
-        .find_map(|l| l.strip_prefix("    timeout-minutes: "))
-        .map(|v| v.trim().parse::<u32>())
+        .any(|l| l.trim() == "for part in check test symbol-split; do")
     {
-        Some(Ok(m)) if m > MACOS_SUITE_CAP_MINUTES => problems.push(format!(
-            "`test-macos` has timeout-minutes {m}, above the {MACOS_SUITE_CAP_MINUTES}-minute cap"
-        )),
-        Some(Ok(_)) => {}
-        _ => problems.push("`test-macos` has no timeout-minutes number".to_string()),
-    }
-    // One job-level condition is the rule, not a problem: no pull request but
-    // a release's runs the macOS jobs (see `check-macos` in ci.yml). Any other condition
-    // could skip the suite on main.
-    if mac
-        .iter()
-        .any(|l| l.starts_with("    if:") && l != MACOS_SUITE_RUNS_ON)
-    {
-        problems.push(
-            "`test-macos` has a job-level `if:` other than the one that skips ordinary pull requests"
-                .to_string(),
-        );
-    }
-    if mac.iter().any(|l| l.starts_with("    continue-on-error:")) {
-        problems.push("`test-macos` has a job-level `continue-on-error:`".to_string());
+        problems.push("`mac-check.sh all` does not run check, test and symbol-split".to_string());
     }
     problems
 }

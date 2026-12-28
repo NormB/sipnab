@@ -8,12 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.6.3] - 2026-12-28
 
 ### Changed
 
 - **Dependencies move to newer releases.**
   - Effect: `rmcp` 3.17.0, `sevenz-rust2` 0.30.0, `zip` 9.10.1, `rustix` 1.1.7 and `thiserror` 2.0.24.
+- **The macOS files of a release follow the Linux files.**
+  - Was: the whole release waited for the macOS build.
+  - Effect: Linux, crates.io and the container image come first; the macOS archive and Homebrew follow once the macOS tests passed on that release.
+  - Limit: until then, the site and `install.sh` offer the older macOS archive, and `cargo install sipnab` compiles a version not yet tested on macOS.
+  - Docs: [Install in one command](docs/install.md#install-in-one-command), [Verifying a release](SECURITY.md#verifying-a-release)
 
 ### Fixed
 
@@ -28,6 +33,73 @@ entry that carries them.
   - Was: the 7z library kept the last key until the next 7z or the end of the process, and never cleared its copy of the password.
   - Effect: both are overwritten with zeros when the read of the archive ends.
   - Limit: copies on the stack stay until other data overwrites them.
+- **A clock rate in SDP no longer sets how much memory an audio export takes.**
+  - Was: 0.3.2 to 0.6.2 could take far too much memory for a stream whose rate does not fit its format.
+  - Effect: sipnab uses the codec's own rate when SDP gives an impossible one, and counts it.
+  - Limit: one direction of a file holds at most 2 hours of silence at 48 kHz, or 12 hours at 8 kHz.
+  - Do: update when you export or play calls from people you do not trust.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS handshake seen only in part no longer pushes out working TLS sessions.**
+  - Was: 0.5.273 to 0.6.2 could drop sessions that decrypted calls when their list was full.
+  - Effect: sessions that no handshake confirmed go first, and their keys stay.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **Partial TLS handshakes no longer make sipnab try the whole key log each time.**
+  - Effect: sipnab tries each TLS 1.2 key once, and ignores a handshake with a cipher suite that it cannot decrypt.
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
+- **The list of Asterisk manager logins no longer grows without limit.**
+  - Effect: `ami_cleartext` lists the first 256 sightings, and sipnab counts the rest.
+  - Docs: [MCP tools](docs/mcp-tools-core.md)
+- **One host can no longer hold every connection of a HEP listener for good.**
+  - Was: in 0.6.2 a TCP or TLS connection could stay open longer than intended.
+  - Effect: without a shared secret, an address with more than 128 connections gives up its quietest one when the listener is full.
+  - Limit: the listener as a whole can still fill, so list your senders with `--hep-allow`.
+  - Docs: [HEP](docs/hep.md)
+- **Data waiting for a missing TCP segment or IP fragment no longer keeps its packets.**
+  - Was: one TCP direction could take more memory than `--max-tcp-buffer` allows.
+  - Docs: [Fault model](docs/fault-model.md)
+- **TLS handshakes now count toward the open connections of the API and MCP.**
+  - Was: up to 256 handshakes came on top, past the share of open files that sipnab keeps to.
+  - Docs: [REST API](docs/rest-api.md)
+- **One SDP can no longer push the SRTP keys of other calls out.**
+  - Effect: sipnab learns at most 64 keys from one SDP, and says when it drops a key that no packet had used.
+  - Limit: with very many new calls at once, a new key can still go.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS session joined late can open again after records that did not decrypt.**
+  - Effect: each TLS data record gives back some of the tries that find a session's place.
+  - Limit: such a session can stay closed while records that do not decrypt keep coming.
+  - Docs: [Fault model](docs/fault-model.md)
+- **A TLS library that sipnab cannot use no longer stops `--uprobe-tls`.**
+  - Was: 0.5.102 to 0.6.2 stopped at the first library it could not read, and read a file of any size.
+  - Effect: sipnab warns and captures from the others. It reads at most 64 MiB of a library it found, and probes at most 64.
+  - Docs: [Uprobe walkthrough](docs/uprobe-walkthrough.md)
+- **What an exec hook prints no longer reaches an MCP client on standard output.**
+  - Was: with `--mcp` on standard input and output, a hook's output was mixed into the answers.
+  - Effect: a hook's output goes to standard error there. In every mode a hook has no standard input.
+  - Do: change a hook that reads standard input. It gets the event in `SIPNAB_*` variables.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **A captured value can no longer keep an exec hook from starting.**
+  - Was: the system refused to start the command, and the event had no hook.
+  - Effect: U+FFFD stands for a byte that text does not have, and `SIPNAB_SHORTENED` names each value that sipnab shortened.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **A slow MCP call no longer stops REST, `/health`, `/metrics` and other MCP calls.**
+  - Was: a call that read a large capture or waited for a relay held the one thread of all servers.
+  - Effect: such calls run on threads of their own, and one call follows frame pointers for at most 10 seconds.
+  - Limit: one `evaluate_expectations` call judges at most 100 rules, and on a live capture other answers can wait until it ends.
+  - Docs: [`show_evidence`](docs/mcp-tools-captures.md#show_evidence), [`evaluate_expectations`](docs/mcp-tools-security.md#evaluate_expectations)
+- **All subscribers of an MCP resource share one read of it a second.**
+  - Was: on a busy capture sipnab read all calls ten times a second for each, outside the call limits.
+  - Effect: `resources/subscribe` and `resources/list` count against the call limits and leave an audit line.
+  - Limit: a server holds at most 256 subscriptions over all its connections.
+  - Docs: [MCP protocol](docs/mcp-protocol.md)
+- **`generate_repro` writes captured text as text, never as a SIPp keyword.**
+  - Was: SIPp read captured text in square brackets as one of its keywords, and some keywords act on the host that runs the scenario.
+  - Effect: each captured `[` is `\x5b` in the scenario, and SIPp sends it as `[`.
+  - Do: read a scenario from an older sipnab before you run it.
+  - Docs: [`generate_repro`](docs/mcp-tools-signaling.md#generate_repro)
+- **An MCP client can no longer write into sipnab's audit lines.**
+  - Was: a tool name, a request id or a saved finding could break its line in two.
+  - Effect: the audit line percent-encodes the name and the id, and a finding stays on one line.
+  - Docs: [MCP protocol](docs/mcp-protocol.md)
 
 ## [0.6.2] - 2026-12-26
 

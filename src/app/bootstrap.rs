@@ -447,6 +447,7 @@ fn plan_uprobe_targets(cli: &Cli) -> Result<Vec<capture::UprobeTarget>, String> 
         .map(|t| capture::UprobeTarget {
             library: t.library.display().to_string(),
             symbol: t.symbol,
+            discovered: t.discovered,
         })
         .collect())
 }
@@ -688,7 +689,10 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
         cli.rtp_args.quality_threshold,
         cli.exec_queue_depth(config),
     )
-    .with_hook_env(HookEnv::from_process(&cli.exec_pass_env(config)));
+    .with_hook_env(
+        HookEnv::from_process(&cli.exec_pass_env(config))
+            .with_stdout_as_wire(cli.mcp_owns_stdout()),
+    );
 
     let metrics_bind = parse_metrics_bind(cli)?;
 
@@ -6568,6 +6572,8 @@ fn frame_refusal(e: crate::capture::resolve::ResolveError) -> PlanError {
         ResolveError::Unreadable { source, cause } => {
             PlanError::new(1, format!("refusing: cannot read {source}: {cause}"))
         }
+        // Only an MCP call reads with a deadline; the error says so itself.
+        e @ ResolveError::OutOfTime { .. } => PlanError::new(1, format!("refusing: {e}")),
         ResolveError::Malformed(t) => PlanError::arg(format!("not a frame pointer: {t}")),
     }
 }

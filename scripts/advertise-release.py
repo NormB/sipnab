@@ -24,13 +24,18 @@ advertises the numerically newest GitHub release that
   itself complete. The oldest release, with nothing to compare against, must
   carry SHA256SUMS.txt and SHA256SUMS.txt.sigstore.json.
 
+The macOS files FOLLOW: release.yml adds them to a release that is published
+already, once the macOS tests have passed on its tree. A release without them
+is complete, and the site's macOS download stays on the newest release that has
+them (`newest_with_macos`, `published_version_macos`) until it is there.
+
 A release that drops an asset is therefore not advertised until this rule
 changes with it: the site keeps the previous release rather than offer a
 download set nobody checked. RETIRED is where the rule changes: it lists each
 name dropped on purpose with the first version that need not carry it.
 
 `resolve` prints that version. `write` moves website/config.toml's
-`published_version` and `release_date` (the date of the version's CHANGELOG
+`published_version`, `published_version_macos` and `release_date` (the date of the version's CHANGELOG
 heading) and every download marker of docs/install.md (the patterns in
 scripts/download-markers.txt, which tests/docs_drift_test.rs reads too), then
 regenerates the site mirrors with scripts/build-site-pages.py. `site` does
@@ -56,6 +61,7 @@ import sys
 
 _SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
 _PUBLISHED = re.compile(r'(?m)^published_version = "([^"]*)"$')
+_PUBLISHED_MACOS = re.compile(r'(?m)^published_version_macos = "([^"]*)"$')
 _DATE = re.compile(r'(?m)^release_date = "([^"]*)"$')
 _CRATE = re.compile(r'(?m)^version = "([^"]*)"$')
 # The oldest release has no predecessor to compare with; these it must carry.
@@ -70,6 +76,9 @@ RETIRED = {
     "sipnab-<v>-x86_64-apple-darwin.tar.gz.sha256": (0, 5, 294),
     "sipnab-<v>-x86_64-apple-darwin.dSYM.zip": (0, 5, 294),
 }
+# Part of the names of the files that a release gets later, or not at all.
+FOLLOWS = "-apple-darwin"
+MACOS_ARCHIVE = "sipnab-<v>-aarch64-apple-darwin.tar.gz"
 MARKERS = "scripts/download-markers.txt"
 INSTALL = "docs/install.md"
 CONFIG = "website/config.toml"
@@ -116,7 +125,7 @@ def newest_to_advertise(releases: list, crate_version: str) -> tuple[str, str]:
             refused[version] = f"v{version} has an asset that is not fully uploaded"
             continue
         want = complete[-1][1] if complete else set(BASELINE)
-        missing = sorted(n for n in want - names if not (n in RETIRED and key >= RETIRED[n]))
+        missing = sorted(n for n in want - names if FOLLOWS not in n and not (n in RETIRED and key >= RETIRED[n]))
         if missing:
             against = f"v{complete[-1][0]}" if complete else "the baseline"
             refused[version] = f"v{version} lacks {', '.join(missing)}, which {against} has"
@@ -131,6 +140,21 @@ def newest_to_advertise(releases: list, crate_version: str) -> tuple[str, str]:
     if newer:
         why += f" ({'; '.join(newer)})"
     return version, why
+
+
+def newest_with_macos(releases: list, version: str) -> str:
+    """The newest release that has the macOS archive and is no newer than
+    VERSION, the one the site advertises. VERSION itself when none is listed:
+    the site then says what it said before macOS files followed."""
+    found = []
+    for r in releases:
+        tag = r.get("tag_name", "")
+        key = version_key(tag[1:]) if tag.startswith("v") else None
+        if key is None or key > version_key(version) or r.get("draft") or r.get("prerelease"):
+            continue
+        if MACOS_ARCHIVE in (_names(r, tag[1:]) or set()):
+            found.append((key, tag[1:]))
+    return max(found)[1] if found else version
 
 
 def check_expected(resolved: str, expected: str, reason: str) -> None:
@@ -181,11 +205,14 @@ def published_version(config: str) -> str:
     return m.group(1)
 
 
-def move_config(config: str, version: str, date: str) -> str:
+def move_config(config: str, version: str, date: str, macos: str) -> str:
     published_version(config)
+    if not _PUBLISHED_MACOS.search(config):
+        raise AdvertiseError(f"{CONFIG} has no published_version_macos line")
     if not _DATE.search(config):
         raise AdvertiseError(f"{CONFIG} has no release_date line")
     out = _PUBLISHED.sub(f'published_version = "{version}"', config, count=1)
+    out = _PUBLISHED_MACOS.sub(f'published_version_macos = "{macos}"', out, count=1)
     return _DATE.sub(f'release_date = "{date}"', out, count=1)
 
 
@@ -196,8 +223,9 @@ def release_date(changelog: str, version: str) -> str:
     return m.group(1)
 
 
-def write(root: pathlib.Path, version: str) -> int:
-    """Move the tree at `root` to advertise `version`; the marker count."""
+def write(root: pathlib.Path, version: str, macos: str | None = None) -> int:
+    """Move the tree at `root` to advertise `version`, and `macos` (default:
+    the same) for the macOS download; the marker count."""
     if version_key(version) is None:
         raise AdvertiseError(f"{version!r} is not x.y.z")
     config = (root / CONFIG).read_text(encoding="utf-8")
@@ -205,7 +233,7 @@ def write(root: pathlib.Path, version: str) -> int:
     date = release_date((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)
     markers = load_markers((root / MARKERS).read_text(encoding="utf-8"))
     install, moved = move_markers((root / INSTALL).read_text(encoding="utf-8"), markers, old, version)
-    (root / CONFIG).write_text(move_config(config, version, date), encoding="utf-8")
+    (root / CONFIG).write_text(move_config(config, version, date, macos or version), encoding="utf-8")
     (root / INSTALL).write_text(install, encoding="utf-8")
     built = subprocess.run([sys.executable, str(root / "scripts/build-site-pages.py")], cwd=root,
                            capture_output=True, text=True)
@@ -238,15 +266,20 @@ def read_releases(repo: str) -> list:
     return json.loads(text)
 
 
-def resolve(repo: str, root: pathlib.Path, expect: str | None) -> str:
+def resolve(repo: str, root: pathlib.Path, expect: str | None) -> tuple[str, str]:
+    """(the version to advertise, the one of the macOS download)."""
     crate = _CRATE.search((root / "Cargo.toml").read_text(encoding="utf-8"))
     if not crate:
         raise AdvertiseError("Cargo.toml has no version line")
-    version, why = newest_to_advertise(read_releases(repo), crate.group(1))
+    releases = read_releases(repo)
+    version, why = newest_to_advertise(releases, crate.group(1))
     if expect is not None:
         check_expected(version, expect, why)
+    macos = newest_with_macos(releases, version)
+    if macos != version:
+        why += f"; its macOS files follow, and the macOS download stays v{macos}"
     print(f"advertise-release: {why}", file=sys.stderr)
-    return version
+    return version, macos
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -268,11 +301,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.expect is not None and version_key(args.expect) is None:
                 raise AdvertiseError(f"--expect {args.expect!r} is not x.y.z")
-            version = resolve(args.repo, root, args.expect)
+            version, macos = resolve(args.repo, root, args.expect)
             if args.cmd == "resolve":
                 print(version)
             else:
-                write(root, version)
+                write(root, version, macos)
     except (AdvertiseError, OSError, json.JSONDecodeError) as e:
         print(f"advertise-release: refused: {e}", file=sys.stderr)
         return 1

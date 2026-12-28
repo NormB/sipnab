@@ -319,8 +319,11 @@ def _describe(r: Run) -> str:
 #   run and its own runs never passed either.
 # scripts/tests/test_tag_proof_skipped_by_design.py checks that each job of
 # each file listed here carries that skip condition.
+# - release.yml builds the release files on a release pull request, and skips
+#   every job on any other.
 SKIPPED_BY_DESIGN = {
     ".github/workflows/pr-closed.yml": "pull_request",
+    ".github/workflows/release.yml": "pull_request",
     ".github/workflows/rerun-not-acquired.yml": "workflow_run",
 }
 
@@ -349,6 +352,28 @@ def skipped_by_design(r: Run) -> bool:
 ADVISORY = {".github/workflows/contract.yml": ("pull_request", "Contract")}
 
 
+# The macOS build of a release pull request holds up nothing: no macOS file is
+# published until the macOS tests passed (release.yml, `release-macos`), and
+# the macOS runners are the ones a job waits for longest. So release.yml's run
+# on the head counts as passed once its gate job has, whatever its macOS build
+# does: it is waiting, canceled for want of a runner, or red.
+# scripts/tests/test_release_build.py checks that the gate needs every other
+# job the pull request runs.
+RELEASE_WORKFLOW = (".github/workflows/release.yml", "Release", "Release build success")
+
+# The commit status that says what the macOS tests did on a Mac of our own
+# (scripts/mac-record.py).
+MACOS_STATUS = "macOS tests"
+# The checks of a commit that no merge and no tag waits for.
+MACOS_CHECKS = ("Build (aarch64-apple-darwin)", MACOS_STATUS)
+
+
+def linux_passed(r: Run, checks: Checks | None) -> bool:
+    """Whether `r` is release.yml's pull request run and its gate job passed."""
+    path, _name, gate = RELEASE_WORKFLOW
+    return r.path == path and r.event == "pull_request" and checks is not None and _verdict(checks, gate) == "success"
+
+
 def advisory(r: Run) -> bool:
     """Whether `r` is a run of a workflow file in ADVISORY, from its event,
     in any state."""
@@ -357,24 +382,25 @@ def advisory(r: Run) -> bool:
 
 def _path_matters(r: Run) -> bool:
     """Whether the workflow file of `r` can set it aside: a run completed as
-    skipped, or one that has not passed under the name of an ADVISORY file."""
+    skipped, or one that has not passed under the name of an ADVISORY file or
+    of release.yml."""
     if r.status == "completed" and r.conclusion in ("skipped", "success"):
         return r.conclusion == "skipped"
-    return any(r.name == name for _, name in ADVISORY.values())
+    return r.name in {RELEASE_WORKFLOW[1], *(name for _, name in ADVISORY.values())}
 
 
-def runs_verdict(runs: list | None, sha: str) -> tuple[str, list[str]]:
+def runs_verdict(runs: list | None, sha: str, checks: Checks | None = None) -> tuple[str, list[str]]:
     """("green" | "none" | "not_green" | "unreadable", one line per run).
     A run skipped by design or of an advisory workflow is set aside before the
     newest of each name is picked, so it cannot hide an older run of the same
-    name."""
+    name. `checks` are the checks of `sha`: `linux_passed` reads them."""
     if runs is None:
         return "unreadable", []
     mine = latest_runs([r for r in runs if not (skipped_by_design(r) or advisory(r))], sha)
     if not mine:
         return "none", []
     lines = [_describe(r) for r in mine]
-    if all(r.status == "completed" and r.conclusion == "success" for r in mine):
+    if all(r.status == "completed" and r.conclusion == "success" or linux_passed(r, checks) for r in mine):
         return "green", lines
     return "not_green", lines
 
@@ -400,13 +426,9 @@ def tag_ci(
     branch on the head is green by the same rule as the commit's
     own runs (so a job that `CI success` leaves out still gates; a workflow
     the pull request skipped has to be green on the commit instead), and no
-    run on the commit itself has concluded red. A release pull request runs
-    CI's macOS jobs, so a macOS failure is a red run on its head. The head of
-    any other says nothing of them: there a macOS failure is a red run on the
-    commit itself, and scripts/scheduled-runs.py, which the pre-push
-    hook runs for every v* tag, refuses while a CI run on main is red and
-    no scheduled or manual one passed since."""
-    own_state, own_lines = runs_verdict(own, commit)
+    run on the commit itself has concluded red. macOS is no part of it: no
+    macOS file is published before the macOS tests passed on its tree."""
+    own_state, own_lines = runs_verdict(own, commit, checks.get(commit))
     if own_state == "green":
         if checks.get(commit, ()) is None:
             return _fallback("not_green", own_lines, f"the checks of {_short(commit)} could not be read")
@@ -459,7 +481,7 @@ def _head_refusal(commit, own, contains, required, heads, checks, head_runs):
         return "main's required checks could not be read"
     if not required:
         return "main requires no checks, so nothing proves the head"
-    judged = [r for r in own or [] if not advisory(r)]
+    judged = [r for r in own or [] if not advisory(r) and not linux_passed(r, checks.get(commit))]
     red = [r for r in latest_runs(judged, commit) if r.status == "completed" and r.conclusion in RED]
     if red:
         return f"red on {_short(commit)} itself: {', '.join(_describe(r) for r in red)}"
@@ -475,7 +497,7 @@ def _head_refusal(commit, own, contains, required, heads, checks, head_runs):
             bad = _unmet(checks.get(h), required)
             reasons.append(f"PR #{n} head {_short(h)}: " + ("checks unreadable" if bad is None else ", ".join(bad)))
             continue
-        state, lines = runs_verdict(_without_run_on_main(head_runs.get(h), h, judged, commit), h)
+        state, lines = runs_verdict(_without_run_on_main(head_runs.get(h), h, judged, commit), h, checks.get(h))
         if state == "green":
             return (n, h), len(lines)
         reasons.append(f"PR #{n} head {_short(h)} workflow runs {state}: " + (", ".join(lines) or "none"))
@@ -686,9 +708,12 @@ def gather_tag_ci(repo: str | None, commit: str, gh, run_list) -> TagCi:
         return _fallback(*runs_verdict(own, commit), "origin is not a GitHub repository")
     own = with_paths(repo, own, gh) if repo else own
     checks = {}
-    if runs_verdict(own, commit)[0] == "green":
+    on_release = any(r.path == RELEASE_WORKFLOW[0] and r.conclusion != "skipped" for r in own or [])
+    if on_release or runs_verdict(own, commit)[0] == "green":
         checks[commit] = read_checks(repo, commit, gh) if repo else Checks([], [])
-        if checks[commit] is None or not proven_elsewhere(checks[commit]):
+        if runs_verdict(own, commit, checks[commit])[0] == "green" and (
+            checks[commit] is None or not proven_elsewhere(checks[commit])
+        ):
             return tag_ci(commit, own, None, None, [], checks, {})
     required = read_required(repo, gh)
     contains = on_main(repo, commit, gh)

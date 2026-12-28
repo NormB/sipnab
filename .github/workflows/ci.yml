@@ -5,22 +5,18 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # The nightly run and the run by hand are for the macOS jobs (check-macos,
-  # test-macos), which no pull request but a release's runs: see the comment
-  # on `check-macos`. The nightly run starts those jobs and no other: every
-  # other job has the condition `github.event_name != 'schedule'`. A run
-  # by hand (`gh workflow run ci.yml --ref main`) starts every job, the
-  # macOS ones too, so it is how a fix is proven on main without waiting for
-  # the night. It is also how a branch is tried on macOS before it merges
-  # (`--ref <branch>`); there `Code scanning has no open alerts` fails after
-  # its 10-minute wait when CodeQL has no analysis of that ref, and the
-  # macOS jobs' results stand all the same.
+  # A run by hand (`gh workflow run ci.yml --ref main`) starts every job. On
+  # another branch (`--ref <branch>`) `Code scanning has no open alerts` fails
+  # after its 10-minute wait when CodeQL has no analysis of that ref.
   #
-  # On Sundays the same run starts `check` and `test` too. They save the cargo
-  # caches of main, which every pull request restores, and a push to main
-  # whose tree its pull request proved no longer runs them.
+  # The Sunday run starts `check` and `test` and no other job: every other has
+  # the condition `github.event_name != 'schedule'`. They save the cargo caches
+  # of main, which every pull request restores, and a push to main whose tree
+  # its pull request proved no longer runs them.
+  #
+  # Nothing here runs on macOS. The macOS tests are macos.yml's, at night and
+  # before macOS files are published.
   schedule:
-    - cron: '52 0 * * 1-6'
     - cron: '52 0 * * 0'
   workflow_dispatch:
 
@@ -48,9 +44,9 @@ permissions:
 # request's runs are grouped by its number, `ci-CI-<number>`, so that
 # .github/workflows/pr-closed.yml, started when the pull request closes, can
 # enter the same group and cancel a run still in progress. A push has no pull
-# request, so its group is still its ref. A nightly run and a run by hand
+# request, so its group is still its ref. A scheduled run and a run by hand
 # have that ref too, so each takes a group of its own (the event's name
-# follows the ref): a group holds one waiting run, and a nightly run that
+# follows the ref): a group holds one waiting run, and a scheduled run that
 # joined main's would cancel a push's run waiting there.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.event_name) || '' }}
@@ -91,26 +87,23 @@ jobs:
 
   check:
     needs: main-proof
-    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0') }}
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed on GitHub's runners: 20.2 and
-    # 22.1 min ubuntu-24.04-arm, 20.8 and 24.3 min macos (2026-10-09); 23.4
-    # min ubuntu-24.04-arm with no cargo cache to restore and 27.7 min macos
-    # on pull request #601 (2026-10-28, run 40735575581). The timeout clears
-    # the slowest by half again.
+    # 22.1 min (2026-10-09), and 23.4 min with no cargo cache to restore. The
+    # timeout clears the slowest by half again.
     # Slowest run measured on GitHub's runners: 27.7 min
     timeout-minutes: 45
     name: Check (${{ matrix.os }})
-    # GitHub's runners: the Linux leg on ubuntu-24.04-arm, which keeps the
-    # aarch64 build it has had since 2026-08-10, and macOS on macos-26. The
-    # repository is public, so they cost nothing.
+    # GitHub's ubuntu-24.04-arm, which keeps the aarch64 build it has had since
+    # 2026-08-10. The repository is public, so it costs nothing.
     # Every job names a fixed image: on 2026-11-13 the floating Ubuntu label
     # resolved to 26.04 for some runs and to 24.04 for others, and the
     # floating macOS label had already moved to macos-26.
     # tests/ci_runner_target_test.rs refuses a floating label in any workflow
     # or composite action. Moving to a newer image is a commit.
     #
-    # From 2026-10-18 to 2026-10-27 the Linux leg ran on the four aarch64
+    # From 2026-10-18 to 2026-10-27 this job ran on the four aarch64
     # self-hosted runners, beside the feature matrix and Coverage. Those
     # runners share one machine's 14 cores with the local gates' build queue,
     # and on 2026-10-27 that queue held about 20 entries with a wait of about
@@ -121,20 +114,14 @@ jobs:
     # routing it back is a change to the line below alone, and
     # tests/ci_runner_target_test.rs holds both halves.
     #
-    # The macOS leg is the job `check-macos` below, which runs these same
-    # steps (the YAML alias `*check-steps`) and which `CI success` does not
-    # need: see the comment on `check-macos`. `matrix.os` keeps its
-    # ubuntu-24.04 / macos-26 value in each, so the job names and the
-    # step conditionals below are unchanged.
-    #
     # The suite itself runs in the `test` job, split into shards; this job
     # runs everything else.
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-24.04-arm' || 'macos-26' }}
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-    steps: &check-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Do not leave GITHUB_TOKEN in .git/config for later steps or
@@ -152,11 +139,10 @@ jobs:
       # GitHub-hosted only: on the self-hosted machine this would delete
       # software other work uses.
       - name: Free disk space (Linux)
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted'
         uses: ./.github/actions/free-disk
 
       - name: Install system deps (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/system-deps
         with:
           # libyang2-tools is yanglint, for the YANG validation step below.
@@ -183,7 +169,7 @@ jobs:
       # that this runner keeps between jobs; nothing on a hosted one. See the
       # action.
       - uses: ./.github/actions/runner-target
-      # The hosted macOS leg restores its build from the cache; the
+      # A hosted runner restores its build from the cache; the
       # self-hosted leg has its own directory and the machine's ~/.cargo, and
       # uploads neither.
       # Restored on every hosted run and saved, at the end of this job, from
@@ -227,19 +213,16 @@ jobs:
       # clients/typescript/sipnab-mcp.ts directly, is on by default from
       # Node.js 22.18.
       - name: Install the pinned Go (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/pinned-tool
         with:
           tool: go
 
       - name: Install the pinned Node.js (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/pinned-tool
         with:
           tool: node
 
       - name: Check the Go, JavaScript and TypeScript clients
-        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           cd clients/go
@@ -272,7 +255,6 @@ jobs:
       # so on the self-hosted machine, where tshark is installed, debconf's
       # lock is never taken for it.
       - name: Install tshark (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/system-deps
         with:
           packages: tshark
@@ -296,7 +278,6 @@ jobs:
       # cut to a model's byte budget. The MCP SDK comes from a hash-pinned
       # file, like every other Python install in this job.
       - name: Run every client program against a replayed capture
-        if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           python3 -m venv .venv-mcp
@@ -311,7 +292,6 @@ jobs:
       # the files to the binary built above. Nothing ran it from 0.5.132 to
       # 0.5.299, and the ladder, triage and correlate panels went stale.
       - name: Check the homepage MCP examples against the binary
-        if: runner.os == 'Linux'
         run: SIPNAB_BIN="${CARGO_TARGET_DIR:-target}/debug/sipnab" demos/gen-mcp-examples.sh --check
 
       # The sipnab-g729 crate's conformance tests and the sipnab tests that decode
@@ -325,13 +305,6 @@ jobs:
       # The test job's Test step covers the root package only.
       - name: Run and check the G.729 examples
         run: cargo test -p sipnab-g729 --features std --test examples
-
-      # The suite runs in the `test` job on Linux and in `test-macos` on
-      # macOS, in shards, not here. It ran whole in this job on macOS until
-      # main's run 43880888975 (2026-11-16) canceled Check (macos-26) at
-      # its 45-minute cap: the suite step took 38.2 of the job's 45.5
-      # minutes, and 22.3 to 32.5 on the three runs before it.
-      # tests/support/macos_suite.rs holds the layout.
 
       - name: Test the sipnab-bpf-types and sipnab-common crates
         # The test job's Test step covers the sipnab package only, because
@@ -373,7 +346,6 @@ jobs:
         # fuzz/ is its own workspace, so `--workspace` above never lints it,
         # and the fuzz-check job only compiles it. The pre-push hook runs the
         # same command.
-        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
       - name: Clippy the BPF program
@@ -381,7 +353,6 @@ jobs:
         # bpf/rust-toolchain.toml, so no other clippy run reads it. The binary
         # target only: a `no_std` program has no test harness. The pre-push
         # hook runs the same command.
-        if: runner.os == 'Linux'
         working-directory: bpf
         run: |
           bash ../scripts/rustup-retry.sh toolchain install
@@ -402,7 +373,6 @@ jobs:
       - name: Docs
         # rustdoc-only lints (broken intra-doc links, private-item links)
         # never fire under build/clippy; this is the only gate that sees them.
-        if: runner.os == 'Linux'
         run: cargo doc --no-deps --all-features --workspace
         env:
           RUSTDOCFLAGS: -D warnings
@@ -410,13 +380,12 @@ jobs:
       - name: Non-Linux cfg arms (clippy and rustdoc)
         # The macOS arm of every `#[cfg(target_os = ...)]` split, linted and
         # documented on Linux: scripts/check-non-linux.sh checks a copy of the
-        # tree with the target_os values swapped. The macOS legs run on no
-        # pull request but a release's (see `check-macos`), and the Docs step above is Linux-only, so
+        # tree with the target_os values swapped. No pull request runs a macOS
+        # job (macos.yml), so
         # until 2026-12-02 the pre-push hook was the only place a pull request
         # met this check; the hook left its tree gates to CI that day and the
         # check moved here. Its exit status 2 is NOT CHECKED, which is a
         # failure here: this is the one place that must not be able to skip.
-        if: runner.os == 'Linux'
         run: |
           bash scripts/rustup-retry.sh target add x86_64-unknown-freebsd
           rc=0
@@ -435,38 +404,17 @@ jobs:
       # It carried `continue-on-error: true  # PTY tests can be flaky in CI`,
       # which meant the one place they ran also threw away the answer.
       #
-      # Removing it revealed what that had been hiding: `Install system deps` is
-      # Linux-only, macOS runners have no tmux, and all 11 tests had been
-      # failing there on EVERY run with `failed to run tmux (is it installed?)`.
-      # The suite had never once executed on macOS. It looked green because
-      # continue-on-error rewrites a step's `conclusion` to success and leaves
-      # the true result in `outcome` — so even querying the API for step
-      # conclusions reports success for a step that failed. The masking was
-      # thorough enough to survive being checked.
-      #
-      # tmux is now installed on macOS, so the tests run on both platforms.
+      # Removing it showed that all 11 had failed on macOS on EVERY run with
+      # `failed to run tmux (is it installed?)`: continue-on-error rewrites a
+      # step's `conclusion` to success and leaves the true result in `outcome`.
+      # macOS runs them now in scripts/mac-check.sh, with tmux installed.
       # If this ever does turn flaky, stabilize the test. Do not re-mute the
       # suite: a gate that reports a safety it is not providing is worse than
       # no gate, because it stops anyone looking.
-      - name: Install tmux (macOS)
-        if: runner.os == 'macOS'
-        run: brew install tmux
-
       - name: E2E TUI tests (PTY)
-        if: runner.os != 'Windows'
         run: |
           tmux -V
           cargo test --features tui --test tui_e2e_test -- --ignored
-
-      # What a pane's process sees after each way the TUI tests lose its
-      # terminal, and how long sipnab takes to end after each, printed under
-      # --nocapture so a passing run carries the numbers
-      # (MACOS-TUI-NOT-ENDING-AFTER-TMUX-KILL was seen only on macOS). The
-      # launch test takes up to six minutes, so it runs here and not in the
-      # pre-push hook; see tests/tui_terminal_loss_test.rs for the pass rules.
-      - name: TUI terminal-loss measurements (macOS)
-        if: runner.os == 'macOS'
-        run: cargo test --features tui --test tui_terminal_loss_test -- --ignored --nocapture --test-threads=1
 
       # The workspace's own executables are rebuilt by any change to the
       # sources, so they are removed before the save; see the script. It runs
@@ -511,7 +459,6 @@ jobs:
       # request is its base (this job checks out the whole history). The
       # pre-commit hook runs the same script.
       - name: The CHANGELOG is as the base has it
-        if: runner.os == 'Linux'
         run: python3 scripts/check-changelog-merge.py
       - name: Install system deps
         uses: ./.github/actions/system-deps
@@ -566,48 +513,6 @@ jobs:
       - name: Formal model conformance, every trace
         run: cargo test --test formal_sip_dialog_conformance_test -- --ignored --nocapture
 
-  # The macOS leg of Check: the same steps as `check`, through the YAML
-  # alias. The macOS suite is the job `test-macos`, which follows the same
-  # rule as this one.
-  #
-  # Of the pull requests a release's alone runs this job (`if:` below), and
-  # `CI success`, the one required status check, does not need it. GitHub gives an account five
-  # macOS jobs at a time, and its macOS runners are short of capacity: on
-  # 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull
-  # request #601 (41510139494 and 41514782896) with "The job was not
-  # acquired by Runner of type hosted even after multiple attempts", and the
-  # rerun of the second took 27 minutes (20:22:04 to 20:49:15 UTC). Until
-  # 2026-12-14 the macOS jobs ran on every pull request all the same, four
-  # jobs for each push to each pull request, and every merge and release
-  # waited in that queue.
-  #
-  # A release pull request (a `release/` branch of this repository) runs it
-  # since 0.6.1: its merge is proven by its head and runs nothing again, so
-  # its head has to show macOS. The job runs as well on the nightly schedule,
-  # by hand, and on a push to main that no pull request proved. A failed job fails the workflow run whether or not `CI success`
-  # needs it, so a macOS failure on main is a red CI run, and two rules of
-  # the pre-push hook's tag gate refuse a v* tag over it: the tagged
-  # commit's own CI run, or its pull request head's, must not be red, and
-  # scripts/scheduled-runs.py refuses while a CI run on main (a push's, the
-  # nightly one or one by hand) is red and no later nightly or manual one
-  # passed. the_macos_leg_blocks_main_and_no_pull_request in
-  # tests/site_journey_test.rs holds the layout.
-  check-macos:
-    needs: main-proof
-    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
-    # Slowest run measured on GitHub's runners: 45.5 min (canceled at the
-    # cap, run 43880888975, 2026-11-16), 38.2 of it the suite, which has
-    # since moved to `test-macos`; the rest of the job took about 6.7 to
-    # 11.3 min on the three completed runs before it.
-    timeout-minutes: 45
-    name: Check (${{ matrix.os }})
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-24.04-arm' || 'macos-26' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
-    steps: *check-steps
-
   # The suite: `cargo test --all-features`, split into shards that run at
   # once. Compiling the test binaries is the larger half of the suite's time
   # (7 min 40 s of the 12.3-minute Test step on Linux, run 41620629642,
@@ -616,18 +521,17 @@ jobs:
   # for which shard runs what: every integration-test target in exactly one
   # shard, and the library and binary unit tests and the doctests in the
   # first. Each job's `shard:` list is the only place its N is written; the
-  # step reads its index and count from `strategy`. Linux here; macOS runs
-  # these same steps in `test-macos` below, through the alias *test-steps.
+  # step reads its index and count from `strategy`.
   # scripts/tests/test_parallel_tests_shards.py holds the rule, on this
   # repository's real targets too, and the `test-results` job refuses a set
   # of Linux outputs that is not every shard with every target exactly once.
   test:
     needs: main-proof
-    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'schedule' || github.event.schedule == '52 0 * * 0') }}
+    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' }}
     # Slowest run measured on GitHub's runners: 27.7 min
     timeout-minutes: 45
     name: Test (${{ matrix.os }}, shard ${{ matrix.shard }})
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-24.04-arm' || 'macos-26' }}
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
@@ -635,7 +539,7 @@ jobs:
         # Three since 2026-12-17: two took 14.7 min (median) each, the
         # longest job on the required path once Check was split.
         shard: [1, 2, 3]
-    steps: &test-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -644,14 +548,13 @@ jobs:
           fetch-tags: true
           fetch-depth: 0
       - name: Free disk space (Linux)
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted'
         uses: ./.github/actions/free-disk
 
       # The packages the suite ran with when it ran in `check`, so every
       # test sees the same machine: yanglint for the YANG tests, cmake for
       # libopus, tmux for the PTY tests' probes, groff for the man page.
       - name: Install system deps (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/system-deps
         with:
           packages: libpcap-dev libasound2-dev libyang2-tools tmux cmake groff-base
@@ -689,20 +592,16 @@ jobs:
       # The tools `check` installs before the suite ran there: the pinned
       # rustfmt, Go, Node.js and tshark.
       - name: Install the pinned rustfmt (Linux)
-        if: runner.os == 'Linux'
         run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
       - name: Install the pinned Go for the suite (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/pinned-tool
         with:
           tool: go
       - name: Install the pinned Node.js for the suite (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/pinned-tool
         with:
           tool: node
       - name: Install tshark for the suite (Linux)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/system-deps
         with:
           packages: tshark
@@ -719,9 +618,8 @@ jobs:
       - name: Test
         env:
           # tests/yang_export_test.rs writes every RFC 7951 document it checks
-          # here, and `test-results` hands each one to yanglint. Empty, and
-          # therefore off, on macOS, where nothing reads them.
-          SIPNAB_YANG_EXPORT_DIR: ${{ runner.os == 'Linux' && format('{0}/test-shard/yang-exports', runner.temp) || '' }}
+          # here, and `test-results` hands each one to yanglint.
+          SIPNAB_YANG_EXPORT_DIR: ${{ runner.temp }}/test-shard/yang-exports
         # The shard runs as the pre-commit hook runs the whole suite:
         # scripts/parallel-tests.py runs its targets under cargo-nextest's
         # `suite` profile, which stops any one test after three 60-second
@@ -737,19 +635,13 @@ jobs:
         # skipped on a prerequisite that is not named.
         run: |
           set -o pipefail
-          case "$RUNNER_OS" in
-            Linux) SIPNAB_REQUIRE_PREREQS=sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,openssl,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history ;;
-            macOS) SIPNAB_REQUIRE_PREREQS=sudo,non-root,ca-bundle,non-loopback-address,git-checkout,git-dir,release-history ;;
-            *) SIPNAB_REQUIRE_PREREQS= ;;
-          esac
-          export SIPNAB_REQUIRE_PREREQS
+          export SIPNAB_REQUIRE_PREREQS=sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,openssl,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history
           mkdir -p "$RUNNER_TEMP/test-shard"
           python3 scripts/parallel-tests.py --shard-index ${{ strategy.job-index }} --shard-count ${{ strategy.job-total }} \
             --manifest "$RUNNER_TEMP/test-shard/shard.json" -- --all-features 2>&1 \
             | tee "$RUNNER_TEMP/test-shard/test-output.txt"
 
       - name: Hand the shard's output to the total
-        if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: test-shard-${{ matrix.os }}-${{ matrix.shard }}
@@ -770,35 +662,6 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
-  # The macOS leg of the suite: the same steps as `test`, through the YAML
-  # alias, in shards by the same rule, so each shard compiles only its own
-  # targets. It ran whole in `check-macos` until that job reached its
-  # 45-minute cap on main's run 43880888975 (2026-11-16), the suite step
-  # taking 38.2 minutes of it. Like `check-macos`, of the pull requests a
-  # release's alone runs it
-  # and `CI success` does not need it, and on main a failed shard fails the
-  # CI run, which the tag gate refuses. The shards' outputs are not uploaded (that
-  # step is Linux-only): the published test count describes the Linux suite.
-  # the_macos_leg_blocks_main_and_no_pull_request in
-  # tests/site_journey_test.rs and tests/support/macos_suite.rs hold it.
-  test-macos:
-    needs: main-proof
-    if: ${{ !cancelled() && needs.main-proof.outputs.proven != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) }}
-    # The whole suite took 22.3 to 38.2 min in one job on the four main runs
-    # before the split. In two shards with the Linux unit weight, shard 1
-    # took 17.8 to 23.8 min and shard 2 13.8 to 15.9 on six main runs
-    # (43957731312 to 44024489366); scripts/parallel-tests.py now weighs the
-    # unit tests on macOS from those runs' phases (MACOS-SHARD-BALANCE).
-    timeout-minutes: 45
-    name: Test (${{ matrix.os }}, shard ${{ matrix.shard }})
-    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-24.04-arm' || 'macos-26' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
-        shard: [1, 2]
-    steps: *test-steps
 
   # The Linux shards' outputs, put back together and checked as one run.
   test-results:
@@ -1193,22 +1056,13 @@ jobs:
     # group, which never supersedes. Observed: 0.0 min, but it waits on its needs.
     timeout-minutes: 10
     name: CI success
-    # Not on the nightly schedule: that run starts the macOS jobs only, and
-    # every job this one needs is skipped there.
+    # Not on the Sunday schedule: that run starts `check` and `test` only.
     if: ${{ always() && needs.main-proof.outputs.proven != 'true' && github.event_name != 'schedule' }}
-    # Every other job in this file but the macOS-only ones, enforced by
+    # Every other job in this file, enforced by
     # ci_success_gates_every_job in site_journey_test.rs. This list read
     # [check, features, audit, fuzz-check] while the comment above claimed
     # "every other job" — so install-sh and deb-package could both fail with
     # the one required check on main still green.
-    #
-    # The macOS-only jobs (check-macos, test-macos) are
-    # left out on purpose, and this list
-    # is the one place that rule lives: no pull request runs them, and on
-    # main a macOS failure still fails the CI run, which the tag gate
-    # refuses. See the comment on check-macos;
-    # the_macos_leg_blocks_main_and_no_pull_request in site_journey_test.rs
-    # holds it.
     #
     # This file is tier 1 of three. The feature matrix and the
     # RPM packaging job are tier 2 (ci-extended.yml, `CI extended success`);

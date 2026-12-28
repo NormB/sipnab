@@ -90,6 +90,55 @@ pub struct Target {
     pub library: std::path::PathBuf,
     /// The write symbol: `SSL_write`, `wolfSSL_write`, or one an operator named.
     pub symbol: String,
+    /// The library's inode when discovery found it, `None` when the operator
+    /// named it.
+    pub discovered: Option<u64>,
+}
+
+impl Target {
+    /// What becomes of a capture when this library failed with `error`: gives
+    /// it back when the capture goes on without the library.
+    ///
+    /// The operator asked for the ones named, so one of those ends the
+    /// capture. A discovered one is a file any local user can map, so it must
+    /// not decide whether the others are captured.
+    ///
+    /// # Errors
+    ///
+    /// `error`, for a library the operator named.
+    ///
+    /// # Side effects
+    ///
+    /// Warns that a discovered library is left out.
+    pub(super) fn left_out(&self, error: io::Error) -> io::Result<io::Error> {
+        if self.discovered.is_none() {
+            return Err(error);
+        }
+        tracing::warn!(
+            "uprobe: a TLS library in use cannot be probed and will NOT be captured: {error}"
+        );
+        Ok(error)
+    }
+}
+
+/// The refusal when every library failed, each with one of `reasons`.
+///
+/// Each reason is a warning by then, so this names how many there were. When
+/// all of them are a missing permission, it is the first of them: the caller
+/// then says what the capture needs.
+pub(super) fn none_attached(reasons: Vec<io::Error>) -> io::Error {
+    let count = reasons.len();
+    let denied = reasons
+        .iter()
+        .all(|e| e.kind() == io::ErrorKind::PermissionDenied);
+    match reasons.into_iter().next() {
+        Some(first) if denied => first,
+        _ => io::Error::other(format!(
+            "none of the {count} TLS librar{} found could be probed; the warnings before \
+             this one say why for each",
+            if count == 1 { "y" } else { "ies" }
+        )),
+    }
 }
 
 impl UprobeReader {
@@ -106,21 +155,24 @@ impl UprobeReader {
             &[Target {
                 library: std::path::PathBuf::from(library),
                 symbol: symbol.to_string(),
+                discovered: None,
             }],
         )
     }
 
     /// Install probes on every target and open a ring per CPU per band.
     ///
-    /// **A target that cannot be attached is reported, not skipped.** Quietly
-    /// dropping one would mean an operator on a mixed OpenSSL/wolfSSL host is
-    /// told the capture is running while half of it is not, and missing traffic
-    /// is indistinguishable from a quiet trunk.
+    /// **A target that cannot be attached is reported, never dropped in
+    /// silence.** An operator on a mixed OpenSSL/wolfSSL host would be told the
+    /// capture is running while half of it is not, and missing traffic is
+    /// indistinguishable from a quiet trunk. One the operator named ends the
+    /// attach; one discovery found is left out with a warning, because any
+    /// local user can have a file found (see `Target::left_out`).
     ///
     /// # Errors
     ///
-    /// The first target that fails, after everything already installed has been
-    /// released by the guard.
+    /// The first named target that fails, after everything already installed
+    /// has been released by the guard, or that no target could be attached.
     pub fn attach_many(tracefs: &Path, targets: &[Target]) -> io::Result<Self> {
         if targets.is_empty() {
             return Err(io::Error::other(
@@ -139,50 +191,20 @@ impl UprobeReader {
             oversized: 0,
         };
 
+        let mut reasons = Vec::new();
         for (slot, target) in targets.iter().enumerate() {
-            let library = target.library.display().to_string();
-            let elf = std::fs::read(&target.library)
-                .map_err(|e| io::Error::other(format!("{library}: {e}")))?;
-            let offset = super::elf::function_file_offset(&elf, &target.symbol)
-                .map_err(|e| io::Error::other(format!("{library}: {e}")))?;
-
-            // Pushed before the rings are opened, so a failure below still
-            // releases what this iteration installed.
-            this.probes.push(InstalledProbes::install(
-                tracefs, pid, slot, &library, offset,
-            )?);
-
-            for band in BANDS {
-                let name = probe_name(pid, slot, band);
-                let text =
-                    std::fs::read_to_string(tracefs.join(format!("events/uprobes/{name}/format")))?;
-                let layout = Arc::new(record::parse_layout(&text).ok_or_else(|| {
-                    io::Error::other(format!(
-                        "the kernel published a format for {name} without the fields \
-                         sipnab reads; refusing rather than decoding at guessed offsets"
-                    ))
-                })?);
-                let filter = kernel_filter_for(band);
-                for cpu in 0..i32::try_from(cpus).unwrap_or(1) {
-                    // A ring the kernel will not filter would deliver every
-                    // write on the symbol, so a refused filter refuses the
-                    // ring rather than reading unfiltered.
-                    let opened = perf::PerfRing::open(perf::event_id(tracefs, &name)?, cpu, 8)
-                        .and_then(|ring| ring.set_filter(&filter).map(|()| ring));
-                    match opened {
-                        Ok(ring) => this.bands.push(Band {
-                            band,
-                            ring,
-                            layout: Arc::clone(&layout),
-                        }),
-                        // One CPU refusing is survivable; every CPU refusing is
-                        // not, and the emptiness check below catches that.
-                        Err(e) => tracing::debug!("uprobe: cpu {cpu} ring for {name}: {e}"),
-                    }
-                }
+            let (bands, probes) = (this.bands.len(), this.probes.len());
+            if let Err(e) = this.attach_one(tracefs, pid, slot, cpus, target) {
+                // The rings first: see the order of the fields.
+                this.bands.truncate(bands);
+                this.probes.truncate(probes);
+                reasons.push(target.left_out(e)?);
             }
         }
 
+        if this.probes.is_empty() {
+            return Err(none_attached(reasons));
+        }
         if this.bands.is_empty() {
             return Err(io::Error::other(
                 "no perf ring could be opened for any band, so nothing would ever \
@@ -191,6 +213,66 @@ impl UprobeReader {
             ));
         }
         Ok(this)
+    }
+
+    /// Install the probes of one library and open their rings.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be probed. What was installed for it until then is still
+    /// held, for the caller to drop.
+    fn attach_one(
+        &mut self,
+        tracefs: &Path,
+        pid: u32,
+        slot: usize,
+        cpus: usize,
+        target: &Target,
+    ) -> io::Result<()> {
+        let found = super::library::locate(&target.library, &target.symbol, target.discovered)
+            .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", target.library.display())))?;
+
+        // Pushed before the rings are opened, so a failure below still
+        // releases what this call installed.
+        self.probes.push(InstalledProbes::install(
+            tracefs,
+            pid,
+            slot,
+            &found.path,
+            found.offset,
+        )?);
+
+        for band in BANDS {
+            let name = probe_name(pid, slot, band);
+            let text =
+                std::fs::read_to_string(tracefs.join(format!("events/uprobes/{name}/format")))?;
+            let layout = Arc::new(record::parse_layout(&text).ok_or_else(|| {
+                io::Error::other(format!(
+                    "the kernel published a format for {name} without the fields \
+                     sipnab reads; refusing rather than decoding at guessed offsets"
+                ))
+            })?);
+            let filter = kernel_filter_for(band);
+            for cpu in 0..i32::try_from(cpus).unwrap_or(1) {
+                // A ring the kernel will not filter would deliver every
+                // write on the symbol, so a refused filter refuses the
+                // ring rather than reading unfiltered.
+                let opened = perf::PerfRing::open(perf::event_id(tracefs, &name)?, cpu, 8)
+                    .and_then(|ring| ring.set_filter(&filter).map(|()| ring));
+                match opened {
+                    Ok(ring) => self.bands.push(Band {
+                        band,
+                        ring,
+                        layout: Arc::clone(&layout),
+                    }),
+                    // One CPU refusing is survivable; every CPU refusing is
+                    // not, and the emptiness check in `attach_many` catches
+                    // that.
+                    Err(e) => tracing::debug!("uprobe: cpu {cpu} ring for {name}: {e}"),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Probes currently installed, across every library.
@@ -367,6 +449,7 @@ pub fn capture_uprobe(
         .map(|t| Target {
             library: std::path::PathBuf::from(&t.library),
             symbol: t.symbol.clone(),
+            discovered: t.discovered,
         })
         .collect();
     let described = attach
@@ -385,8 +468,9 @@ pub fn capture_uprobe(
             anyhow::bail!(msg);
         }
     };
+    let attached = reader.probes.len();
     tracing::info!(
-        "uprobe capture attached to {} librar{} [{described}] with {} probes. \
+        "uprobe capture attached to {attached} of {} librar{} [{described}] with {} probes. \
          Addresses are not observable from a uprobe, so dialogs from this source \
          name the process rather than a peer.",
         attach.len(),
@@ -886,6 +970,7 @@ mod tests {
             &[Target {
                 library: lib.clone(),
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             }],
         )
         .err()
@@ -920,6 +1005,7 @@ mod tests {
             &[Target {
                 library: lib,
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             }],
         )
         .err()
@@ -952,6 +1038,7 @@ mod tests {
             &[Target {
                 library: lib,
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             }],
         )
         .err()
@@ -980,6 +1067,7 @@ mod tests {
             &[Target {
                 library: lib,
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             }],
         )
         .err()
@@ -1009,10 +1097,12 @@ mod tests {
                 Target {
                     library: good,
                     symbol: "SSL_write".to_string(),
+                    discovered: None,
                 },
                 Target {
                     library: absent.clone(),
                     symbol: "wolfSSL_write".to_string(),
+                    discovered: None,
                 },
             ],
         )
@@ -1023,6 +1113,66 @@ mod tests {
         assert!(err.starts_with(&absent.display().to_string()), "{err}");
         assert_installed_then_removed(dir.path(), 0)?;
         Ok(())
+    }
+
+    /// SECURITY. A library another user had discovery find, and that cannot
+    /// be probed, does not keep sipnab from the others: each is left out and
+    /// the usable one gets its probes, whatever order they come in. When none
+    /// is usable the attach is refused.
+    ///
+    /// The ids name no tracepoint, so the good library gets as far as the
+    /// rings, which every privilege level refuses.
+    #[test]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    fn one_unusable_discovered_library_does_not_stop_the_others() -> Result<(), TestError> {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir()?;
+        let library = |name: &str, bytes: &[u8]| -> Result<Target, TestError> {
+            let library = dir.path().join(name);
+            std::fs::write(&library, bytes)?;
+            Ok(Target {
+                discovered: Some(std::fs::metadata(&library)?.ino()),
+                library,
+                symbol: "SSL_write".to_string(),
+            })
+        };
+        let not_elf = library("libssl.so.1", b"not a library")?;
+        let good = library("libssl.so.3", &elf_exporting_ssl_write())?;
+        let gone = library("libssl.so.4", b"")?;
+        std::fs::remove_file(&gone.library)?;
+        fake_tracefs(dir.path(), 1, Some(FORMAT), &format!("{}\n", u64::MAX))?;
+
+        let err = UprobeReader::attach_many(dir.path(), &[not_elf.clone(), good, gone.clone()])
+            .err()
+            .ok_or("no ring opens on a fake tracefs")?
+            .to_string();
+        assert!(
+            err.contains("no perf ring could be opened"),
+            "the usable library was probed: {err}"
+        );
+        assert_installed_then_removed(dir.path(), 1)?;
+
+        let err = UprobeReader::attach_many(dir.path(), &[not_elf, gone])
+            .err()
+            .ok_or("nothing to capture from")?
+            .to_string();
+        assert!(err.contains("none of the 2 TLS libraries"), "{err}");
+        Ok(())
+    }
+
+    /// Without the permission to probe, every library fails for that one
+    /// reason, and the refusal is still a permission error: the message then
+    /// says to run as root. Any other reason among them is not hidden by it.
+    #[test]
+    fn a_missing_permission_for_every_library_stays_a_permission_error() {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+
+        let err = none_attached(vec![denied(), denied()]);
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+
+        let err = none_attached(vec![denied(), io::Error::other("not a library")]);
+        assert_eq!(err.kind(), io::ErrorKind::Other, "{err}");
+        assert!(err.to_string().contains("none of the 2 TLS"), "{err}");
     }
 
     /// A tracefs whose `uprobe_events` cannot be written refuses the install,
@@ -1043,6 +1193,7 @@ mod tests {
             &[Target {
                 library: lib,
                 symbol: "SSL_write".to_string(),
+                discovered: None,
             }],
         )
         .err()
@@ -1112,6 +1263,7 @@ mod tests {
         let targets = [crate::capture::UprobeTarget {
             library: a.clone(),
             symbol: "SSL_write".to_string(),
+            discovered: None,
         }];
         let (tx, _rx) = packet_channel(16);
         let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);

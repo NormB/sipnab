@@ -20,6 +20,27 @@
 //! reset its clock, or a hostile packet, and filling it would allocate silence
 //! for as long as a 32-bit timestamp can reach. Such a jump is counted and not
 //! filled.
+//!
+//! The wall-clock span is the capture's word, and a capture file can say
+//! anything: two packets a day apart are a day of silence. So one pass over a
+//! stream also puts in at most [`MAX_SILENCE_SAMPLES`], and counts the gaps it
+//! left closed because of it.
+
+/// Most silence one pass over a stream puts in, in samples: two hours at
+/// 48 kHz, which is twelve at 8 kHz.
+///
+/// Silence costs what audio costs, and no packet brings it. This
+/// is 690 MB for one direction, no more than a real call of that length takes;
+/// without it the times in a file chose the size. A call whose pauses in
+/// one direction add up to more keeps its audio, and the export says how many
+/// gaps it left closed.
+pub const MAX_SILENCE_SAMPLES: u64 = 2 * 60 * 60 * 48_000;
+
+/// [`MAX_SILENCE_SAMPLES`] in milliseconds of audio at `rate`.
+#[must_use]
+pub fn silence_limit_ms(rate: u32) -> u64 {
+    ticks_to_samples(MAX_SILENCE_SAMPLES, rate, 1000)
+}
 
 /// What happens to one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +68,8 @@ pub struct TimelineReport {
     pub late: u64,
     /// Timestamp jumps too long to be time that passed, left unfilled.
     pub jumps: u64,
+    /// Gaps left closed because the pass had put in all the silence it may.
+    pub over_limit: u64,
 }
 
 impl TimelineReport {
@@ -67,6 +90,10 @@ pub struct Timeline {
     /// The most the fills may add up to, in ticks: the stream's wall-clock
     /// span on its own clock.
     budget_ticks: u64,
+    /// The most fill of one pass, in ticks.
+    pass_limit: u64,
+    /// The fill this pass may still put in, in ticks.
+    pass_ticks: u64,
     /// The previous frame in arrival order, raw and unwrapped, so the next
     /// one can be unwrapped against it.
     last_raw: Option<u32>,
@@ -86,10 +113,15 @@ impl Timeline {
     /// order and drops repeats, but leaves gaps closed.
     #[must_use]
     pub fn new(clock_rate: u32, wall_ms: u64, fill: bool) -> Self {
+        // For the highest rate there is, until `with_silence_limit` says
+        // which rate the audio really has.
+        let pass_limit = ticks_from_ms(silence_limit_ms(48_000), clock_rate);
         Self {
             clock_rate,
             fill,
             budget_ticks: ticks_from_ms(wall_ms, clock_rate),
+            pass_limit,
+            pass_ticks: pass_limit,
             last_raw: None,
             last_ext: 0,
             placed_ext: None,
@@ -98,8 +130,19 @@ impl Timeline {
         }
     }
 
-    /// Raise the fill budget to a stream that has now lasted `wall_ms`.
+    /// This timeline, with at most `ms` milliseconds of fill in one pass: see
+    /// [`silence_limit_ms`].
+    #[must_use]
+    pub fn with_silence_limit(mut self, ms: u64) -> Self {
+        self.pass_limit = ticks_from_ms(ms, self.clock_rate);
+        self.pass_ticks = self.pass_limit;
+        self
+    }
+
+    /// Raise the fill budget to a stream that has now lasted `wall_ms`, and
+    /// begin a new pass over it.
     pub fn extend_wall(&mut self, wall_ms: u64) {
+        self.pass_ticks = self.pass_limit;
         self.budget_ticks = self
             .budget_ticks
             .max(ticks_from_ms(wall_ms, self.clock_rate));
@@ -137,6 +180,11 @@ impl Timeline {
             self.report.jumps = self.report.jumps.saturating_add(1);
             return Step::Play { fill_ticks: 0 };
         }
+        let Some(left) = self.pass_ticks.checked_sub(gap) else {
+            self.report.over_limit = self.report.over_limit.saturating_add(1);
+            return Step::Play { fill_ticks: 0 };
+        };
+        self.pass_ticks = left;
         self.report.gaps = self.report.gaps.saturating_add(1);
         self.report.filled_ticks = total;
         Step::Play { fill_ticks: gap }
@@ -310,6 +358,37 @@ mod tests {
         assert_eq!(steps[3], PLAY);
         let r = t.report();
         assert_eq!((r.gaps, r.filled_ticks, r.jumps), (2, 400, 1));
+    }
+
+    /// SECURITY. A capture that says two packets are a day apart does not get
+    /// a day of silence: one pass puts in no more than its limit, and the
+    /// gaps it leaves closed are counted. A new pass begins again.
+    #[test]
+    fn one_pass_puts_in_no_more_silence_than_its_limit() {
+        const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+        // An hour and a half of an 8 kHz clock.
+        const GAP: u32 = 90 * 60 * 8000;
+        assert_eq!(silence_limit_ms(48_000), 2 * 60 * 60 * 1000, "two hours");
+        assert_eq!(silence_limit_ms(8_000), 12 * 60 * 60 * 1000, "twelve");
+        let mut t = Timeline::new(8000, DAY_MS, true).with_silence_limit(silence_limit_ms(48_000));
+        let frame = u32::try_from(FRAME).unwrap_or(0);
+        let at = |n: u32| n * (GAP + frame);
+
+        let steps = run(&mut t, &[at(0), at(1), at(2)]);
+
+        let filled = Step::Play {
+            fill_ticks: u64::from(GAP),
+        };
+        assert_eq!(steps, vec![PLAY, filled, PLAY], "the second gap is closed");
+        let r = t.report();
+        assert_eq!(
+            (r.gaps, r.over_limit, r.jumps),
+            (1, 1, 0),
+            "one gap filled, one over the limit, no clock reset"
+        );
+
+        t.extend_wall(DAY_MS);
+        assert_eq!(run(&mut t, &[at(3)]), vec![filled], "a new pass fills");
     }
 
     /// A live reader's budget grows as the call goes on.
