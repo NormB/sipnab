@@ -136,7 +136,8 @@ pub(in crate::tui) fn render_save_popup(frame: &mut ratatui::Frame, area: Rect, 
     // Build vertical format list grouped by category.
     let all_formats = [
         SaveFormat::Pcap,
-        SaveFormat::PcapNg, // Packet capture
+        SaveFormat::PcapNg,
+        SaveFormat::PcapNgAudio, // Packet capture
         SaveFormat::Txt,
         SaveFormat::SippXml, // SIP-Specific
         SaveFormat::Json,
@@ -190,16 +191,31 @@ pub(in crate::tui) fn render_save_popup(frame: &mut ratatui::Frame, area: Rect, 
         ]));
     }
 
-    // What the save will write: the checked calls, or every call when none
-    // is checked. "0 selected" read as "nothing will be saved".
-    let selection = if app.save.selected_count == 0 {
-        "none checked, so all are saved".to_string()
-    } else {
+    // What the save will write: the checked calls, or every call the list
+    // shows when none is checked. "0 selected" read as "nothing will be
+    // saved", and the count of every call held read as "all of them will be".
+    let (saved, total) = (app.save.dialog_count, app.save.total_count);
+    let selection = if app.save.selected_count > 0 {
         format!("{} checked", app.save.selected_count)
+    } else if saved == total {
+        "none checked, so all are saved".to_string()
+    } else if app.save.format == crate::tui::SaveFormat::SippXml {
+        "a scenario is one call".to_string()
+    } else if matches!(app.current_view, crate::tui::View::CallFlow(_))
+        && app.save.format == crate::tui::SaveFormat::Html
+    {
+        "from the call on screen".to_string()
+    } else {
+        "the ones shown".to_string()
+    };
+    let of_total = if saved == total {
+        String::new()
+    } else {
+        format!(" of {total}")
     };
     let info_line = format!(
-        "  Dialogs: {} ({selection}) \u{00B7} Messages: {}",
-        app.save.dialog_count, app.save.message_count
+        "  Dialogs: {saved}{of_total} ({selection}) \u{00B7} Messages: {}",
+        app.save.message_count
     );
 
     // Build the path display with a visible cursor (reverse video at cursor position)

@@ -8,6 +8,7 @@
 --call-report
 --export-vcon
 --export-vcon-when
+--save-calls
 --mcp unless --mcp-transport http
 --timeline
 --count-by

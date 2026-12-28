@@ -922,6 +922,17 @@ pub(in crate::tui) fn begin_pcap_load_confirmed(
     // This file is now what the BPF editor re-scans under a new filter — an
     // in-session `O` open re-targets the re-scan at the file on screen.
     app.rescan_path = Some(path.to_path_buf());
+    // The members of an archive are deleted once they are loaded.
+    let second_read = (!crate::capture::archive::holds_members(path)).then(|| {
+        crate::capture::file::SecondRead::new(
+            vec![path.to_path_buf()],
+            crate::capture::CaptureConfig {
+                bpf_filter: bpf_filter.map(str::to_string),
+                ..crate::capture::CaptureConfig::default()
+            },
+        )
+    });
+    *app.second_read.lock() = second_read;
     // Only now, with the file known to exist and the load about to replace
     // the stores: a refused open must not cost the operator their notes.
     if other_capture {

@@ -23,6 +23,7 @@ documents the machine-readable formats the command line writes.
 | The same verdict as YANG-modeled data | `--yang-analyze` | [YANG export](#yang-export---yang-analyze) |
 | One call as a vCon container | `--export-vcon` | [vCon](#vcon---export-vcon) |
 | The packets, for Wireshark | `-O calls.pcapng --pcapng` | [pcap / pcapng](#pcap--pcapng) |
+| The packets of some calls, with their audio | `-I FILE --problems --save-calls calls.pcapng` | [pcap / pcapng](#pcap--pcapng) |
 | A Wireshark display filter for the capture | `-N --wireshark` | [CLI reference](cli-reference.md#output) |
 | Log lines fail2ban reads | `-N --fail2ban` with `--kill-scanner` | [CLI reference](cli-reference.md#output) |
 | A call's ladder as a Mermaid diagram, or its audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
@@ -1182,6 +1183,8 @@ one.
 ## pcap / pcapng
 
 `-O <file>` writes captured packets, and `--pcapng` selects PCAP-NG.
+`--save-calls <file>` writes only the calls a filter chose, as PCAP-NG: see
+[Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
 
 With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 (DSBs) travel with the file for Wireshark:

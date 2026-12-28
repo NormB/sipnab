@@ -159,6 +159,7 @@ OUTPUT_FLAGS = frozenset({
     "-O", "--output", "--export-audio-out",
     "--export-vcon-dir", "--vcon-out", "--redact-map", "--evidence-out",
     "--run-provenance-file", "--tui-audit-file", "--mcp-audit-file",
+    "--save-calls",
 })
 
 # Executed commands whose OUTPUT cannot be pinned, each mapped to the reason.
@@ -326,6 +327,10 @@ def substitute(
         elif is_capture:
             subbed.append(fixture)
             replaced = True
+        elif prev == "--filter" and "--save-calls" in argv:
+            # A save of no call exits 1 by design, and the page names a user
+            # the fixture has not.
+            subbed.append("from.user == 'sipp'")
         elif prev == "--call-report" and a not in call_ids:
             # The page says `abc123@host`, a placeholder by design.
             # A real id from the fixture is what proves the flag.

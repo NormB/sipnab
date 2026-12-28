@@ -984,6 +984,18 @@ pub struct CaptureArgs {
     )]
     pub output: Option<String>,
 
+    /// Write the packets of the chosen calls to a pcapng file, and no other
+    /// packet: their SIP messages and their RTP and RTCP.
+    ///
+    /// Needs `-I`: sipnab reads the capture to its end, and then copies from
+    /// it. `--filter`, `--problems` and the other diagnostic flags, `--since`
+    /// and `--until` choose the calls; without them the file holds every call.
+    /// A message that did not travel as one UDP packet (TCP, TLS, WebSocket,
+    /// a fragmented one) is written as one rebuilt UDP packet, a decrypted one
+    /// in clear. Implies --no-tui.
+    #[arg(help_heading = "Capture", long = "save-calls", value_name = "FILE")]
+    pub save_calls: Option<std::path::PathBuf>,
+
     /// Write each packet to the -O file as it arrives. Without it a packet
     /// is in the file within about a tenth of a second.
     #[arg(help_heading = "Capture", short = 'U', long = "packet-buffered")]
@@ -7174,7 +7186,7 @@ impl Cli {
     }
 
     /// Whether this run writes call content other than vCon containers:
-    /// `-O`, `--export-audio`, or `--mcp-file-root`, where the MCP tools
+    /// `-O`, `--save-calls`, `--export-audio`, or `--mcp-file-root`, where the MCP tools
     /// write captures, audio and evidence packages.
     ///
     /// The part of [`Self::persists_content`] a TUI run carries out: the TUI
@@ -7183,6 +7195,7 @@ impl Cli {
     #[must_use]
     pub fn writes_content_outside_vcon(&self) -> bool {
         self.capture_args.output.is_some()
+            || self.capture_args.save_calls.is_some()
             || self.call_query_args.export_audio.is_some()
             || self.mcp_args.mcp_file_root.is_some()
     }
@@ -9584,6 +9597,53 @@ impl Cli {
         None
     }
 
+    /// The flags of this command line that match single messages, which
+    /// choose what the run prints and never which calls a report holds.
+    #[must_use]
+    pub fn message_match_flags(&self) -> Vec<&'static str> {
+        let m = &self.matching_args;
+        [
+            (m.match_expr.is_some(), "--match"),
+            (m.from.is_some(), "--from"),
+            (m.to.is_some(), "--to"),
+            (m.contact.is_some(), "--contact"),
+            (m.ua.is_some(), "--ua"),
+        ]
+        .into_iter()
+        .filter_map(|(given, flag)| given.then_some(flag))
+        .collect()
+    }
+
+    /// Why `--save-calls` cannot be used as given, if it cannot.
+    fn save_calls_refusal(&self) -> Option<String> {
+        let out = self.capture_args.save_calls.as_ref()?;
+        if !self.has_input() {
+            return Some(
+                "--save-calls copies the packets of finished calls out of a capture file and \
+                 needs -I <FILE>. Record the live traffic with -O first"
+                    .to_string(),
+            );
+        }
+        let matches = self.message_match_flags();
+        if !matches.is_empty() {
+            return Some(format!(
+                "--save-calls writes whole calls, and {} only chooses the messages a run \
+                 prints. Choose the calls with --filter",
+                matches.join(", ")
+            ));
+        }
+        if self
+            .capture_args
+            .output
+            .as_deref()
+            .map(std::path::Path::new)
+            == Some(out.as_path())
+        {
+            return Some("--save-calls and -O/--output name the same file".to_string());
+        }
+        None
+    }
+
     /// Every one-shot query flag's declaration, from the four query groups.
     ///
     /// The single list `normalize` and `validate` read: a flag declared in its
@@ -9619,6 +9679,7 @@ impl Cli {
                 "--export-vcon-when",
                 self.output_args.export_vcon_when.is_some(),
             ),
+            named("--save-calls", self.capture_args.save_calls.is_some()),
             one_shot::ImpliesNoTui {
                 name: "--mcp",
                 active: self.mcp_owns_stdout(),
@@ -9896,6 +9957,9 @@ impl Cli {
                 "--relay-holdings-max sets how many held calls a relay ask covers and needs --rtpengine-control"
                     .to_string(),
             ));
+        }
+        if let Some(why) = self.save_calls_refusal() {
+            return Err(crate::Error::CliValidation(why));
         }
         // A forwarder option names something only the forwarder does. clap's
         // `requires = "vcon_forward"` does not fire when an argument that

@@ -70,7 +70,7 @@ const AT_THE_DROP: [&str; 5] = [
 /// and the relay snapshot's fan-out of `--relay-holdings`), or they are
 /// joined before the capture starts (the archive password command's reader,
 /// the relay snapshot's fan-out).
-const AFTER_OR_WITHOUT_A_DROP: [&str; 27] = [
+const AFTER_OR_WITHOUT_A_DROP: [&str; 28] = [
     "src/app/fleet.rs",
     "src/app/fleet_asks.rs",
     "src/app/fleet_center.rs",
@@ -89,6 +89,8 @@ const AFTER_OR_WITHOUT_A_DROP: [&str; 27] = [
     "src/mcp/tls_capture.rs",
     "src/names.rs",
     "src/output/prometheus_server.rs",
+    // The second read starts when the first is over, or on a key or a tool call.
+    "src/output/save_calls.rs",
     "src/parallel.rs",
     "src/process_isolation/worker_process.rs",
     "src/relay/fan_out.rs",

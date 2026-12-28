@@ -8,7 +8,7 @@
 //! Wireshark shows each beside its frame. [`EpbComment`] is such a comment
 //! with a note in it. Only this module builds one, and
 //! [`crate::capture::PcapWriter::write_annotated`] is the only thing that
-//! takes one, so an export path that does not import this module (MCP's
+//! takes one, so an export path that is given no notes (MCP's
 //! `export_capture` above all) has no way to put text into a packet comment.
 //!
 //! Every comment starts with [`NOTE_PREFIX`], so a reader can tell a note
@@ -22,7 +22,6 @@ use pcap_file::pcapng::blocks::enhanced_packet::EnhancedPacketOption;
 use pcap_file::pcapng::blocks::opt_common::CommonOption;
 
 use super::NoteText;
-#[cfg(feature = "tui")]
 use crate::capture::packet::FrameRef;
 
 /// What every note comment starts with.
@@ -104,9 +103,8 @@ impl EpbComment {
         Self(text.to_owned())
     }
 
-    /// Built with the `tui` feature: the TUI's save dialog is the one exporter
-    /// that writes rebuilt frames with notes.
-    #[cfg(feature = "tui")]
+    /// The comment for a frame sipnab rebuilt, as the save dialog and a save
+    /// of whole calls write them: the note, and the frame it was put on.
     pub(crate) fn on_rebuilt_frame(
         note: &NoteText,
         original: &FrameRef,

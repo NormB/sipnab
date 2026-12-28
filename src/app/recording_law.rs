@@ -88,6 +88,9 @@ pub fn capture_reason(cli: &Cli, config: &Config, tui: bool) -> Option<String> {
         "lets an MCP client read decrypted calls (--mcp-allow-tls-capture)".to_owned()
     } else if cli.capture_args.output.is_some() && media {
         "writes the packets it captures, call audio included, to a file (-O)".to_owned()
+    } else if cli.capture_args.save_calls.is_some() && media {
+        "writes the packets of the chosen calls, call audio included, to a file (--save-calls)"
+            .to_owned()
     } else if tui && media {
         "opens the terminal UI, which keeps the audio of the calls it shows".to_owned()
     } else {

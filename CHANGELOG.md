@@ -8,6 +8,37 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **`--save-calls FILE` writes the calls you choose, with their audio, and nothing else.**
+  - Was: `-O` writes every packet, also beside `--filter` or `--problems`.
+  - Effect: the file holds the SIP, RTP and RTCP of the chosen calls, and stderr counts each kind.
+  - Limit: it reads a capture file, not a live capture.
+  - Docs: [Export one customer's calls as a smaller capture](docs/examples.md#export-one-customers-calls-as-a-smaller-capture), [Save what you found](docs/tui-walkthrough.md#save-what-you-found)
+- **The save window and `export_capture` can write the audio too.**
+  - Was: both wrote the SIP messages alone, and still do so by default.
+  - Do: choose PCAP+RTP in the window, or pass `audio: true` to the tool.
+  - Docs: [Save what you found](docs/tui-walkthrough.md#save-what-you-found), [Save popup](docs/keybindings.md#save-popup), [`export_capture`](docs/mcp-tools-captures.md#export_capture)
+
+### Changed
+
+- **`-O` beside a choice of calls says that it writes every packet.**
+  - Effect: one line on stderr names the choice and `--save-calls`.
+
+### Fixed
+
+- **`--problems`, `--one-way` and the other diagnostic flags work without `-N`.**
+  - Was: the terminal UI opened on every call and said nothing.
+  - Effect: it opens filtered, and the filter window shows the choice.
+- **A saved SIP message ends where its body ends.**
+  - Effect: this holds for the PCAP files of the save window and of `export_capture`.
+- **The save window counts the calls it saves.**
+  - Was: it counted every call of the capture, also when it saved one.
+- **A saved IPv6 call keeps its addresses.**
+  - Was: the save window and `export_capture` wrote every IPv6 address as `0.0.0.0`.
+
 ## [0.6.3] - 2026-12-28
 
 ### Changed

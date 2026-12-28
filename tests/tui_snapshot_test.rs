@@ -1517,7 +1517,7 @@ mod tui_snapshots {
     /// late format (WAV) pushed the path off the top.
     #[test]
     fn save_dialog_keeps_path_count_and_keys_visible_at_80x24() -> Result<(), TestError> {
-        for tabs in [0usize, 8, 11] {
+        for tabs in [0usize, 9, 12] {
             let backend = TestBackend::new(80, 24);
             let mut terminal = Terminal::new(backend)?;
             let mut app = test_app_with_dialogs()?;
@@ -1933,6 +1933,7 @@ mod tui_snapshots {
         app.handle_key(KeyCode::F(2));
         app.set_save_path("/tmp/sipnab_20240615_120000.pcap");
         app.handle_key(KeyCode::Tab); // PcapNg
+        app.handle_key(KeyCode::Tab); // PcapNgAudio
         app.handle_key(KeyCode::Tab); // Txt
         terminal.draw(|frame| app.render(frame))?;
         let output = buffer_to_string(&terminal)?;
@@ -1984,7 +1985,8 @@ mod tui_snapshots {
         let mut app = test_app_with_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path("/tmp/sipnab_20240615_120000.json");
-        // Cycle to Json: Pcap -> PcapNg -> Txt -> Json = 3 tabs
+        // Cycle to Json: Pcap -> PcapNg -> PcapNgAudio -> Txt -> Json = 4 tabs
+        app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
@@ -2002,8 +2004,8 @@ mod tui_snapshots {
         let mut app = test_app_with_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path("/tmp/sipnab_20240615_120000.csv");
-        // Cycle to Csv: 5 tabs
-        for _ in 0..5 {
+        // Cycle to Csv: 6 tabs
+        for _ in 0..6 {
             app.handle_key(KeyCode::Tab);
         }
         terminal.draw(|frame| app.render(frame))?;
@@ -2020,8 +2022,8 @@ mod tui_snapshots {
         let mut app = test_app_with_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path("/tmp/sipnab_20240615_120000.html");
-        // Cycle to Html: 6 tabs
-        for _ in 0..6 {
+        // Cycle to Html: 7 tabs
+        for _ in 0..7 {
             app.handle_key(KeyCode::Tab);
         }
         terminal.draw(|frame| app.render(frame))?;
@@ -2038,8 +2040,8 @@ mod tui_snapshots {
         let mut app = test_app_with_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path("/tmp/sipnab_20240615_120000.xml");
-        // Cycle to SippXml: 9 tabs
-        for _ in 0..9 {
+        // Cycle to SippXml: 10 tabs
+        for _ in 0..10 {
             app.handle_key(KeyCode::Tab);
         }
         terminal.draw(|frame| app.render(frame))?;

@@ -198,6 +198,80 @@ pub(super) fn save_to_pcap_path(app: &App, path_str: &str, pcapng: bool) -> Stri
     format!("Saved {count} packets ({fmt_label}) to {}", path.display())
 }
 
+/// Save the exported dialogs with their audio: each call's own SIP, RTP and
+/// RTCP packets, copied out of the capture file into a pcapng.
+///
+/// # Arguments
+///
+/// * `app` — application state (stores, selection, the capture's files).
+/// * `path_str` — destination file path.
+///
+/// # Returns
+///
+/// `"Saved N call(s) to ..."` with the packets of each kind, and what the file
+/// lacks; `"Save failed: ..."` when the session reads no file, no call is
+/// exportable, or the file cannot be read again or written.
+///
+/// # Side effects
+///
+/// Reads the whole capture file, holding read locks on both stores. Creates or
+/// truncates the file at `path_str`.
+pub(super) fn save_with_audio(app: &App, path_str: &str) -> String {
+    let Some(source) = app.second_read.lock().clone() else {
+        return "Save failed: the audio is read from the capture file, and this session has \
+                none to read again. Start sipnab with -I <FILE>"
+            .to_string();
+    };
+    let dialogs = app.dialog_store.read();
+    let streams = app.stream_store.read();
+    let by_call = streams.by_call();
+    let chosen: Vec<_> = app
+        .dialogs_to_export(&dialogs)
+        .into_iter()
+        .map(|d| (d, by_call.of(&d.call_id).to_vec()))
+        .collect();
+    let saved = crate::output::save_calls::save(
+        &crate::output::save_calls::Target {
+            path: std::path::Path::new(path_str),
+            via: "the TUI save dialog",
+            create: crate::new_file::CreateMode::Replace,
+            notes: Some(&app.notes),
+        },
+        &source,
+        &chosen,
+        &streams,
+    );
+    match saved {
+        Ok(saved) => match saved.gap() {
+            Some(gap) => format!("{saved}; {gap}"),
+            None => saved.to_string(),
+        },
+        Err(e) => format!("Save failed: {e:#}"),
+    }
+}
+
+/// The dialogs a save as `format` writes from the view on screen: a ladder
+/// page and a SIPp scenario write the call flow's own call, the other formats
+/// what the call list shows or has checked.
+pub(super) fn dialogs_saved_as<'a>(
+    app: &App,
+    store: &'a crate::sip::dialog_store::DialogStore,
+    format: super::SaveFormat,
+) -> Vec<&'a crate::sip::dialog::SipDialog> {
+    use super::SaveFormat;
+    match (&app.current_view, format) {
+        (View::CallFlow(call_id), SaveFormat::Html | SaveFormat::SippXml) => {
+            let mut dialogs: Vec<_> = store.get(call_id).into_iter().collect();
+            if format == SaveFormat::Html && app.flow.extended && !dialogs.is_empty() {
+                dialogs.extend(store.find_correlated(call_id));
+            }
+            dialogs
+        }
+        (_, SaveFormat::SippXml) => app.dialogs_to_export(store).into_iter().take(1).collect(),
+        _ => app.dialogs_to_export(store),
+    }
+}
+
 /// Save the operator's notes as the notes file `--notes` resumes from.
 ///
 /// # Arguments

@@ -806,6 +806,7 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("run-provenance-file", Link::Pending),
     ("sandbox", Link::Pending),
+    ("save-calls", Link::Input),
     (
         "scanner-answer-grace",
         Link::Key("security", "scanner_answer_grace_ms", Merge::Override),

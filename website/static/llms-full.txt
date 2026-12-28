@@ -3520,7 +3520,7 @@ Save the whole call: highlight the call in the call list, or open its call
 flow, then press F2, cycle the format (Tab or Up/Down) to WAV and press Enter.
 
 A timestamped `.wav` lands at the path you choose.
-The Save dialog also exposes PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
+The Save dialog also exposes PCAP, PCAP-NG, PCAP+RTP (with the audio), TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
 WAV is the format you want for audio.
 
 Calls with more than two streams:
@@ -4648,17 +4648,28 @@ defaults, and nothing with `--duration-asymmetry-secs 5`.
 **Problem:** A vendor wants the packets, and the file is 4 GB of everyone's traffic.
 Sending all of it is both slow and a disclosure.
 
+Choose the calls with `--filter` and write them with `--save-calls`:
+
+```bash
+sipnab -I capture.pcap --filter "from.user == '1001'" --save-calls one-customer.pcapng --no-cli-print
+```
+
+- The file holds the SIP messages, the RTP and the RTCP of those calls, and no other packet.
+- sipnab reads the capture to its end first, because a filter can ask about the end of a call. Then it reads the capture once more and copies.
+- It says on stderr how many packets of each kind it wrote, and how many RTP streams belong to no call.
+- An RTCP packet that reports on another call too stays out, and stderr counts those.
+- A message sent over TCP or TLS, in fragments, or with another message in one UDP packet, becomes one UDP packet. Its interface in Wireshark is `rebuilt by sipnab`.
+- A TLS call that sipnab decrypted is in the file in clear.
+- Every other choice of calls works too, such as `--problems` or `--since`.
+
+Before 0.6.4, or for traffic that belongs to no call, `-O` is the way.
+
 **Only the BPF expression narrows `-O`.**
 
-- It writes each packet as it arrives, inside the capture loop.
-- That is before any dialog is complete enough to judge.
-- Nothing can tell whether a call matches `from.user == '1001'` until sipnab has seen and correlated its INVITE.
-- So `--filter` does not reach it.
-- A run with `-O` and a `--filter` that matches no dialog writes the same bytes as a run with no filter.
+- `-O` writes each packet as it arrives, before any call is complete enough to judge.
+- So `--filter` does not reach it, and sipnab says so on stderr.
 
-That matters here more than anywhere else on this page.
-The thing you are about to do is mail the result to somebody else.
-Narrow with the positional BPF expression. It runs in the kernel before sipnab sees a packet:
+Narrow with the positional BPF expression. It runs before sipnab decodes a packet:
 
 ```bash
 sipnab -N -I capture.pcap -O one-customer.pcap --no-cli-print "host 192.0.2.10"
@@ -4671,7 +4682,8 @@ sipnab -N -I capture.pcap -O one-customer.pcapng --pcapng --no-cli-print "host 1
 ```
 
 BPF is a network-level language. It selects by address, port and protocol, not by SIP user.
-The subset you need may be a SIP-level one. Then you have two honest options, and neither is `-O`.
+
+For a store of conversations rather than for Wireshark, export vCon containers.
 
 Export the dialogs as vCon containers. That export IS dialog-filtered:
 
@@ -20608,6 +20620,7 @@ In the Save dialog, `Tab` cycles the format:
 
 - PCAP,
 - PCAP-NG,
+- PCAP+RTP (PCAP-NG with the audio of the calls),
 - TXT,
 - JSON,
 - NDJSON,
@@ -20622,6 +20635,9 @@ In the Save dialog, `Tab` cycles the format:
 
 `Enter` writes the file. `Shift+Tab` or `Up` / `Down` cycle the same list. With
 nothing selected, it saves everything.
+
+From a shell, `--save-calls` writes the calls of a filter with their audio:
+[Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -21531,14 +21547,20 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> PCAP+RTP -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
 | Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
 | (any char) | Insert character |
 
-Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
+Save formats: **PCAP**, **PCAP-NG**, **PCAP+RTP**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
+
+**PCAP and PCAP-NG hold the SIP messages alone. PCAP+RTP adds the audio.**
+
+- PCAP+RTP copies each call's SIP, RTP and RTCP packets out of the capture file, as PCAP-NG.
+- sipnab reads the capture file once more for it, so it needs a session that reads a file. An archive opened with `O` is not enough. Start sipnab with `-I` on it.
+- The `Dialogs` line counts the calls that Enter saves: the checked ones, or the ones the list shows.
 
 **sipnab writes a CSV cell that a spreadsheet would run as a formula as text.**
 
@@ -22138,11 +22160,12 @@ Save captured data in multiple formats. Use `Tab` to cycle through formats.
 </div>
 <pre class="terminal-body"><span class="t-muted"> ┌ Save capture ────────────────────────────────────────────────────────┐</span>
 <span class="t-muted"> │</span>  <span class="t-header">Save to:</span> <span class="t-selected">/tmp/sipnab_20240615_120000.pcap</span>                           <span class="t-muted">│</span>
-<span class="t-muted"> │</span>  <span class="t-muted">Dialogs: 47 (3 checked) · Messages: 212</span>                             <span class="t-muted">│</span>
+<span class="t-muted"> │</span>  <span class="t-muted">Dialogs: 3 of 47 (3 checked) · Messages: 21</span>                         <span class="t-muted">│</span>
 <span class="t-muted"> │</span>                                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>  <span class="t-accent">Packet capture</span>                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>    <span class="t-good">▸ PCAP      Universal baseline (Wireshark, tcpdump, Homer)</span>        <span class="t-muted">│</span>
 <span class="t-muted"> │</span>      PCAP-NG   Modern format with metadata and annotations           <span class="t-muted">│</span>
+<span class="t-muted"> │</span>      PCAP+RTP  PCAP-NG with the audio, from the capture file         <span class="t-muted">│</span>
 <span class="t-muted"> │</span>                                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>  <span class="t-accent">SIP-specific</span>                                                        <span class="t-muted">│</span>
 <span class="t-muted"> │</span>      TXT       Plain text SIP messages                               <span class="t-muted">│</span>
@@ -22939,7 +22962,8 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 | `--vcon-signer-sha256` | `<HEX>` | -- | 0.5.219 | Read a signed or encrypted vCon container only when its signing certificate has this SHA-256 fingerprint: 64 hex digits, plain or in colon-separated pairs, either case, as `openssl x509 -noout -fingerprint -sha256` prints it. While this flag is in force, sipnab refuses an unsigned container. Config: `[vcon_input] signer_sha256` |
 | `--signature-algorithms` | `<ALGS>` | every one | 0.6.0 | From 0.6.0 on: the signature algorithms that count, as a comma-separated list, for the vCons sipnab reads and signs and the SCITT statements it signs: `RS256`, `ES256`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. The ML-DSA ones are post-quantum (FIPS 204). sipnab refuses a signed vCon whose signature uses another one, and a signing key of another one. See [Which signature algorithms count](vcon.md#which-signature-algorithms-count). Config: `[signatures] algorithms` |
 | `--vcon-x5u-ca` | `<FILE\|system>` | -- | 0.5.219 | Fetch the certificate chain of a signed vCon container that names it only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over HTTPS, trusting the server only when it chains to a CA certificate in this PEM file; `system` uses the host's CA bundle. sipnab reads at most 256 KiB of the answer, waits at most 10 seconds, fetches each URL once per run, and refuses an `x5u` that is not `https://`. Without this flag sipnab fetches nothing, and refuses such a container naming this flag. sipnab verifies a signature that carries `x5c` with it, and does not fetch its `x5u`. Config: `[vcon_input] x5u_ca` |
-| `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter` chooses what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [the note above](#bound-split-and-multi-interface-captures) |
+| `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter` chooses what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Beside a choice of calls sipnab says so on stderr, and [`--save-calls`](examples.md#export-one-customers-calls-as-a-smaller-capture) writes the chosen calls alone. Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [the note above](#bound-split-and-multi-interface-captures) |
+| `--save-calls` | `<FILE>` | -- | 0.6.4 | Write the packets of the chosen calls to a pcapng file, signaling and audio, and no other packet. Needs `-I`: sipnab reads the capture to its end, then once more to copy from it. `--filter`, `--problems` and the other diagnostic flags, `--since` and `--until` choose the calls. Without them the file holds every call. A message that did not travel alone in one UDP packet (TCP, TLS, WebSocket, fragments) becomes one rebuilt UDP packet, a decrypted one in clear. sipnab prints on stderr how many packets of each kind it wrote, and which RTP it could not place. Exits `1` when no call matches, `2` without `-I` or beside `--from`, `--to`, `--contact`, `--ua` or `--match`, which choose messages. Implies `-N` |
 | `-U`, `--packet-buffered` | -- | off | 0.5.302 | Write each packet to the `-O` file as it arrives. Without it, a packet is in the file within about a tenth of a second. See [Record in a script](examples.md#record-in-a-script) |
 | `-B`, `--buffer` | `<MIB>` | `64` | 0.3.0 | Kernel capture buffer size in MiB (per device). See [Tuning capture](tuning-capture.md). sipnab refuses `0` (no ring at all) with exit `2`, and `[capture] buffer = 0` with exit `1`. Config: `[capture] buffer` |
 | `--buffer-budget` | `<MIB>` | `64` | 0.4.4 | Sets the size of the in-flight capture→processing queue. sipnab converts the budget to a packet count at an assumed 2048 bytes per packet, so `64` holds 32768 packets, and keeps the count between 10000 and 5000000: `0` and any value up to `19` give the 10000-packet floor. The limit counts packets, not bytes. A queued packet can be as large as the snapshot length, so with full 65535-byte packets the 64 MiB default can hold about 2 GiB; overrides `[capture] buffer_budget_mb`. Config: `[capture] buffer_budget_mb` |
@@ -23119,6 +23143,8 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 > it.
 
 **Examples**
+- `sipnab -I capture.pcap --problems --save-calls bad-calls.pcapng` — write the calls with problems, their audio included, and nothing else
+- `sipnab -I capture.pcap --filter "call_id == 'abc123@host'" --save-calls one-call.pcapng --no-cli-print` — write one call for whoever has to look at it
 - `sipnab -N -I capture.pcap --sandbox best-effort --report` — analyze a capture with the filesystem bounded to the input and the crash directory. On a kernel without Landlock this warns and analyzes anyway, which is the point of `best-effort`
 - `sudo sipnab -N -d eth0 -O /var/captures/live.pcap --sandbox required` — refuse to capture at all unless the ruleset installed. Use this where an unsandboxed capture is worse than none. The run exits non-zero and names the reason rather than starting
 - `sipnab -N -I capture.pcap --seccomp log` — read a capture with every system call recorded. The filter refuses nothing, so the analysis matches a run without the flag. What you get is the record of which calls a file-reading run makes
@@ -23679,6 +23705,8 @@ person who opens the capture next.
 ## Diagnostic aliases
 
 Shortcut flags that expand to predefined filter DSL expressions. See [filter-dsl.md](filter-dsl.md#named-aliases) for the exact expansion of each alias.
+
+With `-N` they narrow the reports and the messages. From 0.6.4 on they also narrow the terminal UI: it opens with the flag in its filter window, as `@problems`, where you can change it.
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
@@ -26651,7 +26679,7 @@ You gave `--lint` with a suppression file (`{name}`, from `--lint-suppress-file`
 
 - The first placeholder is the `--cores` value.
 - The second lists the flags on the command line, or the keys in the config file, that the parallel reader does not carry out:
-  - output: `--json`/`--json-pretty`, `--text-dump`, `--fail2ban`, `-O/--output`, `--hexdump`, `--group-by`, `--wireshark`, `--tshark-filter`, `--recommend-block`, `--evidence-out`;
+  - output: `--json`/`--json-pretty`, `--text-dump`, `--fail2ban`, `-O/--output`, `--save-calls`, `--hexdump`, `--group-by`, `--wireshark`, `--tshark-filter`, `--recommend-block`, `--evidence-out`;
   - matching: `--match`, `--from`, `--to`, `--contact`, `--ua`, `--tag`;
   - DTMF and hooks: `--telephone-event`, `--on-dialog-exec`, `--on-quality-exec`;
   - transmission and servers: `--hep-send`, `--api`, `--mcp`, `--relay-compare`, `--allow-action`, `--syslog`;
@@ -27286,6 +27314,30 @@ A fallback: sipnab checks the same values at startup and refuses them with `{fro
 **What to do:** Write the rule as `name:threshold/window`.
 
 **Exit code:** None. This is a warning, and the run continues.
+
+### `--save-calls copies the packets of finished calls out of a capture file and needs -I <FILE>. Record the live traffic with -O first`
+
+`--save-calls` reads the capture a second time, once it knows which calls the filter chose. sipnab cannot read a live capture twice.
+
+**What to do:** Record with `-O`, then run `sipnab -I <FILE> --save-calls <OUT>` on that file.
+
+**Exit code:** 2.
+
+### `--save-calls writes whole calls, and {} only chooses the messages a run prints. Choose the calls with --filter`
+
+`{}` lists the flags on the command line that match single messages: `--match`, `--from`, `--to`, `--contact` or `--ua`. They choose what a run prints, and never which calls a report or `--save-calls` holds.
+
+**What to do:** Say the same with `--filter`, for example `--filter "from.user =~ '^1001'"`.
+
+**Exit code:** 2.
+
+### `--save-calls and -O/--output name the same file`
+
+Both flags write a capture file, and the second would replace the first.
+
+**What to do:** Give each its own file name, or leave out `-O`.
+
+**Exit code:** 2.
 
 ### `--split-keep {n} needs --split: nothing rotates without it, so there is no older split file to delete. Add --split filesize:N or --split duration:N, or drop --split-keep.`
 
@@ -29328,6 +29380,47 @@ sipnab could not write an end-of-run report to standard output.
 **What to do:** Add notes to the file (for example from the TUI), or name a notes file that contains them. Then run the command again.
 
 **Exit code:** 1.
+
+### `-O writes every packet of the capture to '{out}', the calls that {} leaves out included. To write only the chosen calls, read a capture file with -I and give --save-calls <FILE>.`
+
+The run has `-O` and a choice of calls or messages. `{out}` is the `-O` file, and `{}` names what chooses. sipnab writes `-O` packet by packet, before it knows a call, so no choice of calls narrows it.
+
+**What to do:** Nothing, when the file is to hold everything. For the chosen calls alone, read the capture with `-I` and give `--save-calls <FILE>`. A BPF filter (the positional argument) narrows `-O` by address and port.
+
+**Exit code:** None. This is a notice, and the run continues.
+
+### `--save-calls wrote no file: {}`
+
+An operator switched persistence off over `POST /v1/persistence` before the capture ended. `{}` says so in the words every writer uses.
+
+**What to do:** Switch persistence on and run again.
+
+**Exit code:** None. The run continues.
+
+### `--save-calls: {e:#}`
+
+sipnab could not write the file of `--save-calls` whole. `{e:#}` is the full error chain. The causes:
+
+- `no call was chosen`: no call of the capture matches the filter. sipnab writes no file.
+- sipnab could not write the file, for example because the disk is full.
+- sipnab could not read the capture a second time, for example because someone moved it.
+- A signal stopped the run before the end.
+
+**What to do:** For `no call was chosen`, look at the calls first with `--report` and the same filter. For the others, fix the cause, delete the incomplete file and run again.
+
+**Exit code:** 1.
+
+### `--save-calls: {gap}`
+
+sipnab wrote the file, and `{gap}` says what it lacks:
+
+- RTP packets of the saved calls that sipnab did not find on the second read, for example because the file changed.
+- RTCP packets that report on a saved call and on another one. They name the streams of both, so sipnab leaves them out.
+- RTP streams that belong to no call sipnab knows, for example because the capture misses the start of the call.
+
+**What to do:** To keep streams of no call, use `-O` with a BPF filter for their addresses.
+
+**Exit code:** None. This is a notice.
 
 ### `-O/--output cannot write a run that captures from two sources. '{out}' would be initialized from whichever member's first packet arrived first, and the two disagree about the link layer: the interface yields Ethernet frames, while HEP delivers a bare SIP payload with no link, IP or transport header to write. Capture the interface alone to write a pcap, or use --hep-send <ADDR> to forward the signaling to a collector instead of writing it.`
 
@@ -38651,6 +38744,7 @@ documents the machine-readable formats the command line writes.
 | The same verdict as YANG-modeled data | `--yang-analyze` | [YANG export](#yang-export---yang-analyze) |
 | One call as a vCon container | `--export-vcon` | [vCon](#vcon---export-vcon) |
 | The packets, for Wireshark | `-O calls.pcapng --pcapng` | [pcap / pcapng](#pcap--pcapng) |
+| The packets of some calls, with their audio | `-I FILE --problems --save-calls calls.pcapng` | [pcap / pcapng](#pcap--pcapng) |
 | A Wireshark display filter for the capture | `-N --wireshark` | [CLI reference](cli-reference.md#output) |
 | Log lines fail2ban reads | `-N --fail2ban` with `--kill-scanner` | [CLI reference](cli-reference.md#output) |
 | A call's ladder as a Mermaid diagram, or its audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
@@ -39810,6 +39904,8 @@ one.
 ## pcap / pcapng
 
 `-O <file>` writes captured packets, and `--pcapng` selects PCAP-NG.
+`--save-calls <file>` writes only the calls a filter chose, as PCAP-NG: see
+[Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
 
 With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 (DSBs) travel with the file for Wireshark:
@@ -50409,7 +50505,7 @@ resource.
 |---|---|---|---|
 | core | 9 | 12,439 | 62,735 |
 | signaling | 22 | 24,361 | 81,391 |
-| captures | 11 | 12,996 | 30,688 |
+| captures | 11 | 12,994 | 30,686 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
@@ -50417,7 +50513,7 @@ resource.
 | server | 8 | 5,992 | 40,464 |
 | vcon | 7 | 10,645 | 36,138 |
 | tls | 3 | 2,281 | 4,387 |
-| full | 82 | 93,633 | 348,544 |
+| full | 82 | 93,631 | 348,542 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -54623,7 +54719,7 @@ the other bundles and finds any tool by name.
 | [`decode_evidence`](#decode_evidence) | `frame_ref`, `field?` | Decodes the frame one pointer names: link type, addressing, and each SIP header's byte range inside the message and the frame |
 | [`build_evidence_package`](#build_evidence_package) | `call_ids`, `filename` | **Write.** One directory of escalation artifacts in `--mcp-file-root`: pcapng, ladder and RTP stats per call, manifest, and the rebuilt-frames README |
 | [`save_findings`](#save_findings) | `summary`, `call_id?`, `detail?` | **Write.** Records the agent's conclusion to sipnab's log. Needs `--mcp-allow-save-findings`; no tool reads it back |
-| [`export_capture`](#export_capture) | `filename` | Writes held SIP signaling to a pcap in `--mcp-file-root` (re-synthesized frames, no RTP) |
+| [`export_capture`](#export_capture) | `filename`, `audio` | Writes held SIP signaling to a pcap in `--mcp-file-root` (re-synthesized frames, no RTP). With `audio`, each call's own packets, RTP included |
 | [`open_capture`](#open_capture) | `filename` | **Destructive.** Replaces every dialog and stream with another capture from `--mcp-file-root`. Needs `--mcp-allow-open-capture`; loads in the background |
 
 
@@ -55588,20 +55684,32 @@ the process.
 > around each message. The SIP layer is faithful. Everything under it is
 > reconstructed from the addresses and ports sipnab recorded.
 >
-> The file holds **no RTP, no RTCP and no non-SIP traffic**, and writes a
+> Without `audio`, the file holds **no RTP, no RTCP and no non-SIP traffic**, and writes a
 > SIP-over-TCP message as UDP. Exporting
 > [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), which holds 852 packets, writes 10.
 >
-> Nothing inside the file says that the frames were rebuilt. When you forward
-> it, say so. [`build_evidence_package`](#build_evidence_package) includes a
-> README that does.
+> A classic pcap has no place to say that the frames were rebuilt. When you
+> forward it, say so. A file name that ends in `.pcapng` gives a PCAP-NG file,
+> and its comment says so. [`build_evidence_package`](#build_evidence_package)
+> includes a README that does.
 
 **Parameters:** `filename` (string, required) — a bare filename inside
 `--mcp-file-root`. A path component of any kind fails with `'../escape.pcap' is
 not a bare filename. These tools take a name, not a path, and write only inside
 the configured --mcp-file-root.` sipnab does **not** require a `.pcap` extension and does
 not add one, so `notes.txt` writes a pcap under that name, which
-[`list_captures`](#list_captures) then never lists. No optional parameters.
+[`list_captures`](#list_captures) then never lists.
+
+`audio` (boolean, default `false`, from 0.6.4 on) — `true` copies each call's own packets out of the
+capture file: SIP, RTP and RTCP, as pcapng under any file name. sipnab reads
+the file once more for it. On a live capture it refuses with `no_data`: sipnab
+keeps no RTP packets of a live capture. The answer then has eight more counts:
+
+- `rebuilt_messages`: messages that did not travel alone in one UDP packet, written as one.
+- `rtp_packets`, and among them `telephone_event_packets`; `rtcp_packets`.
+- `shared_rtcp_packets`: RTCP that also reports on a stream of no saved call, so it is not in the file.
+- `rtp_packets_not_found`: RTP of the calls that the second read did not find.
+- `unlinked_streams` and `unlinked_rtp_packets`: RTP that belongs to no call, so it is not in the file.
 
 Returns `path` (the resolved absolute path, so you learn where the bytes went),
 `messages`, `bytes` and `schema_version`. The file gets the mode the `umask` of
@@ -79451,7 +79559,7 @@ The run may write into these directories, and into no other:
 
 | Setting | Directory |
 |---|---|
-| `-O`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
+| `-O`, `--save-calls`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
 | `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
 | `--fleet-spool-dir`, for a fleet member | The one named |
 | `--journal-dir`, with an action enabled | The one named |

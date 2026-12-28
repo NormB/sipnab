@@ -75,6 +75,7 @@ pub fn written(cli: &Cli, config: &Config) -> Vec<Written> {
         "--output",
         cli.capture_args.output.as_deref().map(Path::new),
     );
+    beside("--save-calls", cli.capture_args.save_calls.as_deref());
     beside("--vcon-out", output.vcon_out.as_deref());
     beside("--redact-map", output.redact_map.as_deref());
     beside(
@@ -502,6 +503,7 @@ mod tests {
     /// the command line needs for the run to write there.
     const WRITTEN: &[(&str, &str, &str, &[&str])] = &[
         ("output", "/w/run.pcap", "/w", &["-N"]),
+        ("save-calls", "/w/calls.pcapng", "/w", &["-I", "/in.pcap"]),
         (
             "vcon-out",
             "/w/call.vcon.json",

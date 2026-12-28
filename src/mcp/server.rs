@@ -188,6 +188,9 @@ pub struct SipnabMcp {
     /// input is one autocompletion away, and an agent picking a filename has no
     /// way to know which names are inputs.
     protected_inputs: crate::capture::output_guard::ProtectedInputs,
+    /// The files the loaded capture was read from, which `export_capture`
+    /// reads once more for the audio. Shared by every session.
+    second_read: crate::capture::file::SharedSecondRead,
     /// Whether `shutdown_server` may stop this process.
     allow_shutdown: bool,
     /// Where a stop `shutdown_server` agreed to is carried out once its reply
@@ -440,6 +443,7 @@ impl SipnabMcp {
             sweeps: Arc::new(super::sweep::SweepJobs::default()),
             file_root: None,
             protected_inputs: Default::default(),
+            second_read: Arc::default(),
             allow_shutdown: false,
             stop_after_reply: None,
             allow_export: false,
@@ -918,6 +922,13 @@ impl SipnabMcp {
             .as_ref()
             .map(|l| l.lock().refused_total())
             .unwrap_or(0)
+    }
+
+    /// Share the files the loaded capture was read from with this server.
+    #[must_use]
+    pub fn with_second_read(mut self, files: crate::capture::file::SharedSecondRead) -> Self {
+        self.second_read = files;
+        self
     }
 
     /// Declare the capture inputs this server is reading so the file tools
@@ -2506,6 +2517,8 @@ pub struct FindCorrelatedResponse {
 pub struct ExportCaptureParams {
     /// Bare filename inside `--mcp-file-root`, e.g. "outage.pcap".
     pub filename: String,
+    /// Also write RTP and RTCP, from the capture file.
+    pub audio: Option<bool>,
 }
 
 /// Parameters for `export_audio`.
@@ -9231,15 +9244,13 @@ impl SipnabMcp {
     #[tool(
         name = "export_capture",
         description = "Writes the SIP signaling sipnab holds to a pcap file \
-                       in the file root and returns the path. The \
-                       file is NOT a copy of the capture: sipnab keeps parsed \
-                       messages rather than the original frames, so each message \
-                       is written as a re-synthesized Ethernet/IP/UDP frame with \
-                       reconstructed link and IP headers. It contains no RTP, no \
-                       RTCP and no non-SIP traffic, and a SIP-over-TCP message \
-                       is written as UDP. Use it to preserve signaling before \
-                       stopping a live capture — otherwise the messages end with \
-                       the process.",
+                       and returns the path. It is NOT a copy of the capture: \
+                       each message is re-synthesized as an Ethernet/IP/UDP \
+                       frame, also one sent over TCP, with no RTP, RTCP or \
+                       other traffic. Use it before stopping a live capture: \
+                       the messages end with the process. With audio true it \
+                       reads the capture file again and copies each call's \
+                       own SIP, RTP and RTCP packets to a pcapng.",
         input_schema = schema_for_input::<ExportCaptureParams>(),
         annotations(
             read_only_hint = false,
@@ -9255,6 +9266,9 @@ impl SipnabMcp {
         self.require_export("export_capture")?;
         // WRITES a pcap: the overwrite guard belongs here.
         let path = self.resolve_in_root_for_write(&params.filename)?;
+        if params.audio == Some(true) {
+            return self.export_with_audio(path).await;
+        }
         let messages: Vec<crate::sip::SipMessage> = {
             let ds = self.dialog_store.read();
             ds.iter().flat_map(|d| d.messages.iter().cloned()).collect()
@@ -9541,6 +9555,13 @@ impl SipnabMcp {
                 state.identity.etag(dialog_generation, stream_generation)
             };
 
+            // The audio of this capture is read through the descriptor it was
+            // opened with, as the load reads it.
+            *self.second_read.lock() = opened
+                .as_ref()
+                .ok()
+                .and_then(|file| file.try_clone().ok())
+                .map(|file| crate::capture::file::SecondRead::opened(path.clone(), file));
             let load = super::load::spawn(
                 super::load::LoadSource {
                     path: path.clone(),
@@ -11431,6 +11452,84 @@ fn tools_sentence(selection: &super::profile::ToolSelection) -> String {
          --mcp-tools or [mcp] tools: {}.",
         others.join(", ")
     )
+}
+
+#[cfg(feature = "mcp")]
+impl SipnabMcp {
+    /// `export_capture` with `audio`: every call's own packets, signaling and
+    /// media, copied out of the capture file.
+    async fn export_with_audio(
+        &self,
+        path: std::path::PathBuf,
+    ) -> Result<CallToolResult, rmcp::ErrorData> {
+        let source = self.second_read.lock().clone().ok_or_else(|| {
+            errors::refuse(
+                Reason::NoData,
+                "no capture file to read the audio from: sipnab keeps no RTP packets of a live \
+                 capture. Call export_capture without audio, or record with -O and open that file"
+                    .to_string(),
+            )
+        })?;
+        if self
+            .source_exhausted
+            .as_ref()
+            .is_some_and(|f| !f.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(errors::refuse(
+                Reason::NoData,
+                "the capture file is still being read: poll capture_status, then ask again"
+                    .to_string(),
+            ));
+        }
+        if self.dialog_store.read().is_empty() {
+            return Err(errors::refuse(
+                Reason::NoData,
+                "nothing to export: no messages are held".to_string(),
+            ));
+        }
+        let (dialogs, streams) = (
+            Arc::clone(&self.dialog_store),
+            Arc::clone(&self.stream_store),
+        );
+        let out = path.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let (dialogs, streams) = (dialogs.read(), streams.read());
+            let chosen = crate::sip::dsl::select_dialogs(None, &dialogs, &streams).dialogs;
+            crate::output::save_calls::save(
+                &crate::output::save_calls::Target {
+                    path: &out,
+                    via: "the MCP export_capture tool",
+                    create: crate::new_file::CreateMode::NewNoLinks,
+                    notes: None,
+                },
+                &source,
+                &chosen,
+                &streams,
+            )
+        })
+        .await
+        .map_err(|e| rmcp::ErrorData::internal_error(format!("the export stopped: {e}"), None))?
+        .map_err(|e| {
+            rmcp::ErrorData::internal_error(format!("writing {}: {e:#}", path.display()), None)
+        })?;
+        tracing::info!("MCP export_capture: {saved}");
+        Ok(CallToolResult::success(vec![ContentBlock::json(
+            serde_json::json!({
+                "schema_version": 1,
+                "path": path.display().to_string(),
+                "messages": saved.messages,
+                "rebuilt_messages": saved.rebuilt,
+                "rtp_packets": saved.rtp,
+                "telephone_event_packets": saved.events,
+                "rtcp_packets": saved.rtcp,
+                "shared_rtcp_packets": saved.shared_rtcp,
+                "rtp_packets_not_found": saved.missing_rtp,
+                "unlinked_streams": saved.unlinked_streams,
+                "unlinked_rtp_packets": saved.unlinked_rtp,
+                "bytes": std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+            }),
+        )?]))
+    }
 }
 
 /// Write held SIP messages to a pcap by re-synthesizing a frame per message.
@@ -19008,6 +19107,7 @@ mod tests {
         let ask = || {
             Parameters(ExportCaptureParams {
                 filename: "out.pcap".to_string(),
+                audio: None,
             })
         };
         let refused = server.export_capture(ask()).await.err().ok_or("it wrote")?;

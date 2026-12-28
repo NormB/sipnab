@@ -72,6 +72,7 @@ fn nothing_enabled_spawns_nothing() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -141,6 +142,7 @@ fn selection_gates_configured_servers() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -211,6 +213,7 @@ fn invalid_api_addr_is_an_error() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -279,6 +282,7 @@ fn api_on_ephemeral_port_starts_servers_thread() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -356,6 +360,7 @@ fn api_port_in_use_is_a_startup_error() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -432,6 +437,7 @@ fn api_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -512,6 +518,7 @@ fn an_unreadable_api_tls_file_is_a_startup_error_naming_it() -> Result<(), TestE
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -591,6 +598,7 @@ fn mcp_http_transport_without_feature_is_a_startup_error() -> Result<(), TestErr
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -667,6 +675,7 @@ fn invalid_mcp_bind_is_a_startup_error() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -805,6 +814,7 @@ fn metrics_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestErro
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -880,6 +890,7 @@ fn metrics_on_loopback_ephemeral_port_starts() -> Result<(), TestError> {
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
@@ -952,6 +963,7 @@ fn start_mcp_http(bind: &str) -> anyhow::Result<Option<servers::ServerHandles>> 
         Some(&alerts),
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),

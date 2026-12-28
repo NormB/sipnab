@@ -351,6 +351,9 @@ pub struct CaptureConfig {
     /// reader takes in place of opening the set itself. Empty unless the run
     /// judged its set through descriptors opened before it confined itself.
     pub handed_set: file::HandedSet,
+    /// Keep the descriptors of a set opened up front once it is read, for the
+    /// second read `--save-calls` makes ([`file::capture_files_again`]).
+    pub keep_set_open: bool,
 }
 
 /// Default kernel capture buffer, in MiB — the ring libpcap fills and sipnab
@@ -405,6 +408,7 @@ impl Default for CaptureConfig {
             // credentials has always done.
             open_set_up_front: false,
             handed_set: file::HandedSet::default(),
+            keep_set_open: false,
         }
     }
 }

@@ -128,7 +128,7 @@ resource.
 |---|---|---|---|
 | core | 9 | 12,439 | 62,735 |
 | signaling | 22 | 24,361 | 81,391 |
-| captures | 11 | 12,996 | 30,688 |
+| captures | 11 | 12,994 | 30,686 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
@@ -136,7 +136,7 @@ resource.
 | server | 8 | 5,992 | 40,464 |
 | vcon | 7 | 10,645 | 36,138 |
 | tls | 3 | 2,281 | 4,387 |
-| full | 82 | 93,633 | 348,544 |
+| full | 82 | 93,631 | 348,542 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.

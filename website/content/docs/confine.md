@@ -61,7 +61,7 @@ The run may write into these directories, and into no other:
 
 | Setting | Directory |
 |---|---|
-| `-O`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
+| `-O`, `--save-calls`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
 | `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
 | `--fleet-spool-dir`, for a fleet member | The one named |
 | `--journal-dir`, with an action enabled | The one named |

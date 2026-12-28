@@ -43,6 +43,7 @@ type TestError = Box<dyn std::error::Error>;
 fn metrics_only() -> Selection {
     Selection {
         evidence_ring: None,
+        second_read: Default::default(),
         mcp_tools: sipnab::mcp_profile::ToolSelection::Full,
         mcp_output_schemas: false,
         api_allowed_hosts: Vec::new(),

@@ -499,7 +499,7 @@ pub fn verdict(events: &[Event]) -> Verdict {
 }
 
 /// The directories this run writes into: `-O` (every `--split` file sits
-/// beside it), `--mcp-audit-file`, `--tui-audit-file`, `--evidence-out PATH`
+/// beside it), `--save-calls`, `--mcp-audit-file`, `--tui-audit-file`, `--evidence-out PATH`
 /// and each vCon rule's directory.
 #[must_use]
 pub fn run_output_dirs(
@@ -508,6 +508,10 @@ pub fn run_output_dirs(
 ) -> Vec<PathBuf> {
     let files: Vec<&str> = [
         cli.capture_args.output.as_deref(),
+        cli.capture_args
+            .save_calls
+            .as_deref()
+            .and_then(std::path::Path::to_str),
         cli.mcp_args.mcp_audit_file.as_deref(),
         cli.security_args.tui_audit_file.as_deref(),
         cli.security_args.evidence_out.as_deref(),

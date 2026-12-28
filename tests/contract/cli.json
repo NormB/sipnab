@@ -3040,6 +3040,15 @@
             "required"
           ]
         },
+        "--save-calls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
         "--scanner-answer-grace": {
           "default": null,
           "env": null,

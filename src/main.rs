@@ -646,6 +646,7 @@ fn launch_and_dispatch(
                 output_opts: plan.output_opts,
                 event_exec: plan.event_exec,
                 input_files: launched.input_files,
+                second_read: launched.second_read,
                 relay: launched.relay,
                 #[cfg(feature = "tls")]
                 keylog_source: launched.keylog_source,

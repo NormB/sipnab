@@ -157,6 +157,7 @@ fn run(case: Case) -> Result<Run, TestError> {
         output_opts: plan.output_opts,
         event_exec: plan.event_exec,
         input_files: Vec::new(),
+        second_read: None,
         relay: crate::app::bootstrap::RelayControl::default(),
         #[cfg(feature = "tls")]
         keylog_source: None,

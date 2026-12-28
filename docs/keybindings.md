@@ -722,14 +722,20 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> PCAP+RTP -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
 | Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
 | (any char) | Insert character |
 
-Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
+Save formats: **PCAP**, **PCAP-NG**, **PCAP+RTP**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
+
+**PCAP and PCAP-NG hold the SIP messages alone. PCAP+RTP adds the audio.**
+
+- PCAP+RTP copies each call's SIP, RTP and RTCP packets out of the capture file, as PCAP-NG.
+- sipnab reads the capture file once more for it, so it needs a session that reads a file. An archive opened with `O` is not enough. Start sipnab with `-I` on it.
+- The `Dialogs` line counts the calls that Enter saves: the checked ones, or the ones the list shows.
 
 **sipnab writes a CSV cell that a spreadsheet would run as a formula as text.**
 
@@ -1329,11 +1335,12 @@ Save captured data in multiple formats. Use `Tab` to cycle through formats.
 </div>
 <pre class="terminal-body"><span class="t-muted"> ┌ Save capture ────────────────────────────────────────────────────────┐</span>
 <span class="t-muted"> │</span>  <span class="t-header">Save to:</span> <span class="t-selected">/tmp/sipnab_20240615_120000.pcap</span>                           <span class="t-muted">│</span>
-<span class="t-muted"> │</span>  <span class="t-muted">Dialogs: 47 (3 checked) · Messages: 212</span>                             <span class="t-muted">│</span>
+<span class="t-muted"> │</span>  <span class="t-muted">Dialogs: 3 of 47 (3 checked) · Messages: 21</span>                         <span class="t-muted">│</span>
 <span class="t-muted"> │</span>                                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>  <span class="t-accent">Packet capture</span>                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>    <span class="t-good">▸ PCAP      Universal baseline (Wireshark, tcpdump, Homer)</span>        <span class="t-muted">│</span>
 <span class="t-muted"> │</span>      PCAP-NG   Modern format with metadata and annotations           <span class="t-muted">│</span>
+<span class="t-muted"> │</span>      PCAP+RTP  PCAP-NG with the audio, from the capture file         <span class="t-muted">│</span>
 <span class="t-muted"> │</span>                                                                      <span class="t-muted">│</span>
 <span class="t-muted"> │</span>  <span class="t-accent">SIP-specific</span>                                                        <span class="t-muted">│</span>
 <span class="t-muted"> │</span>      TXT       Plain text SIP messages                               <span class="t-muted">│</span>

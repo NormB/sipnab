@@ -5,11 +5,12 @@ expression: output
  Liv┌ Save capture ────────────────────────────────────────────────────────┐
  Cap│                                                                      │
  Vie│  Save to: /tmp/sipnab_20240615_120000.xml                            │
-  # │  Dialogs: 3 (none checked, so all are saved) · Messages: 8           │tion
+  # │  Dialogs: 1 of 3 (a scenario is one call) · Messages: 4              │tion
 > [ │                                                                      │
   [ │  Packet capture                                                      │
   [ │      PCAP      Universal baseline (Wireshark, tcpdump, Homer)        │
     │      PCAP-NG   Modern format with metadata and annotations           │
+    │      PCAP+RTP  PCAP-NG with the audio, from the capture file         │
     │                                                                      │
     │  SIP-specific                                                        │
     │      TXT       Plain text SIP messages                               │
@@ -22,7 +23,6 @@ expression: output
     │                                                                      │
     │  Reporting                                                           │
     │      HTML      Ladder diagram page (Mermaid), no dependencies        │
-    │      Markdown  Call summary for tickets and incidents                │
     │                                                                      │
     │  [Enter] Save  [Tab/⇧Tab] Format  [Esc] Cancel                       │
 Ente└──────────────────────────────────────────────────────────────────────┘

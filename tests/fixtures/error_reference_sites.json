@@ -481,6 +481,26 @@
         "{rule} needs --rtpengine-control as well: that engine is asked first, it alone answers the relay's statistic names, and it answers about a call whose engine no ng offer, SDP or engine list names. Name one engine's listen-ng address, for example --rtpengine-control 192.0.2.5:2223"
       ],
       "why": "engine_refusal in cli.rs, for a refused [relay] engines or [relay] ng_engines setting: the literals Cli::engine_selection passes it."
+    },
+    {
+      "file": "src/cli.rs",
+      "call": "Error::CliValidation(why)",
+      "count": 1,
+      "carries": [
+        "--save-calls copies the packets of finished calls out of a capture file and needs -I <FILE>. Record the live traffic with -O first",
+        "--save-calls writes whole calls, and {} only chooses the messages a run prints. Choose the calls with --filter",
+        "--save-calls and -O/--output name the same file"
+      ],
+      "why": "Cli::validate, with what Cli::save_calls_refusal returns: three literals in cli.rs."
+    },
+    {
+      "file": "src/app/bootstrap.rs",
+      "call": "stderr_line!(\"{why}\")",
+      "count": 1,
+      "carries": [
+        "-O writes every packet of the capture to '{out}', the calls that {} leaves out included. To write only the chosen calls, read a capture file with -I and give --save-calls <FILE>."
+      ],
+      "why": "plan in bootstrap.rs prints the notice output_holds_every_call_notice builds with one format! literal."
     }
   ],
   "unresolved": [
@@ -805,6 +825,13 @@
       "count": 1,
       "carries": [],
       "why": "std::io::Error of the write, rename or directory sync that publishes a compacted file; it reaches the log only inside the WARN `fleet center: compaction of the history store: {left}` (fleet_center.rs), whose entry names an error of the system."
+    },
+    {
+      "file": "src/app/batch.rs",
+      "call": "stderr_line!(\"{saved}\")",
+      "count": 1,
+      "carries": [],
+      "why": "Informational, not a failure: the summary of --save-calls, the Display of Saved in src/output/save_calls.rs."
     }
   ]
 }

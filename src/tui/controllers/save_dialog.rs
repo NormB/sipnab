@@ -30,14 +30,36 @@ pub(in crate::tui) fn open_save_popup(app: &mut App) {
     app.save.path = format!("/tmp/sipnab_{}.{ext}", now.format("%Y%m%d_%H%M%S"));
     app.save.cursor = app.save.path.len();
 
-    // Cache counts for display
-    let store = app.dialog_store.read();
-    app.save.dialog_count = store.len();
-    app.save.selected_count = app.call_list.selected_rows_count();
-    app.save.message_count = store.iter().map(|d| d.messages.len()).sum();
-    drop(store);
-
+    count_what_is_saved(app);
     app.active_popup = Some(Popup::SaveDialog);
+}
+
+/// Count what the chosen format saves, for the dialog to say it before Enter.
+///
+/// # Side effects
+/// Holds the dialog-store read lock while it counts; sets the counts of
+/// `app.save`.
+fn count_what_is_saved(app: &mut App) {
+    let store = app.dialog_store.read();
+    let saved = crate::tui::save::dialogs_saved_as(app, &store, app.save.format);
+    let checked = app.call_list.selected_rows();
+    let counts = (
+        saved.len(),
+        store.len(),
+        saved
+            .iter()
+            .filter(|d| checked.contains(d.call_id.as_str()))
+            .count(),
+        saved.iter().map(|d| d.messages.len()).sum(),
+    );
+    drop(saved);
+    drop(store);
+    (
+        app.save.dialog_count,
+        app.save.total_count,
+        app.save.selected_count,
+        app.save.message_count,
+    ) = counts;
 }
 
 /// Move the save format one `step` through the list, wrapping, and update
@@ -77,6 +99,7 @@ fn cycle_format(app: &mut App, step: Step) {
         app.save.path = resume.display().to_string();
         app.save.cursor = app.save.path.len();
     }
+    count_what_is_saved(app);
 }
 
 /// Handle keys in the save dialog popup.
@@ -222,6 +245,55 @@ mod tests {
             "got: {:?}",
             app.status_error
         );
+        Ok(())
+    }
+
+    /// The dialog counts what Enter saves. It counted every call the session
+    /// held, so with one call checked, or a filter that left one, it said
+    /// "Dialogs: 3" and saved one.
+    #[test]
+    fn the_dialog_counts_the_calls_it_saves() -> Result<(), TestError> {
+        let mut app = crate::tui::controllers::test_support::app_with_dialogs()?;
+        open_save_popup(&mut app);
+        let counts = |app: &App| {
+            let save = &app.save;
+            (
+                save.dialog_count,
+                save.total_count,
+                save.selected_count,
+                save.message_count,
+            )
+        };
+        assert_eq!(counts(&app), (3, 3, 0, 6), "every call");
+
+        app.search_query = "1003".to_string();
+        open_save_popup(&mut app);
+        assert_eq!(counts(&app), (1, 3, 0, 2), "the one the search leaves");
+
+        // A ladder page opened from the call flow holds that call alone.
+        app.search_query.clear();
+        app.current_view = View::CallFlow("call-1@test".to_string());
+        open_save_popup(&mut app);
+        while app.save.format != SaveFormat::Html {
+            cycle_format(&mut app, Step::Next);
+        }
+        let saved = (app.save.dialog_count, app.save.message_count);
+        assert_eq!(saved, (1, 2), "the call of the flow");
+        Ok(())
+    }
+
+    /// A session that reads no file cannot save the audio, and says why.
+    #[test]
+    fn a_save_with_audio_needs_a_capture_file() -> Result<(), TestError> {
+        let app = crate::tui::controllers::test_support::app_with_dialogs()?;
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("calls.pcapng");
+        let said = crate::tui::save::save_with_audio(&app, out.to_str().ok_or("UTF-8")?);
+        assert!(
+            said.starts_with("Save failed: the audio is read from"),
+            "{said}"
+        );
+        assert!(!out.exists(), "no file is left behind");
         Ok(())
     }
 

@@ -370,7 +370,7 @@ router name in disguise.
 
 **The good news is that the existing surface already does the right thing and
 needs no new discipline.** `find_correlated`'s response
-([`server.rs:9624`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9624)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
+([`server.rs:9645`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9645)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
 `score`, `strategy`, `identifier_match` and `observed_gap_ms` — and never the
 matched identifier. `session_id` matches today without the `Session-ID` value
 ever reaching a client. **A sixth strategy that reports only its name inherits
@@ -412,7 +412,7 @@ No parser change is required, and that is worth stating because it is the part
 people assume is expensive. [`SipMessage.headers`](../../src/sip/message.rs) at
 [`message.rs:48`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L48)<!-- "/// eagerly parsed" --> holds *"All headers in message order,
 with compact forms expanded"*, and [`header()`](../../src/sip/message.rs) at
-[`:597`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L597)<!-- "pub fn header(&self," --> is a case-insensitive lookup over that vector.
+[`:607`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L607)<!-- "pub fn header(&self," --> is a case-insensitive lookup over that vector.
 `msg.header("P-Charging-Vector")` works today and returns the raw value.
 
 The shape, by file:

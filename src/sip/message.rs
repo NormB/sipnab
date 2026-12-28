@@ -365,6 +365,16 @@ pub(crate) fn cseqs(messages: &[SipMessage]) -> Vec<Option<(u32, &str)>> {
 }
 
 impl SipMessage {
+    /// The bytes of this message alone: [`raw`](Self::raw) to the end of its
+    /// body, as `Content-Length` counts it. [RFC 3261 section 18.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-18.3) discards what
+    /// a UDP packet holds after that.
+    #[cfg(feature = "native")]
+    pub(crate) fn own_bytes(&self) -> &[u8] {
+        memchr::memmem::find(&self.raw, b"\r\n\r\n")
+            .and_then(|blank| self.raw.get(..blank + 4 + self.body.len()))
+            .unwrap_or(&self.raw)
+    }
+
     /// Every source that delivered this message, as a set of [`origin_bit`]s:
     /// its own origin and those of the copies merged into it. Empty for a
     /// message that names no origin.
@@ -1200,6 +1210,30 @@ mod tests {
             crate::sip::parser::parse_sip(&raw, ts()?, lo, lo, 5060, 5060, TransportProto::Udp)
                 .map_err(|e| format!("should parse: {e:?}"))?,
         )
+    }
+
+    /// What stands behind the body in the same packet is not of the message.
+    /// Without a `Content-Length`, or cut short, the message is all there is.
+    #[cfg(feature = "native")]
+    #[test]
+    fn own_bytes_end_with_the_body() -> Result<(), TestError> {
+        let first = "MESSAGE sip:a@example.com SIP/2.0";
+        for (length, body, own) in [
+            (Some(2), "hi", "hi"),
+            (Some(2), "hiBYE sip:x SIP/2.0\r\n\r\n", "hi"),
+            (Some(0), "\r\n\r\nBYE sip:x SIP/2.0\r\n\r\n", ""),
+            (Some(9), "hi", "hi"),
+            (None, "hi there", "hi there"),
+        ] {
+            let length = length.map(|n| format!("Content-Length: {n}"));
+            let headers: Vec<&str> = std::iter::once("Call-ID: own@example.com")
+                .chain(length.as_deref())
+                .collect();
+            let msg = parse_msg(first, &headers, body.as_bytes())?;
+            let cut = msg.raw.len() - (body.len() - own.len());
+            assert_eq!(msg.own_bytes(), &msg.raw[..cut], "{length:?} {body:?}");
+        }
+        Ok(())
     }
 
     /// A complete, well-formed OPTIONS request.

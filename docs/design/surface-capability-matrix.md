@@ -508,6 +508,7 @@ Write the SIP I am holding to a pcap before the process exits.
 | Surface | Detail |
 |---|---|
 | CLI | `--output` |
+| CLI | `--save-calls` |
 | TUI | `CallList` |
 | REST | decision: writing a server-side pcap file is a side-effecting control action, not a queryable fact, and REST here is read-only |
 | MCP | `export_capture` |
