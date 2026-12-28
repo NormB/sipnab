@@ -181,7 +181,7 @@ def mac(tmp_path):
         "uname": 'case "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac', "sw_vers": "echo 26.1", "tmux": "",
         "dwarfdump": 'echo "UUID: AAAA (arm64) $2"', "sudo": 'echo "used sudo" >> "$LOG"',
         "id": 'echo "${UID_IS:-501}"',
-        "cargo": 'echo "cargo $*" >> "$LOG"\nd=target/aarch64-apple-darwin/release; mkdir -p $d\nprintf "#!/bin/sh\\n" > $d/sipnab; chmod +x $d/sipnab',
+        "cargo": 'echo "cargo $*" >> "$LOG"\n[ -z "$CARGO_FAILS" ] || case "$*" in *"$CARGO_FAILS"*) exit 1 ;; esac\nd=target/aarch64-apple-darwin/release; mkdir -p $d\nprintf "#!/bin/sh\\n" > $d/sipnab; chmod +x $d/sipnab',
     }
     for name, body in stubs.items():
         (bin_ / name).write_text(f"#!/bin/sh\n{body}\n")
@@ -219,6 +219,15 @@ def test_a_failed_part_is_in_the_record_and_fails_the_run(mac):
 def test_root_itself_may_not_run_it(mac):
     r, record, log = mac(UID_IS="0")
     assert r.returncode == 3 and record is None and log == "", r
+
+
+@pytest.mark.parametrize("name", ["tui_e2e_test", "tui_terminal_loss_test"])
+def test_the_check_part_runs_the_terminal_tests_and_fails_with_them(mac, name):
+    # Both are #[ignore]d, so the suite skips them. On a Mac only this part runs them.
+    r, _, log = mac("check")
+    assert r.returncode == 0, r.stderr
+    assert f"\ncargo test --features tui --test {name} -- --ignored" in log, log
+    assert mac("check", CARGO_FAILS=f"--test {name} ")[0].returncode == 1
 
 
 def test_github_requires_root_and_runs_the_listed_files(mac):

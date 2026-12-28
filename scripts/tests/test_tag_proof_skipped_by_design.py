@@ -49,6 +49,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 PR_CLOSED = ".github/workflows/pr-closed.yml"
 PR_CLOSED_NAME = "Cancel CI of a closed pull request"
 RELEASE = ".github/workflows/release.yml"
+BINARY_SIZE = ".github/workflows/binary-size.yml"
 RERUN = ".github/workflows/rerun-not-acquired.yml"
 RERUN_NAME = "Re-run jobs no runner took"
 # Each excused file, and the `if:` each of its jobs must carry for the run to
@@ -254,8 +255,10 @@ def test_an_ordinary_pull_request_skips_every_job_of_the_release_workflow():
             assert "github.event_name == 'push' &&" in cond or own in cond, (name, cond)
 
 
-def test_the_excused_files_are_these_three_with_their_events():
-    assert tp.SKIPPED_BY_DESIGN == {PR_CLOSED: "pull_request", RELEASE: "pull_request", RERUN: "workflow_run"}, tp.SKIPPED_BY_DESIGN
+def test_the_excused_files_are_these_four_with_their_events():
+    assert tp.SKIPPED_BY_DESIGN == {
+        BINARY_SIZE: "pull_request", PR_CLOSED: "pull_request", RELEASE: "pull_request", RERUN: "workflow_run",
+    }, tp.SKIPPED_BY_DESIGN
 
 
 def test_every_excused_workflow_file_exists_and_starts_on_its_event():

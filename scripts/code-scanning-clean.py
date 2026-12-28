@@ -33,7 +33,8 @@ when --ref is main and the commit has no analysis, the script asks that proof
 for codeql.yml. When it holds, the analysis that pull request made is judged,
 by the same rule: it is recorded under refs/pull/N/merge, on a merge commit
 that has to have the tree of --sha and the proving head as a parent, and an
-alert open there refuses. Without a proof the wait goes on as before.
+alert open there refuses. Without a proof the wait goes on as before. The same
+holds for the head of a merged pull request, the commit a release is tagged on.
 
 Exit codes -- a gate that cannot see must say so, never pass:
   exit 0  an analysis of --sha exists and no alert is open

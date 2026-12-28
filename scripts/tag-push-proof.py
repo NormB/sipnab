@@ -321,7 +321,11 @@ def _describe(r: Run) -> str:
 # each file listed here carries that skip condition.
 # - release.yml builds the release files on a release pull request, and skips
 #   every job on any other.
+# - binary-size.yml skips its one job on a release pull request, where
+#   release.yml builds and measures the same binary. 0.6.3's tag was refused
+#   for that run.
 SKIPPED_BY_DESIGN = {
+    ".github/workflows/binary-size.yml": "pull_request",
     ".github/workflows/pr-closed.yml": "pull_request",
     ".github/workflows/release.yml": "pull_request",
     ".github/workflows/rerun-not-acquired.yml": "workflow_run",
@@ -620,6 +624,18 @@ def read_pr_heads(repo: str, commit: str, gh) -> list:
             trees.append(tree.strip() if trc == 0 and tree.strip() else None)
         found.append((int(f[0]), f[1], trees[0] is not None and trees[0] == trees[1]))
     return found
+
+
+def read_merged_head(repo: str, commit: str, gh) -> int | None:
+    """The number of the pull request merged into main whose head is `commit`,
+    None when there is none or GitHub does not say. `read_pr_heads` starts from
+    the merge commit; a release is tagged on the head itself."""
+    rc, out = gh(
+        f"repos/{repo}/commits/{commit}/pulls",
+        f'.[] | select(.merged_at != null and .base.ref == "{MAIN}" and .head.sha == "{commit}") | .number',
+    )
+    numbers = [line.strip() for line in _lines(out)] if rc == 0 else []
+    return int(numbers[0]) if numbers and numbers[0].isdigit() else None
 
 
 def read_head_ref(repo: str, number: int, gh) -> str | None:

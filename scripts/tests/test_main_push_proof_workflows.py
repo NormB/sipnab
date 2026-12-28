@@ -64,15 +64,36 @@ def holds(cond, event, schedule="", head_ref="feat/x"):
     text = cond
     for old, new in [
         ("!cancelled()", "True"), ("always()", "True"),
+        ("needs.prebuilt.result", "'skipped'"), ("needs.prebuilt.outputs.prebuilt", "''"),
         ("needs.main-proof.outputs.proven", "''"), ("needs.test.result", "'success'"), ("needs.mutants.result", "'success'"),
         ("github.event.pull_request.head.repo.full_name", "'o/r'"), ("github.repository", "'o/r'"),
+        ("startsWith(github.ref, 'refs/tags/v')", "False"), ("!startsWith(", "not startsWith("),
         ("startsWith(github.head_ref, 'release/')", str(event == "pull_request" and head_ref.startswith("release/"))),
         ("github.event.schedule", repr(schedule)), ("github.event_name", repr(event)), ("github.ref", "'refs/heads/main'"),
         ("&&", " and "), ("||", " or "),
     ]:
         text = text.replace(old, new)
-    assert re.fullmatch(r"(True|False|and|or|'[^']*'|==|!=|[()\s])*", text), f"a condition this test cannot read: {cond}"
+    assert re.fullmatch(r"(True|False|and|or|not|'[^']*'|==|!=|[()\s])*", text), f"a condition this test cannot read: {cond}"
     return bool(eval(text, {"__builtins__": {}})) if text.strip() else True  # noqa: S307 -- the forms above only
+
+
+def skipped_whole(flow, head_ref):
+    """Whether a pull request from `head_ref` starts `flow` and none of its jobs."""
+    conditions = [condition(flow, job) for job in FLOWS[flow]["jobs"]]
+    return all(conditions) and not any(holds(c, "pull_request", head_ref=head_ref) for c in conditions)
+
+
+def test_the_tag_gate_excuses_each_workflow_a_release_pull_request_skips_whole():
+    # 0.6.3: binary-size.yml was skipped on the release pull request, the tag
+    # gate did not know it, and the tag could not go on the built commit.
+    opened = [n for n in FLOWS if "pull_request" in triggers(n)
+              and (not isinstance(on(n), dict) or (on(n)["pull_request"] or {}).get("types") != ["closed"])]
+    skipped = {n for n in opened if skipped_whole(n, "release/1.2.3")}
+    assert skipped == {"binary-size.yml"}, skipped
+    excused = load("tag-push-proof").SKIPPED_BY_DESIGN
+    assert all(excused.get(f".github/workflows/{n}") == "pull_request" for n in skipped), excused
+    assert not skipped_whole("binary-size.yml", "feat/x"), "any other pull request measures the binary there"
+    assert not skipped_whole("release.yml", "release/1.2.3"), "the release pull request measures it here"
 
 
 def test_every_push_to_main_is_proven_or_has_a_reason_of_its_own():

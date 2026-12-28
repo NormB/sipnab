@@ -2383,8 +2383,9 @@ A hook enforces this rather than merely advising it.
     even while its macOS build runs, waits or has failed (`linux_passed`). See [The macOS files](#the-macos-files).
   - A commit whose jobs GitHub skipped because [its pull request proved the tree](#a-push-to-main-that-its-pull-request-proved) passes the same way, through the head.
   - A workflow that the head skipped has to be green on the commit itself. `ci-full.yml` is the case: no pull request runs it but a release's.
-  - Three skipped runs do not count, on the head or on the commit itself: the `pull_request` run of
-    `release.yml`, which skips every job of an ordinary pull request, the one
+  - Four skipped runs do not count, on the head or on the commit itself: the `pull_request` run of
+    `release.yml`, which skips every job of an ordinary pull request, the one of `binary-size.yml`,
+    which skips its only job on a release pull request because `release.yml` measures the same binary there, the one
     of [`pr-closed.yml`](../../.github/workflows/pr-closed.yml), which skips its only job on a
     merge, and the `workflow_run` run of `rerun-not-acquired.yml`, which skips its only job
     when the CI run it watches succeeded. The script reads the workflow file from GitHub's run
@@ -2395,6 +2396,9 @@ A hook enforces this rather than merely advising it.
     advisory ([the contract](../stability.md)), and a release that breaks a surface on purpose has it red.
     The script reads the workflow file here too (`ADVISORY`). A check that `main` requires still has to pass.
     Tested in [`test_tag_proof_advisory.py`](../../scripts/tests/test_tag_proof_advisory.py).
+  - The tag goes on the head itself. The pull request holds its CodeQL analysis, and
+    [`code-scanning-clean.py`](../../scripts/code-scanning-clean.py) judges that one. Tested in
+    [`test_tag_on_release_head.py`](../../scripts/tests/test_tag_on_release_head.py).
   - The hook prints the pull request and head it used.
   - The rule is `tag_ci` in [`scripts/tag-push-proof.py`](../../scripts/tag-push-proof.py),
     tested in [`test_tag_ci_proof.py`](../../scripts/tests/test_tag_ci_proof.py) and in the
