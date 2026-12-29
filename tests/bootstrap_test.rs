@@ -437,7 +437,7 @@ fn split_keep_plan_success_with_autostop_and_split() -> Result<(), TestError> {
             "filesize:10"
         ])?,
         Some(4),
-        "the two flags together, as docs/cli-reference.md shows"
+        "the two flags together, as docs/cli-examples.md shows"
     );
     Ok(())
 }

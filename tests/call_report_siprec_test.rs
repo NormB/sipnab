@@ -3,7 +3,7 @@
 
 //! `--call-report` on a recorded call prints the SIPREC block.
 //!
-//! `docs/examples.md` recipe "See who is on a recorded call" shows `--call-report` printing who is on a
+//! `docs/recipes-collect.md` recipe "See who is on a recorded call" shows `--call-report` printing who is on a
 //! recorded call, and the 0.5.152 CHANGELOG entry says the CLI report carries
 //! it. The block was added to `--report` only: `--call-report` printed it in
 //! its JSON form and left it out of the text and Markdown forms.

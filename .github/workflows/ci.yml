@@ -189,7 +189,7 @@ jobs:
 
       # The client programs the reference pages quote, each language held to
       # a bar. tests/client_snippets_test.rs holds every Go, JavaScript,
-      # Python and TypeScript fence in docs/rest-api.md,
+      # Python and TypeScript fence in the docs/api-routes-*.md pages,
       # docs/prometheus-metrics.md and docs/mcp-deploy.md, and the Go, Rust
       # and TypeScript ones on website/content/docs/api-clients.md, to a
       # region of one of these programs; this is where the programs themselves

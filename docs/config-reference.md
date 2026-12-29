@@ -180,7 +180,7 @@ Packet capture defaults.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `device` | string | -- | Default network interface. `--device` overrides it |
-| `node_name` | string | hostname | Name this box reports as, in the `capture_identity.node` field of MCP answers such as `list_dialogs`, `get_dialog`, `triage_call` and `capture_status` ([MCP across an estate](mcp-estate.md) lists them), and of the REST answers about the loaded capture, such as `GET /v1/dialogs` and `GET /v1/stats` ([the REST reference](rest-api.md#which-capture-these-counts-came-from) lists them). Lets an agent querying several servers tell WHICH one saw a given fact. `--node-name` overrides it, so a deployed config can name the box while a one-off command relabels it. The default puts the hostname on the wire. Clipped to 64 characters. sipnab refuses an empty value (exit 1) |
+| `node_name` | string | hostname | Name this box reports as, in the `capture_identity.node` field of MCP answers such as `list_dialogs`, `get_dialog`, `triage_call` and `capture_status` ([MCP across an estate](mcp-estate.md) lists them), and of the REST answers about the loaded capture, such as `GET /v1/dialogs` and `GET /v1/stats` ([the REST reference](api-routes-counts.md#which-capture-these-counts-came-from) lists them). Lets an agent querying several servers tell WHICH one saw a given fact. `--node-name` overrides it, so a deployed config can name the box while a one-off command relabels it. The default puts the hostname on the wire. Clipped to 64 characters. sipnab refuses an empty value (exit 1) |
 | `portrange` | string | `"5060-5061"` | SIP **signaling** port range; media is never gated by it. sipnab skips any SIP message with both ports outside the range, and a skipped message reaches no count, no dialog and no output — so this key decides how much of a capture you analyze at all. Widen it (`"1-65535"`) unless you know every port in play. `--portrange` overrides it |
 | `ws_ports` | string | unset: ports 80, 443, 8080 and 8443 | Ports carrying SIP-over-WebSocket ([RFC 7118](https://www.rfc-editor.org/rfc/rfc7118.html)), as one inclusive `"START-END"` range in the same grammar as `portrange`. Kamailio, OpenSIPS and Janus each default to WSS on a port outside the shipped set, and behind a reverse proxy sipnab sees whichever port the proxy forwards to; set the range to cover those ports, or sipnab does not see the WebRTC signaling leg. A range **replaces** the shipped set, exactly as `portrange` replaces the default signaling ports. sipnab counts the SIP-over-WebSocket it declines to unwrap and names the ports it arrived on. `--ws-portrange` overrides it |
 | `snaplen` | integer | `65535` | Snapshot length in bytes. sipnab refuses `0`, which keeps no byte of any packet, as `--snaplen` does. `--capture-profile` overrides it; `--snaplen` overrides it |
@@ -355,8 +355,8 @@ rule inherits when it does not set its own.
 | `sign_key` | string | -- | The `sign_key` of every encrypting or `sign_only` `[[vcon.rule]]` that sets none. A rule's own value overrides it |
 | `sign_cert` | string | -- | The `sign_cert` of every encrypting `[[vcon.rule]]` that sets none. A rule's own value overrides it |
 | `compress` | string | `none` | The `compress` of every encrypting `[[vcon.rule]]` that sets none: `none` or `gzip`. A rule's own value overrides it |
-| `uuid_domain` | string | -- | A fully qualified host name, such as `pbx.example.com`. When set, every container uuid this process writes, through every door, follows the layout of [draft-ietf-vcon-vcon-core-05 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2): the last 62 bits are the high 62 bits of SHA-1 over the name. sipnab hashes the name in lower case without a trailing dot. Unset, sipnab keys the uuid on the node, the dialog and the capture. sipnab refuses at startup a value that is not a host name of two or more labels (exit 1). See [The uuid under a domain](vcon.md#the-uuid-under-a-domain) |
-| `syntax` | string | `0.5.0` | The vCon syntax every container this process writes follows, through every door. `0.5.0` is draft-ietf-vcon-vcon-core-05. `0.4.0` is draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it, for a store that refuses `0.5.0`. **`0.4.0` is a deprecated value**: sipnab logs one warning at startup when it finds it, and a later release removes it. vcon.store needed `0.4.0` on 2026-12-16; vcon-server and a conserver did not. sipnab refuses any other value at startup (exit 1). The readers take both versions either way. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) |
+| `uuid_domain` | string | -- | A fully qualified host name, such as `pbx.example.com`. When set, every container uuid this process writes, through every door, follows the layout of [draft-ietf-vcon-vcon-core-05 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2): the last 62 bits are the high 62 bits of SHA-1 over the name. sipnab hashes the name in lower case without a trailing dot. Unset, sipnab keys the uuid on the node, the dialog and the capture. sipnab refuses at startup a value that is not a host name of two or more labels (exit 1). See [The uuid under a domain](vcon-rules.md#the-uuid-under-a-domain) |
+| `syntax` | string | `0.5.0` | The vCon syntax every container this process writes follows, through every door. `0.5.0` is draft-ietf-vcon-vcon-core-05. `0.4.0` is draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it, for a store that refuses `0.5.0`. **`0.4.0` is a deprecated value**: sipnab logs one warning at startup when it finds it, and a later release removes it. vcon.store needed `0.4.0` on 2026-12-16; vcon-server and a conserver did not. sipnab refuses any other value at startup (exit 1). The readers take both versions either way. See [Write the previous syntax for a store that needs it](vcon-deliver.md#write-the-previous-syntax-for-a-store-that-needs-it) |
 
 ### [[vcon.rule]]
 
@@ -367,7 +367,7 @@ and what they carry.
 - An unknown key in a rule stops the run with exit `1`. The message names the
   key and lists the keys a rule accepts.
 - sipnab writes a call matching several once per rule.
-- See [Write calls by rule](vcon.md#write-calls-by-rule).
+- See [Write calls by rule](vcon-rules.md#write-calls-by-rule).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -376,25 +376,25 @@ and what they carry.
 | `dir` | string | -- | The directory the rule writes to. Required |
 | `audio` | string | `omit` | `inline` carries the retained audio inside each container; `url` writes it to a file beside the container and names it by URL (see `audio_url_base`); both turn audio retention on for the run. `omit` carries none |
 | `audio_url_base` | string | -- | For `audio = "url"`: the HTTPS base URL your storage serves the rule's audio files from. sipnab writes each file beside its container and names `<base>/<file>` in it |
-| `audio_format` | string | `wav` | The format of the audio an `inline` or `url` rule carries. `wav`: `audio/x-wav`. `opus`: Ogg Opus, `audio/ogg`, at 24 kbit/s per channel; needs a build with the `opus` feature. sipnab refuses any other value, and the key on an `omit` rule, at startup. See [Audio as Ogg Opus](vcon.md#audio-as-ogg-opus) |
+| `audio_format` | string | `wav` | The format of the audio an `inline` or `url` rule carries. `wav`: `audio/x-wav`. `opus`: Ogg Opus, `audio/ogg`, at 24 kbit/s per channel; needs a build with the `opus` feature. sipnab refuses any other value, and the key on an `omit` rule, at startup. See [Audio as Ogg Opus](vcon-rules.md#audio-as-ogg-opus) |
 | `max_inline_media_mib` | integer | `--vcon-max-inline-media` | The largest audio this rule's containers inline, in MiB; sipnab writes a call above it without its audio, saying so |
-| `live_audio` | boolean | `false` | Serve each matching call's audio while it is in progress on the REST API's `/v1/calls/{call_id}/audio` WebSocket, and list the calls at `/v1/calls/live`. Turns audio retention on. See [Hear a call while it is in progress](vcon.md#hear-a-call-while-it-is-in-progress) |
-| `live_rtp` | string | -- | A UDP `host:port`. Send each matching call's audio there while it is in progress, as RTP with an L16 payload at 16 kHz mono, one stream per leg, with JSON `start` and `stop` messages per call. Loopback only, unless the rule sets `live_rtp_allow_remote = true`; sipnab refuses another address, and one that does not resolve, at startup. Turns audio retention on. See [Send a call's audio as RTP](vcon.md#send-a-calls-audio-as-rtp) |
+| `live_audio` | boolean | `false` | Serve each matching call's audio while it is in progress on the REST API's `/v1/calls/{call_id}/audio` WebSocket, and list the calls at `/v1/calls/live`. Turns audio retention on. See [Hear a call while it is in progress](vcon-rules.md#hear-a-call-while-it-is-in-progress) |
+| `live_rtp` | string | -- | A UDP `host:port`. Send each matching call's audio there while it is in progress, as RTP with an L16 payload at 16 kHz mono, one stream per leg, with JSON `start` and `stop` messages per call. Loopback only, unless the rule sets `live_rtp_allow_remote = true`; sipnab refuses another address, and one that does not resolve, at startup. Turns audio retention on. See [Send a call's audio as RTP](vcon-rules.md#send-a-calls-audio-as-rtp) |
 | `live_rtp_allow_remote` | boolean | `false` | Let `live_rtp` name an address other than loopback. RTP has no encryption or authentication, so anyone on the path can hear the call |
-| `live` | boolean | `false` | On a live capture, write each matching call's container as the call starts and rewrite it in place, with `updated_at`, each time the call changes. No effect with `-I`. See [Follow a call while it is in progress](vcon.md#follow-a-call-while-it-is-in-progress) |
-| `encrypt_to` | string or array | -- | A PEM certificate, or a list of them, whose RSA or EC P-256 keys the rule encrypts its containers to: one container with one recipient entry per certificate. An RSA key takes `RSA-OAEP`, the algorithm core-05 recommends; an EC P-256 key takes `ECDH-ES+A256KW` and logs a startup warning. Set, the rule writes only the encrypted form of draft-ietf-vcon-vcon-core-05 section 6.3. Needs `sign_key` and `sign_cert`. sipnab refuses an empty list. See [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes) |
-| `sign_key` | string | -- | The PEM RSA, EC P-256 or ML-DSA private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256`, and an ML-DSA key (from 0.6.0 on) signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which are post-quantum; both log a startup warning. See [Which key to choose](vcon.md#which-key-to-choose) |
+| `live` | boolean | `false` | On a live capture, write each matching call's container as the call starts and rewrite it in place, with `updated_at`, each time the call changes. No effect with `-I`. See [Follow a call while it is in progress](vcon-rules.md#follow-a-call-while-it-is-in-progress) |
+| `encrypt_to` | string or array | -- | A PEM certificate, or a list of them, whose RSA or EC P-256 keys the rule encrypts its containers to: one container with one recipient entry per certificate. An RSA key takes `RSA-OAEP`, the algorithm core-05 recommends; an EC P-256 key takes `ECDH-ES+A256KW` and logs a startup warning. Set, the rule writes only the encrypted form of draft-ietf-vcon-vcon-core-05 section 6.3. Needs `sign_key` and `sign_cert`. sipnab refuses an empty list. See [Encrypt what a rule writes](vcon-sign-encrypt.md#encrypt-what-a-rule-writes) |
+| `sign_key` | string | -- | The PEM RSA, EC P-256 or ML-DSA private key an encrypting or `sign_only` rule signs with, readable by its owner only. An RSA key of 2048 to 8192 bits signs `RS256`, the algorithm core-05 recommends; an EC P-256 key signs `ES256`, and an ML-DSA key (from 0.6.0 on) signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which are post-quantum; both log a startup warning. See [Which key to choose](vcon-sign-encrypt.md#which-key-to-choose) |
 | `sign_cert` | string | -- | The PEM certificate chain of `sign_key`, leaf first, carried in each signature's `x5c` |
-| `sign_cert_url` | string | -- | An `https://` URL that serves the PEM chain of `sign_cert`. sipnab writes it as each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2), beside the `x5c`. Refused when it is not `https://`, and on a rule that does not sign. See [Name the chain by URL](vcon.md#name-the-chain-by-url) |
-| `sign_only` | boolean | `false` | `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section 6.2 alone, signed with `sign_key` and `sign_cert`, with no encryption. The rule takes `sign_key`, `sign_cert` and `compress` from `[vcon]`, and not `[vcon] encrypt_to`. Refused beside the rule's own `encrypt_to`, and without a signing key. See [Sign without encrypting](vcon.md#sign-without-encrypting) |
-| `compress` | string | `none` | For an encrypting or `sign_only` rule: `gzip` signs the gzip ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html)) of the vCon instead of the vCon, as draft-ietf-vcon-vcon-core-05 section 6.2 allows, and the encrypted form names `cty: "application/vcon+gzip"`; `none` signs the vCon as it is. Refused on a rule without `encrypt_to`. See [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes) |
-| `sealed_updates` | string | `new-uuid` | What an encrypting rule writes when a call it already wrote changes. `new-uuid`: a new instance with a new uuid whose `amended_from` names the prior one (draft-ietf-vcon-vcon-core-05 section 4.1.9). `same-uuid`: rewrite the file under the same uuid, with a startup warning. `final-only`: write once, when the call ends. sipnab refuses any other value at startup. No effect without `encrypt_to`. See [When an encrypted call changes](vcon.md#when-an-encrypted-call-changes) |
-| `sip_messages` | boolean | `false` | Attach the initial INVITE and its final response in wire format, as `sip-invite` and `sip-response`, and each one's SDP as `sip-sdp`. The rule's inline budget covers them. `--redact` removes them. See [The INVITE and the final response](vcon.md#the-invite-and-the-final-response) |
-| `dtmf_events` | boolean | `false` | Write each DTMF key press as `keydown` and `keyup` Event Objects, with the digit, in the container's `events`, from INFO `application/dtmf-relay` and [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) telephone events. Turns telephone-event decoding on for the run, as `--telephone-event` does. `--redact` removes the events. See [What the Dialog Object says about the call](vcon.md#what-the-dialog-object-says-about-the-call) |
-| `campaign_header` | string | -- | The SIP header whose value becomes the signaling Dialog Object's `campaign`, from the first message that carries it. See [Contact-center labels](vcon.md#contact-center-labels) |
+| `sign_cert_url` | string | -- | An `https://` URL that serves the PEM chain of `sign_cert`. sipnab writes it as each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2), beside the `x5c`. Refused when it is not `https://`, and on a rule that does not sign. See [Name the chain by URL](vcon-sign-encrypt.md#name-the-chain-by-url) |
+| `sign_only` | boolean | `false` | `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section 6.2 alone, signed with `sign_key` and `sign_cert`, with no encryption. The rule takes `sign_key`, `sign_cert` and `compress` from `[vcon]`, and not `[vcon] encrypt_to`. Refused beside the rule's own `encrypt_to`, and without a signing key. See [Sign without encrypting](vcon-sign-encrypt.md#sign-without-encrypting) |
+| `compress` | string | `none` | For an encrypting or `sign_only` rule: `gzip` signs the gzip ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html)) of the vCon instead of the vCon, as draft-ietf-vcon-vcon-core-05 section 6.2 allows, and the encrypted form names `cty: "application/vcon+gzip"`; `none` signs the vCon as it is. Refused on a rule without `encrypt_to`. See [Encrypt what a rule writes](vcon-sign-encrypt.md#encrypt-what-a-rule-writes) |
+| `sealed_updates` | string | `new-uuid` | What an encrypting rule writes when a call it already wrote changes. `new-uuid`: a new instance with a new uuid whose `amended_from` names the prior one (draft-ietf-vcon-vcon-core-05 section 4.1.9). `same-uuid`: rewrite the file under the same uuid, with a startup warning. `final-only`: write once, when the call ends. sipnab refuses any other value at startup. No effect without `encrypt_to`. See [When an encrypted call changes](vcon-sign-encrypt.md#when-an-encrypted-call-changes) |
+| `sip_messages` | boolean | `false` | Attach the initial INVITE and its final response in wire format, as `sip-invite` and `sip-response`, and each one's SDP as `sip-sdp`. The rule's inline budget covers them. `--redact` removes them. See [The INVITE and the final response](vcon-read.md#the-invite-and-the-final-response) |
+| `dtmf_events` | boolean | `false` | Write each DTMF key press as `keydown` and `keyup` Event Objects, with the digit, in the container's `events`, from INFO `application/dtmf-relay` and [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) telephone events. Turns telephone-event decoding on for the run, as `--telephone-event` does. `--redact` removes the events. See [What the Dialog Object says about the call](vcon-read.md#what-the-dialog-object-says-about-the-call) |
+| `campaign_header` | string | -- | The SIP header whose value becomes the signaling Dialog Object's `campaign`, from the first message that carries it. See [Contact-center labels](vcon-read.md#contact-center-labels) |
 | `skill_header` | string | -- | The SIP header whose value becomes `skill`, such as `X-Queue` |
 | `interaction_id_header` | string | -- | The SIP header whose value becomes `interaction_id` |
-| `grouping` | string | `leg` | `leg`: one container per dialog, each naming the call's other legs. `call`: one container per call, holding every leg the rule selects and the ties between them. See [Calls through a PBX or a B2BUA](vcon.md#calls-through-a-pbx-or-a-b2bua) |
+| `grouping` | string | `leg` | `leg`: one container per dialog, each naming the call's other legs. `call`: one container per call, holding every leg the rule selects and the ties between them. See [Calls through a PBX or a B2BUA](vcon-rules.md#calls-through-a-pbx-or-a-b2bua) |
 
 ```toml
 [[vcon.rule]]
@@ -415,10 +415,10 @@ Enrichment services.
 - It appends the Analysis Objects of its answer.
 
 <!-- The link text repeats the heading it links to, whose wording the anchor
-fixes. See the comment above that heading in vcon.md. -->
+fixes. See the comment above that heading in vcon-rules.md. -->
 <!-- vale Google.Passive = NO -->
 
-See [Enrich a call before it is written](vcon.md#enrich-a-call-before-it-is-written).
+See [Enrich a call before it is written](vcon-rules.md#enrich-a-call-before-it-is-written).
 
 <!-- vale Google.Passive = YES -->
 
@@ -1025,7 +1025,7 @@ bind).
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `allowed_hosts` | list of strings | `[]` | Extra `Host` values to serve, such as a reverse proxy's public name. `name:port` accepts that port only. `"*"` turns the check off. `--api-allowed-host` replaces the list |
-| `console` | boolean | `false` | Serve the web console at `/console/` on the REST API listener: a read-only page that calls `/v1/` with the bearer token you paste into it. `true` means: serve the console whenever `--api` starts the API. A run with no `--api` does not use the key and says nothing about it, as with the other `[api]` keys, so one file can serve runs with and without the API. See [Web console](rest-api.md#web-console). `--api-console` overrides it |
+| `console` | boolean | `false` | Serve the web console at `/console/` on the REST API listener: a read-only page that calls `/v1/` with the bearer token you paste into it. `true` means: serve the console whenever `--api` starts the API. A run with no `--api` does not use the key and says nothing about it, as with the other `[api]` keys, so one file can serve runs with and without the API. See [Web console](web-console.md). `--api-console` overrides it |
 | `tls_cert` | string | -- | PEM certificate chain the REST API serves HTTPS with, the server's certificate first. Needs `tls_key`. Used only when `--api` starts the API. See [API TLS](rest-api.md#api-tls). An empty string fails validation and names the key. `--api-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--api-tls-key` overrides it |
 | `tls_client_ca` | string | -- | CA certificates (PEM) a client certificate must chain to: the REST API then asks each client for a certificate (mutual TLS). The bearer token is still checked. Needs `tls_cert` and `tls_key`. sipnab refuses a file any user can write. See [Require client certificates](mtls.md). An empty string fails validation and names the key. `--api-tls-client-ca` overrides it |
@@ -1061,7 +1061,7 @@ profile = "cnsa2"
 
 From 0.6.0 on: the signature algorithms that count, for the vCons sipnab reads
 and signs and the SCITT statements it signs
-([Which signature algorithms count](vcon.md#which-signature-algorithms-count)).
+([Which signature algorithms count](vcon-sign-encrypt.md#which-signature-algorithms-count)).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -1166,7 +1166,7 @@ allow = ["198.51.100.10", "198.51.100.11"]
 ### `[vcon_forward]`
 
 The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
-[Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store)).
+[Deliver the spool to a store](vcon-deliver.md#deliver-the-spool-to-a-store)).
 
 - The spool and `--vcon-forward-once` stay on the command line.
 - The credential's value has no key.
@@ -1218,7 +1218,7 @@ interval = 10
 
 The vCon fetcher's settings (`sipnab --vcon-fetch <UUID>`, which takes one or
 more uuids, see
-[Fetch a stored vCon](vcon.md#fetch-a-stored-vcon)).
+[Fetch a stored vCon](vcon-deliver.md#fetch-a-stored-vcon)).
 
 - The uuids, `--vcon-fetch-out` and `--vcon-fetch-overwrite` stay on the
   command line.
@@ -1229,7 +1229,7 @@ more uuids, see
 - A server opted in with `--mcp-allow-vcon-fetch` or `--api-allow-vcon-fetch`
   reads the same store with these keys alone, for the MCP `fetch_vcon` tool
   and `GET /v1/vcon/fetch/:uuid`
-  ([Fetch from an agent or a REST client](vcon.md#fetch-from-an-agent-or-a-rest-client)).
+  ([Fetch from an agent or a REST client](vcon-deliver.md#fetch-from-an-agent-or-a-rest-client)).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -1259,7 +1259,7 @@ timeout = 60
 ### `[vcon_input]`
 
 How the vCon readers open a signed or encrypted container (see
-[A signed, encrypted or compressed container](vcon.md#a-signed-encrypted-or-compressed-container)).
+[A signed, encrypted or compressed container](vcon-analyze.md#a-signed-encrypted-or-compressed-container)).
 
 - The readers are `-I`, the MCP `analyze_vcon` and `validate_vcon` tools, and
   `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`.
@@ -1379,7 +1379,7 @@ error 30)`. See [Keep crash reports](run-as-a-service.md#keep-crash-reports).
 
 Makes the run a fleet member, which reports its heartbeat, and the calls
 `call_push` selects, to a fleet center
-(`sipnab fleet serve`). [Make an instance a fleet member](fleet.md#make-an-instance-a-fleet-member)
+(`sipnab fleet serve`). [Make an instance a fleet member](fleet-center.md#step-3-make-an-instance-a-fleet-member)
 is the how-to. Unset `report_url`, the run reports nothing.
 
 | Key | Type | Default | Description |
@@ -1393,17 +1393,17 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `spool_dir` | string | -- | Where heartbeats wait until the center takes them. Flag: `--fleet-spool-dir` |
 | `heartbeat_secs` | integer | `30` (`DEFAULT_HEARTBEAT_SECS`) | Seconds between heartbeats, 1 to 3600. The center reports the member silent after `--silent-after-missed` of these |
 | `spool_max_files` | integer | `2880` | The most files, heartbeats and deliveries of call records, the spool keeps while the center is away, at least 1; the oldest go first |
-| `call_push` | string | `exceptions` with a `spool_key_file`, else `none` | Which ended calls the member pushes to the center: `exceptions` (a call that failed, lost quality or raised a finding), `all` or `none`. `exceptions` and `all` need `spool_key_file`. See [Push call records to the center](fleet.md#push-call-records-to-the-center) |
+| `call_push` | string | `exceptions` with a `spool_key_file`, else `none` | Which ended calls the member pushes to the center: `exceptions` (a call that failed, lost quality or raised a finding), `all` or `none`. `exceptions` and `all` need `spool_key_file`. See [Push call records to the center](fleet-calls.md#push-call-records-to-the-center) |
 | `exception_max_per_sec` | integer | `10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`) | The most exception records pushed a second, 1 to 10000 (`MAX_EXCEPTION_MAX_PER_SEC`). The member counts what the cap refused |
 | `spool_key_file` | string | -- | The key that seals call records while they wait in the spool, in a file only this user can read. Create it with `sipnab fleet keygen --out FILE` |
-| `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) |
+| `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet-traffic.md) |
 | `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
 | `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
-| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT`, sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT`, sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet-calls.md#drill-into-a-call-the-center-does-not-hold) |
 | `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
 | `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
 | `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |
-| `answer_asks` | boolean | `false` | Check in at the center for relayed drill-down asks and answer them on this member's own connection, so a center that cannot reach this member can still ask it. Needs `report_url`. Whoever holds a `full` token at the center then reads this member's recent calls. From 0.5.303. See [Ask a member the center cannot reach](fleet.md#ask-a-member-the-center-cannot-reach) |
+| `answer_asks` | boolean | `false` | Check in at the center for relayed drill-down asks and answer them on this member's own connection, so a center that cannot reach this member can still ask it. Needs `report_url`. Whoever holds a `full` token at the center then reads this member's recent calls. From 0.5.303. See [Ask a member the center cannot reach](fleet-calls.md#ask-a-member-the-center-cannot-reach) |
 
 ```toml
 [fleet]

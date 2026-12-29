@@ -118,7 +118,7 @@ fn fail2ban_filters_extract_only_the_real_source() -> Result<(), TestError> {
     let (jail, alert) = lines_of_a_run()?;
 
     let shipped = patterns(include_str!("../contrib/fail2ban/sipnab-scanner.conf"));
-    let documented = patterns(include_str!("../docs/examples.md"));
+    let documented = patterns(include_str!("../docs/recipes-security.md"));
     assert_eq!(shipped.len(), 2, "the shipped filter: {shipped:?}");
     assert_eq!(documented, shipped, "the page shows the shipped patterns");
     let in_journal = format!(" voip-gw sipnab[7]: {jail}");

@@ -2749,7 +2749,7 @@ Each row is a dialog summary: the compact projection.
   `latest_message_at`, `earliest_message_at`, `timing`, `frame`.
 - It adds `final_status_code` and `input_origin` where sipnab knows them.
 - The full aggregated dialog document is what `get_dialog_report` returns.
-  (The [REST API](@/docs/api.md#get-v1-dialogs-call-id-report) returns the same
+  (The [REST API](@/docs/api-routes-calls.md#get-v1-dialogs-call-id-report) returns the same
   shape.)
 
 **`from_user` and `to_user` arrive fenced.**

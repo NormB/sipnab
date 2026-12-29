@@ -187,7 +187,7 @@ These parts stay classical under the `hybrid` profile:
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |
 | SRTP (SDES keys from SDP, DTLS-SRTP keys from a keylog) | Symmetric decryption of other systems' media. Those keys are as safe as the SIP-TLS or DTLS hop that carried them, which sipnab does not control. |
 | vCon encryption: JWE RSA-OAEP and ECDH-ES | The vCon draft names these algorithms, and no final standard says how JOSE uses ML-KEM (FIPS 203). An encrypted vCon wraps its content key with RSA-OAEP or ECDH-ES, so it is exposed to "harvest now, decrypt later". sipnab makes no format of its own: a change waits for that standard. |
-| vCon and SCITT signatures with an RSA or EC key: RS256 and ES256 | The vCon draft recommends RS256. With an ML-DSA key (FIPS 204) sipnab signs and verifies ML-DSA-44, ML-DSA-65 and ML-DSA-87 instead, and `[signatures] algorithms` refuses the classical ones ([Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)). |
+| vCon and SCITT signatures with an RSA or EC key: RS256 and ES256 | The vCon draft recommends RS256. With an ML-DSA key (FIPS 204) sipnab signs and verifies ML-DSA-44, ML-DSA-65 and ML-DSA-87 instead, and `[signatures] algorithms` refuses the classical ones ([Which signature algorithms count](docs/vcon-sign-encrypt.md#which-signature-algorithms-count)). |
 | HEP authentication and API tokens: HMAC-SHA256 | Symmetric. No known quantum attack makes a key of 256 bits too short. |
 
 ## Secrets and credentials
@@ -271,10 +271,6 @@ OpenVEX form.
 
 - It lists each advisory the dependency scanners report and the project
   accepts, with the reason: `not_affected`, or `affected` with what to do.
-- RUSTSEC-2023-0071 (the `rsa` crate) affects releases through 0.5.247, at
-  low risk; [the vCon guide](docs/vcon.md) says what to do on those. Later
-  releases use `rsa` 0.10.0 or later, which fixes it, so the document no longer lists
-  it.
 - [`deny.toml`](deny.toml) and [`osv-scanner.toml`](osv-scanner.toml)
   configure the same exceptions with the same reasons.
 - A test holds all three to one list.

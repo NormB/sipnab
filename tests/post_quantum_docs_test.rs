@@ -340,7 +340,8 @@ fn provider_users() -> Result<BTreeSet<String>, TestError> {
 
 #[test]
 fn the_home_page_leads_with_post_quantum_tls_and_the_readme_carries_it() -> Result<(), TestError> {
-    let found = home_findings(&read("website/templates/index.html")?, &read("README.md")?);
+    let home = read("website/templates/index.html")? + &read("website/templates/tour.html")?;
+    let found = home_findings(&home, &read("README.md")?);
     assert!(
         found.is_empty(),
         "the home page and the README disagree: {found:#?}"

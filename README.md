@@ -122,6 +122,8 @@ sipnab -N -I sip-problem-call.pcap --call-report 'busy-3a2b1c@192.0.2.30' --no-c
 
 Next:
 
+- [Getting started](docs/get-started.md) explains these steps one by one, and
+  [What do you want to do?](docs/tasks.md) leads to the other jobs.
 - [Triage a capture from the command line](docs/first-cli-triage.md) walks
   through these commands with their output.
 - [Your first analysis in the TUI](docs/tui-walkthrough.md) does the same
@@ -245,7 +247,7 @@ Every tool the server offers costs the agent context before it asks anything.
 Add `--api-console` to the REST API command, and sipnab serves a read-only
 web console at `https://127.0.0.1:8080/console/`. Paste the API key into the
 page to list the dialogs and open one. See
-[Web console](docs/rest-api.md#web-console).
+[Web console](docs/web-console.md).
 
 Next:
 
@@ -508,7 +510,7 @@ Audio playback in the TUI also needs `libasound` (ALSA).
 | `opus` | Ogg Opus recordings in vCon containers. Compiles libopus from source, so building it needs `cmake` and a C compiler | no |
 | `archive` | Password-protected ZIP and 7z input | no |
 | `g729` | G.729 decoding in audio exports, once `sipnab g729 install` has installed the codebook tables on the host ([G.729 decoding](docs/g729.md)) | no |
-| `fleet-store` | Call history at a fleet center: sealed Parquet files and `GET /v1/fleet/calls` ([Keep call history at the center](docs/fleet.md#keep-call-history-at-the-center)). Not in the static musl builds | no |
+| `fleet-store` | Call history at a fleet center: sealed Parquet files and `GET /v1/fleet/calls` ([Keep call history at the center](docs/fleet-history.md#keep-call-history-at-the-center)). Not in the static musl builds | no |
 | `bpf` | eBPF TLS capture (`--uprobe-backend bpf`). Needs a nightly toolchain and `bpf-linker` to build, and a kernel with BTF to run. Outside `full` | no |
 | `wasm` | WebAssembly build for in-browser pcap analysis | no |
 | `full` | `native`, `tui`, `audio`, `metrics`, `tls`, `hep`, `api`, `mcp`, `mcp-http`, `plugins`, `vcon`, `opus`, `archive`, `g729`, `fleet-store` | no |
@@ -589,6 +591,7 @@ do. Here are the ones most people need:
 | When you want to | Read |
 |---|---|
 | Find out why calls fail, drop, or carry one-way audio | [Troubleshooting](docs/troubleshooting.md) |
+| Find out why sipnab shows no calls or does not start | [Fix a problem with sipnab](docs/troubleshoot-sipnab.md) |
 | Copy a recipe for a common task | [Examples and recipes](docs/examples.md) |
 | Narrow to the calls that matter | [Filter DSL](docs/filter-dsl.md) |
 | Look up a flag | [CLI reference](docs/cli-reference.md) |

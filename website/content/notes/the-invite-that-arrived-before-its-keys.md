@@ -166,7 +166,7 @@ also captures the network. sipnab then reports, per call:
 - messages present in both with different SDP.
 
 This needs sipnab 0.5.121 or later. See
-[cookbook recipe "Take signaling from HEP and media off the wire, in one process"](@/docs/cookbook.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process).
+[cookbook recipe "Take signaling from HEP and media off the wire, in one process"](@/docs/recipes-collect.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process).
 
 ## Terms used here
 
@@ -195,7 +195,7 @@ This needs sipnab 0.5.121 or later. See
 - [Capture SIP over TLS: When the keys arrive after the call starts](@/docs/tls-capture.md#when-the-keys-arrive-after-the-call-starts)
 - [Capture SIP over TLS: The endpoint writes a key log](@/docs/tls-capture.md#the-endpoint-writes-a-key-log)
 - [Capture SIP over TLS: Lift keys from a daemon you cannot restart](@/docs/tls-capture.md#lift-keys-from-a-daemon-you-cannot-restart)
-- [Cookbook: 7e. Decrypt traffic from a daemon you cannot restart](@/docs/cookbook.md#decrypt-traffic-from-a-daemon-you-cannot-restart)
-- [Cookbook: 7f. Decrypt without writing the keys to disk](@/docs/cookbook.md#decrypt-without-writing-the-keys-to-disk)
-- [Troubleshooting: Encrypted SIP that does not decrypt](@/docs/troubleshooting.md#encrypted-sip-that-does-not-decrypt)
+- [Decrypt traffic from a daemon you cannot restart](@/docs/recipes-tls.md#decrypt-traffic-from-a-daemon-you-cannot-restart)
+- [Decrypt without writing the keys to disk](@/docs/recipes-tls.md#decrypt-without-writing-the-keys-to-disk)
+- [Troubleshooting: Encrypted SIP that does not decrypt](@/docs/troubleshoot-sipnab.md#encrypted-sip-that-does-not-decrypt)
 - [CLI reference: TLS / decryption](@/docs/cli.md#tls-decryption)

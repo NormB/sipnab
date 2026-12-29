@@ -591,8 +591,8 @@ fn docs_and_notes_pages_load_the_one_copy_button_script() -> Result<(), TestErro
         std::fs::read_to_string(repo().join(CODE_COPY)).map_err(|e| format!("{CODE_COPY}: {e}"))?;
     assert!(
         script.contains(".doc-content pre:not(.mermaid)"),
-        "{CODE_COPY} must give every code block of a docs or notes page a \
-         button, and leave diagrams alone"
+        "{CODE_COPY} must look at every code block of a docs or notes page, \
+         and leave diagrams alone"
     );
     for (name, template) in [("page.html", PAGE), ("note.html", NOTE)] {
         let markup = without_tera_comments(template);

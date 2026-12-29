@@ -78,6 +78,9 @@ use Part::{OtherSystems, Prerequisites, Purpose, Steps, Troubleshoot, Verify};
 /// Every page in `docs/`, by file stem, in sorted order.
 const PAGES: &[(&str, Kind)] = &[
     ("README", Index),
+    ("api-routes-calls", Reference),
+    ("api-routes-counts", Reference),
+    ("api-routes-server", Reference),
     ("architecture", Explanation),
     ("archives", Task),
     ("assurance-case", Explanation),
@@ -88,6 +91,8 @@ const PAGES: &[(&str, Kind)] = &[
     ("benchmarks", Explanation),
     ("call-quality", Task),
     ("capture-queries", Task),
+    ("cli-commands", Reference),
+    ("cli-examples", Collection),
     ("cli-reference", Reference),
     ("client-examples", Reference),
     ("config-reference", Reference),
@@ -102,10 +107,17 @@ const PAGES: &[(&str, Kind)] = &[
     ("filter-dsl", Reference),
     ("first-cli-triage", Task),
     ("fleet", Task),
+    ("fleet-calls", Collection),
+    ("fleet-center", Task),
+    ("fleet-history", Collection),
+    ("fleet-members", Collection),
+    ("fleet-store", Collection),
+    ("fleet-traffic", Task),
     ("follow-a-call", Task),
     ("freeswitch", Task),
     ("freeswitch-sipnab", Task),
     ("g729", Task),
+    ("get-started", Task),
     ("glossary", Reference),
     ("hep", Task),
     ("homer", Task),
@@ -143,6 +155,14 @@ const PAGES: &[(&str, Kind)] = &[
     ("prometheus-metrics", Reference),
     ("prometheus-sipnab", Task),
     ("real-world-captures", Explanation),
+    ("recipes-agents", Collection),
+    ("recipes-audio", Collection),
+    ("recipes-calls", Collection),
+    ("recipes-capture", Collection),
+    ("recipes-collect", Collection),
+    ("recipes-security", Collection),
+    ("recipes-share", Collection),
+    ("recipes-tls", Collection),
     ("recording-law", Reference),
     ("relay-engines", Task),
     ("relay-statistics", Task),
@@ -159,22 +179,30 @@ const PAGES: &[(&str, Kind)] = &[
     ("sip-parameters", Reference),
     ("sip-response-codes", Reference),
     ("stability", Task),
+    ("tasks", Collection),
     ("tfps", Task),
     ("tfps-sipnab", Task),
     ("theme-guide", Task),
     ("threat-model", Explanation),
     ("tls-capture", Task),
     ("tls-cnsa2", Task),
+    ("troubleshoot-sipnab", Collection),
     ("troubleshooting", Collection),
     ("tui-walkthrough", Task),
     ("tuning-capture", Task),
     ("uprobe-walkthrough", Task),
     ("vcon", Task),
+    ("vcon-analyze", Task),
+    ("vcon-deliver", Task),
     ("vcon-harness", Task),
+    ("vcon-read", Explanation),
+    ("vcon-rules", Task),
     ("vcon-server", Task),
     ("vcon-server-store", Task),
+    ("vcon-sign-encrypt", Task),
     ("vcon-sipnab", Task),
     ("vcon-store", Task),
+    ("web-console", Task),
 ];
 
 /// Task pages that lack a part today, with the parts each lacks, in sorted
@@ -418,6 +446,15 @@ fn added_entries(changelog: &str, cutover: (u32, u32, u32)) -> Vec<(String, Stri
         }
     }
     entries
+}
+
+/// The ids a page keeps for sections that moved to another page, each on the
+/// link to its new place: `<a id="old-anchor"></a>[Title](new.md#anchor)`.
+fn kept_anchors(md: &str) -> Vec<String> {
+    md.split("<a id=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("\"></a>").map(|(id, _)| id.to_string()))
+        .collect()
 }
 
 /// The `docs/<page>.md#<anchor>` links of a changelog entry, as (page stem,
@@ -1241,7 +1278,13 @@ mod corpus {
         let changelog = std::fs::read_to_string(repo().join("CHANGELOG.md"))?;
         let anchors = |stem: &str| -> BTreeSet<String> {
             page_text(stem)
-                .map(|text| sections(&text).iter().map(|s| slug(&s.title)).collect())
+                .map(|text| {
+                    sections(&text)
+                        .iter()
+                        .map(|s| slug(&s.title))
+                        .chain(kept_anchors(&text))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         let mut report = Vec::new();

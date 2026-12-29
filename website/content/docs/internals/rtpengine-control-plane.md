@@ -702,7 +702,7 @@ pins the three properties the per-host procedure on the user page depends on:
 - The proxy's SDP names which one.
 
 A relay's sipnab does not aggregate across nodes for relay questions: no node
-answers for another. The [fleet center](@/docs/fleet.md#run-a-fleet-center) is separate. It stores the
+answers for another. The [fleet center](@/docs/fleet-center.md) is separate. It stores the
 call records each member sends it, and asks no relay.
 
 The longer-term goal that relay attribution serves, a call assembled across

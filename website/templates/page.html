@@ -74,6 +74,21 @@
       {% endif %}
     </header>
 
+    {# The finder of the two pages that a reader searches rather than reads.
+       Hidden until js/page-finder.js has built its index from the page, so
+       without a script nothing dead is on the screen. Not indexed: it would be
+       part of the text of the page in the search of the docs. #}
+    {% if page.path == "/docs/errors/" or page.path == "/docs/cli/" %}
+    {% set finds_messages = page.path == "/docs/errors/" %}
+    <form class="page-finder" data-finder="{% if finds_messages %}messages{% else %}options{% endif %}" role="search" aria-label="{% if finds_messages %}Find an error message{% else %}Find an option{% endif %}" data-pagefind-ignore hidden>
+      <label for="page-finder-input">{% if finds_messages %}Paste the message that sipnab printed{% else %}What should sipnab do, or which option do you look for?{% endif %}</label>
+      <input id="page-finder-input" type="search" autocomplete="off" spellcheck="false" placeholder="{% if finds_messages %}Permission denied on &#39;eth0&#39;{% else %}save packets to a file{% endif %}">
+      <p class="page-finder-note">What you type stays in your browser.</p>
+      <p class="page-finder-status" role="status"></p>
+      <ol></ol>
+    </form>
+    {% endif %}
+
     {% if page.toc | length > 0 %}
     <details class="doc-toc-mobile">
       <summary>On this page</summary>
@@ -86,7 +101,14 @@
     {% endif %}
 
     <div class="doc-body">
+      {# Each row of an option table gets an id made of its option, such as
+         `opt-output`, so that a link can lead to one option. The Markdown
+         stays as it is. #}
+      {% if page.path == "/docs/cli/" %}
+      {{ macros::markdown(html=page.content | regex_replace(pattern=`<tr><td>((?:<code>-[A-Za-z0-9]</code>, )?<code>--)([a-z0-9][a-z0-9-]*)`, rep=`<tr id="opt-$2"><td>$1$2`)) }}
+      {% else %}
       {{ macros::markdown(html=page.content) }}
+      {% endif %}
     </div>
 
     {# Prev/Next nav. data-pagefind-ignore: these two links carry the
@@ -123,6 +145,9 @@
    tests/site_accessibility_test.rs holds both templates to the file. #}
 <script src="{{ get_url(path='js/code-copy.js', cachebust=true) }}" defer></script>
 <script src="{{ get_url(path='js/table-scroll.js', cachebust=true) }}" defer></script>
+{% if page.path == "/docs/errors/" or page.path == "/docs/cli/" %}
+<script src="{{ get_url(path='js/page-finder.js', cachebust=true) }}" defer></script>
+{% endif %}
 
 {% if page.toc | length > 0 %}
 <script>

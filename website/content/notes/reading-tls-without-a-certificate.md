@@ -267,7 +267,7 @@ Start the key source before the capture wherever possible.
 - [When the keys arrive after the call starts](@/docs/tls-capture.md#when-the-keys-arrive-after-the-call-starts)
 - [What does not work, and why](@/docs/tls-capture.md#what-does-not-work-and-why)
 - [Read TLS without keys (eBPF)](@/docs/uprobe-walkthrough.md)
-- Cookbook [7e](@/docs/cookbook.md#decrypt-traffic-from-a-daemon-you-cannot-restart),
-  [7f](@/docs/cookbook.md#decrypt-without-writing-the-keys-to-disk) and
-  [7i](@/docs/cookbook.md#one-file-taken-off-the-host-that-decrypts-itself)
+- Cookbook [Decrypt traffic from a daemon you cannot restart](@/docs/recipes-tls.md#decrypt-traffic-from-a-daemon-you-cannot-restart),
+  [Decrypt without writing the keys to disk](@/docs/recipes-tls.md#decrypt-without-writing-the-keys-to-disk) and
+  [One file, taken off the host, that decrypts itself](@/docs/recipes-tls.md#one-file-taken-off-the-host-that-decrypts-itself)
 - [CLI reference: TLS / decryption](@/docs/cli.md#tls-decryption)

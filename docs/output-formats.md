@@ -1,5 +1,11 @@
 # Output formats
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab has four output modes:
 
 - the interactive TUI (the default),
@@ -454,7 +460,7 @@ dialog table:
 
 With `--json` or `--json-pretty`, that section is one JSON object under the
 key `sipnab_vcon_containers` instead. [Read many containers at
-once](vcon.md#read-many-containers-at-once) describes every column and field.
+once](vcon-analyze.md#read-many-containers-at-once) describes every column and field.
 
 For a deep dive into a single call, named by its Call-ID:
 
@@ -476,7 +482,7 @@ serializer. It holds:
 - `hints`.
 
 One place documents it, with a full worked example, under
-[`GET /v1/dialogs/{call_id}` in the REST API reference](rest-api.md#get-v1-dialogs-call-id).
+[`GET /v1/dialogs/{call_id}` in the REST API reference](api-routes-calls.md#get-v1-dialogs-call-id).
 
 ### One object per dialog
 
@@ -813,7 +819,7 @@ moves back to it when it is the oldest. `latest_message_at` never moves back,
 3. For how long a call lasted, read `duration_sec`, or subtract
    `earliest_message_at` from `latest_message_at`.
 4. For which calls changed since your last poll, poll
-   [`GET /v1/dialogs/tail`](rest-api.md#get-v1-dialogs-tail) or the MCP
+   [`GET /v1/dialogs/tail`](api-routes-calls.md#get-v1-dialogs-tail) or the MCP
    [`tail_dialogs`](mcp-tools-signaling.md#tail_dialogs) tool. Both page on
    the store's change sequence, not on a time: see
    [Follow changes with a tail cursor](#follow-changes-with-a-tail-cursor).
@@ -1170,8 +1176,8 @@ OBSERVER:
 - it states in two places what the capture missed.
 
 `--export-vcon` writes the container unsigned. A `[[vcon.rule]]` can sign it,
-with or without encryption. See [Sign without encrypting](vcon.md#sign-without-encrypting)
-and [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes).
+with or without encryption. See [Sign without encrypting](vcon-sign-encrypt.md#sign-without-encrypting)
+and [Encrypt what a rule writes](vcon-sign-encrypt.md#encrypt-what-a-rule-writes).
 
 It needs the non-default `vcon` feature, which `full` includes. A build
 without it exits with code 2:
@@ -1180,14 +1186,70 @@ without it exits with code 2:
 --export-vcon needs the 'vcon' Cargo feature, which this build does not carry. Rebuild with --features vcon (or --features full); `sipnab --version` lists the features a binary was built with
 ```
 
-The [vCon page](vcon.md) covers what a consumer may and may not conclude from
+The [vCon page](vcon-read.md) covers what a consumer may and may not conclude from
 one.
 
 ## pcap / pcapng
 
 `-O <file>` writes captured packets, and `--pcapng` selects PCAP-NG.
 `--save-calls <file>` writes only the calls a filter chose, as PCAP-NG: see
-[Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
+[Export one customer's calls as a smaller capture](recipes-share.md#export-one-customers-calls-as-a-smaller-capture).
+
+### Save only some of the packets
+
+**`-O` writes every packet sipnab reads, also when you add `--filter` or
+`--problems`.** Those options choose which calls sipnab shows. The file still
+holds all calls, so check it before you send it to anybody. From 0.6.4 on, sipnab
+says so on standard error.
+
+To save only the calls you choose, with their audio, use `--save-calls`:
+
+```bash
+sipnab -I sip-problem-call.pcap --problems --save-calls problem-calls.pcapng --no-cli-print
+```
+
+It reads a capture file, not a live capture. The table shows what the other
+options do to an `-O` file:
+
+| You add | The `-O` file holds |
+|---|---|
+| `--filter`, `--problems` or another [diagnostic alias](cli-reference.md#diagnostic-aliases) | Every packet |
+| `--calls-only`, `--only-method`, `--drop-method` | Every packet |
+| `--since`, `--until` | Every packet |
+| `--call-report` | Every packet |
+| A capture filter (BPF) as the last words, such as `host 192.0.2.50` | Only the packets that match it |
+| `-n N` | The first N packets |
+
+During a live capture, or before 0.6.4, name the addresses or ports of the call
+at the end of the command:
+
+```bash
+sipnab -N -q -I sip-problem-call.pcap -O one-host.pcap --no-cli-print host 192.0.2.50
+```
+
+Then list the calls in the new file:
+
+```bash
+sipnab -N -q -I one-host.pcap --report --no-cli-print
+```
+
+```text
+Call-ID                          From           To             State        Code   Duration   Msgs   PDD      Tags
+-------------------------------------------------------------------------------------------------------------------------
+unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+```
+
+The example reads
+[`sip-problem-call.pcap`](../tests/pcap-samples/sip-problem-call.pcap), which
+has five calls.
+
+A capture filter knows addresses and ports, not calls. Two calls between the
+same addresses both stay in the file. To choose calls by eye, open the capture in
+the terminal UI, mark them with `Space`, and press `F2`. The PCAP+RTP format
+holds their audio too. See
+[Save what you found](tui-walkthrough.md#save-what-you-found).
+
+### Decryption keys, rotation and timestamps
 
 With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 (DSBs) travel with the file for Wireshark:
@@ -1199,7 +1261,7 @@ With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 
 [Examples](examples.md) shows it. Rotation: `--split filesize:N` /
 `--split duration:N`, or SIGUSR1 on demand.
-[Record in a script](examples.md#record-in-a-script) covers a file another
+[Record in a script](recipes-capture.md#record-in-a-script) covers a file another
 program reads while it grows.
 
 pcapng timestamps are nanosecond-resolution. sipnab declares this with

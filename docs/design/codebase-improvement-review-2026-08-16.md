@@ -126,7 +126,7 @@ expanding beyond their evidence.
 
 **Priority / type / effort:** P1 / verified documentation defect / S
 
-**Evidence:** [`website/content/docs/_index.md:33`](https://github.com/NormB/sipnab/blob/main/website/content/docs/_index.md#L33)<!-- "{ title = "Drive" --> advertises `sipnab --mcp`.
+**Evidence:** [`website/content/docs/_index.md:33`](https://github.com/NormB/sipnab/blob/022a7c048af7359b2f3d0d84af364b7abb529734/website/content/docs/_index.md#L33) advertises `sipnab --mcp`.
 The canonical reference requires headless mode and demonstrates `--mcp -N`
 ([`docs/mcp.md:34-41`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/mcp.md#L34-L41)); the walkthrough explicitly says `--mcp` requires `-N`
 ([`docs/mcp-deploy.md:93-96`](https://github.com/NormB/sipnab/blob/fcbfb46924a3164e80c66fd1fe483b4e64f87c4b/docs/mcp-deploy.md#L93-L96)).
@@ -415,7 +415,7 @@ catches future accidental dependencies on `native` or another default feature.
 (`packaging/sipnab.service:1,9`). It binds REST and standalone metrics
 non-loopback without credentials (`:9`), which REST refuses
 ([`src/output/api.rs:443-465`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L443-L465); [`docs/rest-api.md:210-217`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/rest-api.md#L210-L217)) and metrics documents as
-fail-closed ([`docs/rest-api.md:454-464`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L454-L464)<!-- "### Metrics endpoints" -->). Yet [`docs/install.md:222-224`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L222-L224) promises a
+fail-closed ([`docs/rest-api.md:454-464`](https://github.com/NormB/sipnab/blob/022a7c048af7359b2f3d0d84af364b7abb529734/docs/rest-api.md#L454-L464)). Yet [`docs/install.md:222-224`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L222-L224) promises a
 packaged unit and service user.
 
 **Impact:** `systemctl start sipnab` from either native package enters failure or
@@ -476,7 +476,7 @@ either finds a Sipnab span in Tempo or explicitly says traces are unavailable.
 **Priority / type / effort:** P2 / capability improvement / M
 
 **Evidence:** REST health always returns literal `ok`
-([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:948-950`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L948-L950)<!-- "### GET /health" -->), and MCP health is also
+([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:948-950`](https://github.com/NormB/sipnab/blob/022a7c048af7359b2f3d0d84af364b7abb529734/docs/rest-api.md#L948-L950)), and MCP health is also
 unconditional ([`src/mcp/transport.rs:794-797`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L794-L797)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
 consulted by these probes.
 

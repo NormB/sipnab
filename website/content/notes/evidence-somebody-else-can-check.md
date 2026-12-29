@@ -197,7 +197,7 @@ container without audio is never read as a call that had none.
 The note
 [Set the largest audio a vCon container may carry inline](@/notes/keep-the-audio-your-store-will-not-take.md)
 covers the audio budget behind `refused-over-budget`. The
-[vCon guide](@/docs/vcon.md#read-what-a-container-says-the-capture-missed)
+[vCon guide](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed)
 describes every field.
 
 - Check what the container claims about the people on the call.
@@ -291,7 +291,7 @@ as described in
   - sipnab validates no party.
   - The containers on this page carry no signature.
   - The
-    [vCon guide](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
+    [vCon guide](@/docs/vcon-read.md#what-sipnab-refuses-to-put-in-a-container)
     lists what sipnab leaves out of a container.
 - The record and the containers name the machine that ran sipnab as the
   node. `--node-name` sets that name. Without it, sipnab uses the system host
@@ -323,10 +323,10 @@ as described in
 
 ## Related guides
 
-- [The spool contract, for a bridge that consumes it](@/docs/vcon.md#the-spool-contract-for-a-bridge-that-consumes-it): the write order and `--vcon-digest`.
-- [Read what a container says the capture missed](@/docs/vcon.md#read-what-a-container-says-the-capture-missed): every `capture_completeness` field.
-- [Someone handed you a sipnab vCon — what may you conclude?](@/docs/vcon.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude): what the receiver can conclude.
-- [What sipnab refuses to put in a container](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
+- [The spool contract, for a bridge that consumes it](@/docs/vcon-deliver.md#the-spool-contract-for-a-bridge-that-consumes-it): the write order and `--vcon-digest`.
+- [Read what a container says the capture missed](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed): every `capture_completeness` field.
+- [Someone handed you a sipnab vCon — what may you conclude?](@/docs/vcon-read.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude): what the receiver can conclude.
+- [What sipnab refuses to put in a container](@/docs/vcon-read.md#what-sipnab-refuses-to-put-in-a-container)
 - [`validate_vcon`](@/docs/mcp-tools-vcon.md#validate-vcon): the tool's arguments and answers.
 - [CLI reference: Output](@/docs/cli.md#output): `--export-vcon-when`, `--export-vcon-dir`, `--vcon-digest`, `--no-cli-print`.
 - [CLI reference: Security](@/docs/cli.md#security): `--run-provenance-file`.

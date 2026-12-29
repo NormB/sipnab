@@ -14,6 +14,8 @@ Before asking, the reference pages answer most of it directly:
 
 - [Troubleshooting](https://sipnab.com/docs/troubleshooting/) — symptom-first:
   failed calls, one-way audio, poor quality, NAT, scanners.
+- [Fix a problem with sipnab](https://sipnab.com/docs/troubleshoot-sipnab/) — sipnab
+  shows no calls, does not start, or stops with a message.
 - [Cookbook](https://sipnab.com/docs/cookbook/) — dense recipes to copy when
   you know what you want.
 - [CLI reference](https://sipnab.com/docs/cli/) — every flag, with examples.

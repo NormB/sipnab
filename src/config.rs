@@ -71,7 +71,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     );
     // [signatures] says which signature algorithms count, for the vCons
     // sipnab reads and signs and the statements it registers.
-    // docs/vcon.md, "Which signature algorithms count".
+    // docs/vcon-sign-encrypt.md, "Which signature algorithms count".
     m.insert("signatures", ["algorithms"].as_slice());
     // [tls] chooses the TLS profile of every TLS client and listener.
     // docs/tls-cnsa2.md.

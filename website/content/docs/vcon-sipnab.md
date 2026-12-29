@@ -415,7 +415,7 @@ To run it all the time, leave out `--vcon-forward-once`. The forwarder then:
 - holds a container it cannot deliver because the server is down. That
   container waits and goes again.
 
-[Deliver the spool to a store](@/docs/vcon.md#deliver-the-spool-to-a-store) lists
+[Deliver the spool to a store](@/docs/vcon-deliver.md#deliver-the-spool-to-a-store) lists
 everything it does with each answer.
 
 Remove the demo directory with `rm -r ~/vcon-forward-demo` when you finish.

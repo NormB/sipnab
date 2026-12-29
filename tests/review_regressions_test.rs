@@ -239,10 +239,10 @@ fn operator_docs_do_not_promise_missing_behavior() -> Result<(), TestError> {
             "docs/keybindings.md",
             vec!["<span class=\"t-header\">Filter:</span>"],
         ),
+        ("docs/recipes-security.md", vec!["isolated kill-child"]),
         (
-            "docs/examples.md",
+            "docs/recipes-share.md",
             vec![
-                "isolated kill-child",
                 "which does include them",
                 "hands it to Wireshark",
                 "`--wireshark` needs Wireshark installed",

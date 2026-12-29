@@ -80,7 +80,8 @@ website/
 │   └── docs/               # CLI / API / Filter DSL / MCP / Theme / etc.
 ├── templates/              # Tera HTML templates
 │   ├── base.html
-│   ├── index.html          # Homepage body (hero, features, stats)
+│   ├── index.html          # Homepage body (hero, system map, first commands)
+│   ├── tour.html           # /tour/: features, demos, voice stack, stats
 │   ├── page.html           # Single-doc layout
 │   ├── section.html        # Section index
 │   └── 404.html
@@ -128,7 +129,7 @@ make -C demos 09-detail.webp
 
 Run from the repo root so tapes resolve `tests/pcap-samples/*`. Outputs land
 in `static/demos/`. After re-rendering, bump the `?v=N` query on the affected
-`<img>`/hero in `templates/index.html` to bust the CDN cache.
+`<img>`/hero in `templates/tour.html` to bust the CDN cache.
 
 Notes:
 - VHS cannot send function keys (F2/F7/F10…) or `Escape`-prefixed sequences
@@ -141,10 +142,6 @@ Notes:
 
 ## Updating the test count
 
-The "Engineered for Production" stats panel on the homepage shows an
-automated-test count that the pre-commit hook validates against the
-actual `cargo test --features full` output. If the hook complains
-about the count being stale, edit the `data-count="…"` attribute in
-`templates/index.html` and the prose number in the "Built in Rust"
-feature row to match `cargo test --features full | grep "test result:"
-| awk '{sum+=$4} END {print sum}'`.
+Nobody edits it. `pages.yml` writes the number at deploy time from CI's run of
+the test suite, and `templates/tour.html` reads it. A local build shows a
+sentence without a number.

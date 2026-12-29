@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! `sipnab fleet verify`: read every row of every file of a fleet center's
-//! history store and report each file that is refused (docs/fleet.md,
+//! history store and report each file that is refused (docs/fleet-store.md,
 //! "Verify the history store").
 //!
 //! A question to the center builds only the rows it selects, so a file

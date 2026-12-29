@@ -187,7 +187,7 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 
 `sipnab fleet serve` runs a fleet center: other sipnab instances, its
 members, send it their heartbeats and call records, and operators read the
-fleet from it ([Run a fleet center](fleet.md#run-a-fleet-center)). It is a
+fleet from it ([Run a fleet center](fleet-center.md)). It is a
 command of its own, with its own listener.
 
 | Threat | Mitigation | Where |

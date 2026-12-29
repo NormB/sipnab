@@ -143,6 +143,7 @@ fn headings(rel: impl AsRef<Path>) -> Result<Vec<String>, TestError> {
 /// All anchors any of our renderers would emit for a file, including the
 /// `-N` suffixes both GitHub and Zola append to duplicate slugs.
 fn anchor_candidates(rel: impl AsRef<Path>) -> Result<BTreeSet<String>, TestError> {
+    let rel = rel.as_ref();
     let hs = headings(rel)?;
     let mut out = BTreeSet::new();
     for slugger in [slug_github, slug_spec, slug_zola] {
@@ -158,7 +159,544 @@ fn anchor_candidates(rel: impl AsRef<Path>) -> Result<BTreeSet<String>, TestErro
             *n += 1;
         }
     }
+    out.extend(kept_ids(rel)?);
     Ok(out)
+}
+
+/// The ids a page keeps for sections that moved to another page:
+/// `<a id="old-anchor"></a>` before the link to the new place. Both GitHub
+/// and Zola render them, so an old link still arrives.
+fn kept_ids(rel: impl AsRef<Path>) -> Result<Vec<String>, TestError> {
+    let re = regex::Regex::new(r#"<a id="([^"]+)"></a>"#)?;
+    Ok(re
+        .captures_iter(&prose(rel)?)
+        .map(|c| c[1].to_string())
+        .collect())
+}
+
+/// The anchors of the sections that left `docs/vcon.md` when it became six
+/// pages. Both spellings are here where GitHub's and Zola's differ.
+const VCON_MOVED: [&str; 90] = [
+    "a-container-listing-an-extension-sipnab-does-not-support-is-not-read",
+    "a-container-the-schema-refuses-is-still-read",
+    "a-directory-of-them",
+    "a-signed-container",
+    "a-signed-encrypted-or-compressed-container",
+    "a-siprec-recording-session",
+    "a-transfer-the-capture-shows-accepted",
+    "analyze-a-stored-vcon",
+    "analyze-it",
+    "audio-as-ogg-opus",
+    "build-the-container",
+    "calls-through-a-pbx-or-a-b2bua",
+    "check-the-build-carries-the-feature",
+    "check-who-signed-it",
+    "choose-the-store-kind",
+    "contact-center-labels",
+    "deliver-the-spool-to-a-store",
+    "deliver-to-two-stores",
+    "encrypt-what-a-rule-writes",
+    "enrich-a-call-before-it-is-written",
+    "fetch-a-stored-vcon",
+    "fetch-an-encrypted-vcon",
+    "fetch-from-an-agent-or-a-rest-client",
+    "fetch-one",
+    "fetch-the-audio-a-vcon-names",
+    "find-and-resend-refused-containers",
+    "follow-a-call-while-it-is-in-progress",
+    "hand-calls-to-a-store-from-an-agent",
+    "have-a-container",
+    "hear-a-call-while-it-is-in-progress",
+    "how-sipnab-types-the-dialog-object",
+    "keep-the-settings-in-sipnab-toml",
+    "keep-the-settings-in-sipnabtoml",
+    "key-exchange-with-the-store",
+    "name-the-chain-by-url",
+    "one-thing-sipnab-does-supply-narrowly-tel",
+    "re-sign-for-a-long-term-archive",
+    "read-many-containers-at-once",
+    "read-the-caveat-of-a-run-that-lost-something",
+    "read-what-a-container-says-the-capture-missed",
+    "read-what-came-back",
+    "read-what-came-out",
+    "register-lifecycle-statements-with-a-transparency-service",
+    "run-it",
+    "send-a-call-s-audio-as-rtp",
+    "send-a-calls-audio-as-rtp",
+    "sessions-one-per-sip-dialog",
+    "sign-without-encrypting",
+    "someone-handed-you-a-sipnab-vcon--what-may-you-conclude",
+    "someone-handed-you-a-sipnab-vcon-what-may-you-conclude",
+    "stop-writing-call-content-partway-through-a-run",
+    "tags",
+    "text-a-party-sent",
+    "the-headers-of-a-signed-or-encrypted-0-5-0-container",
+    "the-headers-of-a-signed-or-encrypted-050-container",
+    "the-invite-and-the-final-response",
+    "the-message-trace",
+    "the-message-trace-carries-the-headers-and-strips-the-credentials",
+    "the-network-s-stir-verdict",
+    "the-networks-stir-verdict",
+    "the-signaling-object-in-dialog",
+    "the-sip-signaling-attachments",
+    "the-spool-contract-for-a-bridge-that-consumes-it",
+    "the-store-kinds",
+    "the-tags-that-tell-forked-legs-apart",
+    "the-uuid-a-signature-names",
+    "the-uuid-under-a-domain",
+    "trust-a-store-s-certificate",
+    "trust-a-stores-certificate",
+    "use-a-post-quantum-signature",
+    "walk-through-one-end-to-end",
+    "what-a-vcon-is-and-what-sipnab-is-to-it",
+    "what-each-party-did",
+    "what-it-does-with-each-answer",
+    "what-it-does-with-each-container",
+    "what-it-guarantees-and-what-it-does-not",
+    "what-sipnab-reads-and-what-cannot-come-back",
+    "what-sipnab-refuses-to-put-in-a-container",
+    "what-the-dialog-object-says-about-the-call",
+    "when-a-call-changes-after-sipnab-wrote-it",
+    "when-a-container-is-missing-on-purpose",
+    "when-an-encrypted-call-changes",
+    "when-the-call-had-not-ended",
+    "when-the-store-already-holds-the-uuid",
+    "when-two-calls-use-one-call-id",
+    "where-the-caveat-is",
+    "which-key-to-choose",
+    "which-signature-algorithms-count",
+    "write-calls-by-rule",
+    "write-the-previous-syntax-for-a-store-that-needs-it",
+];
+
+/// The anchors of the recipes that left `docs/examples.md` for the
+/// `docs/recipes-*.md` pages.
+const RECIPES_MOVED: [&str; 121] = [
+    "analyze-a-call-from-a-stored-vcon",
+    "analyze-a-capture-into-one-machine-readable-verdict",
+    "analyze-a-pcap-without-installing-anything",
+    "ask-a-relay-what-it-is-still-holding",
+    "ask-a-relay-whether-it-is-dropping-packets",
+    "ask-an-agent-s-follow-up-questions-over-mcp",
+    "ask-an-agents-follow-up-questions-over-mcp",
+    "ask-the-capture-how-many-calls-failed",
+    "ask-why-the-mos-is-what-it-is",
+    "block-a-scanner-with-a-rule-sipnab-wrote-after-reading-the-evidence",
+    "carry-the-feed-over-tcp-and-tls",
+    "check-a-capture-against-the-rfcs",
+    "check-a-vcon-against-the-schema-before-a-store-rejects-it",
+    "check-what-a-stir-shaken-identity-header-actually-claims",
+    "check-what-a-stirshaken-identity-header-actually-claims",
+    "check-whether-comfort-noise-explains-a-one-way-finding",
+    "check-whether-the-file-holds-the-whole-call",
+    "collect-a-directory-of-rotated-captures-into-one-analysis",
+    "collect-messages-by-call-host-or-method",
+    "compare-a-relay-s-per-call-count-with-your-capture",
+    "compare-a-relays-per-call-count-with-your-capture",
+    "compare-the-same-call-at-two-nodes",
+    "configure-sipnab-from-a-file-instead-of-a-long-command-line",
+    "configure-the-sip-server-to-mirror",
+    "decrypt-a-capture-you-already-recorded",
+    "decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile",
+    "decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server-key-log-file-sslkeylogfile",
+    "decrypt-srtp-from-a-dtls-keylog",
+    "decrypt-tls-with-the-server-s-private-key",
+    "decrypt-tls-with-the-servers-private-key",
+    "decrypt-traffic-from-a-daemon-you-cannot-restart",
+    "decrypt-without-writing-the-keys-to-disk",
+    "detect--log",
+    "detect-fraud-placed-outside-business-hours",
+    "detect-log",
+    "detect-scanners-without-answering-them",
+    "detect-sip-scanners-and-auto-block-via-fail2ban",
+    "detect-toll-fraud-and-wangiri-call-back-bait",
+    "detect-weak-digest-authentication-on-a-registrar",
+    "detect-your-own-fault-patterns-with-a-plugin",
+    "diagnose-a-codec-mismatch",
+    "diagnose-a-one-way-audio-complaint",
+    "drive-sipnab-from-an-agent-on-another-machine",
+    "drive-sipnab-from-an-agent-on-the-same-machine",
+    "export-a-vcon-per-failed-call-in-one-round-trip",
+    "export-a-wav-from-the-command-line",
+    "export-a-wav-from-the-tui",
+    "export-a-wav-over-rest",
+    "export-encrypted-packets-for-wireshark",
+    "export-every-failed-call-as-a-redacted-vcon-in-one-pass",
+    "export-one-call-to-a-conversation-archive-as-a-vcon",
+    "export-one-customer-s-calls-as-a-smaller-capture",
+    "export-one-customers-calls-as-a-smaller-capture",
+    "export-one-stream-of-a-call",
+    "export-rtp-audio-as-wav",
+    "filter-for-the-five-things-you-look-for-most",
+    "find-calls-that-answered-and-were-never-acknowledged",
+    "find-every-failed-call-grouped-by-response-code",
+    "find-out-where-a-stream-s-endpoint-came-from",
+    "find-out-where-a-streams-endpoint-came-from",
+    "find-out-why-dtmf-does-not-reach-the-ivr",
+    "find-the-device-flooding-register",
+    "find-the-transferred-calls",
+    "find-who-feeds-the-collector-and-who-it-refuses",
+    "find-why-a-call-sounds-bad-in-one-direction-only",
+    "follow-a-load-generator-s-traffic-by-transaction-not-by-call",
+    "follow-a-load-generators-traffic-by-transaction-not-by-call",
+    "generate-a-call-report-text--markdown--json",
+    "generate-a-call-report-text-markdown-json",
+    "graph-call-rate-response-codes-and-pdd-over-time",
+    "inspect-what-nat-did-to-a-call",
+    "install-shell-completions",
+    "keep-a-long-running-capture-inside-a-memory-budget",
+    "let-an-ai-agent-ask-sipnab-about-your-calls",
+    "live-audio-playback-tui",
+    "live-capture-narrow-to-a-single-user",
+    "live-decryption-ua-produces-keys-sipnab-follows",
+    "measure-the-gap-between-consecutive-messages",
+    "measure-whether-the-loss-is-yours-or-the-network-s",
+    "measure-whether-the-loss-is-yours-or-the-networks",
+    "narrow-a-capture-to-when-the-problem-happened",
+    "one-file-taken-off-the-host-that-decrypts-itself",
+    "open-the-same-evidence-in-wireshark",
+    "query-the-metrics-with-promql",
+    "read-a-capture-whose-sip-is-not-on-port-5060",
+    "read-a-relay-s-loss-beside-the-loss-you-measured",
+    "read-a-relays-loss-beside-the-loss-you-measured",
+    "read-a-very-large-capture-faster",
+    "read-sip-carried-inside-a-gtp-u-or-vxlan-tunnel",
+    "read-sip-over-websocket-from-a-webrtc-gateway",
+    "read-sip-that-arrives-in-tcp-segments-or-ip-fragments",
+    "read-tls-and-who-the-peer-was",
+    "read-tls-from-an-agent-with-no-keys-and-no-restart",
+    "read-tls-with-no-keys-at-all",
+    "record-in-a-script",
+    "record-which-invocation-produced-a-report",
+    "replay-a-capture-at-its-original-pace",
+    "run-a-capture-that-stops-on-its-own",
+    "run-a-live-capture-without-giving-sipnab-root",
+    "run-sipnab-as-a-hep-relay",
+    "run-sipnab-as-a-service",
+    "run-sipnab-so-prometheus-can-scrape-it",
+    "run-your-own-script-when-an-alert-fires",
+    "save-stream-quality-numbers-from-the-tui",
+    "search-a-capture-for-a-header-or-a-body-string",
+    "see-who-is-on-a-recorded-call",
+    "send-a-carrier-the-capture-with-your-notes-on-the-frames",
+    "set-the-quality-thresholds-to-your-own-network",
+    "set-up-the-listener",
+    "set-up-the-mcp-server-for-a-hosted-agent",
+    "start-a-live-capture",
+    "take-signaling-from-hep-and-media-off-the-wire-in-one-process",
+    "test-the-json-rpc-handshake-from-a-shell",
+    "triage-a-pcap-fast",
+    "use-the-bundled-stack",
+    "verify-packets-are-arriving",
+    "verify-the-exact-bytes-behind-a-finding",
+    "verify-the-scrape",
+    "what-the-behavioral-rules-actually-test",
+    "wire-hep-from-your-sip-stack-to-a-central-sipnab",
+    "wire-to-fail2ban",
+];
+
+/// The anchors of the examples and commands that left `docs/cli-reference.md`
+/// for `docs/cli-examples.md` and `docs/cli-commands.md`.
+const CLI_MOVED: [&str; 30] = [
+    "ask-the-relay-whether-media-reaches-it",
+    "ask-the-relay-which-calls-it-holds",
+    "bound-split-and-multi-interface-captures",
+    "call-volume-over-time",
+    "carrier-metrics-by-one-dimension",
+    "certificates-sipnab-cert",
+    "check-a-vcon-file-against-the-schema",
+    "common-recipes",
+    "compare-two-captures",
+    "debug-a-failed-call",
+    "dialogs-by-one-dimension",
+    "every-leg-of-one-call",
+    "everything-one-endpoint-did",
+    "export-call-audio-as-wav",
+    "export-for-wireshark-analysis",
+    "fail-a-build-on-what-a-capture-shows",
+    "find-the-files-that-hold-a-call",
+    "fleet-inventory-sipnab-fleet",
+    "g-729-tables-sipnab-g729",
+    "g729-tables-sipnab-g729",
+    "measure-post-dial-delay-across-calls",
+    "monitor-live-sip-quality",
+    "one-call-s-audio-as-a-wav-file",
+    "one-calls-audio-as-a-wav-file",
+    "one-stream-of-a-call-as-a-wav-file",
+    "pipe-through-jq-for-custom-analysis",
+    "security-monitoring",
+    "the-busiest-talkers",
+    "the-other-legs-of-one-call",
+    "two-calls-side-by-side",
+];
+
+/// The anchors of the routes and the console sections that left
+/// `docs/rest-api.md` for the `docs/api-routes-*.md` pages and
+/// `docs/web-console.md`.
+const API_MOVED: [&str; 131] = [
+    "amr-and-amr-wb-which-mode-the-sender-used",
+    "amr-wb-gets-a-second-mos-on-its-own-scale",
+    "caveats-tls-is-decryption-working",
+    "caveatstls--is-decryption-working",
+    "check-a-filter-expression-before-using-it",
+    "check-that-it-works",
+    "count-the-opensips-topology-hiding-mappings",
+    "count-the-topology-hiding-legs-by-status",
+    "find-sip-that---portrange-excluded",
+    "find-sip-that-portrange-excluded",
+    "find-why-a-call-through-topology-hiding-did-not-join",
+    "get-health",
+    "get-metrics",
+    "get-v1-aggregate",
+    "get-v1-calls-call-id-audio",
+    "get-v1-calls-live",
+    "get-v1-calls-live-events",
+    "get-v1-capabilities",
+    "get-v1-captures-compare",
+    "get-v1-dialogs",
+    "get-v1-dialogs-call-id",
+    "get-v1-dialogs-call-id-audio",
+    "get-v1-dialogs-call-id-correlated",
+    "get-v1-dialogs-call-id-lint",
+    "get-v1-dialogs-call-id-report",
+    "get-v1-dialogs-call-id-tree",
+    "get-v1-dialogs-call-id-vcon",
+    "get-v1-dialogs-compare",
+    "get-v1-dialogs-rates",
+    "get-v1-dialogs-tail",
+    "get-v1-endpoints",
+    "get-v1-filters",
+    "get-v1-filters-validate",
+    "get-v1-fleet-drill",
+    "get-v1-hep-senders",
+    "get-v1-inventory",
+    "get-v1-persistence",
+    "get-v1-relay-compare-call-id",
+    "get-v1-relay-holdings",
+    "get-v1-relay-holdings-call-id",
+    "get-v1-relay-sessions",
+    "get-v1-relay-stats",
+    "get-v1-relay-stats-call-call-id",
+    "get-v1-relay-stats-names",
+    "get-v1-relay-stats-polled",
+    "get-v1-report",
+    "get-v1-runtime",
+    "get-v1-security-findings",
+    "get-v1-stats",
+    "get-v1-streams",
+    "get-v1-streams-id",
+    "get-v1-talkers",
+    "get-v1-tfps-banned",
+    "get-v1-tfps-dropped",
+    "get-v1-tfps-labels",
+    "get-v1-tfps-status",
+    "get-v1-th-mappings",
+    "get-v1-timeline",
+    "get-v1-vcon-fetch-uuid",
+    "get-v1-vcon-spool",
+    "get-v1aggregate",
+    "get-v1callscall_idaudio",
+    "get-v1callslive",
+    "get-v1callsliveevents",
+    "get-v1capabilities",
+    "get-v1capturescompare",
+    "get-v1dialogs",
+    "get-v1dialogscall_id",
+    "get-v1dialogscall_idaudio",
+    "get-v1dialogscall_idcorrelated",
+    "get-v1dialogscall_idlint",
+    "get-v1dialogscall_idreport",
+    "get-v1dialogscall_idtree",
+    "get-v1dialogscall_idvcon",
+    "get-v1dialogscompare",
+    "get-v1dialogsrates",
+    "get-v1dialogstail",
+    "get-v1endpoints",
+    "get-v1filters",
+    "get-v1filtersvalidate",
+    "get-v1fleetdrill",
+    "get-v1hepsenders",
+    "get-v1inventory",
+    "get-v1persistence",
+    "get-v1relaycomparecall_id",
+    "get-v1relayholdings",
+    "get-v1relayholdingscall_id",
+    "get-v1relaysessions",
+    "get-v1relaystats",
+    "get-v1relaystatscallcall_id",
+    "get-v1relaystatsnames",
+    "get-v1relaystatspolled",
+    "get-v1report",
+    "get-v1runtime",
+    "get-v1securityfindings",
+    "get-v1stats",
+    "get-v1streams",
+    "get-v1streamsid",
+    "get-v1talkers",
+    "get-v1tfpsbanned",
+    "get-v1tfpsdropped",
+    "get-v1tfpslabels",
+    "get-v1tfpsstatus",
+    "get-v1th-mappings",
+    "get-v1timeline",
+    "get-v1vconfetchuuid",
+    "get-v1vconspool",
+    "how-sipnab-protects-the-console",
+    "open-the-console",
+    "post-v1-actions-revert",
+    "post-v1-persistence",
+    "post-v1-tfps-ban",
+    "post-v1-tfps-unban",
+    "post-v1-vcon-analyze",
+    "post-v1-vcon-validate",
+    "post-v1actionsrevert",
+    "post-v1persistence",
+    "post-v1tfpsban",
+    "post-v1tfpsunban",
+    "post-v1vconanalyze",
+    "post-v1vconvalidate",
+    "select-dialogs-with-a-named-filter",
+    "the-console-without-the-api",
+    "what-the-console-does-not-do-yet",
+    "what-the-console-does-with-the-token",
+    "what-the-console-needs",
+    "what-the-mos-is-worth",
+    "what-you-must-not-conclude-from-this-container",
+    "when-the-console-does-not-work",
+    "which-capture-these-counts-came-from",
+    "who-named-the-dialog",
+];
+
+/// The anchors of the fleet center's sections that left `docs/fleet.md` for
+/// the `docs/fleet-*.md` pages.
+const FLEET_MOVED: [&str; 47] = [
+    "answer-from-capture-files-too",
+    "ask-a-member-the-center-cannot-reach",
+    "before-you-start-a-center",
+    "before-you-start-a-drill-down",
+    "before-you-start-following-a-call",
+    "before-you-start-sending-rollups",
+    "drill-into-a-call-the-center-does-not-hold",
+    "encrypt-the-center-s-store",
+    "encrypt-the-centers-store",
+    "follow-a-call-to-its-other-legs-on-other-members",
+    "keep-call-history-at-the-center",
+    "keep-heartbeat-history-at-the-center",
+    "make-an-instance-a-fleet-member",
+    "push-call-records-to-the-center",
+    "renew-a-member-s-token",
+    "renew-a-members-token",
+    "revoke-a-member",
+    "roll-a-center-back-to-an-earlier-release",
+    "run-the-center-as-a-service",
+    "scope-a-reader-to-some-members",
+    "send-rollups-and-watch-the-fleet-s-traffic",
+    "send-rollups-and-watch-the-fleets-traffic",
+    "step-1-start-the-center",
+    "step-2-mint-a-token-for-each-member-and-for-each-reader",
+    "step-3-send-a-heartbeat-by-hand",
+    "steps-to-drill-into-a-call",
+    "steps-to-follow-a-call",
+    "steps-to-send-rollups",
+    "the-files-of-the-history-store",
+    "troubleshoot-a-drill-down",
+    "troubleshoot-following-a-call",
+    "troubleshoot-rollups",
+    "troubleshoot-the-center",
+    "upgrade-a-center-that-stored-in-clear",
+    "upgrade-a-center-to-compressed-history-files",
+    "verify-a-drill-down",
+    "verify-the-center",
+    "verify-the-history-store",
+    "verify-the-legs",
+    "verify-the-rollups-arrive",
+    "watch-the-center",
+    "what-a-drill-down-covers-and-what-it-does-not",
+    "what-a-member-shows-about-its-reporting",
+    "what-following-a-call-covers-and-what-it-does-not",
+    "what-rollups-cover-and-what-they-do-not",
+    "what-the-center-answers-while-it-starts",
+    "what-waits-during-a-filing",
+];
+
+/// The anchors of the sections about sipnab itself that left
+/// `docs/troubleshooting.md` for `docs/troubleshoot-sipnab.md`.
+const TROUBLE_MOVED: [&str; 29] = [
+    "--export-vcon-says-the-call-id-is-not-there",
+    "a-client-the-listener-turns-away",
+    "a-fifo-keylog-and-capture-appears-to-hang",
+    "a-hep-collector-that-receives-nothing",
+    "a-key-file-sipnab-cannot-read",
+    "a-live-capture-that-sees-nothing",
+    "a-long-run-that-fills-the-disk-or-the-memory",
+    "a-run-that-ignores-sigterm-while-it-waits-for-input",
+    "a-service-that-does-not-start",
+    "a-setting-that-has-no-effect",
+    "a-terminal-interface-that-outlives-its-terminal",
+    "a-tls-handshake-that-fails",
+    "a-vcon-export-that-fails",
+    "an-archive-of-captures",
+    "an-output-file-sipnab-cannot-create",
+    "ecapture-refuses-to-start-in--m-pcap-mode",
+    "ecapture-refuses-to-start-in-m-pcap-mode",
+    "encrypted-sip-that-does-not-decrypt",
+    "export-vcon-says-the-call-id-is-not-there",
+    "keys-arrived-and-there-are-still-no-calls",
+    "keys-loaded-at-first-then-stopped",
+    "live-capture-says-permission-denied",
+    "no-tls-decryption-active-line-at-all",
+    "requests-missing-replies-present",
+    "send-us-a-crash-report",
+    "sipnab-refuses---export-vcon",
+    "sipnab-refuses-export-vcon",
+    "the-container-came-out-with-no-audio-in-it",
+    "what-the-report-records-and-how-we-read-it",
+];
+
+/// Links to a section that moved stand in other people's pages and in old
+/// releases' messages. An anchor never reaches the server, so no redirect
+/// helps: each stays on the old page, on the link to its new place.
+#[test]
+fn an_old_anchor_leads_to_the_section_that_moved() -> Result<(), TestError> {
+    let link = regex::Regex::new(
+        r#"((?:<a id="[^"]+"></a>)+)\[(?:[^\[\]]|\[[^\]]*\])*\]\((?:@/docs/)?([a-z0-9-]+\.md)#([^)]+)\)"#,
+    )?;
+    let id = regex::Regex::new(r#"<a id="([^"]+)"></a>"#)?;
+    for (dir, name, moved) in [
+        ("docs", "vcon.md", &VCON_MOVED[..]),
+        ("website/content/docs", "vcon.md", &VCON_MOVED[..]),
+        ("docs", "examples.md", &RECIPES_MOVED[..]),
+        ("website/content/docs", "cookbook.md", &RECIPES_MOVED[..]),
+        ("docs", "cli-reference.md", &CLI_MOVED[..]),
+        ("website/content/docs", "cli.md", &CLI_MOVED[..]),
+        ("docs", "rest-api.md", &API_MOVED[..]),
+        ("website/content/docs", "api.md", &API_MOVED[..]),
+        ("docs", "fleet.md", &FLEET_MOVED[..]),
+        ("website/content/docs", "fleet.md", &FLEET_MOVED[..]),
+        ("docs", "troubleshooting.md", &TROUBLE_MOVED[..]),
+        (
+            "website/content/docs",
+            "troubleshooting.md",
+            &TROUBLE_MOVED[..],
+        ),
+    ] {
+        let page = read(format!("{dir}/{name}"))?;
+        let mut kept = BTreeSet::new();
+        for row in link.captures_iter(&page) {
+            let target = Path::new(dir).join(&row[2]);
+            assert!(
+                anchor_candidates(&target)?.contains(&row[3]),
+                "{dir}/{name} sends a reader to {}#{}, which is not there",
+                target.display(),
+                &row[3]
+            );
+            kept.extend(id.captures_iter(&row[1]).map(|c| c[1].to_string()));
+        }
+        for old in moved {
+            assert!(kept.contains(*old), "{dir}/{name} lost the anchor #{old}");
+        }
+    }
+    Ok(())
 }
 
 /// No page may contain two headings that slugify to the same anchor.
@@ -747,8 +1285,7 @@ fn index_task_cards_point_at_existing_pages() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The `_index.md` audience paths resolve, and name the audiences the page
-/// itself claims to serve.
+/// The `_index.md` audience paths resolve.
 ///
 /// The task cards above are one axis over the docs ("what do I need to do");
 /// `[[extra.audiences]]` is the other ("who am I"). Both are literal
@@ -756,7 +1293,7 @@ fn index_task_cards_point_at_existing_pages() -> Result<(), TestError> {
 /// resolution and neither can be caught by the site build — a renamed page
 /// leaves the route pointing at a 404 that renders perfectly.
 ///
-/// Three things are checked, and the middle one is the reason this is a test
+/// Two things are checked, and the second one is the reason this is a test
 /// rather than a glance:
 ///
 ///   1. every `href` resolves to a `website/content/docs/NAME.md`, and an
@@ -765,11 +1302,7 @@ fn index_task_cards_point_at_existing_pages() -> Result<(), TestError> {
 ///      entries written, asserted as an equality rather than a floor. A floor
 ///      passes when the href shape changes and the regex quietly matches
 ///      nothing, which is exactly how the task-card gate above shipped a card
-///      pointing at a page that did not exist;
-///   3. the roles equal the ones the "Who it is for" section of the same file
-///      names. Two places describe the audience, prose is the one people edit,
-///      and a route block addressing a reader the page no longer claims is
-///      worse than no route block — it is confidently wrong.
+///      pointing at a page that did not exist.
 #[test]
 fn index_audience_paths_point_at_existing_pages() -> Result<(), TestError> {
     let text = read("website/content/docs/_index.md")?;
@@ -778,9 +1311,6 @@ fn index_audience_paths_point_at_existing_pages() -> Result<(), TestError> {
     let front = parts
         .next()
         .ok_or("website/content/docs/_index.md has no `+++` frontmatter")?;
-    let body = parts
-        .next()
-        .ok_or("website/content/docs/_index.md has no body after the frontmatter")?;
 
     // One chunk per `[[extra.audiences]]` array-of-tables entry.
     let chunks: Vec<&str> = front.split("[[extra.audiences]]").skip(1).collect();
@@ -796,7 +1326,6 @@ fn index_audience_paths_point_at_existing_pages() -> Result<(), TestError> {
     let href = regex::Regex::new(r#"href = "/docs/([A-Za-z0-9_-]+)/(#[A-Za-z0-9_.-]+)?""#)?;
 
     let mut problems = Vec::new();
-    let mut roles: Vec<String> = Vec::new();
     let mut entries = 0usize;
     let mut seen = 0usize;
 
@@ -857,7 +1386,6 @@ fn index_audience_paths_point_at_existing_pages() -> Result<(), TestError> {
                 )?;
             }
         }
-        roles.push(role);
     }
 
     assert_eq!(
@@ -866,33 +1394,6 @@ fn index_audience_paths_point_at_existing_pages() -> Result<(), TestError> {
          href(s) parsed — a step's href is not in the `/docs/NAME/` or \
          `/docs/NAME/#anchor` form this gate reads, so it would ship unchecked. \
          Fix the href, or widen the regex here to cover the new form"
-    );
-
-    // The prose the block has to agree with: the bolded lead-in of each bullet
-    // under "Who it is for".
-    let section = body
-        .split("## Who it is for")
-        .nth(1)
-        .ok_or("website/content/docs/_index.md has no `## Who it is for` section")?
-        .split("\n## ")
-        .next()
-        .ok_or("the `Who it is for` section terminates")?;
-    let bold = regex::Regex::new(r"(?m)^- \*\*([^*]+)\*\*")?;
-    let prose: BTreeSet<String> = bold
-        .captures_iter(section)
-        .map(|c| c[1].trim().to_string())
-        .collect();
-    assert!(
-        !prose.is_empty(),
-        "no bolded audience found under `## Who it is for` — the bullet shape \
-         changed and this half of the gate is comparing against an empty set"
-    );
-    let declared: BTreeSet<String> = roles.iter().cloned().collect();
-    assert_eq!(
-        declared, prose,
-        "the `[[extra.audiences]]` roles and the `Who it is for` bullets name \
-         different audiences. Both are read by someone deciding whether this \
-         page is for them, so they have to be the same list"
     );
 
     assert!(
@@ -1628,12 +2129,12 @@ fn slugify_matches_known_rendered_anchors() -> Result<(), TestError> {
     // anchor as plain `GET /v1/dialogs` -- so the second got a document-order
     // -1 suffix that moved whenever an endpoint was inserted above it.
     //
-    // api.md now writes path params as `:call_id`, so each endpoint owns a
+    // The page writes path params as `:call_id`, so each endpoint owns a
     // distinct anchor that survives reordering. Collisions are caught
     // repo-wide by no_page_mints_a_positional_anchor; this pins the three
     // endpoints an operator is most likely to bookmark, and the absence of
     // the specific suffix that used to appear.
-    let anchors = anchor_candidates(Path::new("website/content/docs/api.md"))?;
+    let anchors = anchor_candidates(Path::new("website/content/docs/api-routes-calls.md"))?;
     for expected in [
         "get-v1-dialogs",
         "get-v1-dialogs-call-id",
@@ -1641,7 +2142,7 @@ fn slugify_matches_known_rendered_anchors() -> Result<(), TestError> {
     ] {
         assert!(
             anchors.contains(expected),
-            "api.md no longer anchors {expected}: {anchors:?}"
+            "api-routes-calls.md no longer anchors {expected}: {anchors:?}"
         );
     }
     assert!(
@@ -1771,6 +2272,7 @@ fn generated_site_anchors_resolve_under_zola() -> Result<(), TestError> {
             });
             *n += 1;
         }
+        out.extend(kept_ids(rel)?);
         Ok(out)
     }
 

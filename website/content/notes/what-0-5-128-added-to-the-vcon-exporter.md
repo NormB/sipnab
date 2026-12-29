@@ -143,7 +143,7 @@ The directory is then flushed too.
 - A reader never sees a partly written file.
 - A failed write does not destroy an earlier container.
 - The
-  [spool contract](@/docs/vcon.md#the-spool-contract-for-a-bridge-that-consumes-it)
+  [spool contract](@/docs/vcon-deliver.md#the-spool-contract-for-a-bridge-that-consumes-it)
   describes the rules a reading program can rely on.
 
 ## Example run
@@ -250,13 +250,13 @@ sha256sum -c ../SHA256SUMS
 ## Related guides
 
 - [Produce one](@/docs/vcon.md#produce-one) and
-  [The spool contract, for a bridge that consumes it](@/docs/vcon.md#the-spool-contract-for-a-bridge-that-consumes-it)
+  [The spool contract, for a bridge that consumes it](@/docs/vcon-deliver.md#the-spool-contract-for-a-bridge-that-consumes-it)
   in the vCon guide.
-- [Read what a container says the capture missed](@/docs/vcon.md#read-what-a-container-says-the-capture-missed),
+- [Read what a container says the capture missed](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed),
   for how sipnab chooses a Dialog Object's `type`.
-- [When a container is missing on purpose](@/docs/vcon.md#when-a-container-is-missing-on-purpose),
+- [When a container is missing on purpose](@/docs/vcon-read.md#when-a-container-is-missing-on-purpose),
   for `--content-deny-header` and `--content-deny-tombstone`.
 - [What this does not do](@/docs/vcon.md#what-this-does-not-do), for
   `--vcon-max-inline-media`.
-- [Deliver the spool to a store](@/docs/vcon.md#deliver-the-spool-to-a-store),
+- [Deliver the spool to a store](@/docs/vcon-deliver.md#deliver-the-spool-to-a-store),
   for sipnab's own forwarder.

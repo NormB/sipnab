@@ -102,7 +102,7 @@ def test_the_precheck_logs_its_steps_apart_from_the_hooks(pre):
     before = step_log(pre, "sipnab-pre-commit-steps.log")
     assert pre.run(**PRECHECK)[0] == 0
     assert step_log(pre, "sipnab-pre-commit-steps.log") == before, "hook-steps.py reads hook runs only"
-    lines = step_log(pre, "sipnab-precheck-steps.log").splitlines()
+    lines = step_log(pre, "sipnab-pre-check-steps.log").splitlines()
     assert any("\tClippy (CI's exact scope)\t" in line for line in lines), lines
     assert lines[-1].split("\t")[1:4:2] == ["total", "0"], lines[-1]
 
@@ -220,7 +220,7 @@ def test_a_skip_list_that_names_no_source_gate_fails_the_precheck(pre):
 def test_a_failed_precheck_logs_a_failed_total(pre):
     pre.switch("fail-clippy")
     assert pre.run(**PRECHECK)[0] == 1
-    last = step_log(pre, "sipnab-precheck-steps.log").splitlines()[-1].split("\t")
+    last = step_log(pre, "sipnab-pre-check-steps.log").splitlines()[-1].split("\t")
     assert last[1] == "total" and last[3] == "1", last
 
 

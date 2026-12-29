@@ -513,6 +513,57 @@ fn a_dialog_filter_does_not_narrow_the_output_capture() -> Result<(), TestError>
     Ok(())
 }
 
+/// Each row of the table "Save only some of the packets" in
+/// `docs/output-formats.md`: an option that chooses calls leaves the `-O` file
+/// whole, and a capture filter narrows it.
+#[test]
+fn only_a_capture_filter_narrows_the_output_capture() -> Result<(), TestError> {
+    const SAMPLE: &str = "tests/pcap-samples/sip-problem-call.pcap";
+    let dir = test_scratch::ScratchDir::new_in(
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
+        "o_narrow_table-",
+    )
+    .map_err(|e| format!("scratch dir: {e}"))?;
+    std::fs::create_dir_all(&dir)?;
+    let write = |name: &str, extra: &[&str]| -> Result<Vec<u8>, TestError> {
+        let out = dir.join(name);
+        let mut args = vec!["-N", "-q", "-I", SAMPLE, "--no-cli-print", "-O"];
+        args.push(out.to_str().ok_or("path")?);
+        args.extend_from_slice(extra);
+        run_ok(&args)?;
+        Ok(std::fs::read(&out)?)
+    };
+    let whole = write("whole.pcap", &[])?;
+    assert!(!whole.is_empty(), "the output capture is empty");
+    for (i, options) in [
+        &["--problems"][..],
+        &["--one-way"],
+        &["--calls-only"],
+        &["--only-method", "REGISTER"],
+        &["--drop-method", "INVITE"],
+        &["--since", "2023-11-14T22:13:25Z"],
+        &["--until", "2023-11-14T22:13:25Z"],
+        &["--call-report", "unavail-4e5f60@192.0.2.50"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            write(&format!("chosen-{i}.pcap"), options)? == whole,
+            "`-O` with {options:?} no longer writes every packet; the table in \
+             docs/output-formats.md says it does"
+        );
+    }
+    let narrowed = write("host.pcap", &["host", "192.0.2.50"])?;
+    assert!(
+        !narrowed.is_empty() && narrowed.len() < whole.len(),
+        "a capture filter no longer narrows `-O`: {} of {} bytes",
+        narrowed.len(),
+        whole.len()
+    );
+    Ok(())
+}
+
 /// No page tells a reader that `-O` writes what the filter selected.
 ///
 /// The gate that matters. The behavior above is defensible; the claim is what

@@ -134,8 +134,8 @@ Plain-text description:
   [Name the calls on the proxy's machine](/docs/rtpproxy-sipnab/#name-the-calls-on-the-proxy-s-machine)
 - [Walk through the terminal UI](/docs/tui/) and
   [Triage a capture from the command line](/docs/first-cli-triage/)
-- [Run sipnab as a service](/docs/cookbook/#run-sipnab-as-a-service) and
-  [Run a live capture without giving sipnab root](/docs/cookbook/#run-a-live-capture-without-giving-sipnab-root)
+- [Run sipnab as a service](/docs/recipes-capture/#run-sipnab-as-a-service) and
+  [Run a live capture without giving sipnab root](/docs/recipes-capture/#run-a-live-capture-without-giving-sipnab-root)
 
 ## A fleet of SIP nodes feeding one sipnab over HEP
 
@@ -208,7 +208,7 @@ Plain-text description:
   - Default caps limit tracked dialogs, RTP streams, messages per dialog, and
     TCP reassembly.
   - An operator can tighten each on a shared host, as
-    [Keep a long-running capture inside a memory budget](/docs/cookbook/#keep-a-long-running-capture-inside-a-memory-budget)
+    [Keep a long-running capture inside a memory budget](/docs/recipes-capture/#keep-a-long-running-capture-inside-a-memory-budget)
     describes.
 
 ### What it does not provide
@@ -228,21 +228,21 @@ Plain-text description:
 
 ### Guides
 
-- [Wire HEP from your SIP stack to a central sipnab](/docs/cookbook/#wire-hep-from-your-sip-stack-to-a-central-sipnab):
-  [the listener](/docs/cookbook/#set-up-the-listener), the
-  [OpenSIPS, Kamailio, rtpengine and FreeSWITCH configuration](/docs/cookbook/#configure-the-sip-server-to-mirror),
-  [verification](/docs/cookbook/#verify-packets-are-arriving), and
-  [the sender roster](/docs/cookbook/#find-who-feeds-the-collector-and-who-it-refuses)
-- [Take signaling from HEP and media off the wire, in one process](/docs/cookbook/#take-signaling-from-hep-and-media-off-the-wire-in-one-process)
+- [Wire HEP from your SIP stack to a central sipnab](/docs/recipes-collect/#wire-hep-from-your-sip-stack-to-a-central-sipnab):
+  [the listener](/docs/recipes-collect/#set-up-the-listener), the
+  [OpenSIPS, Kamailio, rtpengine and FreeSWITCH configuration](/docs/recipes-collect/#configure-the-sip-server-to-mirror),
+  [verification](/docs/recipes-collect/#verify-packets-are-arriving), and
+  [the sender roster](/docs/recipes-collect/#find-who-feeds-the-collector-and-who-it-refuses)
+- [Take signaling from HEP and media off the wire, in one process](/docs/recipes-collect/#take-signaling-from-hep-and-media-off-the-wire-in-one-process)
 - [sipnab as a second HEP receiver](/docs/homer-sipnab/#sipnab-as-a-second-receiver).
   - It is for a proxy that already sends HEP to an existing collector.
   - It covers OpenSIPS and Kamailio.
-- [Run sipnab as a HEP relay](/docs/cookbook/#run-sipnab-as-a-hep-relay)
-  and [Carry the feed over TCP and TLS](/docs/cookbook/#carry-the-feed-over-tcp-and-tls)
+- [Run sipnab as a HEP relay](/docs/recipes-collect/#run-sipnab-as-a-hep-relay)
+  and [Carry the feed over TCP and TLS](/docs/recipes-collect/#carry-the-feed-over-tcp-and-tls)
 - [Collect captures from several SIP servers in one place](/docs/mcp-estate/#collect-captures-from-several-sip-servers-in-one-place),
   the same arrangement with an MCP service on the capture host
 - [Understand the load on a busy server](/docs/mcp-deploy/#understand-the-load-on-a-busy-server)
-  and [Keep a long-running capture inside a memory budget](/docs/cookbook/#keep-a-long-running-capture-inside-a-memory-budget)
+  and [Keep a long-running capture inside a memory budget](/docs/recipes-capture/#keep-a-long-running-capture-inside-a-memory-budget)
 
 ## An observability stack
 
@@ -335,7 +335,7 @@ Plain-text description:
   [run sipnab with its metrics on a free port](/docs/prometheus-sipnab/#run-sipnab-with-its-metrics-on-a-free-port),
   [scrape it](/docs/prometheus-sipnab/#scrape-sipnab), and
   [import the dashboard](/docs/prometheus-sipnab/#import-sipnab-s-dashboard)
-- [Graph call rate, response codes and PDD over time](/docs/cookbook/#graph-call-rate-response-codes-and-pdd-over-time),
+- [Graph call rate, response codes and PDD over time](/docs/recipes-collect/#graph-call-rate-response-codes-and-pdd-over-time),
   the bundled stack and a remote sipnab
 - [Prometheus metrics](/docs/metrics/), every series and its meaning, and
   [Metrics TLS](/docs/metrics/#metrics-tls)
@@ -489,7 +489,7 @@ Plain-text description:
   - [Query many capture hosts from one agent](/docs/mcp-estate/#query-many-capture-hosts-from-one-agent)
   - [Follow one call across an SBC and its PBXes](/docs/mcp-estate/#follow-one-call-across-an-sbc-and-its-pbxes)
   - [Choose between federated and centralized](/docs/mcp-estate/#choose-between-federated-and-centralized)
-- [Let an AI agent ask sipnab about your calls](/docs/cookbook/#let-an-ai-agent-ask-sipnab-about-your-calls)
+- [Let an AI agent ask sipnab about your calls](/docs/recipes-agents/#let-an-ai-agent-ask-sipnab-about-your-calls)
   in the cookbook
 
 ## What all four share

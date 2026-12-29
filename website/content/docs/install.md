@@ -15,8 +15,8 @@ sipnab is a single binary.
 - You do not need Rust, a compiler, or a toolchain to run it. Those are only
   for the build-it-yourself path near the end of this page.
 
-Most people should run the one-line installer and be reading a capture inside a
-minute.
+Most people need only [the one-line installer](#install-in-one-command). Then
+[Getting started](@/docs/get-started.md) goes on to a first result with a sample capture.
 
 ## I want to
 
@@ -185,18 +185,18 @@ Substitute the release version for `<version>` throughout.
 |---|---|---|---|
 | `sipnab_<version>_amd64.deb` | x86_64 / amd64 | Debian 12+, Ubuntu 23.04+ | apt-managed, full features |
 | `sipnab_<version>_arm64.deb` | aarch64 / arm64 | Debian 12+, Ubuntu 23.04+ | apt-managed, full features |
-| `sipnab_<version>_amd64-noaudio.deb` | x86_64 / amd64 | Debian 12+, Ubuntu 23.04+ | no ALSA dependency, for headless servers; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
-| `sipnab_<version>_arm64-noaudio.deb` | aarch64 / arm64 | Debian 12+, Ubuntu 23.04+ | no ALSA dependency, for headless servers; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
+| `sipnab_<version>_amd64-noaudio.deb` | x86_64 / amd64 | Debian 12+, Ubuntu 23.04+ | no ALSA dependency, for headless servers; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
+| `sipnab_<version>_arm64-noaudio.deb` | aarch64 / arm64 | Debian 12+, Ubuntu 23.04+ | no ALSA dependency, for headless servers; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
 | `sipnab-<version>-1.x86_64.rpm` | x86_64 / amd64 | RHEL/Fedora, glibc >= 2.36 | dnf/rpm-managed, full features |
 | `sipnab-<version>-1.aarch64.rpm` | aarch64 / arm64 | RHEL/Fedora, glibc >= 2.36 | dnf/rpm-managed, full features |
-| `sipnab-<version>-1.x86_64-noaudio.rpm` | x86_64 / amd64 | RHEL/Fedora, glibc >= 2.36 | no ALSA weak dependency; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
-| `sipnab-<version>-1.aarch64-noaudio.rpm` | aarch64 / arm64 | RHEL/Fedora, glibc >= 2.36 | no ALSA weak dependency; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
-| `sipnab-<version>-x86_64-unknown-linux-musl.tar.gz` | x86_64 / amd64 | any Linux, any glibc, Alpine | static — no live audio playback, WASM plugins, vCon export, Ogg Opus recordings, eBPF uprobe backend or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center) |
-| `sipnab-<version>-aarch64-unknown-linux-musl.tar.gz` | aarch64 / arm64 | any Linux, any glibc, Alpine | static — no live audio playback, WASM plugins, vCon export, Ogg Opus recordings, eBPF uprobe backend or [fleet history store](@/docs/fleet.md#keep-call-history-at-the-center) |
+| `sipnab-<version>-1.x86_64-noaudio.rpm` | x86_64 / amd64 | RHEL/Fedora, glibc >= 2.36 | no ALSA weak dependency; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
+| `sipnab-<version>-1.aarch64-noaudio.rpm` | aarch64 / arm64 | RHEL/Fedora, glibc >= 2.36 | no ALSA weak dependency; no live audio playback, WASM plugins, Ogg Opus recordings or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center); carries vCon export from 0.5.253, with WAV recordings |
+| `sipnab-<version>-x86_64-unknown-linux-musl.tar.gz` | x86_64 / amd64 | any Linux, any glibc, Alpine | static — no live audio playback, WASM plugins, vCon export, Ogg Opus recordings, eBPF uprobe backend or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center) |
+| `sipnab-<version>-aarch64-unknown-linux-musl.tar.gz` | aarch64 / arm64 | any Linux, any glibc, Alpine | static — no live audio playback, WASM plugins, vCon export, Ogg Opus recordings, eBPF uprobe backend or [fleet history store](@/docs/fleet-history.md#keep-call-history-at-the-center) |
 | `sipnab-<version>-x86_64-unknown-linux-gnu.tar.gz` | x86_64 / amd64 | glibc >= 2.36 + libpcap | full features; no audio plugin in 0.5.118 to 0.5.232 ([why](#the-audio-plugin-in-linux-packages)) |
 | `sipnab-<version>-aarch64-unknown-linux-gnu.tar.gz` | aarch64 / arm64 | glibc >= 2.36 + libpcap | full features; no audio plugin in 0.5.118 to 0.5.232 ([why](#the-audio-plugin-in-linux-packages)) |
 | `sipnab-<version>-aarch64-apple-darwin.tar.gz` | Apple Silicon | macOS 11.0+ | M-series Macs. No archive for Intel Macs from 0.5.294: see [Intel Macs](#intel-macs) |
-| `sipnab-<version>-<target>.debug` | per target | — | Linux symbol file for the binary of the same name, for reading a [crash report](@/docs/troubleshooting.md#send-us-a-crash-report) or a core dump. One per tarball, plus `-noaudio` ones for the `-noaudio` packages |
+| `sipnab-<version>-<target>.debug` | per target | — | Linux symbol file for the binary of the same name, for reading a [crash report](@/docs/troubleshoot-sipnab.md#send-us-a-crash-report) or a core dump. One per tarball, plus `-noaudio` ones for the `-noaudio` packages |
 | `sipnab-<version>-<target>.dSYM.zip` | per target | — | macOS symbol bundle, the same for the macOS tarball |
 | `SHA256SUMS.txt` | — | — | checksums for every package, tarball, symbol file, and SBOM |
 | `sipnab-<version>.cdx.json` | — | — | CycloneDX SBOM — full dependency tree |
@@ -312,7 +312,7 @@ A backend the banner does not name remains unconfirmed rather than absent.
 - libpcap names DPDK only in a build that captures from DPDK alone.
 - The same report is the `libpcap` block of the MCP
   [`server_capabilities`](@/docs/mcp-tools-server.md#server-capabilities) tool and of
-  the REST [`GET /v1/capabilities`](@/docs/api.md#get-v1-capabilities) route.
+  the REST [`GET /v1/capabilities`](@/docs/api-routes-server.md#get-v1-capabilities) route.
 - It also sits under the version in the TUI help view (F1).
 
 A sipnab that predates the report prints only the first line. For one of
@@ -1136,7 +1136,7 @@ A local `cargo build --release` strips the line tables at link time, so your
 own build carries no symbols. A release keeps them in a separate file instead:
 download the `.debug` file (Linux) or `.dSYM.zip` (macOS) that matches your
 binary from the [release artifacts](#release-artifacts) to resolve the
-addresses in a [crash report](@/docs/troubleshooting.md#send-us-a-crash-report) or a
+addresses in a [crash report](@/docs/troubleshoot-sipnab.md#send-us-a-crash-report) or a
 core dump.
 
 ## Cross-compilation
@@ -1304,7 +1304,7 @@ The output and the values above came from an arm64 image built from this
 
 - **The capture fails with `Permission denied on 'lo'` and exit status 1.**
   The line after it names the cause sipnab found ([Live capture says
-  Permission denied](@/docs/troubleshooting.md#live-capture-says-permission-denied)
+  Permission denied](@/docs/troubleshoot-sipnab.md#live-capture-says-permission-denied)
   lists each one):
 
   - The container runs with `--cap-drop ALL`, or another policy that
@@ -1527,7 +1527,7 @@ exits with status 1 and prints the commands that fix it. The first one,
 [Capture live traffic without root](#capture-live-traffic-without-root)
 explains what it does. In a container, or under a service unit that sets
 `NoNewPrivileges`, the line after `Permission denied` names that cause:
-[Live capture says Permission denied](@/docs/troubleshooting.md#live-capture-says-permission-denied)
+[Live capture says Permission denied](@/docs/troubleshoot-sipnab.md#live-capture-says-permission-denied)
 lists each one with its fix.
 
 **A feature is missing.** `sipnab --version` lists the features in your

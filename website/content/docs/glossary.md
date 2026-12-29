@@ -51,11 +51,32 @@ The SIP header that names one call. Every message in a dialog carries the same
 value. sipnab keys each dialog on it. So `--call-report` and the REST and
 MCP lookups all take a Call-ID.
 
+## Capture
+
+A file of recorded network packets, also called a pcap. `tcpdump`, Wireshark
+and sipnab itself write them.
+
+- `-I` reads one. `-O` writes one.
+- It holds what the machine that recorded it could see, and nothing else.
+
+## Codec
+
+The way to turn audio into data for the network, such as PCMU, G.729 or
+Opus. The two phones agree on one in the SDP.
+
+- The MOS depends on it. The same packet loss hurts one codec more than
+  another.
+
 ## Dialog
 
 One SIP conversation: every message that shares a Call-ID. The call list shows
 one row per dialog. That includes registrations and other exchanges that
 are not calls.
+
+## Headless
+
+Without the full-screen view. `-N` turns it on, and sipnab prints text or JSON
+that a script can read.
 
 ## HEP
 
@@ -70,6 +91,22 @@ copies each SIP message into a HEP packet. It sends that packet to a collector.
 How much the spacing between RTP packets varies, in milliseconds. sipnab
 computes it with the interarrival algorithm of
 [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550.html#appendix-A.8).
+
+## Key log
+
+A text file with the secrets of TLS connections, written by the program that
+made them. With it, sipnab reads the encrypted SIP of a capture.
+
+- `--keylog` names it. Its other name is SSLKEYLOGFILE.
+- Whoever has it can read the traffic, so keep it as you keep a password.
+
+## Leg
+
+One side of a call that goes through a B2BUA or a PBX. The caller to the PBX is
+one leg, and the PBX to the person called is the other.
+
+- Each leg is a dialog of its own, so one phone call can be two lines in the
+  list.
 
 ## MCP
 
@@ -88,6 +125,14 @@ Mean opinion score. An estimate of how the audio sounded, on a scale from 1.0
 - Some codecs have no published basis for the score. For those, sipnab
   reports a flagged placeholder. [MOS and codecs](@/docs/mos-and-codecs.md) lists
   which.
+
+## NAT
+
+Network address translation. A router replaces the private address of a phone
+with a public one.
+
+- The SIP message still names the private address, and the other side sends the
+  audio there. It is a common cause of one-way audio.
 
 ## NER
 
@@ -114,6 +159,14 @@ Common causes:
 - NAT rewriting the media address,
 - SIP that happened somewhere the capture did not see.
 
+## Packet loss
+
+The part of the audio packets that never arrived, in percent. sipnab counts the
+gaps in the sequence numbers of a stream.
+
+- sipnab sees the loss up to the place where it listens. It cannot see
+  a loss after that.
+
 ## PDD
 
 Post-dial delay. The time from the INVITE to the first 180 Ringing or 183
@@ -127,6 +180,15 @@ from it.
 - sipnab reports its own R-factor beside the MOS.
 - sipnab separately shows the far end's R-factor when that endpoint sends it
   in RTCP XR.
+
+## Redaction
+
+Taking personal data out. `--redact` replaces names, numbers and addresses in a
+vCon with marks such as `__REDACTED_REF_3`.
+
+- The same value gets the same mark within one file, so you can still see who
+  called twice.
+- The capture itself is not changed.
 
 ## RTP and RTCP
 
@@ -146,6 +208,15 @@ Session Description Protocol. The body of an INVITE or its answer. It names
 the codecs and the address and port each side expects media on. sipnab reads
 it to match RTP streams to dialogs.
 
+## SIP
+
+Session Initiation Protocol. The messages that set up, change and end a call.
+The audio does not travel in SIP: see [RTP and RTCP](#rtp-and-rtcp).
+
+- `INVITE` starts a call, and `BYE` ends it.
+- A three-digit code answers each request: `200` is yes, and the codes from
+  `400` say why not. See [Look up a SIP response code](@/docs/sip-response-codes.md).
+
 ## SIPREC, SRC and SRS
 
 SIPREC ([RFC 7866](https://www.rfc-editor.org/rfc/rfc7866.html)) is how a call gets
@@ -156,6 +227,13 @@ recorded.
 - sipnab reads that metadata, meaning who was on the call and which stream
   belongs to whom.
 - sipnab is neither an SRC nor an SRS.
+
+## SRTP
+
+RTP with encrypted audio.
+
+- Without the key, sipnab still measures loss, jitter and a MOS, because the
+  packet headers are not encrypted. It cannot play or export the audio.
 
 ## SSRC
 
@@ -173,6 +251,14 @@ which sources to ban and enforces that in the firewall.
 - sipnab never decides a ban itself. It asks TFPS to ban only:
   - when an operator asks,
   - and only where `--allow-action` enables it.
+
+## TLS
+
+Transport Layer Security. The encryption that HTTPS uses, here around SIP,
+usually on port 5061.
+
+- sipnab reads it with a [key log](#key-log), or on the server itself without
+  one. See [Capture SIP over TLS](@/docs/tls-capture.md).
 
 ## TUI
 

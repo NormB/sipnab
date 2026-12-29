@@ -347,7 +347,7 @@ Each one exists because the thing it guards silently rotted at least once.
 | [`examples_run_test`](../../tests/examples_run_test.rs) | A program in `examples/` no longer runs the way its own comment says, or prints something other than the output the comment shows. It runs every `cargo run` command the comments document (12, across all seven programs), except one under `sudo`, and holds `docs/library.md`'s count of the programs to the directory. |
 | [`release_surface_test`](../../tests/release_surface_test.rs) | A release adds a flag, MCP tool or REST route that no release note names, or a guide's Tested on names a sipnab release older than a flag its commands use. It reads the three lists at every release tag, with extractors it first holds to clap and the MCP router. |
 | [`homepage_claim_truth_test`](../../tests/homepage_claim_truth_test.rs) | A claim the homepage states in PROSE stops being true: the MCP tool counts and their read-only split, which released builds carry the `bpf` feature, what the installer actually puts on a host, a capability the static musl build does not have, the filter language's field and operator counts, a TUI key the page names that nothing binds, and a CLI flag the page names that does not exist, plus the `unsafe` count and the safety claim resting on it — the page said "memory-safe by construction" beside 88 `unsafe` blocks and no `forbid(unsafe_code)`. `site_journey_test` gates the tiles; this gates the sentences, because the two disagreed on one page for months. |
-| [`cookbook_recipes_test`](../../tests/cookbook_recipes_test.rs) | A command in [`docs/examples.md`](../../docs/examples.md) no longer runs or names a flag `--help` lacks; or a command it executes has no output golden in [`tests/cli/cookbook/`](../../tests/cli/cookbook) and no reason in the checker's `OUTPUT_UNPINNED` table; or a golden there is one no cookbook command produces. |
+| [`cookbook_recipes_test`](../../tests/cookbook_recipes_test.rs) | A command in [`docs/examples.md`](../../docs/examples.md) or in one of the `docs/recipes-*.md` pages no longer runs or names a flag `--help` lacks; or a command it executes has no output golden in [`tests/cli/cookbook/`](../../tests/cli/cookbook) and no reason in the checker's `OUTPUT_UNPINNED` table; or a golden there is one no cookbook command produces. |
 | [`support_selftest`](../../tests/support_selftest.rs) | The shared normalization helper changes behavior under the tests that depend on it. |
 | [`released_port_scan_test`](../../tests/released_port_scan_test.rs) | A test under `tests/` binds a loopback port 0, reads the port, and releases the socket before using the number, which a test running alongside can take in between. |
 | [`pipefail_early_exit_test`](../../tests/pipefail_early_exit_test.rs) | A tracked shell script, git hook or workflow `run:` block pipes into a reader that can stop before its writer finishes (`grep -q`, `grep -m`, `grep -l`, `head`, `awk` with `exit`, `sed` with `q`, `read`, a `while read` loop that breaks) in a shell with `pipefail` on. The writer then dies of SIGPIPE and the pipeline fails although the reader matched. It names the file and line. The matcher, [`tests/support/pipefail_scan.rs`](../../tests/support/pipefail_scan.rs), reads quoting, comments, here-documents, `case` patterns, `[[ ]]` and GitHub's per-step shell, and fails on a `defaults:` block or a file that mentions `pipefail` in a format it does not scan. The safe forms are in [CONTRIBUTING.md](../../CONTRIBUTING.md#shell-and-pipefail). |
@@ -365,7 +365,7 @@ Three checks cover the programs under `clients/` that the user pages quote.
 
 - `client_snippets_test` holds every block marked with a comment such as
   `<!-- snippet: clients/python/mcp_probe.py#sse-data-lines -->`
-  on `docs/rest-api.md`, `docs/client-examples.md`, the metrics and MCP pages
+  on the `docs/api-routes-*.md` pages, `docs/client-examples.md`, the metrics and MCP pages
   and the hand-written [`website/content/docs/api-clients.md`](../../website/content/docs/api-clients.md) to the marked
   region of its program, byte for byte. It also requires
   [`scripts/smoke-clients.sh`](../../scripts/smoke-clients.sh) to run the site's whole clients, the capability
@@ -463,7 +463,7 @@ The steps are the hook's, so a step added to the hook is in the pre-check with n
   `SIPNAB_GATE_PRECHECK=1` left set under `git commit` makes the hook refuse the commit: unset it.
 
 The pre-check never writes the hook's whole-run stamp.
-Its step times go to `sipnab-precheck-steps.log` in the git directory, apart from the hook's own log.
+Its step times go to `sipnab-pre-check-steps.log` in the git directory, apart from the hook's own log.
 [`scripts/tests/test_precheck_hook.py`](../../scripts/tests/test_precheck_hook.py) runs the real hook in this mode against a sandbox tree.
 
 **The script tests in shards.** CI's `check` job runs `python3 -m pytest scripts/tests -q`. One quick-slot job (600 seconds) cannot hold the whole run under load: on 2026-11-23 it took 370 to 539 seconds alone, and at a load average near 15 a 598-second limit ended it at 90%.

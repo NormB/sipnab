@@ -16,7 +16,10 @@ use std::collections::BTreeSet;
 type TestError = Box<dyn std::error::Error>;
 
 const README: &str = include_str!("../README.md");
-const HOMEPAGE: &str = include_str!("../website/templates/index.html");
+const HOMEPAGE: &str = concat!(
+    include_str!("../website/templates/index.html"),
+    include_str!("../website/templates/tour.html")
+);
 const SITE_CONFIG: &str = include_str!("../website/config.toml");
 
 /// Every capability row on the home page, and the term that shows the README

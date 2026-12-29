@@ -181,7 +181,7 @@ printf 'Sipnab-Archive-Password: %s\n' "$(pass show pcaps/lab)" \
 
 Without the header, the same request answered that the archive had no readable
 capture, naming each member `encrypted_no_password`.
-[`GET /v1/captures/compare`](rest-api.md#get-v1capturescompare) gives the
+[`GET /v1/captures/compare`](api-routes-counts.md#get-v1capturescompare) gives the
 rules. MCP takes no archive password on any tool: an agent's
 `open_capture` uses the passwords the operator configured.
 

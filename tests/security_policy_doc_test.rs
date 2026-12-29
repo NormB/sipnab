@@ -998,6 +998,8 @@ fn a05_the_site_contributing_page_sends_no_one_to_the_signing_flow() -> Result<(
 fn a06_the_homepage_sends_no_one_to_the_signing_flow() -> Result<(), TestError> {
     let found = page_routes(CONTRIBUTOR_PAGES[5])?;
     assert!(found.is_empty(), "website/templates/index.html: {found:?}");
+    let found = page_routes("website/templates/tour.html")?;
+    assert!(found.is_empty(), "website/templates/tour.html: {found:?}");
     Ok(())
 }
 

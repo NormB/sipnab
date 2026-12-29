@@ -7,7 +7,7 @@
 The one rule for the published number. ci.yml runs it on the output of the
 Linux `cargo test --all-features` run, so a run it cannot count fails CI;
 pages.yml runs it on that same output, taken from CI's run of the commit
-being deployed, and writes the data file `website/templates/index.html`
+being deployed, and writes the data file `website/templates/tour.html`
 reads. Nothing commits the number.
 
 The rule: every line that STARTS with `test result`, one per test binary

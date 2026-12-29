@@ -99,7 +99,7 @@ test.describe('homepage', () => {
 // it, and while a deploy's new inline-script hash is not yet in the CDN's CSP
 // the script does not run at all. Each of those left "What you can do with it"
 // and "Measured, not promised" as headings over blank space.
-test.describe('homepage content does not wait on a script', () => {
+test.describe('tour content does not wait on a script', () => {
   const SELECTORS = ['.feature-card', '.arch-item', '.notes-card', '.comparison-table'];
 
   async function opacities(page) {
@@ -109,7 +109,7 @@ test.describe('homepage content does not wait on a script', () => {
   }
 
   test('every card and tile is opaque on load, without scrolling', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/tour/');
     const all = await opacities(page);
     expect(all.length, 'found no cards or tiles at all').toBeGreaterThan(8);
     expect(all.filter((o) => !o.endsWith(' 1'))).toEqual([]);
@@ -118,7 +118,7 @@ test.describe('homepage content does not wait on a script', () => {
   test('every card and tile is opaque with scripting off', async ({ browser }) => {
     const context = await browser.newContext({ javaScriptEnabled: false });
     const page = await context.newPage();
-    await page.goto('/');
+    await page.goto('/tour/');
     const all = await opacities(page);
     expect(all.length, 'found no cards or tiles at all').toBeGreaterThan(8);
     expect(all.filter((o) => !o.endsWith(' 1'))).toEqual([]);
@@ -133,7 +133,7 @@ test.describe('homepage content does not wait on a script', () => {
   // which tested a page with no script rather than a page whose script the
   // browser would not run.
   test('every card and tile is opaque when the inline script is blocked', async ({ page }) => {
-    await page.route('**/', async (route) => {
+    await page.route('**/tour/', async (route) => {
       const res = await route.fetch();
       await route.fulfill({
         response: res,
@@ -144,7 +144,7 @@ test.describe('homepage content does not wait on a script', () => {
     page.on('console', (msg) => {
       if (msg.type() === 'error' && /Content Security Policy/i.test(msg.text())) refused.push(msg.text());
     });
-    await page.goto('/');
+    await page.goto('/tour/');
     expect(refused.length, 'the policy refused no inline script, so this proves nothing').toBeGreaterThan(0);
     const all = await opacities(page);
     expect(all.length, 'found no cards or tiles at all').toBeGreaterThan(8);
@@ -270,7 +270,7 @@ test.describe('docs code blocks on a phone', () => {
     });
     const page = await context.newPage();
     await page.goto('/docs/first-cli-triage/');
-    const blocks = await page.evaluate(() => [...document.querySelectorAll('.doc-body pre:not(.mermaid)')]
+    const blocks = await page.evaluate(() => [...document.querySelectorAll('.doc-body pre:not(.mermaid):not(.is-output)')]
       .slice(0, 6)
       .map((pre) => {
         const box = pre.getBoundingClientRect();
@@ -287,6 +287,29 @@ test.describe('docs code blocks on a phone', () => {
       expect(b.buttonBottom, 'the copy button overlaps the first line of code').toBeLessThanOrEqual(b.codeTop + 1);
       expect(b.badgeBottom, 'the language badge overlaps the first line of code').toBeLessThanOrEqual(b.codeTop + 1);
       expect(b.opacity, 'the copy button is invisible on a touch screen').toBe('1');
+    }
+    await context.close();
+  });
+
+  test('output is labeled, holds no copy button, and can be scrolled by keyboard', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await page.goto('/docs/first-cli-triage/');
+    const blocks = page.locator('.doc-body pre.is-output');
+    await expect(blocks.first()).toBeVisible();
+    // A ResizeObserver sets the Tab stops, one frame after the page is laid out.
+    await expect.poll(() => blocks.evaluateAll((all) => all.filter(
+      (pre) => pre.scrollWidth > pre.clientWidth && pre.tabIndex !== 0,
+    ).length)).toBe(0);
+    const seen = await blocks.evaluateAll((all) => all.map((pre) => ({
+      label: getComputedStyle(pre, '::before').content,
+      buttons: pre.querySelectorAll('button').length,
+      before: pre.dataset.lang,
+    })));
+    for (const b of seen) {
+      expect(b.label).toBe('"Output"');
+      expect(b.buttons, 'output has a copy button').toBe(0);
+      expect(['text', 'json']).toContain(b.before);
     }
     await context.close();
   });

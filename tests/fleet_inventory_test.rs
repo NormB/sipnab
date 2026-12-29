@@ -726,34 +726,37 @@ fn a_roster_sender_missing_from_the_inventory_is_flagged() -> Result<(), TestErr
     Ok(())
 }
 
-/// Every hosts file `docs/fleet.md` shows parses with the command's own
-/// parser, so a reader who copies one gets a file `sipnab fleet inventory`
+/// Every hosts file and center file the fleet pages show parses with the
+/// command's own parser, so a reader who copies one gets a file `sipnab fleet`
 /// accepts.
 #[test]
 fn the_documented_hosts_files_parse() -> Result<(), TestError> {
-    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/fleet.md"))?;
-    let mut parsed = 0;
-    let mut rest = page.as_str();
-    while let Some(at) = rest.find("```toml\n") {
-        let body_start = at + "```toml\n".len();
-        let body_len = rest[body_start..]
-            .find("```")
-            .ok_or("an unterminated toml fence")?;
-        let body: String = rest[body_start..body_start + body_len]
-            .lines()
-            .map(str::trim_start)
-            .collect::<Vec<_>>()
-            .join("\n");
-        rest = &rest[body_start + body_len..];
-        if !body.contains("[[host]]") {
-            continue;
+    for page in ["fleet", "fleet-center", "fleet-traffic"] {
+        let text =
+            std::fs::read_to_string(format!("{}/docs/{page}.md", env!("CARGO_MANIFEST_DIR")))?;
+        let mut parsed = 0;
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("```toml\n") {
+            let body_start = at + "```toml\n".len();
+            let body_len = rest[body_start..]
+                .find("```")
+                .ok_or("an unterminated toml fence")?;
+            let body: String = rest[body_start..body_start + body_len]
+                .lines()
+                .map(str::trim_start)
+                .collect::<Vec<_>>()
+                .join("\n");
+            rest = &rest[body_start + body_len..];
+            if !body.contains("[[host]]") {
+                continue;
+            }
+            let hosts = sipnab::app::fleet::parse_hosts(&body)
+                .map_err(|e| format!("docs/{page}.md hosts file does not parse: {e}\n{body}"))?;
+            assert!(!hosts.is_empty(), "a documented hosts file names hosts");
+            parsed += 1;
         }
-        let hosts = sipnab::app::fleet::parse_hosts(&body)
-            .map_err(|e| format!("docs/fleet.md hosts file does not parse: {e}\n{body}"))?;
-        assert!(!hosts.is_empty(), "a documented hosts file names hosts");
-        parsed += 1;
+        assert!(parsed >= 1, "docs/{page}.md shows a hosts file");
     }
-    assert!(parsed >= 1, "docs/fleet.md shows a hosts file");
     Ok(())
 }
 

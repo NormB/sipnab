@@ -135,6 +135,16 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         r#"`--call-report` prints the From and To user with the host written as `...`; this is the line sipnab prints (src/output/call_report.rs)"#,
     ),
     (
+        "docs/get-started.md",
+        r#"From:       "ivan" <sip:ivan@...>"#,
+        r#"`--call-report` prints the From and To user with the host written as `...`; this is the line sipnab prints (src/output/call_report.rs)"#,
+    ),
+    (
+        "docs/get-started.md",
+        r#"To:         <sip:judy@...>"#,
+        r#"`--call-report` prints the From and To user with the host written as `...`; this is the line sipnab prints (src/output/call_report.rs)"#,
+    ),
+    (
         "docs/install.md",
         r#"M2NhZDAwZmYwZGNkYmZjYzQzYmY...   10009          10009          Registered   200    0s         4      -        -"#,
         r#"the dialog table cuts a Call-ID longer than its 32-column cell and ends it with `...`; this is the row sipnab prints (`truncate_str` in src/output/dialog_report.rs)"#,

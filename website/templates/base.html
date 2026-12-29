@@ -205,7 +205,7 @@
       {#- The order sipnab.com, vcon-server.com and scitt-server.com share: Get
           started, Docs, this site's own pages, GitHub, then the search. -#}
       <div class="nav-links" id="nav-links">
-        {% set start = get_page(path="docs/install.md") %}
+        {% set start = get_page(path="docs/get-started.md") %}
         <a href="{{ start.permalink }}" {% if current_path is defined and current_path == start.path %}class="active" aria-current="page"{% endif %}>Get started</a>
         <div class="nav-drop" id="nav-drop">
           <button class="nav-drop-btn{% if current_path is defined and (current_path is starting_with("/docs") or current_path == "/api-reference/") %} active{% endif %}" id="nav-drop-btn" aria-haspopup="true" aria-expanded="false">Docs <span class="nav-caret" aria-hidden="true">&#9662;</span></button>
@@ -308,7 +308,7 @@
       <nav class="foot-group" aria-label="Project">
         <h2>Project</h2>
         <ul>
-          <li><a href="{{ get_url(path='@/docs/install.md') }}">Get started</a></li>
+          <li><a href="{{ get_url(path='@/docs/get-started.md') }}">Get started</a></li>
           <li><a href="{{ get_url(path='@/docs/_index.md') }}">Docs</a></li>
           <li><a href="{{ get_url(path='@/download.md') }}">Download</a></li>
           <li><a href="{{ get_url(path='@/features.md') }}">Features</a></li>

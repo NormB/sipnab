@@ -361,7 +361,7 @@ the number `error` prints after `at position`. It is `null` when the
 expression parsed, when the parser names no place (an empty expression, an
 undefined `@name`, a depth or size limit), and when the error is inside the
 expansion of an alias or an `@name`. [`GET
-/v1/filters/validate`](rest-api.md#get-v1filtersvalidate) reports the same
+/v1/filters/validate`](api-routes-calls.md#get-v1filtersvalidate) reports the same
 `position` over REST.
 
 ```jsonc
@@ -417,7 +417,7 @@ nothing read from the capture.
 Lists the [named filters](filter-dsl.md#named-filters) the operator defined
 in the config file's `[filters]` table: each name and its definition as
 written. It takes no arguments and reads no dialog. The answer is the one
-[`GET /v1/filters`](rest-api.md#get-v1filters) serializes.
+[`GET /v1/filters`](api-routes-calls.md#get-v1filters) serializes.
 
 Every tool that takes `filter`, except `await_condition` and
 `find_in_captures`, also takes `named`: the name of one entry, or
@@ -1085,7 +1085,7 @@ returns, and `th_callid` its `th_callid` object. The Call-IDs came off the
 wire, so the response carries the untrusted-content note.
 `GET /v1/th-mappings` returns the same fields and values, and `--th-mappings`
 prints them at the end of a headless run. [Find why a call through topology
-hiding did not join](rest-api.md#find-why-a-call-through-topology-hiding-did-not-join)
+hiding did not join](api-routes-counts.md#find-why-a-call-through-topology-hiding-did-not-join)
 walks through reading it.
 
 ### `compare_dialogs`
@@ -1336,8 +1336,8 @@ program can read.
 render_ladder { "call_id": "1-1966@10.0.2.20" }
 ```
 
-To get the same report from the command line, add `--no-cli-print`, which
-leaves out the per-message dump the CLI otherwise writes first:
+To get the same report from the command line, use `--call-report`. Before 0.6.4
+sipnab also printed every message first, unless you gave `--no-cli-print`:
 
 ```bash
 sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --call-report 1-1966@10.0.2.20 --markdown --no-cli-print

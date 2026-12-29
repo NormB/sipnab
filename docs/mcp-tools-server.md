@@ -573,7 +573,7 @@ fleet's traffic and alerts through the center file's token. Mint that token
 with `--token-members` to bound the members it reaches. A center without the
 history store answers `501`, and the
 tool fails naming it. [Send rollups and watch the fleet's
-traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
+traffic](fleet-traffic.md) sets up the
 members and the center.
 
 ### `fleet_alerts`
@@ -605,7 +605,7 @@ Release 0.5.299 answered the same, at its own times:
 The rules are `member_silent`, `identity_conflict`, `clock_skew`,
 `token_expiring`, `asr_drop`, `mos_drop`, `drops_rising`, `member_expired`,
 `version_split` and `center_degraded`. [The rule
-table](fleet.md#send-rollups-and-watch-the-fleets-traffic) gives each one's
+table](fleet-traffic.md) gives each one's
 threshold. An alert's `detail` arrives fenced: a `version_split` detail
 quotes the versions members claim. `GET /v1/fleet/alerts` on the center and
 `sipnab fleet alerts --json` return the same document, unfenced.

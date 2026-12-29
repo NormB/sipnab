@@ -223,11 +223,12 @@ sequenceDiagram
 
 - Add the handler to [`src/output/api.rs`](../../src/output/api.rs), register it in `build_router`, and
   give it a `#[utoipa::path]` annotation.
-- Give the route a `### METHOD /path` heading in `docs/rest-api.md`, and
+- Give the route a `### METHOD /path` heading on the `docs/api-routes-*.md`
+  page of its subject, give it a row in the table of `docs/rest-api.md`, and
   document every query parameter the annotation declares.
   - **(Enforced by `openapi_contract_test`.)** It compares three lists: the
-    published document, the live router, and the headings in
-    `docs/rest-api.md`. It fails when any two disagree, and when the
+    published document, the live router, and the headings on
+    those pages. It fails when any two disagree, and when the
     reference never mentions a parameter the document declares.
 - Regenerate the published document (next section).
   - **(Enforced by `openapi_contract_test`, which fails on a stale

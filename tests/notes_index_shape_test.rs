@@ -232,7 +232,7 @@ fn span_between<'a>(html: &'a str, open: &str, close: &str) -> Result<&'a str, T
 /// reaches the homepage only by being named here.
 #[test]
 fn the_homepage_notes_teaser_leaves_out_the_postmortems() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let block = span_between(&page, "<section class=\"notes-callout\"", "</section>")?;
 
     let for_re = regex::Regex::new(r"\{%-?\s*for\s+\w+\s+in\s+([^%]+?)\s*-?%\}")?;

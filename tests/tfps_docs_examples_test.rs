@@ -277,7 +277,7 @@ fn assert_page(rel: &str, at_least: usize) -> Result<(), TestError> {
 // below checks against sipnab's own type.
 #[test]
 fn the_rest_reference_shows_the_tfps_answers_sipnab_sends() -> Result<(), TestError> {
-    assert_page("docs/rest-api.md", 5)?;
+    assert_page("docs/api-routes-server.md", 5)?;
     Ok(())
 }
 
@@ -363,7 +363,7 @@ fn assert_action_page(rel: &str) -> Result<(), TestError> {
 #[cfg(all(unix, any(feature = "api", feature = "mcp")))]
 #[test]
 fn the_rest_reference_shows_the_action_answers_sipnab_sends() -> Result<(), TestError> {
-    assert_action_page("docs/rest-api.md")?;
+    assert_action_page("docs/api-routes-server.md")?;
     Ok(())
 }
 

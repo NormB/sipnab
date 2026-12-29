@@ -36,6 +36,8 @@ A filter selects **dialogs**, and every output that lists dialogs honors it:
     included.
 - `--call-report <CALL-ID>` is **not** narrowed. It names one call, and a
   lookup by name is not a listing.
+- `-O <file>` is **not** narrowed. The file holds every packet, whatever the
+  filter. See [Save only some of the packets](output-formats.md#save-only-some-of-the-packets).
 
 The [`--since`/`--until` time window](cli-reference.md#scope-a-run-to-a-time-window)
 joins the filter.
@@ -227,7 +229,7 @@ Where to find them:
 
 - The `--report` output carries an "Orphaned Streams" section.
 - The [REST
-  API](rest-api.md#get-v1streams) answers the same question at
+  API](api-routes-calls.md#get-v1streams) answers the same question at
   `/v1/streams?orphaned=true` when you run sipnab with `--api`.
 
 Orphans usually mean one of these:
@@ -679,10 +681,10 @@ sipnab -N -I capture.pcap --config sipnab.toml --filter "@sales AND method == 'I
   - This applies on the command line or through REST or MCP.
   - sipnab lists the defined names.
 - REST and MCP list the table and take a name on its own:
-  [`GET /v1/filters`](rest-api.md#get-v1filters) and the MCP tool
+  [`GET /v1/filters`](api-routes-calls.md#get-v1filters) and the MCP tool
   [`list_named_filters`](mcp-tools-signaling.md#list_named_filters) list it,
   and a `named` parameter selects one entry in place of `filter`. See
-  [Select dialogs with a named filter](rest-api.md#select-dialogs-with-a-named-filter).
+  [Select dialogs with a named filter](api-routes-calls.md#select-dialogs-with-a-named-filter).
 
 For example, with this `sipnab.toml`:
 
@@ -893,7 +895,7 @@ These preset expressions are available as:
 - shorthand to `--filter` (e.g. `--filter codec-asym`),
 - the value of any MCP tool's `filter` argument,
 - the value of the REST API's
-  [`filter` query parameter](rest-api.md#get-v1dialogs) (e.g.
+  [`filter` query parameter](api-routes-calls.md#get-v1dialogs) (e.g.
   `/v1/dialogs?filter=codec-asym`),
 - `kinds` entries for the MCP
   [`find_problems`](mcp-tools-core.md#find_problems) tool.

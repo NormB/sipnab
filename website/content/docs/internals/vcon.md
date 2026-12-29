@@ -466,7 +466,7 @@ host name alone, and the default does not.
   recomputes each field. `two_dialogs_in_one_millisecond_get_different_domain_uuids`
   holds a seed collision found by search. [`tests/vcon_uuid_domain_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_uuid_domain_test.rs)
   covers the shipped binary.
-- See [The uuid under a domain](@/docs/vcon.md#the-uuid-under-a-domain).
+- See [The uuid under a domain](@/docs/vcon-rules.md#the-uuid-under-a-domain).
 
 ## The credential strip, and what it does today
 

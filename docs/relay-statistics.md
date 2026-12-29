@@ -1073,7 +1073,7 @@ answers:
 {"detail":"this run may not query the relay; it needs a live capture source and --api-allow-relay-query","outcome":"not_permitted","responsibility":"invocation"}
 ```
 
-The [REST API reference](rest-api.md#get-v1relaystats) gives each route's full
+The [REST API reference](api-routes-server.md#get-v1relaystats) gives each route's full
 response.
 
 ## Let an agent ask
@@ -1183,7 +1183,7 @@ The second prints one of the relay's counters, with its tier:
   live source.
 
 The reference entries are
-[`GET /v1/relay/stats/polled`](rest-api.md#get-v1relaystatspolled) and
+[`GET /v1/relay/stats/polled`](api-routes-server.md#get-v1relaystatspolled) and
 [`relay_stats_polled`](mcp-tools-relay.md#relay_stats_polled).
 
 ## Use the terminal UI

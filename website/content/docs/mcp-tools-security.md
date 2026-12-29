@@ -651,7 +651,7 @@ rule 0: unknown metric 'bogus'. Known metrics: count, asr, lint_errors, mos_p<N>
 
 > `--expect <FILE>` runs this evaluator from the command line and exits with
 > `exit_code`, so a `sipnab.expect.toml` in a repository can fail a build. See
-> [Fail a build on what a capture shows](@/docs/cli.md#fail-a-build-on-what-a-capture-shows).
+> [Fail a build on what a capture shows](@/docs/cli-examples.md#fail-a-build-on-what-a-capture-shows).
 
 
 ## Security

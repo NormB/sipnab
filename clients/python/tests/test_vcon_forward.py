@@ -4,7 +4,7 @@
 """vcon_forward.py drains sipnab's vCon spool into a vCon server.
 
 sipnab writes one container per dialog into `--export-vcon-dir` and never
-sends it anywhere (docs/vcon.md, "The spool contract"). The forwarder posts
+sends it anywhere (docs/vcon-deliver.md, "The spool contract"). The forwarder posts
 each container to a conserver's scoped ingress route and deletes it only
 once the server has taken it, and only if the file is still the one it sent:
 sipnab reuses a dialog's file name, so a re-export that lands while the old

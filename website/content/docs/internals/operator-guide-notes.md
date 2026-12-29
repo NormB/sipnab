@@ -592,7 +592,7 @@ frame limit. It is `MAX_FRAME_SIZE` (65,536 bytes) in
 #### Scripted WAV export
 
 `--export-audio <CALL-ID>` writes one call's audio to a WAV file (see
-[One call's audio as a WAV file](@/docs/cli.md#one-call-s-audio-as-a-wav-file)).
+[One call's audio as a WAV file](@/docs/cli-examples.md#one-call-s-audio-as-a-wav-file)).
 The library functions `export_stream_to_wav` and `export_dialog_to_wav` in
 [`src/rtp/audio_export.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/audio_export.rs) are what the TUI's
 Save dialog calls. `--export-audio` and the MCP `export_audio` tool write

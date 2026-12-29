@@ -1,13 +1,11 @@
 # sipnab
 
-**sipnab** captures and analyzes SIP signaling and the RTP media under it, with
-security checks on both, in a single binary. It offers an interactive TUI, a
-scriptable CLI, JSON and report output, a REST API, and an MCP server for AI
-agents.
+**sipnab** reads phone calls that go over an IP network, live or from a capture file. It
+shows what happened in each call: the signaling (SIP) and the audio (RTP). You can
+use it in a full-screen view (the TUI), as a command, over a REST API, and from an AI agent
+(over MCP).
 
-This index groups the pages by what you are trying to do, following
-[Diátaxis](https://diataxis.fr/). The four groups answer four different
-questions:
+This is the list of all pages. The four groups answer four different questions:
 
 | If you are | you want | start at |
 |---|---|---|
@@ -21,6 +19,10 @@ questions:
 Follow these in order on your first day. They assume nothing and show what you
 should see at each step.
 
+- **[Getting started](get-started.md)**: from the download to the reason why a call
+  failed, with a small sample capture. Begin here.
+- **[What do you want to do?](tasks.md)**: ten common jobs, each with its first
+  command and the page that has the rest.
 - **[Install sipnab](install.md)**: the one-line installer, prebuilt
   binaries, packages, or a source build. Reading a capture file needs no
   privileges. Live capture needs root or `CAP_NET_RAW`, which
@@ -59,9 +61,18 @@ Each answers one "how do I" question and assumes you already know what you want.
 
 - **[Troubleshooting](troubleshooting.md)**: symptom to command. Failed calls,
   one-way audio, high loss, NAT issues: what to run and what to look for.
-- **[Examples & recipes](examples.md)**: a recipe per task, each with the
-  command and real output, from triage and filtering to HEP, TLS decryption
-  and audio export, plus one-liners to copy.
+- **[Fix a problem with sipnab](troubleshoot-sipnab.md)**: sipnab shows no calls,
+  does not start, refuses a client or a file, or stops with a message.
+- **[Recipes for common tasks](examples.md)**: find the recipe for your
+  question, or copy a one-line command. The recipes are on eight pages:
+  - [Recipes for calls that went wrong](recipes-calls.md)
+  - [Recipes for audio and quality](recipes-audio.md)
+  - [Recipes for live and large captures](recipes-capture.md)
+  - [Recipes for encrypted traffic](recipes-tls.md)
+  - [Recipes for HEP, relays and metrics](recipes-collect.md)
+  - [Recipes for abuse and fraud](recipes-security.md)
+  - [Recipes for sharing evidence](recipes-share.md)
+  - [Recipes for AI agents](recipes-agents.md)
 - **[Worked examples from real captures](real-world-captures.md)**: twelve
   findings read out of live carrier and PBX traffic, each with the command,
   the output and what to do next.
@@ -113,7 +124,7 @@ Each answers one "how do I" question and assumes you already know what you want.
 - **[Attribute media on an rtpengine relay](rtpengine.md)**: name the calls
   behind streams captured on a relay that carries no SIP.
 
-**Connect sipnab to other tools**
+**Ask sipnab from a program or an AI agent**
 
 - **[Connect an AI agent to sipnab](mcp-deploy.md)**: every deployment, from
   an agent on the same machine to a remote server running sipnab as a service.
@@ -125,31 +136,56 @@ Each answers one "how do I" question and assumes you already know what you want.
   means. [API TLS](rest-api.md#api-tls) serves it over HTTPS, and
   [Call the REST API from code](https://sipnab.com/docs/api-clients/) has
   clients in Python, TypeScript, Rust and Go, and curl one-liners.
+- **[Open the web console](web-console.md)**: look at the calls in a browser, on the
+  address of the API.
 - **[Check what a release keeps compatible](stability.md)**: which changes
   to the REST API and the JSON report schemas break a program, and how to
   compare two releases.
+- **[Set up authentication](auth.md)**: signed bearer tokens for the API and
+  MCP, with lifetimes, key rotation and revocation.
+
+**Run many instances**
+
 - **[Manage many sipnab instances](fleet.md)**: one table of every
   instance's build, binary and configuration digests, privilege and uptime,
   and which instances did not answer.
-- **[Set up authentication](auth.md)**: signed bearer tokens for the API and
-  MCP, with lifetimes, key rotation and revocation.
-- **[Stop writing call content partway through a run](vcon.md#stop-writing-call-content-partway-through-a-run)**:
+- **[Run a fleet center](fleet-center.md)**: many sipnab instances report to
+  one, which says who went silent. From there:
+  [find a call](fleet-calls.md), [manage the members](fleet-members.md),
+  [keep the history](fleet-history.md), and
+  [look after its disk](fleet-store.md).
+- **[Watch the traffic of a fleet](fleet-traffic.md)**: answer rate, setup time
+  and audio quality of all instances in one table, with alerts.
+
+**Save calls as vCons**
+
+- **[Export a call as a vCon](vcon.md)**: write one observed dialog as a
+  conversation container, check it, and take names and numbers out of it.
+- **[Read a vCon that sipnab wrote](vcon-read.md)**: what each part means, and
+  what you may conclude from it.
+- **[Write vCons by rule](vcon-rules.md)**: a vCon for every call that matches
+  a filter.
+- **[Sign and encrypt vCons](vcon-sign-encrypt.md)**: keys, signatures and the
+  encrypted form.
+- **[Stop writing call content partway through a run](vcon-deliver.md#stop-writing-call-content-partway-through-a-run)**:
   switch off the pcap, the vCon containers and the audio files a running
   capture writes, over the REST API, without stopping the capture.
-- **[Export a call as a vCon](vcon.md)**: write one observed dialog as a
-  conversation container, and what an observer's record lets a consumer
-  conclude.
+- **[Deliver and fetch vCons](vcon-deliver.md)**: the spool, sending it to a
+  store, and fetching containers back.
+- **[Analyze stored vCons](vcon-analyze.md)**: open a stored vCon as you open a
+  capture.
 - **[Build a vCon capture stack](vcon-harness.md)**: OpenSIPS, rtpengine,
   sipnab and a conserver on one node or two, and the failures that look like
   success.
-- **[Decode G.729 audio](g729.md)**: install the codebook tables sipnab does
-  not ship, on a host with or without internet access.
+
+**Your SIP server, and sipnab beside it**
+
 - **[Use OpenSIPS as your voice stack's SIP server](opensips.md)**: install
   OpenSIPS 4.0 from its packages or build it from source, as a proxy the
   guides below build on. No sipnab involved.
 - **[Run sipnab beside OpenSIPS](opensips-sipnab.md)**: watch a call through
   OpenSIPS as one call, from both its legs.
-- **[Find why a call through topology hiding did not join](rest-api.md#find-why-a-call-through-topology-hiding-did-not-join)**:
+- **[Find why a call through topology hiding did not join](api-routes-counts.md#find-why-a-call-through-topology-hiding-did-not-join)**:
   list the OpenSIPS `E_SIPNAB_TH_MAP` mappings sipnab holds, and see which
   leg of which call is missing.
 - **[Use Kamailio as your voice stack's SIP server](kamailio.md)**: the same
@@ -167,6 +203,9 @@ Each answers one "how do I" question and assumes you already know what you want.
 - **[Run sipnab beside FreeSWITCH](freeswitch-sipnab.md)**: watch a call's two
   legs and its audio through FreeSWITCH, tie the legs together, and receive
   FreeSWITCH's HEP.
+
+**Add to your voice stack**
+
 - **[Add a vCon server to an OpenSIPS voice stack](vcon-server.md)**:
   vcon-server, Valkey and PostgreSQL, with OpenSIPS recording every call into
   it over SIPREC. Kamailio cannot record this way. No sipnab involved.
@@ -216,11 +255,16 @@ Each answers one "how do I" question and assumes you already know what you want.
   OpenSIPS's or Kamailio's statistics, stored and graphed. No sipnab involved.
 - **[Add sipnab's metrics to Prometheus](prometheus-sipnab.md)**: sipnab's call
   and media series beside the proxy's, with sipnab's dashboard.
+
+**Alerts, extensions and looks**
+
 - **[Run commands and send alerts on sipnab's events](integrations.md)**: a
   script of yours on each call or quality event, security alerts to syslog,
   JSON or a command, and fail2ban.
 - **[Write a WASM plugin](plugins.md)**: add your own detection to sipnab's
   diagnosis without forking it.
+- **[Decode G.729 audio](g729.md)**: install the codebook tables sipnab does
+  not ship, on a host with or without internet access.
 - **[Recolor the TUI](theme-guide.md)**: colors and preset palettes.
 
 ## Reference
@@ -228,7 +272,12 @@ Each answers one "how do I" question and assumes you already know what you want.
 Complete and dry. Consult them rather than reading them through.
 
 - [Glossary](glossary.md): the terms these pages use, one definition each.
-- [CLI reference](cli-reference.md): every flag, grouped, with examples.
+- [CLI reference](cli-reference.md): what each option does, and what it does
+  without a value.
+- [Command-line examples](cli-examples.md): commands to copy, and what the
+  options that answer a question print.
+- [Commands: fleet, cert and g729](cli-commands.md): the three commands beside
+  the options of a capture.
 - [Config reference](config-reference.md): every `[section]` and key.
 - [Error messages](errors.md): every message sipnab prints when it refuses a
   run or stops at startup, what it means, and what to do.
@@ -247,8 +296,11 @@ Complete and dry. Consult them rather than reading them through.
 - [SIP conformance rules](sip-lint-rules.md): run the linter, fail CI on
   it, fix or suppress each finding, and every rule with the RFC section
   behind it.
-- [REST API](rest-api.md): every endpoint and its response shape, status
-  codes, authentication, and curl recipes.
+- [REST API](rest-api.md): a list of all routes, status codes, authentication
+  and `curl` recipes. Each route has a section on one of three pages:
+  [calls and streams](api-routes-calls.md),
+  [counts and findings](api-routes-counts.md), and
+  [the server, vCons and other systems](api-routes-server.md).
 - [Prometheus metrics](prometheus-metrics.md): every metric family, whether
   it is a counter or a gauge, and the scrape config.
 - [MCP server](mcp.md): what an agent gets from sipnab, and a first working

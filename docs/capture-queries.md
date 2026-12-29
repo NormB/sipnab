@@ -193,7 +193,7 @@ Start                      Dialogs
 ```
 
 Then scope every other command to the busy interval with `--since` and
-`--until`. See [Narrow a capture to when the problem happened](examples.md#narrow-a-capture-to-when-the-problem-happened).
+`--until`. See [Narrow a capture to when the problem happened](recipes-calls.md#narrow-a-capture-to-when-the-problem-happened).
 
 ## What one phone or address did
 
@@ -273,7 +273,7 @@ Hints for B: Call failed: 486 Busy Here.
 - Give the Call-IDs exactly. `--report` lists the ones the capture holds.
 
 To see the two calls' messages, run `--call-report` on each. See
-[Generate a call report](examples.md#generate-a-call-report-text--markdown--json).
+[Generate a call report](recipes-share.md#generate-a-call-report-text--markdown--json).
 
 ## Whether a change made things better or worse
 
@@ -520,7 +520,7 @@ exits with status 0, with or without rows in its answer.
 |---|---|---|
 | Exit 2 and a line that calls the value for `--count-by` invalid | The dimension is not one the flag takes | Use a name from the list the message gives, such as `response_code` |
 | Exit 1 and `Call-ID 'nope@x' not found in tracked dialogs` | `--compare-dialogs` matches each Call-ID exactly | Copy the Call-ID from `--report` or `--json-dialogs` |
-| Every count is 0, or the answer has no rows | The filter or the time window admits no call, or the capture's SIP is outside `--portrange` | Run without the filter. If sipnab reports no SIP at all, see [Read a capture whose SIP is not on port 5060](examples.md#read-a-capture-whose-sip-is-not-on-port-5060) |
+| Every count is 0, or the answer has no rows | The filter or the time window admits no call, or the capture's SIP is outside `--portrange` | Run without the filter. If sipnab reports no SIP at all, see [Read a capture whose SIP is not on port 5060](recipes-calls.md#read-a-capture-whose-sip-is-not-on-port-5060) |
 | `--find-in-files` exits 2 with `needs something to find` | It has no filter to search with | Give `--filter`, an alias such as `--problems`, or `--since`/`--until` |
 | `--find-in-files` exits 1 with `not complete` | sipnab could not read one of the files | The `Not read:` lines name each file and the reason |
 | `--timeline` exits 1 and names a width | The calls span more than 100,000 intervals of that width | Run it again with the width it suggests |

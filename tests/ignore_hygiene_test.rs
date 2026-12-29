@@ -42,7 +42,7 @@ const MANUAL_ONLY: &[(&str, &str, &str)] = &[
         "a_legs_question_over_a_million_records",
         "a measurement and not a check: it files 1,000,000 call records and prints \
          how long a question about a call's legs takes as release 0.5.300 read it \
-         and through the key index, the figures docs/fleet.md quotes. It takes about \
+         and through the key index, the figures docs/fleet-calls.md quotes. It takes about \
          a minute optimized. Run by hand with `cargo test --profile corpus --lib \
          --features fleet-store -- --ignored --nocapture \
          a_legs_question_over_a_million_records`.",

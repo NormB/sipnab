@@ -80,7 +80,7 @@ operational terms.
     attached.
 
 If your threat model does not allow reading process memory on that host, this
-feature is not for you. Use [`--keylog`](examples.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile)
+feature is not for you. Use [`--keylog`](recipes-tls.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile)
 with a key the endpoint produces deliberately.
 
 ## Can your system run this at all?
@@ -480,7 +480,9 @@ when sipnab exits.
 
 ## See also
 
-- [Cookbook 7g and 7h](examples.md#read-tls-with-no-keys-at-all) — the short recipes
+- The short recipes:
+  [Read TLS with no keys at all](recipes-tls.md#read-tls-with-no-keys-at-all) and
+  [Read TLS *and* who the peer was](recipes-tls.md#read-tls-and-who-the-peer-was)
 - [CLI reference](cli-reference.md#tls--decryption) — every uprobe flag in one table
 - [Internals](internals/uprobe-capture.md) — how it works and why each part
   refuses rather than guesses

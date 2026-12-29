@@ -6,176 +6,177 @@
 > before you start: [Recording law by jurisdiction](recording-law.md).
 > It is not legal advice.
 
-> **Under pressure?** Each scenario below has four parts:
->
-> - Problem
-> - Command
-> - What to look for
-> - Next steps
->
-> Copy-paste and go.
+Use this page when calls fail, drop or sound bad, and you have a capture of them. Find
+what the caller says in the table, go to that section, and run its commands in
+order.
+
+When sipnab itself is the problem, for example it shows no calls or does not start, go to
+[A problem with sipnab itself](#a-problem-with-sipnab-itself).
 
 ## Find your symptom
 
-Match the complaint, not what you think is wrong. The section works back to
-the cause from there.
+| What the caller says | Look first at | Section |
+|---|---|---|
+| "It just says the number is unavailable" / the call never connects | The response code. It names the reason | [Failed calls](#failed-calls) |
+| "It rings and rings, then nothing" / 408, or no response at all | The `ICMP` lines at the end of the run. The network may have said why | [Nothing came back](#nothing-came-back-408-or-silence-ask-the-network) |
+| "It hangs up after 30 seconds" / after exactly 15 or 30 minutes | Who sent the BYE, and how long after the answer | [Dropped calls](#dropped-calls-call-answers-then-disconnects-mid-conversation) |
+| "Calls to that one carrier fail immediately" / 488 | The codecs that the caller offered | [488 Not Acceptable Here](#488-not-acceptable-here-codec-mismatch) |
+| "They can hear me but I can't hear them" | NAT: audio from an address that nobody announced | [One-way audio](#one-way-audio) |
+| "Dead air" / "the line went quiet" but the call stayed up | The sound itself, with `--retain-audio` | [Dead air and clipping](#dead-air-and-clipping) |
+| "It sounds choppy / robotic / underwater" | Loss and jitter of each stream | [Poor call quality](#poor-call-quality) |
+| Every call in the capture looks lossy at once | Whether sipnab lost the packets, and not the network | [Tuning capture](tuning-capture.md), then [Poor call quality](#poor-call-quality) |
+| "There's a long pause before it rings" | Whether the phone had to repeat its request | [Slow call setup](#slow-call-setup-post-dial-delay) |
+| "Audio dies as soon as they answer" / works internally, not externally | The address that the SDP names for the audio | [NAT traversal issues](#nat-traversal-issues) |
+| "The phones keep dropping off" / no inbound calls arrive | The registrar's answer, and the time it grants | [Registration failures](#registration-failures) |
+| "Something is hammering the PBX" / probes across unknown extensions | Which address asks, and with what program | [SIP scanner detection](#sip-scanner-detection) |
+| The two legs of a call through OpenSIPS `topology_hiding("C")` do not join | The mapping that OpenSIPS sends | [Troubleshooting the OpenSIPS mapping](opensips-sipnab.md#6-troubleshooting), or [Decode the hidden Call-ID](opensips-sipnab.md#decode-the-hidden-call-id) |
+| Nothing yet. You have a capture and a complaint | Every call with a problem, in one list | [Start here](#start-here-one-pass-over-everything) |
 
-| What the caller says | Section |
+The commands say `capture.pcap`. Put the name of your file there. Where they say
+`abc123@host`, put a Call-ID from your own list.
+
+**No capture at hand?** These samples from the repository show some of the symptoms:
+
+| Section | Sample |
 |---|---|
-| "It just says the number is unavailable" / call never connects | [Failed calls](#failed-calls) |
-| "It rings and rings, then nothing" / 408, or no response at all | [Nothing came back](#nothing-came-back-408-or-silence-ask-the-network) |
-| "It hangs up after 30 seconds" / after exactly 15 or 30 minutes | [Dropped calls](#dropped-calls-call-answers-then-disconnects-mid-conversation) |
-| "Calls to that one carrier fail immediately" / 488 | [488 Not Acceptable Here](#488-not-acceptable-here-codec-mismatch) |
-| "They can hear me but I can't hear them" | [One-way audio](#one-way-audio) |
-| "Dead air" / "the line went quiet" but the call stayed up | [Dead air and clipping](#dead-air-and-clipping) |
-| "It sounds choppy / robotic / underwater" | [Poor call quality](#poor-call-quality) |
-| Every call in the capture looks lossy at once | [Poor call quality](#poor-call-quality), then [Tuning capture](tuning-capture.md) -- the loss may be sipnab's, not the network's |
-| "There's a long pause before it rings" | [Slow call setup](#slow-call-setup-post-dial-delay) |
-| "Audio dies as soon as they answer" / works internally, not externally | [NAT traversal issues](#nat-traversal-issues) |
-| "The phones keep dropping off" / no inbound calls arrive | [Registration failures](#registration-failures) |
-| "Something is hammering the PBX" / probes across unknown extensions | [SIP scanner detection](#sip-scanner-detection) |
-| "No SIP traffic found" on a link you know carries calls | [A live capture that sees nothing](#a-live-capture-that-sees-nothing) |
-| Large requests (an INVITE with a big SDP) are missing and their replies are there | [Requests missing, replies present](#requests-missing-replies-present) |
-| A HEP collector (`-L`) shows no calls, or one proxy's calls are missing | [A HEP collector that receives nothing](#a-hep-collector-that-receives-nothing) |
-| The two legs of a call through OpenSIPS `topology_hiding("C")` do not join | [Troubleshooting the OpenSIPS mapping](opensips-sipnab.md#6-troubleshooting), or [Decode the hidden Call-ID](opensips-sipnab.md#decode-the-hidden-call-id) |
-| SIP is over TLS and the calls never appear | [Encrypted SIP that does not decrypt](#encrypted-sip-that-does-not-decrypt) |
-| Somebody handed you a `.tgz` or `.tar` of captures, and the run looks short | [An archive of captures](#an-archive-of-captures) |
-| `--export-vcon` refuses, cannot find the call, or writes no audio | [A vCon export that fails](#a-vcon-export-that-fails) |
-| `Failed to create output file` for a `-O` path, or for a `--split` file mid-run | [An output file sipnab cannot create](#an-output-file-sipnab-cannot-create) |
-| A terminal interface still runs, and uses CPU, after its window or tmux session has gone | [A terminal interface that outlives its terminal](#a-terminal-interface-that-outlives-its-terminal) |
-| `sipnab --vcon-fetch -`, or a run given a pipe with `-I`, keeps running after `SIGTERM` | [A run that ignores SIGTERM while it waits for input](#a-run-that-ignores-sigterm-while-it-waits-for-input) |
-| sipnab itself stopped with "sipnab panicked at" | [Send us a crash report](#send-us-a-crash-report) |
-| sipnab refused to start, or stopped with an error message | [Error messages](errors.md): look up the message by its text |
-| The systemd service does not start, or stops and stays down | [A service that does not start](#a-service-that-does-not-start) |
-| `Permission denied on 'eth0'` on a live capture | [Live capture says Permission denied](#live-capture-says-permission-denied) |
-| A run stops with `Permission denied` on a key, token, certificate or revocation file | [A key file sipnab cannot read](#a-key-file-sipnab-cannot-read) |
-| A client of the REST API, MCP or metrics gets `401`, `403`, `404` or `503` | [A client the listener turns away](#a-client-the-listener-turns-away) |
-| A client or HEP sender fails the TLS handshake | [A TLS handshake that fails](#a-tls-handshake-that-fails) |
-| A setting in `sipnab.toml` has no effect | [A setting that has no effect](#a-setting-that-has-no-effect) |
-| The disk fills, or memory grows, on a long run | [A long run that fills the disk or the memory](#a-long-run-that-fills-the-disk-or-the-memory) |
-| Nothing yet -- you have a capture and a complaint | [Start here](#start-here-one-pass-over-everything) |
-
-Whatever the symptom, three things decide whether the answer is in the capture
-at all:
-
-- The capture covers the right time window.
-- It comes from a point that sees both directions.
-- `--portrange` covers the ports in use.
-
-[Start here](#start-here-one-pass-over-everything) deals with the third.
+| Failed calls | [`sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap) |
+| 488 Not Acceptable Here | [`sip-488-codec-reject.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-488-codec-reject.pcapng) |
+| One-way audio | [`sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap) |
+| Poor call quality | [`Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap) |
+| NAT traversal issues | [`stun_sdp_mismatch.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/stun_sdp_mismatch.pcap) |
+| Registration failures | [`sip-auth-failure.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-auth-failure.pcapng) |
+| SIP scanner detection | [`sip-scanner-and-register-flood.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip-scanner-and-register-flood.pcap) |
 
 ## Start here: one pass over everything
 
-Don't know which problem you have yet? The `--problems` alias surfaces every
-troubled call in a single sweep. That means failed calls **plus**:
-
-- one-way audio
-- high loss/jitter
-- NAT mismatches
-- retransmit storms
-- slow setup
-- media asymmetries
+You do not know yet which problem you have? `--problems` lists every call that has one:
 
 ```bash
-# Every problematic call
-sipnab -N -I capture.pcap --problems --json
+sipnab -N -q -I capture.pcap --problems --report --no-cli-print
 ```
 
-`--problems` is shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds. So it is a superset of "failed calls".
+With `sip-problem-call.pcap`, which holds five calls:
 
-Once you know the symptom, jump to the matching section below for the precise filter.
+```text
+Call-ID                          From           To             State        Code   Duration   Msgs   PDD      Tags
+-------------------------------------------------------------------------------------------------------------------------
+busy-3a2b1c@192.0.2.30           carol          dave           Failed       486    1s         4      -        -
+decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
+notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
+unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+```
 
-> **First, check you are reading the whole capture.**
->
-> - `--portrange` defaults to `5060-5061`.
-> - sipnab skips any SIP message whose source and destination ports both fall
->   outside it.
-> - Skipped messages reach no count, no dialog and no output.
-> - So a call carried on 5070 or 5080 is simply not in any answer below.
->   Those ports are ordinary on carrier trunks and SBCs.
->
-> sipnab says so on stderr and again at the end of the run:
->
-> ```text
-> NOT ANALYZED: 1 further SIP message(s) were seen on ports outside --portrange
-> and are in none of the totals above. Busiest: 8090 (1). Re-run with
-> --portrange 1-65535 to include them.
-> ```
->
-> You may see that line, or the call you are chasing may be missing. Then add
-> `--portrange 1-65535` to every command on this page and start again.
->
-> - On a **live** capture the range becomes the kernel BPF filter.
-> - So the traffic never reaches sipnab, and nothing reports it missing.
-> - Set the range before you capture.
+Four calls failed. The fifth was good, so it is not in the list. Take a Call-ID and ask
+for the report of that call:
 
-> **Second, check sipnab could read the capture at all.**
->
-> - Some frames are on a link type, EtherType or IP protocol sipnab has no
->   decoder for. Such a frame produces nothing.
-> - It counts as a packet (it arrived).
-> - It contributes to no message, dialog or stream.
->
-> sipnab reports those separately, with the numbers that name them:
->
-> ```text
-> NOT DECODED: 3 of 3 frame(s) (100.0%) produced nothing and are in none of
-> the counts above. Reasons: unsupported link type 147 (3). NOTHING IN THIS
-> CAPTURE WAS READ — every frame failed to decode, so the totals above
-> describe no traffic whatsoever and a zero among them is not evidence of
-> absence.
-> ```
->
-> This line shows the difference between two cases:
->
-> - *there is no SIP in this capture*
-> - *I could not read one single frame of this*
->
-> The totals alone render both cases identically. When the share is high:
->
-> - Treat every zero on this page as **unknown**, not as a finding.
-> - Fix the decode first.
->
-> The number in each reason is what you act on:
->
-> | Reason | What it means | What to do |
-> |---|---|---|
-> | `unsupported link type N` | The pcap's DLT has no decoder here. [Link types](encapsulations.md#link-types) lists the ones sipnab reads, and `147` to `162` are the private-use `DLT_USER` range. | Convert it: `editcap -T ether in.pcap out.pcap`. If the link type is one sipnab should read, open an issue naming the number. |
-> | `not IP (EtherType 0xNNNN)` | The frame decoded and carried no IP. `0x0806` is ARP, `0x8847` MPLS, `0x88CC` LLDP. | ARP and LLDP are ordinary background -- expect a few on any Ethernet capture. A large MPLS or PPPoE share means the mirror is giving you the encapsulated form. |
-> | `ESP not NULL-encrypted (IP protocol 50)` | IPsec ESP whose payload failed the checks that prove NULL encryption, so it carries real encryption, or a protection sipnab cannot read. | sipnab takes no ESP keys. Take the capture inside the tunnel, or run the lab with NULL encryption, which sipnab reads. See [Tunnels above the link layer](encapsulations.md#tunnels-above-the-link-layer). |
-> | `no transport (IP protocol N)` | IP decoded, and its payload is no transport sipnab handles. `2` is IGMP, `89` OSPF, `103` PIM. | Routing and multicast control traffic is ordinary background. A large share of another number means a tunnel sipnab does not strip. |
-> | `truncated frame` | The frame is shorter than a header it declares. | Raise `--snaplen` on the capture, or re-take it. |
-> | `decode error` | The decoder rejected the bytes outright. | Usually a corrupt or mis-declared file; try `editcap` or `tshark -r` on it. |
+```bash
+sipnab -N -q -I capture.pcap --call-report 'abc123@host' --no-cli-print
+```
 
----
+The last lines, under `Issues Detected` and `Signaling Issues`, name what sipnab found.
+Then go to the section for it.
+
+`--problems` looks for more than failed calls: one-way audio, high loss or jitter, NAT
+mismatches, many retransmissions, slow setup, and a difference in codec, packet
+time, payload type or duration between the two directions. It is
+shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
+
+### Check that sipnab reads your SIP port
+
+SIP often runs on another port than 5060: carrier trunks and SBCs use 5070 or 5080.
+
+- `--portrange` defaults to `5060-5061`.
+- sipnab skips any SIP message whose source and destination ports both fall
+  outside it.
+- Skipped messages reach no count, no dialog and no output.
+
+For a file, sipnab says so on stderr and again at the end of the run:
+
+```text
+NOT ANALYZED: 1 further SIP message(s) were seen on ports outside --portrange
+and are in none of the totals above. Busiest: 8090 (1). Re-run with
+--portrange 1-65535 to include them.
+```
+
+When you see that line, or when the call you look for is missing, add
+`--portrange 1-65535` to every command on this page and start again.
+
+On a **live** capture the range becomes the filter in the kernel. The other traffic
+never reaches sipnab, and nothing reports it missing. Set the range before you
+capture.
+
+### Check that sipnab could decode the packets
+
+- Some frames are on a link type, EtherType or IP protocol sipnab has no
+  decoder for. Such a frame produces nothing.
+- It counts as a packet (it arrived).
+- It contributes to no message, dialog or stream.
+
+sipnab reports those separately, with the numbers that name them:
+
+```text
+NOT DECODED: 3 of 3 frame(s) (100.0%) produced nothing and are in none of
+the counts above. Reasons: unsupported link type 147 (3). NOTHING IN THIS
+CAPTURE WAS READ — every frame failed to decode, so the totals above
+describe no traffic whatsoever and a zero among them is not evidence of
+absence.
+```
+
+This line shows the difference between two cases:
+
+- *there is no SIP in this capture*
+- *I could not read one single frame of this*
+
+The totals alone render both cases identically. When the share is high:
+
+- Treat every zero on this page as **unknown**, not as a finding.
+- Fix the decode first.
+
+The number in each reason is what you act on:
+
+| Reason | What it means | What to do |
+|---|---|---|
+| `unsupported link type N` | The pcap's DLT has no decoder here. [Link types](encapsulations.md#link-types) lists the ones sipnab reads, and `147` to `162` are the private-use `DLT_USER` range. | Convert it: `editcap -T ether in.pcap out.pcap`. If the link type is one sipnab should read, open an issue naming the number. |
+| `not IP (EtherType 0xNNNN)` | The frame decoded and carried no IP. `0x0806` is ARP, `0x8847` MPLS, `0x88CC` LLDP. | ARP and LLDP are ordinary background -- expect a few on any Ethernet capture. A large MPLS or PPPoE share means the mirror is giving you the encapsulated form. |
+| `ESP not NULL-encrypted (IP protocol 50)` | IPsec ESP whose payload failed the checks that prove NULL encryption, so it carries real encryption, or a protection sipnab cannot read. | sipnab takes no ESP keys. Take the capture inside the tunnel, or run the lab with NULL encryption, which sipnab reads. See [Tunnels above the link layer](encapsulations.md#tunnels-above-the-link-layer). |
+| `no transport (IP protocol N)` | IP decoded, and its payload is no transport sipnab handles. `2` is IGMP, `89` OSPF, `103` PIM. | Routing and multicast control traffic is ordinary background. A large share of another number means a tunnel sipnab does not strip. |
+| `truncated frame` | The frame is shorter than a header it declares. | Raise `--snaplen` on the capture, or re-take it. |
+| `decode error` | The decoder rejected the bytes outright. | Usually a corrupt or mis-declared file; try `editcap` or `tshark -r` on it. |
+
+### Check where the capture comes from
+
+The answer is in the capture only when both of these are true:
+
+- It covers the time of the call.
+- It comes from a point that sees both directions.
 
 ## Failed calls
 
-Are calls rejected with `403 Forbidden`, `404 Not Found`, `486 Busy Here` or `488 Not Acceptable Here`? Or do they time out with `408 Request Timeout`? Find every call that never established. Then triage by response code.
+A call that fails gets a response code, and the code says why. List the failed calls:
 
-List every failed call, one line per response message. Each line carries:
+```bash
+sipnab -N -q -I capture.pcap --filter "state == 'Failed'" --report --no-cli-print
+```
 
-- the Call-ID
-- the response code
-- the reason text
+The column `Code` has the code of each call. To get the reason in words as well,
+one line for each response, use `jq`:
 
 ```bash
 sipnab -N -I capture.pcap --filter "state == 'Failed'" --json \
   | jq -c 'select(.is_request == false) | {call_id, status_code, reason}'
 ```
 
-You should see one line per response message of each failed call (minimal example):
+With [`sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
 
 ```json
-{"call_id":"abc123@host","status_code":100,"reason":"Trying"}
-{"call_id":"abc123@host","status_code":486,"reason":"Busy Here"}
-{"call_id":"def456@host","status_code":408,"reason":"Request Timeout"}
+{"call_id":"busy-3a2b1c@192.0.2.30","status_code":486,"reason":"Busy Here"}
+{"call_id":"decline-7c6d5e@198.51.100.30","status_code":603,"reason":"Decline"}
+{"call_id":"notfound-1b2c3d@203.0.113.30","status_code":404,"reason":"Not Found"}
+{"call_id":"unavail-4e5f60@192.0.2.50","status_code":503,"reason":"Service Unavailable"}
 ```
 
-One of those Call-IDs may be worth escalating. Then write the detailed Markdown report for that single call and attach it to a ticket.
-
-- Substitute the Call-ID you picked.
-- The redirect overwrites `report.md` in the current directory.
+For a ticket, write the report of one call to a file. The redirect overwrites
+`report.md` in the current directory.
 
 `--no-cli-print` is not optional here.
 
@@ -186,7 +187,7 @@ One of those Call-IDs may be worth escalating. Then write the detailed Markdown 
 sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print > report.md
 ```
 
-**What to look for:** sipnab includes response code intelligence. The status field tells you why:
+**What to look for:** the code.
 
 | Code | Meaning | Typical fix |
 |------|---------|-------------|
@@ -194,17 +195,16 @@ sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print 
 | 403 | Forbidden | ACL/IP allowlist, registration required, call barring |
 | 404 | Not found | Bad dial plan, missing route, number not provisioned |
 | 408 | Request timeout | Endpoint unreachable, DNS failure, firewall |
-| 486 | Busy here | Endpoint occupied, no call waiting |
+| 486 | Busy here | Endpoint occupied, no call waiting. Not a fault |
 | 488 | Not acceptable here | Codec mismatch, SDP incompatibility -- full recipe [below](#488-not-acceptable-here-codec-mismatch) |
 | 503 | Service unavailable | Upstream overload, trunk down, proxy crash |
+| 603 | Decline | The callee refused the call. Not a fault |
 
 **Next steps:**
 
 - The response code may be 408, or you may see high `retransmits`. Then the problem is network-level.
   - Check connectivity and firewall rules before touching SIP config.
   - [Nothing came back](#nothing-came-back-408-or-silence-ask-the-network) turns that "network-level" guess into evidence.
-
----
 
 ## Nothing came back (408, or silence): Ask the network
 
@@ -287,8 +287,6 @@ sipnab annotates the retransmission finding with `icmp_cause`.
 
 There is no `icmp` field in the Filter DSL. So select these calls with `jq` on `--json-dialogs` as above, not with `--filter`.
 
----
-
 ## Dropped calls (call answers, then disconnects mid-conversation)
 
 The call sets up fine and both sides talk. Then it dies partway through. This often happens after a suspiciously round number of minutes.
@@ -326,6 +324,11 @@ sipnab -N -I capture.pcap --call-report 'abc123@host' --json --no-cli-print \
 
 Match the signature:
 
+- **BYE about 32 seconds after the answer**: the callee sent its `200 OK` again and again,
+  and the caller's `ACK` never reached it. After 32 seconds it gives up.
+  - Look for repeated `200 OK` lines, and no `ACK` after them.
+  - The usual cause is a wrong address in the `Contact` or `Record-Route` header.
+    See [NAT traversal issues](#nat-traversal-issues).
 - **BYE at a round interval after answer**: [RFC 4028](https://www.rfc-editor.org/rfc/rfc4028.html) **session-timer expiry**.
   - The interval is exactly 15 min, 30 min or 1 h. For example: 200 OK at `14:00:02`, BYE at `14:30:02`.
   - One side never sent (or never received) the session refresh re-INVITE/UPDATE.
@@ -345,8 +348,6 @@ Match the signature:
   - Raise the firewall's UDP session timeout above the keepalive interval.
 - Disable SIP ALG on intermediate NAT devices. It corrupts dialogs in ways that surface as mid-call drops.
 
----
-
 <!-- "488 Not Acceptable Here" is the SIP reason phrase verbatim ([RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html)).
 Sentence-casing it would name a response that does not exist. -->
 <!-- vale sipnab.Headings = NO -->
@@ -362,10 +363,10 @@ sipnab -N -I capture.pcap --filter "state == 'Failed'" --json \
   | jq -c 'select(.status_code == 488) | {call_id, status_code, reason}'
 ```
 
-You should see:
+With [`sip-488-codec-reject.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-488-codec-reject.pcapng):
 
 ```json
-{"call_id":"abc123@host","status_code":488,"reason":"Not Acceptable Here"}
+{"call_id":"codec-reject-synth","status_code":488,"reason":"Not Acceptable Here"}
 ```
 
 Then compare the SDP offer against the answer for one of those calls. Substitute its Call-ID for `abc123@host`:
@@ -386,23 +387,37 @@ The call report's `sdp_timeline` lists each offer and answer with its codecs. Th
 - Enable transcoding on the SBC/media server.
 - Add the missing codec to the endpoint/trunk profile.
 
----
-
 <!-- vale sipnab.Headings = YES -->
 
 ## One-way audio
 
-One direction of RTP has zero packets. The caller can hear the callee (or vice versa) but not both.
+The audio (RTP) goes in one direction only. The caller hears the callee, or the other way round, but not both.
 
-The `--one-way` alias finds every call flagged for one-way audio. It dumps the matching SIP messages as NDJSON:
+List the calls with one-way audio:
 
 ```bash
-sipnab -N -I capture.pcap --one-way --json
+sipnab -N -q -I capture.pcap --one-way --report --no-cli-print
 ```
 
-You should see one NDJSON record per SIP message of each flagged call. Each record carries the message's full field set.
-To read only the fields that name each message and its call, select them with `jq`.
-Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
+Then ask why, for one of them. `Issues Detected` at the end names what sipnab found:
+
+```bash
+sipnab -N -q -I capture.pcap --call-report 'abc123@host' --no-cli-print
+```
+
+With [`sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap) and its first call, `1-1966@10.0.2.20`, it says:
+
+```text
+Issues Detected:
+  - RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b). No reverse media flow detected.
+```
+
+In this sample that is not a fault: the caller asked to receive only (`recvonly` in its
+SDP), as a caller does who listens to an announcement. Look for `recvonly` and `sendonly`
+before you look for a fault.
+
+For a program, `--json` gives one record for each SIP message of these calls. Select the
+fields that you need with `jq`. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
 
 ```bash
 sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --one-way --json | jq -c '{is_request, method, status_code, call_id, from, to}'
@@ -413,19 +428,12 @@ sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --one-way --json | jq -c '{is_
 {"is_request":false,"method":null,"status_code":200,"call_id":"1-1966@10.0.2.20","from":"test <sip:test@10.0.2.15:5060>;tag=QvN92t713vSZK","to":"\"PCMU/8000\" <sip:sipp@10.0.2.20:5060>;tag=1"}
 ```
 
-For the same set of calls rendered as the full diagnostic report rather than raw records:
-
-```bash
-sipnab -N -I capture.pcap --one-way --report
-```
-
 `--one-way` is shorthand for a Filter-DSL condition. To combine it with others, write that condition out:
 
 ```bash
 sipnab -N -I capture.pcap --filter "one_way == true" --json
 ```
 
-Get the diagnosis detail (`one_way_audio`, `nat_mismatch`, hints) per call with `--call-report <call-id>`.
 
 ### First: check whether the network already answered
 
@@ -477,8 +485,6 @@ to include that endpoint's traffic, then read the run again.
   - Verify symmetric RTP.
   - Check for SIP ALG on intermediate firewalls (disable it).
   - Confirm both endpoints negotiate a common codec.
-
----
 
 ## Dead air and clipping
 
@@ -601,7 +607,7 @@ sipnab -N -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --filter "rtp.mos < 3.
 {"is_request":false,"method":null,"status_code":200,"call_id":"ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E."}
 ```
 
-The per-message records identify *which* calls are bad. Pull the per-stream numbers (`jitter_ms`, `loss_pct`, quality intervals) with `--call-report <call-id>`.
+These records say *which* calls are bad. Pull the per-stream numbers (`jitter_ms`, `loss_pct`, quality intervals) with `--call-report <call-id>`.
 
 To watch a live interface instead:
 
@@ -685,8 +691,6 @@ This view shows:
 
 This same data is available in the browser analyzer at [sipnab.com/analyze/](https://sipnab.com/analyze/) under the **Streams** tab.
 
----
-
 ## Slow call setup (post-dial delay)
 
 [ITU-T E.721](https://www.itu.int/rec/T-REC-E.721-199905-I/en) Table 2
@@ -732,22 +736,21 @@ sipnab -N -I capture.pcap --slow-setup --report
 - If retransmits == 0 but PDD is still high, the downstream server is slow to route.
   Check its logs, database lookups, or LCR table performance.
 
----
-
 ## NAT traversal issues
 
-The Contact or Via header advertises a private IP that doesn't match the actual packet source.
+Each side says in its SDP to which address the other one must send the audio. NAT changes
+addresses on the way, so the address in the SDP can be one that the other side cannot reach.
 
-Find the calls where the address in the SIP headers disagrees with the address the packet came from:
+Find the calls whose audio came from an address that no SDP of the call named:
 
 ```bash
 sipnab -N -I capture.pcap --filter "nat_mismatch == true" --json
 ```
 
-The `--nat-issues` alias is the same selection without writing the filter out:
+The `--nat-issues` alias selects the same calls. As a list, one line for each call:
 
 ```bash
-sipnab -N -I capture.pcap --nat-issues
+sipnab -N -q -I capture.pcap --nat-issues --report --no-cli-print
 ```
 
 **What to look for:** `nat_mismatch == true` means RTP for the call reached the capture point from an address that no SDP in the dialog advertised.
@@ -966,27 +969,26 @@ outright: ICE never completed, so the call has no media path.
 - Those individual transactions also appear in the unanswered list below it.
 - That is where sipnab reports the silence itself: one silence, stated once.
 
----
-
 ## SIP scanner detection
 
-Scanners probe for open registrations and try credential stuffing. Detect them early and feed the IPs to fail2ban.
+Scanners are programs that try many SIP servers for extensions and weak passwords. Find
+their addresses first, then let a tool such as fail2ban block them.
 
-Detect scanners on a live interface. Append fail2ban-compatible lines to a log file fail2ban can watch.
+Look for the names of known scanners in a capture. This only reads the file, and sends nothing:
+
+```bash
+sipnab -N -I capture.pcap --filter "ua =~ 'friendly-scanner|sipcli|sipvicious'"
+```
+
+To detect them on a live interface: append fail2ban-compatible lines to a log file fail2ban can watch.
 
 - `--kill-scanner` additionally sends the kill response back to the scanner.
 - To detect and send nothing, use `--kill-scanner-detect-only` instead. See
-  [Detect scanners without answering them](examples.md#detect-scanners-without-answering-them).
+  [Detect scanners without answering them](recipes-security.md#detect-scanners-without-answering-them).
 - So run `--kill-scanner` only where you mean to:
 
 ```bash
 sudo sipnab -N -d eth0 --kill-scanner --fail2ban >> /var/log/sipnab/scanners.log
-```
-
-After the fact, match the known scanner User-Agents in a capture. This only reads the file, and sends nothing:
-
-```bash
-sipnab -N -I capture.pcap --filter "ua =~ 'friendly-scanner|sipcli|sipvicious'"
 ```
 
 **What to look for:**
@@ -1015,7 +1017,7 @@ sipnab -N -I capture.pcap --filter "ua =~ 'friendly-scanner|sipcli|sipvicious'"
    - a `fail2ban`, `nftables` or `iptables` rule
 
    ```bash
-   sipnab -N -I capture.pcap --kill-scanner --recommend-block fail2ban
+   sipnab -N -I capture.pcap --kill-scanner --recommend-block fail2ban --no-cli-print
    ```
 
    **sipnab recommends and does not apply.**
@@ -1043,8 +1045,6 @@ sipnab -N -I capture.pcap --filter "ua =~ 'friendly-scanner|sipcli|sipvicious'"
 - From then on the run detected scanners and answered none, and its `DISABLED` warning went to the same lost stderr.
 - Since 0.5.263, the worker drops a log line it cannot write, and keeps answering.
 - To keep the log lines themselves, send stderr to a file or to the journal, not to a pipe that can end before the run.
-
----
 
 ## Registration-flood timers
 
@@ -1136,11 +1136,12 @@ a REGISTER that the client gave up on long ago.
 
 The accepted range is 1000-600000 ms.
 
----
-
 ## Registration failures
 
-Is REGISTER rejected with `401 Unauthorized`, `403 Forbidden`, or `423 Interval Too Brief`? Phones not registering means no inbound calls, and potentially no outbound.
+A phone tells the server where it is with a `REGISTER` request, and repeats it before the
+time runs out. When that fails, no calls reach the phone, and often it cannot call either.
+
+Find the refused registrations:
 
 ```bash
 sipnab -N -I capture.pcap --filter "method == 'REGISTER' AND state == 'Failed'" --json
@@ -1161,7 +1162,13 @@ sipnab -N -I capture.pcap --json-dialogs --no-cli-print --quiet \
 ```
 
 `kind` is `rejected` or `shortened_expiry`. On the second, compare
-`requested_expiry_sec` against `granted_expiry_sec`.
+`requested_expiry_sec` against `granted_expiry_sec`. With
+[`sip-auth-failure.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-auth-failure.pcapng), the registrar
+refused with 403:
+
+```json
+{"call_id":"auth-fail-register-synth@203.0.113.1","from":"alice","code":403,"evidence":[0,3],"granted_expiry_sec":null,"kind":"rejected","requested_expiry_sec":null}
+```
 
 > `final_status_code` on a `REGISTER` dialog is the registrar's final answer to
 > the REGISTER. A challenge that was then answered does not count.
@@ -1189,994 +1196,46 @@ Three or more challenges with no 200 is exactly what `signaling_diagnosis.auth_l
 - `credential_failure`: the phone answers and is re-challenged. The password is wrong.
 - `silent_drop`: the phone never sends `Authorization` at all. It has none configured, or does not understand the challenge.
 
----
-
 ## Reports, audio and the browser analyzer
 
 These are tasks rather than symptoms, so the cookbook carries them:
 
 - A Markdown or JSON report of one call, for a ticket:
-  [recipe "Generate a call report (text / Markdown / JSON)"](examples.md#generate-a-call-report-text--markdown--json).
+  [recipe "Generate a call report (text / Markdown / JSON)"](recipes-share.md#generate-a-call-report-text--markdown--json).
   A failure count per response code:
-  [recipe "Find every failed call, grouped by response code"](examples.md#find-every-failed-call-grouped-by-response-code).
+  [recipe "Find every failed call, grouped by response code"](recipes-calls.md#find-every-failed-call-grouped-by-response-code).
 - The call's audio as a WAV, to hear what the caller heard:
-  [recipe "Export RTP audio as WAV"](examples.md#export-rtp-audio-as-wav).
+  [recipe "Export RTP audio as WAV"](recipes-audio.md#export-rtp-audio-as-wav).
   - It lists the codecs sipnab decodes.
   - A call with two streams exports as one stereo file, with the first stream
     on the left channel.
 - A capture read in the browser with nothing installed and nothing uploaded:
-  [recipe "Analyze a pcap without installing anything"](examples.md#analyze-a-pcap-without-installing-anything).
+  [recipe "Analyze a pcap without installing anything"](recipes-share.md#analyze-a-pcap-without-installing-anything).
 
----
+## A problem with sipnab itself
 
-## A live capture that sees nothing
+These sections are on [Fix a problem with sipnab](troubleshoot-sipnab.md):
 
-`sipnab -d eth0` runs, exits cleanly, and reports **No SIP traffic found**.
-But you know the link carries calls, and `tcpdump -i eth0` shows them.
-
-Check what sipnab asked the kernel for.
-
-- Run with `SIPNAB_LOG=info`.
-- Read the `Auto-generated BPF filter:` line.
-- Take that exact expression to tcpdump, against the same interface or against
-  a capture from it:
-
-```bash
-tcpdump -r capture.pcap -nn 'portrange 5060-5061' | wc -l
-```
-
-Zero there means the filter never matched. The **kernel** drops those frames
-before sipnab sees them, so no counter, metric, `NOT DECODED` line or report
-shows them missing.
-
-The usual cause is encapsulation.
-
-- A port filter matches the outer headers only.
-- So SIP inside a VLAN tag, QinQ, PPPoE or MPLS never matches one.
-
-Confirm by comparing. Against the repository's 32-frame PPPoE sample,
-[`tests/pcap-samples/DTMFsipinfo.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/DTMFsipinfo.pcap), the plain filter above counts `0`. The
-same filter behind the PPPoE keyword counts all 32:
-
-```bash
-tcpdump -r tests/pcap-samples/DTMFsipinfo.pcap -nn 'pppoes and portrange 5060-5061' | wc -l
-```
-
-**If you passed your own filter (a positional expression or `--bpf-file`),
-that is the cause.** sipnab uses your expression exactly as typed and never
-edits it.
-
-For a filter that names no VLAN, MPLS, PPPoE or link-layer offset, sipnab warns
-at startup, except on a capture of loopback (`lo`, `lo0`) only:
-
-```text
-Your BPF filter is used as given and was not modified. Note that a port-based filter is matched against the outer headers only: it will not see SIP inside a VLAN tag, QinQ, PPPoE or MPLS, and the packets are dropped in the kernel where no sipnab counter can report them. Drop the filter to get sipnab's encapsulation-aware one, or add --capture-tunnels for UDP-tunneled signaling.
-```
-
-Drop it and let sipnab generate one.
-
-- The generated filter carries an arm for VLAN, QinQ, PPPoE, VLAN-over-PPPoE and
-  one or two MPLS labels.
-- That arm fires on Ethernet and on both Linux cooked headers alike.
-- Omitting `-d` on Linux therefore costs no encapsulation coverage.
-
-On raw IP from a tun device and on the two loopback headers, sipnab leaves the
-arm out. None of those link types carries a tag.
-
-Two cases the generated filter still does not cover:
-
-- **SIP inside a UDP tunnel** (GTP-U, VXLAN, GENEVE).
-  - Off by default, and sipnab warns about it at startup.
-  - BPF cannot reach the inner port. So the only way to cover it is to take the
-    whole port.
-  - Add `--capture-tunnels`, and size the buffer for the extra volume first
-    ([Tuning
-    capture](tuning-capture.md)).
-- **SIP on a port outside `--portrange`**. Widen it (see [Start
-  here](#start-here-one-pass-over-everything)).
-
-The generated filter also admits RTP on any port.
-
-- It does so untagged only, over IPv4 and IPv6 without extension headers.
-- Media inside a VLAN tag or a tunnel needs a filter of your own that names it.
-
-The generated filter also misses SIP inside an encapsulation **and** in an
-IPv4 header with options. Untagged IPv4 with options matches.
-
-To confirm which of these you are looking at, run the generated filter and a
-plain `portrange` over the same capture with `tcpdump -r`, and compare the
-counts.
-
-## Requests missing, replies present
-
-A live capture shows a dialog with its replies but without the request that
-started it. The missing requests are the large ones: an INVITE with a large SDP
-body, a request with many `Via` or `Record-Route` headers, a MESSAGE with a
-large body. Reading a capture file of the same traffic with `-I` shows them.
-
-**Purpose.** Get every fragment of a SIP message larger than the path MTU to
-reassembly, and see when the capture lost a message this way.
-
-**Why it happens.** A UDP datagram larger than the MTU travels as IP
-fragments. Only the first fragment carries the UDP header and its ports.
-A capture filter that tests ports (`port 5060`, `portrange 5060-5061`) passes
-the first fragment and rejects the others in the kernel. Reassembly never
-gets them, and the kernel does not count them as dropped.
-
-**Prerequisites.**
-
-- sipnab 0.5.276 or later. Older releases generate a filter that drops the
-  later fragments too.
-- No change on the SIP servers or the network. To confirm that the traffic is
-  fragmented, `tcpdump` on the capture host helps.
-
-**Steps.**
-
-1. Check whether you gave a capture filter of your own: an expression after
-   the options, `--bpf-file`, or `[capture] bpf_filter` in the configuration.
-2. If you did not, the filter sipnab generates passes IP fragments of UDP, TCP
-   and ESP, inside VLAN, QinQ, PPPoE and MPLS too. You need nothing else.
-3. If you did, sipnab warns at startup when the filter tests ports and passes
-   no later fragment, and the warning gives the filter to use instead:
-
-   ```text
-   Your BPF filter is used as given and was not modified. Note that a port-based filter is matched against the outer headers only: it will not see SIP inside a VLAN tag, QinQ, PPPoE or MPLS, and the packets are dropped in the kernel where no sipnab counter can report them. Drop the filter to get sipnab's encapsulation-aware one, or add --capture-tunnels for UDP-tunneled signaling. A port-based filter also does not match the later fragments of an IP datagram, which carry no ports, so a SIP message larger than the path MTU is dropped in the kernel after its first fragment and never reassembled (counted as incomplete_ip_datagrams). To keep those fragments, use this filter: (port 5060 or port 5061) or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)
-   ```
-
-   Append the clause to your filter, or drop the filter:
-
-   ```bash
-   sudo sipnab -N -d eth0 '(port 5060 or port 5061) or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)'
-   ```
-
-**Verify.**
-
-- The end-of-run summary has no `IP datagram(s) arrived as a first fragment`
-  part.
-- `capture_status` (MCP) and the REST capture-quality block report
-  `incomplete_ip_datagrams: 0`, and `/metrics` reports
-  `sipnab_capture_incomplete_ip_datagrams_total 0`.
-- The dialogs that lacked their request now hold it.
-
-**Troubleshoot.**
-
-- `incomplete_ip_datagrams` is not zero with no filter of your own: the
-  capture point missed fragments. Check the kernel and interface drop counts
-  beside it, then capture closer to the traffic.
-- The fragments arrive with the Fragment header behind two or more IPv6
-  extension headers: classic BPF cannot walk that chain, so the generated
-  filter does not match them. Capture without a filter for that traffic.
-- `--no-reassembly` reads each fragment on its own, so a fragmented request
-  never reads as one message. Remove it.
-- On a run that takes signaling from `--hep-listen` and media from `-d`, the
-  interface filter passes media only, so it takes no SIP fragments. The HEP
-  sender delivers each SIP message whole.
-
-[The generated filter passes IP fragments](encapsulations.md#the-generated-filter-passes-ip-fragments)
-describes the filter terms.
-
-## An archive of captures
-
-`-I session.tgz` reads every capture in the archive, the way `-I dir/` reads a
-directory. Read the lines sipnab prints before the analysis starts. They say
-what came out of the archive and what did not:
-
-```text
-Skipping 'session.tgz/lab/cell-trace.pcap': empty (0 bytes)
-'session.tgz' unpacked (gzip > tar): 12 capture(s) to read, 1 member(s) not read, 1 directory entr(ies)
--I resolved to 12 capture file(s), 1 archive member(s) not read (each named above with its reason)
-```
-
-- **`not a capture (starts with {head}, which is not pcap or pcapng)`**: the
-  member is not pcap or pcapng. `{head}` is its first four bytes in hex, which
-  identify what it is. A text file starts with printable bytes: a member
-  `notes.txt` holding `call notes` reads `Skipping 'session.tgz/lab/notes.txt':
-  not a capture (starts with 63 61 6c 6c, which is not pcap or pcapng)`.
-- **`xz data, which sipnab does not unwrap`** (or `zstd`, `bzip2`, LZ4).
-  - Unpack that member with the tool that made it.
-  - Then point `-I` at what comes out.
-  - sipnab reads ZIP and 7z members itself, password-protected ones
-    included. A build without the `archive` feature names them here instead
-    ([Read captures from tar, ZIP and 7z archives](archives.md)).
-- **`encrypted, and no password was supplied`** or **`encrypted, and no
-  password supplied opens it`**: a locked ZIP or 7z member. Give sipnab the
-  password ([Read a password-protected ZIP or 7z](archives.md#read-a-password-protected-zip-or-7z)).
-- **`has link type N, which sipnab does not decode`**.
-  - The member is a capture of something other than IP, such as an LTE or NR
-    MAC log from a test handset.
-  - Its frames appear under NOT DECODED.
-  - Nothing else in the run changes.
-- **`could not be read past this point`** or **`ends before its archive says
-  it should`**: the archive stops early.
-  - sipnab keeps what arrived.
-  - The run ends `INCOMPLETE RUN` with exit status `1`, because members past
-    that point are in no report.
-- **`decompressing reached the N-byte ceiling`**: the archive inflates past
-  `--max-gunzip-bytes`. For an archive you trust, raise it.
-
-The [CLI reference](cli-reference.md#archives-read-like-directories) covers the
-rest:
-
-- how nesting works
-- how frame pointers name a member
-- where the unpacked copies live while the run reads them
-
-## A HEP collector that receives nothing
-
-A `-L` listener that shows no calls has one of two problems. The silence
-warning in its log already tells you which. The listener warns when it admits
-nothing for 30 seconds (`--hep-silence-warn`):
-
-- `HEP listener on 0.0.0.0:9060: no packets for 30s — upstream sender may be
-  down (UDP gives no error for a dead peer); capture is still listening` means
-  nothing arrived at all. The sender is not reaching the port. Check:
-  - the address and port it targets
-  - the firewall
-  - whether the SIP server is mirroring at all
-- `HEP listener on 0.0.0.0:9060: no packets admitted for 30s — 30 arrived and
-  every one was refused, mostly auth_mismatch (the auth key does not match this
-  listener's secret), the last of those from 192.0.2.7; the sender is reaching
-  this port and being turned away; capture is still listening` means packets
-  arrive and sipnab turns every one away.
-  - The line names the reason most of them met, and the peer that sent them.
-  - The network is fine, and the sender's configuration is not.
-
-Some proxies may get through while one does not. Then no warning fires, because
-the listener as a whole is busy. Ask the roster instead:
-
-- `--hep-senders` at the end of a headless run
-- `GET /v1/hep/senders`
-- the MCP `hep_senders` tool
-- `s` from the TUI's capture-health panel ([recipe "Find who feeds the collector and who it refuses"](examples.md#find-who-feeds-the-collector-and-who-it-refuses))
-
-A proxy that stopped shows as `silent`. A proxy that sends and gets refused has
-no sender row. Its address appears under `refused_sources` with the reason:
-
-| Reason | What to fix |
+| What you see | Section |
 |---|---|
-| `auth_mismatch` | The sender's shared secret differs from `--hep-auth-file` |
-| `auth_missing` | The sender sends no key, and this listener requires one |
-| `allowlist` | The sender's address is outside every `--hep-allow` range |
-| `hmac_timestamp_out_of_window` | The sender's clock is off by more than `--hep-hmac-window`; fix NTP there |
-| `hmac_bad_mac` | A wrong key under `--hep-auth-mode hmac`, or a packet altered on the way |
-| `hmac_unsupported_version` | The sending sipnab predates the current HMAC token; upgrade it |
-| `hmac_bad_format` | The packet carries no HMAC token this listener can read: most often a sender in `--hep-auth-mode plain` against a listener in `hmac` mode. Set the same mode on both |
-| `hmac_replay` | A token this listener has already accepted, inside the window: a packet sent twice, or replayed |
-| `rate_limit_global`, `rate_limit_per_peer` | Traffic above `--hep-rate-limit` or `--hep-rate-limit-per-peer` |
-| `peer_tracking_full` | More senders at once than `[limits] max_tracked_peers` |
-| `malformed` | The bytes are not HEP; check the sender speaks HEP v3, or v2 over UDP |
-| `event_sender_not_listed` | An OpenSIPS `E_SIPNAB_TH_MAP` event on a listener with no `--hep-allow`; list OpenSIPS's address there ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)) |
-
-The roster names senders by the capture id each claims and the address it
-sends from. Give each sender its own id (`--hep-id` on a sipnab agent). Then
-two agents on one host stay apart.
-
-The sender may itself be a sipnab (`--hep-send`). Then ask it too.
-
-- Over TCP or TLS, a first connect that fails stops the sender's run at
-  startup with exit status `2`:
-
-  ```text
-  Failed to create HEP sender: Failed to connect HEP sender to '127.0.0.1:19301' over TCP: Connection refused (os error 111)
-  ```
-
-  Start the collector, or correct the address, then start the sender again.
-- Its `runtime_stats` or `GET /v1/runtime` carries `hep_export`.
-- A headless run ends with one `HEP export to` line. A UDP run of
-  `sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --hep-send
-  127.0.0.1:19999 --no-cli-print` ends with:
-
-  ```text
-  HEP export to 127.0.0.1:19999 over udp: 10 packet(s) sent, 10 queued, 0 replayed after an outage, none dropped, 0 still queued, none failed, 0 reconnect(s); sent means handed to the kernel: UDP reports no delivery, so a collector that is down produces no failure here unless its host refuses with ICMP
-  ```
-
-  - `none dropped`, or the number lost and each reason: `queue_full`,
-    `stopped` or `unsent_at_exit`. These are the only packets lost.
-  - `N failed attempt(s)`, with each kind and its count, such as
-    `9 failed attempt(s) (connect 8, write 1)`. A failed attempt keeps its
-    packet queued, so a failure is not a loss.
-    - `connect` and `write` failures are a collector that went down or became
-      unreachable. The sender redials with backoff and replays the queue.
-    - `tls_handshake` failures are a collector whose certificate the sender
-      does not accept.
-  - `replayed after an outage` counts what the sender held and delivered once
-    the collector came back. [When the collector goes
-    away](hep.md#when-the-collector-goes-away) shows a restart.
-
-Over UDP the sender cannot tell.
-
-- A collector that is down produces no failure.
-- So the collector's roster is the only witness.
-
-The plaintext legs may show while the proxy's TLS or WebSocket legs do not.
-Then look at the NOT DECODED line.
-
-- OpenSIPS and Kamailio tracers name TLS and WebSocket legs over HEP with IP
-  protocol numbers 22 and 50. sipnab 0.5.188 and later decode both. See
-  [How `--hep-listen` reads the transport](cli-reference.md#how---hep-listen-reads-the-transport).
-- The collector may report `no transport (IP protocol 22)` or `ESP not
-  NULL-encrypted (IP protocol 50)`. Then it is older than 0.5.188: upgrade it.
-- Any other number is one no tracer convention covers. Check the sender's
-  configuration.
-
-## Encrypted SIP that does not decrypt
-
-The calls are on port 5061, and sipnab reports nothing. Or it reports fewer
-messages than the phone did.
-
-- Decryption has several independent ways to produce that one symptom.
-- One log line separates most of them.
-
-**Command:**
-
-```bash
-SIPNAB_LOG=info sipnab -N -I capture.pcapng --portrange 1-65535 --report
-```
-
-**What to look for.** One line decides where to go next:
-
-```text
-TLS decryption active: 6 secret(s) from embedded DSB in capture.pcapng
-```
-
-Its **presence** means keys reached sipnab and were usable. Its **absence**
-means they did not, whatever else the run printed.
-
-### Keys arrived and there are still no calls
-
-Widen the port range. This is the most common ending.
-
-- Decryption and port filtering are separate steps.
-- The second still applies afterwards.
-
-sipnab says so rather than staying silent:
-
-```text
-SIP outside --portrange 5060-5061 is being skipped: 1 message(s) so far,
-in no count, no dialog, and no output. Busiest port(s): 15061 (1).
-```
-
-Re-run with `--portrange 1-65535`. A lab or a carrier trunk on a non-standard
-TLS port produces exactly this.
-
-### No `TLS decryption active` line at all
-
-Three causes, in the order they are cheapest to rule out.
-
-**The binary has no `tls` feature.** It is a build-time feature, not a runtime
-flag. A build without it ignores the whole subject:
-
-```bash
-sipnab --version
-```
-
-`tls` must appear in the feature list it prints. If it is absent, no flag helps.
-Rebuild with `--features tls`, or install a build that has it.
-
-**The keylog covers different sessions.**
-
-- Keys only exist for handshakes the producer was running for.
-- A keylog started after the `INVITE` cannot decrypt that call.
-- Neither can one from a different host.
-- Compare the line count against the number of TLS sessions in the capture
-  before you blame the file.
-
-**The producer is a pipe and nothing is reading it yet.** See [A FIFO keylog, and capture appears to hang](#a-fifo-keylog-and-capture-appears-to-hang).
-
-### A FIFO keylog, and capture appears to hang
-
-`--keylog` accepts a named pipe, so the keys never touch a disk (recipe 7f in
-the [cookbook](examples.md)). sipnab opens the pipe without waiting for a
-writer and reads it as a stream. Check that it recognized the pipe:
-
-```bash
-SIPNAB_LOG=info sipnab -N -I capture.pcap --keylog kl.fifo --report 2>&1 | grep FIFO
-```
-
-```text
-2026-10-16T11:52:15.421081Z  INFO sipnab::app::bootstrap: TLS decryption: kl.fifo is a FIFO, reading it as a live stream
-```
-
-That line means the capture does not wait for the producer. If it is present
-and no keys arrive, the producer is not writing to that pipe: check the path
-you gave the producer.
-
-If the line is absent and the run stalls until something writes to the pipe,
-or loads no keys from a pipe that has them, the binary is older than the
-FIFO support. Install the current release, then run the command again.
-
-### Keys loaded at first, then stopped
-
-The producer rotated or truncated the file. sipnab detects both and reloads
-the file from the beginning, with one warning that names the file and ends in
-one of these:
-
-```text
-was truncated by its producer — reloading it from the beginning
-was replaced by its producer — reloading it from the beginning
-```
-
-Look for that warning first. If there is no warning and no new keys, the
-producer is not writing to the path you passed: check its configuration.
-
-### eCapture refuses to start in `-m pcap` mode
-
-```text
-couldn't add a ingress filter to interface 1: netlink receive: no such file
-or directory
-```
-
-That is the kernel, not eCapture. `-m pcap` attaches a TC classifier to the
-interface as well as its uprobes. So it needs `CONFIG_NET_CLS_BPF`:
-
-```bash
-zcat /proc/config.gz | grep NET_CLS_BPF
-```
-
-`# CONFIG_NET_CLS_BPF is not set` means this mode cannot run on that kernel.
-
-- Use `-m keylog` instead ([cookbook 7e](examples.md)).
-- It needs only the uprobes, and runs there.
-
-A missing `/sys/kernel/btf/vmlinux` is **not** a reason to expect failure.
-eCapture falls back to its own non-CO-RE bytecode. It logs which file it
-loaded.
-
-## A vCon export that fails
-
-`--export-vcon` may fail in one of three ways. Each has one usual cause.
-
-- It refuses to run.
-- It cannot find the call.
-- It writes a container with no audio in it.
-
-### sipnab refuses `--export-vcon`
-
-```text
---export-vcon needs the 'vcon' Cargo feature, which this build does not carry. Rebuild with --features vcon (or --features full); `sipnab --version` lists the features a binary was built with
-```
-
-The run stops with exit status `2`. The exporter is behind a non-default Cargo
-feature, so a default build does not carry it. Check what you have:
-
-```sh
-sipnab --version        # the feature list is on the version line
-```
-
-If `vcon` is absent, build one that has it:
-
-```sh
-cargo build --release --features vcon
-```
-
-### `--export-vcon` says the Call-ID is not there
-
-```text
-Call-ID 'x@y' not found in tracked dialogs, so there is no dialog to export. --report lists the Call-IDs this run holds.
-```
-
-The run exits with status `1`. It holds no dialog under that Call-ID.
-`--report` lists the ones it does hold.
-
-- The usual cause is a Call-ID copied with surrounding quotes, or a truncated
-  one.
-- The second is a capture that never saw the dialog open.
-
-Quote the Call-ID in the shell. Most contain `@`. Many contain characters
-your shell would otherwise interpret.
-
-### The container came out with no audio in it
-
-The `recording` dialog object carries no `body`. Read the `media_note` in the
-container. It states what the run kept, and is never a finding that the call
-was silent:
-
-```bash
-grep -o '"media_note": "[^"]*"' call.vcon.json
-```
-
-```text
-"media_note": "No audio payload retained: sipnab measured 425 RTP packet(s) of PCMU on 1 decodable stream, but kept none of their payload, so there is nothing to decode. This is a statement about what this run kept, not a finding that the call was silent. Most often audio payload retention was off — start the server with --retain-audio to hold payload for export. With retention already on, the other causes are a --snaplen that truncated the payload away before sipnab saw it, or packets that carried no payload at all."
-```
-
-Export again with `--retain-audio`:
-
-```bash
-sipnab -N -I capture.pcap --retain-audio --export-vcon 'abc123@host' --vcon-out call.vcon.json --no-cli-print
-```
-
-Then check that the recording now has a body:
-
-```bash
-jq -c '.dialog[] | {type, has_body: has("body"), mediatype}' call.vcon.json
-```
-
-```json
-{"type":"recording","has_body":true,"mediatype":"audio/x-wav"}
-```
-
-Audio also has an inline size budget, `--vcon-max-inline-media` (default
-5 MiB). sipnab refuses a recording over it rather than truncating it, and the
-caveat names the size it turned down. Raise the budget only if the system that
-receives the container accepts larger bodies.
-
----
-
-## An output file sipnab cannot create
-
-**Problem:** one of these happens:
-
-- A root run with `-O`, `--export-vcon-dir`, `--vcon-out` or `--redact-map`
-  stops at startup with exit code `1`.
-- A long run stops when `--split` rotates.
-
-It stops with a line such as:
-
-```text
-Failed to create output file '/var/tmp/e2e/rtp03.pcap': Permission denied (os error 13). sipnab dropped privileges to user 'nobody' before opening output; make the directory writable by that user (e.g. install -d -o nobody <dir>), pass --user <name> for a user that can write there, or --no-priv-drop.
-```
-
-**Why:** run as root, sipnab opens the capture device and then drops
-privileges.
-
-- It drops to `nobody`, unless `--user` or `[privilege] user` names another
-  account.
-- It creates the `-O` file after the drop, and each `--split` file later still.
-- So the drop user creates the file, not root.
-- sipnab checks right after the drop that the drop user can create each of
-  those outputs.
-- So the refusal comes before the first packet, not when the file is first
-  needed.
-
-A directory made with a plain `sudo mkdir` is `root:root` mode `0755`. `nobody`
-may read it but not write it.
-
-**Command:** pick one.
-
-Give the directory to the drop user:
-
-```bash
-sudo install -d -o nobody /var/tmp/e2e
-```
-
-Or run as an account that can already write there (`sipcap` is an example
-name):
-
-```bash
-sudo sipnab -N -d any -O /var/tmp/e2e/rtp03.pcap --user sipcap udp
-```
-
-Or keep root for the whole run:
-
-```bash
-sudo sipnab -N -d any -O /var/tmp/e2e/rtp03.pcap --no-priv-drop udp
-```
-
-**What to look for:** the text after the file name is the operating system's
-reason.
-
-- `Permission denied` is the privilege drop above.
-- `No such file or
-  directory` means the directory does not exist. sipnab does not create it, so
-  make it first.
-- The privilege sentence appears only when sipnab did drop privileges.
-  - A run without it may still say `Permission denied`.
-  - That means your own account may not write there.
-
-## A service that does not start
-
-`systemctl status sipnab` names the exit status, and `journalctl -u sipnab -n
-20` the reason. sipnab prints that reason at every log level.
-
-- **Exit status 2**: a flag, or a pair of flags, sipnab refuses. The usual one
-  on a service is a listener bound to a routable address with no credential:
-
-  ```text
-  server error: REST API refuses to start: --api 0.0.0.0:18080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied. Bind 127.0.0.1, or configure authentication.
-  ```
-
-- **Exit status 1**: a runtime failure, or a value in `sipnab.toml` it
-  refuses. A HEP listener with no allowlist or secret exits 1 when
-  `[hep] listen` in `sipnab.toml` names it, and 2 when `--hep-listen` does.
-- **Exit status 101**: sipnab panicked. See
-  [Send us a crash report](#send-us-a-crash-report).
-- **Exit status 129**: something sent `SIGHUP`, or the terminal of a terminal
-  interface run went away. sipnab stopped as it does for
-  `SIGTERM`, and the packaged unit's `Restart=on-failure` starts it again.
-  0.5.233 and earlier did not handle `SIGHUP`: the service went `inactive`
-  with `Result=success` and stayed down until started again.
-
-[When the service does not start](run-as-a-service.md#when-the-service-does-not-start)
-lists each refusal message with its fix.
-
-## Live capture says Permission denied
-
-```text
-Permission denied on 'eth0'. Grant capture capabilities once (Linux), then re-run without sudo:
-```
-
-The process lacks `CAP_NET_RAW` and `CAP_NET_ADMIN`. Which fix applies
-depends on how sipnab runs. sipnab reads `NoNewPrivs` and `CapBnd` from
-`/proc/self/status` (`NoNewPrivs` as it read at startup, before sipnab sets
-the flag on itself) and looks for a container marker (`/.dockerenv`,
-`/run/.containerenv`, or a `container` environment variable), and the lines
-under the message name the cause it found:
-
-| How it runs | Cause | Fix |
-|---|---|---|
-| From a shell, as your user | The binary has no file capabilities, or an upgrade replaced it and cleared them | `sudo sipnab --setup-caps` |
-| Under systemd with `NoNewPrivileges=true` | `NoNewPrivileges` stops file capabilities taking effect, so `setcap` cannot help | `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN` in the unit ([Write a unit of your own](run-as-a-service.md#write-a-unit-of-your-own)) |
-| In the container image, newer than 0.5.245 | The container's bounding set lacks `CAP_NET_RAW` (`--cap-drop ALL`, or a policy that drops it), or a shell starts sipnab under `--security-opt no-new-privileges` | `docker run --cap-add NET_RAW --cap-add NET_ADMIN`, with sipnab as the entrypoint ([Capture live traffic in the container](install.md#capture-live-traffic-in-the-container)) |
-| In the container image, 0.5.245 or earlier, or in another container as a non-root user | The sipnab binary has no file capabilities, so its user gets no capabilities, even with `--cap-add` | A newer tag, or `docker run --user root`; sipnab drops to `nobody` after it opens the capture |
-| In a container or unit whose bounding set lacks `CAP_NET_RAW` | Nothing inside the process, root included, can gain a capability missing from its bounding set | `docker run --cap-add=NET_RAW`, or `CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN` in the unit |
-
-Each cause has its own first line after `Permission denied on '<dev>'.`:
-
-| sipnab found | The message continues with |
-|---|---|
-| `NoNewPrivs: 1` at startup | `This process runs with NoNewPrivs set (systemd NoNewPrivileges=yes, or a container started with no-new-privileges)`, then the `AmbientCapabilities=` lines |
-| `CAP_NET_RAW` missing from `CapBnd` | `CAP_NET_RAW is not in this process's capability bounding set`, then `docker run --cap-add=NET_RAW` and `CapabilityBoundingSet=` |
-| A container marker, and neither of the above | `This process runs in a container (/.dockerenv) as a user that holds no capture capability`, then `docker run --user root --cap-add=NET_RAW --cap-add=NET_ADMIN <image>` |
-| None of these | `Grant capture capabilities once (Linux), then re-run without sudo:`, then `sipnab --setup-caps`, `sudo` and `setcap` |
-
-To check which cause applies, read the same two lines sipnab reads:
-
-```bash
-grep -E '^(NoNewPrivs|CapBnd)' /proc/self/status
-```
-
-Run it in the environment sipnab runs in, for example in the container with
-`docker exec`. `NoNewPrivs: 1` is the first cause. In `CapBnd`, bit 13 is `CAP_NET_RAW` and bit 12 is
-`CAP_NET_ADMIN`. `capsh` decodes the mask into names.
-
-## A key file sipnab cannot read
-
-```text
-metrics auth: --metrics-auth-file '/etc/sipnab/metrics.auth': Permission denied (os error 13)
-```
-
-A run started as root reads its key, token, credential and certificate files
-before it drops to `nobody` (or the `--user` account), so a file only root can
-read works there. This message means the user sipnab started as cannot read
-the file. Under the packaged unit that user is `sipnab`: make the file
-`root:sipnab` mode `640`, as [Make a certificate](auth.md#make-a-certificate)
-shows. Every listener names a TLS certificate or key the same way, by its
-flag, path and reason:
-
-```text
---mcp-tls-key: /etc/sipnab/mcp.key: Permission denied (os error 13)
-```
-
-In 0.5.244 and earlier the MCP message was the path alone, such as
-`/etc/sipnab/mcp.key`.
-
-A root run reads the `[vcon_fetch]` store's files (`auth_file`,
-`decrypt_key`, `ca`, `extra_ca`, `signer_ca`) before the drop as well:
-`--api-allow-vcon-fetch` and `--mcp-allow-vcon-fetch` read them when the
-servers start. 0.5.238 and earlier read them after the drop and stopped with
-exit status 2:
-
-```text
---api-allow-vcon-fetch: [vcon_fetch] auth_file '/etc/sipnab/fetch.auth': Permission denied (os error 13)
-```
-
-The credential's permission rule is the same as before, applied as the user
-sipnab runs as after the drop. sipnab refuses a credential that user owns
-when other users can read it, and accepts one that root or another account
-owns whatever its mode:
-
-```text
---api-allow-vcon-fetch: [vcon_fetch] auth_file '/etc/sipnab/fetch.auth' can be read or written by other users (mode 0640); chmod 600 it
-```
-
-A revocation list is different, because sipnab reads it again whenever it
-changes, as the user it dropped to:
-
-```text
---api-revoked-file '/etc/sipnab/revoked': Permission denied (os error 13). user 'nobody', which this run dropped privileges to, cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)
-```
-
-The run stops with exit status 2. Make the file readable by the `--user`
-account, for example `root:sipnab` mode `640` with `--user sipnab`.
-
-## A client the listener turns away
-
-| Answer | Listener | Cause |
-|---|---|---|
-| `401` | REST API, MCP | No bearer token, an expired or revoked one, one from the other surface's key, or one scoped too narrowly for the route. A `metrics` token gets `401` on `/v1/stats` |
-| `401` | MCP `/health` | No token: on MCP, `/health` needs one. The REST API's `/health` does not |
-| `401` | metrics | No HTTP Basic credential, on a routable bind |
-| `403` | REST API, MCP, metrics | The `Host` header names a host not on `--api-allowed-host`, `--mcp-allowed-host` or `--metrics-allowed-host` |
-| `404` | metrics `/health` | The standalone metrics server has no `/health`. Check `/metrics` instead |
-| `503` | REST API, MCP, metrics | The client is over its rate limit or the in-flight cap. The limiter runs before authentication, so `503` says nothing about the credential |
-
-[Use a token](auth.md#use-a-token) explains each REST and MCP status, and how
-to read the `WWW-Authenticate` challenge MCP adds to a `401`.
-
-## A TLS handshake that fails
-
-- **curl exits 60 with `SSL certificate problem: unable to get local issuer
-  certificate`.** The client does not trust the issuer of sipnab's
-  certificate. Pass it with `--cacert ca.pem`.
-- **curl exits 1, or a client reports a reset, against an `http://` URL.** The
-  listener serves HTTPS only once it has a certificate. Use `https://`.
-- **A HEP sender stops at startup with exit status 2:**
-
-  ```text
-  Failed to create HEP sender: Failed to establish a TLS session with '127.0.0.1:19063': invalid peer certificate: UnknownIssuer
-  ```
-
-  The sender does not trust the collector's issuer. Name it with
-  `--hep-tls-ca`. The listener logs nothing for the failed handshake at the
-  default level, so this line on the sender is the evidence.
-- **A HEP sender in the container image stops with `no system CA bundle
-  found; name the collector's issuer with --hep-tls-ca`.** Images up to
-  0.5.245 have no CA bundle. Pull a newer tag, which carries Debian's bundle,
-  or mount the issuer's certificate and name it with `--hep-tls-ca`.
-
-[API TLS](rest-api.md#api-tls), [MCP TLS](mcp-deploy.md#mcp-tls) and
-[Carry the feed over TCP and TLS](examples.md#carry-the-feed-over-tcp-and-tls)
-set each listener up.
-
-## A setting that has no effect
-
-Ask sipnab which file it read and what it made of it:
-
-```bash
-sipnab -D --config /etc/sipnab/sipnab.toml
-```
-
-Then check, in order:
-
-- **A misspelled key.** sipnab ignores an unknown key and warns:
-  `WARN sipnab::config: Unknown config key: capture.snaplenn`. In the terminal
-  interface that warning does not show unless you set `SIPNAB_LOG`: a TUI run
-  logs errors only by default.
-- **Another file.** sipnab reads only the first file it finds. `-D` prints
-  `# Loaded from:` and, when a later candidate also exists, `# Also present
-  and NOT read:`. See [File Locations](config-reference.md#file-locations).
-- **A flag.** A flag beats the same key in the file. A systemd unit or drop-in
-  may pass one.
-- **A running service.** sipnab reads the file at startup only. Restart it.
-
-## A long run that fills the disk or the memory
-
-- **Disk.** A live run with `-O` writes one file until it stops. Add
-  `--split filesize:N` and `--split-keep N` to keep a fixed number of files
-  ([Run a capture that stops on its own](examples.md#run-a-capture-that-stops-on-its-own)).
-  The audit and provenance files grow without limit: rotate them with
-  `logrotate` and `copytruncate`
-  ([Rotate the audit and provenance files](run-as-a-service.md#rotate-the-audit-and-provenance-files)).
-- **Memory.** sipnab holds the dialogs, streams and findings of the whole run,
-  up to caps that evict the oldest
-  ([Keep a long-running capture inside a memory
-  budget](examples.md#keep-a-long-running-capture-inside-a-memory-budget)).
-  A restart empties them.
-
-## A terminal interface that outlives its terminal
-
-sipnab 0.5.234 has a defect: a terminal interface run whose terminal goes
-away keeps running. You closed the window, the SSH session dropped, or
-something killed the tmux server, and `sipnab` still shows in `ps` in state `R`, using
-CPU. It does not stop on `SIGTERM`.
-
-- **Fix:** upgrade to 0.5.235 or later. From 0.5.235, sipnab stops on its
-  own within a second of losing its terminal, and exits 129.
-- **On 0.5.234:** end the process with `SIGKILL`. First check that the pid
-  is that run. Replace 12345 with its pid:
-
-  ```bash
-  ps -o pid,stat,etime,args -p 12345
-  ```
-
-  Then end it:
-
-  ```bash
-  kill -KILL 12345
-  ```
-
-From 0.5.235, a terminal interface whose terminal is still
-there also stops on `SIGTERM`, `SIGINT` and `SIGHUP`. 0.5.234 ignored all three.
-0.5.233 and earlier ignored `SIGTERM` and `SIGINT`, and `SIGHUP` ended the
-process at once, with no end-of-run summary.
-
-0.5.235 to 0.5.260 can still keep running in one case: the terminal goes in
-the moment sipnab reads a key from it. The process shows in state `R` and uses
-a full CPU, on macOS and on Linux. In CI on macOS, 1 launch in 60 did this
-after `tmux kill-session`.
-
-- **Fix:** upgrade to 0.5.261 or later. sipnab reads its terminal
-  itself, and a read that finds the terminal gone stops the run, with exit
-  status 129.
-- **On 0.5.235 to 0.5.260:** end the process with `SIGKILL`, as above.
-
-## A run that ignores SIGTERM while it waits for input
-
-sipnab 0.5.234 and earlier have a defect: `sipnab --vcon-fetch -` whose
-standard input stays open with nothing to read keeps waiting. `SIGTERM`,
-`SIGINT` and `SIGHUP` do not stop it. A run given a FIFO or a pipe with `-I`
-(`-I /dev/stdin`, a process substitution, a named pipe) can wait the same way, and such
-an input never worked.
-
-- **Fix:** upgrade to 0.5.235 or later. From 0.5.235, sipnab stops
-  `--vcon-fetch -` within a second of the signal. It fetches nothing and exits 0, or 129 after `SIGHUP`. It
-  refuses a FIFO, a pipe or a device given to `-I` at startup, with exit
-  status 1. Save the capture to a file and give that file instead.
-- **On 0.5.234 or earlier:** end the input. Close the program that writes to
-  sipnab's standard input, or end the `--vcon-fetch -` run with `SIGKILL`.
-  First check that the pid is that run. Replace 12345 with its pid:
-
-  ```bash
-  ps -o pid,stat,etime,args -p 12345
-  ```
-
-  Then end it:
-
-  ```bash
-  kill -KILL 12345
-  ```
-
-## Send us a crash report
-
-When sipnab hits a bug it cannot recover from, it stops. It prints where, the
-message, and the path of the report:
-
-```text
-sipnab panicked at src/main.rs:152:9:
-  | panic-selftest: intentional panic to verify crash handling
-crash report written to /home/you/.local/state/sipnab/sipnab-crash-20260923-191230-2507858-0.log
-```
-
-That file is what we need. You do not have to reproduce the crash or install
-anything extra.
-
-- **Find the report.** It is the path on the `crash report written to` line.
-  - By default reports land in `~/.local/state/sipnab/`, and in
-    `/var/lib/sipnab/` under the packaged systemd unit.
-  - Each name has the form `sipnab-crash-<date>-<time>-<pid>-<n>.log`.
-  - sipnab keeps the newest 20 reports and removes older ones; see
-    [How many crash reports sipnab keeps](run-as-a-service.md#how-many-crash-reports-sipnab-keeps).
-  - A `report_dir` in the
-    [`[crash]` config section](config-reference.md#crash) moves them.
-  - If you closed the terminal, list the newest one:
-
-```bash
-ls -t ~/.local/state/sipnab/sipnab-crash-*.log | head -1
-```
-
-- **Check what it contains before you send it.** The report is plain text. It holds:
-  - the panic message
-  - the source line
-  - the thread name
-  - the version
-  - the build ID of the executable
-  - its load address
-  - one raw address per stack frame, up to 256 frames
-
-  It contains no capture data and no packets. But:
-
-  - The panic message can quote a value sipnab was handling.
-  - The path names your home directory.
-  - Read it and redact what you need to.
-- **Send it.** [Open an issue](https://github.com/NormB/sipnab/issues/new/choose).
-  - Attach the `.log` file.
-  - Add the output of `sipnab --version` and the command you ran.
-
-Under a systemd unit, the default report directory may not be writable. The
-journal then holds the report's text and the line `failed to write crash
-report: Read-only file system (os error 30)`. Copy the text from the journal,
-and see [Keep crash reports](run-as-a-service.md#keep-crash-reports).
-
-A panic in the parser of one input does not stop the run. sipnab drops that
-frame, packet, record or archive member, logs one warning such as
-`contained a panic at <location>: <message>`, and goes on. It writes no
-crash report for it. Send that line, with `sipnab --version` and the input if
-you can share it.
-
-A core dump is not needed, and it is not safe to share.
-
-- A core holds the process's memory.
-- That memory includes the SIP messages and media it had captured.
-- Only turn on `core = true` if we ask for a core. Then keep it on your side.
-
-### What the report records, and how we read it
-
-The release strips every sipnab binary it publishes.
-
-- So the backtrace in the report cannot name a function.
-- Most of its lines read `<unknown>`.
-- The `Image:` and `Raw frames` sections are what make it readable anyway:
-
-```text
-Image:
-  Path:      /usr/bin/sipnab
-  Build ID:  edbd855707e15a8b69f6e0fb3f0ac2bf925c23b1
-  Load base: 0xaaaac4090000
-  Target:    aarch64-unknown-linux-gnu
-
-Raw frames (runtime return address, then image+address of the call in
-that image's file. Resolve these against the symbol file named by
-the ID above):
-    0  0xaaaac4a904d4  sipnab+0xa004d3
-    1  0xaaaac4a8ffe8  sipnab+0x9fffe7
-```
-
-Each release publishes a symbol file for every binary it ships, built by the
-same compile:
-
-- `sipnab-<version>-<target>.debug` for Linux
-- `sipnab-<version>-<target>.dSYM.zip` for macOS
-- The `-noaudio` binaries inside the `-noaudio` `.deb` and `.rpm` packages have
-  their own, with `-noaudio` in the name.
-
-The `Build ID` (Linux) or `UUID` (macOS) line pairs the report with exactly one
-of them. So a rebuild cannot stand in for it.
-
-To resolve a report yourself:
-
-- Download the symbol file named by the report's version and `Target:` line
-  from the [release page](https://github.com/NormB/sipnab/releases).
-- Name it once in a shell variable, here for an aarch64 glibc report. Then the
-  commands below paste as they are:
-
-```bash
-DEBUG=$(ls sipnab-*-aarch64-unknown-linux-gnu.debug)
-```
-
-Check that it is the right one:
-
-```bash
-readelf -n "$DEBUG" | grep 'Build ID'
-```
-
-The ID must equal the report's `Build ID` line.
-
-Then pass the hexadecimal offset of each `sipnab+0x` address, such as `0xa004d3` from `sipnab+0xa004d3`, to `addr2line`. The two below are the first
-frames of the example report above:
-
-```bash
-addr2line -f -C -i -e "$DEBUG" 0xa004d3 0x9fffe7
-```
-
-Or to `llvm-symbolizer`, if you have LLVM:
-
-```bash
-llvm-symbolizer --obj="$DEBUG" 0xa004d3 0x9fffe7
-```
-
-Each address prints the function, and the source file and line it came from, in the form `src/<file>.rs:<line>`.
-
-- The numbers after `+` are addresses inside the file.
-- So they work however the system placed the binary in memory.
-- They point at the call instruction, one byte before the return address in
-  the first column.
-- So each frame names the line that made the call.
-- For the `x86_64-unknown-linux-musl` binary, from 0.5.303, a frame can name a
-  different function from the one that ran. The linker keeps one copy of
-  functions that compile to the same machine code, and the copy keeps one name.
-  The frames above and below it show which function made the call.
-
-On macOS:
-
-- Unzip the `.dSYM.zip`.
-- Compare `dwarfdump --uuid sipnab.dSYM` with the report's `UUID` line.
-- Pass the numbers after `sipnab+` to `atos`.
-  - On macOS they are addresses in the binary's own layout, which starts at
-    `0x100000000`.
-  - So they look larger than the Linux ones.
-- Put them in `ADDRS`, separated by spaces:
-
-```bash
-atos -o sipnab.dSYM/Contents/Resources/DWARF/sipnab $ADDRS
-```
-
-For `gdb` or a core file on Linux, put the `.debug` file in the same directory
-as the `sipnab` binary.
-
-- The binary's `.gnu_debuglink` names that file.
-- `gdb` loads it from there without further setup.
-
----
+| `Permission denied on 'eth0'` on a live capture | <a id="live-capture-says-permission-denied"></a>[Live capture says Permission denied](troubleshoot-sipnab.md#live-capture-says-permission-denied) |
+| "No SIP traffic found" on a link that you know carries calls | <a id="a-live-capture-that-sees-nothing"></a>[A live capture that sees nothing](troubleshoot-sipnab.md#a-live-capture-that-sees-nothing) |
+| Large requests (an INVITE with a big SDP) are missing, and their replies are there | <a id="requests-missing-replies-present"></a>[Requests missing, replies present](troubleshoot-sipnab.md#requests-missing-replies-present) |
+| A HEP collector (`-L`) shows no calls, or one proxy's calls are missing | <a id="a-hep-collector-that-receives-nothing"></a>[A HEP collector that receives nothing](troubleshoot-sipnab.md#a-hep-collector-that-receives-nothing) |
+| SIP is over TLS and the calls never appear | <a id="encrypted-sip-that-does-not-decrypt"></a>[Encrypted SIP that does not decrypt](troubleshoot-sipnab.md#encrypted-sip-that-does-not-decrypt). Its parts: <a id="keys-arrived-and-there-are-still-no-calls"></a>[Keys arrived and there are still no calls](troubleshoot-sipnab.md#keys-arrived-and-there-are-still-no-calls), <a id="no-tls-decryption-active-line-at-all"></a>[No `TLS decryption active` line at all](troubleshoot-sipnab.md#no-tls-decryption-active-line-at-all), <a id="a-fifo-keylog-and-capture-appears-to-hang"></a>[A FIFO keylog, and capture appears to hang](troubleshoot-sipnab.md#a-fifo-keylog-and-capture-appears-to-hang), <a id="keys-loaded-at-first-then-stopped"></a>[Keys loaded at first, then stopped](troubleshoot-sipnab.md#keys-loaded-at-first-then-stopped), <a id="ecapture-refuses-to-start-in--m-pcap-mode"></a><a id="ecapture-refuses-to-start-in-m-pcap-mode"></a>[eCapture refuses to start in `-m pcap` mode](troubleshoot-sipnab.md#ecapture-refuses-to-start-in--m-pcap-mode) |
+| Somebody handed you a `.tgz` or `.tar` of captures, and the run looks short | <a id="an-archive-of-captures"></a>[An archive of captures](troubleshoot-sipnab.md#an-archive-of-captures) |
+| The systemd service does not start, or stops and stays down | <a id="a-service-that-does-not-start"></a>[A service that does not start](troubleshoot-sipnab.md#a-service-that-does-not-start) |
+| A setting in `sipnab.toml` has no effect | <a id="a-setting-that-has-no-effect"></a>[A setting that has no effect](troubleshoot-sipnab.md#a-setting-that-has-no-effect) |
+| A run stops with `Permission denied` on a key, token, certificate or revocation file | <a id="a-key-file-sipnab-cannot-read"></a>[A key file sipnab cannot read](troubleshoot-sipnab.md#a-key-file-sipnab-cannot-read) |
+| A client of the REST API, MCP or metrics gets `401`, `403`, `404` or `503` | <a id="a-client-the-listener-turns-away"></a>[A client the listener turns away](troubleshoot-sipnab.md#a-client-the-listener-turns-away) |
+| A client or HEP sender fails the TLS handshake | <a id="a-tls-handshake-that-fails"></a>[A TLS handshake that fails](troubleshoot-sipnab.md#a-tls-handshake-that-fails) |
+| `Failed to create output file` for a `-O` path, or for a `--split` file mid-run | <a id="an-output-file-sipnab-cannot-create"></a>[An output file sipnab cannot create](troubleshoot-sipnab.md#an-output-file-sipnab-cannot-create) |
+| `--export-vcon` refuses, cannot find the call, or writes no audio | <a id="a-vcon-export-that-fails"></a>[A vCon export that fails](troubleshoot-sipnab.md#a-vcon-export-that-fails). Its parts: <a id="sipnab-refuses---export-vcon"></a><a id="sipnab-refuses-export-vcon"></a>[sipnab refuses `--export-vcon`](troubleshoot-sipnab.md#sipnab-refuses---export-vcon), <a id="--export-vcon-says-the-call-id-is-not-there"></a><a id="export-vcon-says-the-call-id-is-not-there"></a>[`--export-vcon` says the Call-ID is not there](troubleshoot-sipnab.md#--export-vcon-says-the-call-id-is-not-there), <a id="the-container-came-out-with-no-audio-in-it"></a>[The container came out with no audio in it](troubleshoot-sipnab.md#the-container-came-out-with-no-audio-in-it) |
+| The disk fills, or memory grows, on a long run | <a id="a-long-run-that-fills-the-disk-or-the-memory"></a>[A long run that fills the disk or the memory](troubleshoot-sipnab.md#a-long-run-that-fills-the-disk-or-the-memory) |
+| A terminal interface still runs, and uses CPU, after its window or tmux session has gone | <a id="a-terminal-interface-that-outlives-its-terminal"></a>[A terminal interface that outlives its terminal](troubleshoot-sipnab.md#a-terminal-interface-that-outlives-its-terminal) |
+| `sipnab --vcon-fetch -`, or a run given a pipe with `-I`, keeps running after `SIGTERM` | <a id="a-run-that-ignores-sigterm-while-it-waits-for-input"></a>[A run that ignores SIGTERM while it waits for input](troubleshoot-sipnab.md#a-run-that-ignores-sigterm-while-it-waits-for-input) |
+| sipnab itself stopped with "sipnab panicked at" | <a id="send-us-a-crash-report"></a>[Send us a crash report](troubleshoot-sipnab.md#send-us-a-crash-report). Its parts: <a id="what-the-report-records-and-how-we-read-it"></a>[What the report records, and how we read it](troubleshoot-sipnab.md#what-the-report-records-and-how-we-read-it) |
+| sipnab refused to start, or stopped with an error message | [Error messages](errors.md): look up the message by its text |
 
 ## Still stuck?
 
@@ -2196,3 +1255,9 @@ The capture itself may be the problem. For example:
 - loss that appears on every call at once
 
 Then see [Tuning capture on a busy server](tuning-capture.md).
+
+## Next
+
+- [Recipes for calls that went wrong](recipes-calls.md)
+- [Measure call quality](call-quality.md)
+- [Fix a problem with sipnab](troubleshoot-sipnab.md)

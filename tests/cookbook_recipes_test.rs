@@ -3,7 +3,7 @@
 
 //! Every command the cookbook tells a reader to paste still works.
 //!
-//! `docs/examples.md` is the one page that instructs rather than describes.
+//! `docs/examples.md` and the `docs/recipes-*.md` pages instruct rather than describe.
 //! Everything else can go stale and still read plausibly; a cookbook command
 //! that names a flag which no longer exists fails at a shell, in front of
 //! someone who trusted the page. Prose rots quietly. Commands rot loudly, and
@@ -274,14 +274,22 @@ fn numbered_headings(page: &str) -> Vec<String> {
 /// No cookbook recipe heading carries a number.
 #[test]
 fn cookbook_recipes_carry_no_numbers() -> Result<(), TestError> {
-    let page =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/examples.md"))?;
-    let numbered = numbered_headings(&page);
-    assert!(
-        numbered.is_empty(),
-        "docs/examples.md has numbered recipe headings:\n{}",
-        numbered.join("\n")
-    );
+    let mut pages = 0;
+    for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs"))? {
+        let path = entry?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name != "examples.md" && !(name.starts_with("recipes-") && name.ends_with(".md")) {
+            continue;
+        }
+        pages += 1;
+        let numbered = numbered_headings(&std::fs::read_to_string(&path)?);
+        assert!(
+            numbered.is_empty(),
+            "docs/{name} has numbered recipe headings:\n{}",
+            numbered.join("\n")
+        );
+    }
+    assert_eq!(pages, 9, "the index and the pages of recipes");
     Ok(())
 }
 

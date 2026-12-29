@@ -59,6 +59,8 @@ enum Mode {
     /// `sipnab fleet inventory --json`: one report over many instances, a
     /// different document from a capture run's `--json`.
     Fleet,
+    /// `sipnab fleet calls --json`: the calls a fleet center holds.
+    FleetCalls,
 }
 
 /// Fields that are legitimately absent from a flat key scan.
@@ -140,7 +142,9 @@ fn recipes() -> Result<Vec<Recipe>, TestError> {
                     .split_whitespace()
                     .any(|w| w.split('=').next() == Some(*q))
             });
-            let mode = if block.contains("sipnab fleet") {
+            let mode = if block.contains("sipnab fleet calls") {
+                Mode::FleetCalls
+            } else if block.contains("sipnab fleet") {
                 Mode::Fleet
             } else if let Some(flag) = query {
                 Mode::Query(flag)
@@ -334,6 +338,7 @@ fn keys_for(mode: Mode) -> Result<BTreeSet<String>, TestError> {
     let flag = match mode {
         Mode::Query(flag) => return Err(format!("{flag}: a query runs its own command").into()),
         Mode::Fleet => return fleet_keys(),
+        Mode::FleetCalls => return fleet_calls_keys(),
         Mode::Messages => "--json",
         Mode::Dialogs => "--json-dialogs",
         Mode::Stun => "--json-stun",
@@ -345,6 +350,7 @@ fn keys_for(mode: Mode) -> Result<BTreeSet<String>, TestError> {
         Mode::Messages | Mode::Dialogs | Mode::Query(_) => FIXTURES,
         Mode::Stun | Mode::Analyze => STUN_FIXTURES,
         Mode::Fleet => return fleet_keys(),
+        Mode::FleetCalls => return fleet_calls_keys(),
     };
     let mut keys = BTreeSet::new();
     for pcap in fixtures {
@@ -419,6 +425,45 @@ fn fleet_keys() -> Result<BTreeSet<String>, TestError> {
     Ok(BTreeSet::new())
 }
 
+/// The keys of a `sipnab fleet calls --json` answer: the center's own
+/// [`Answer::json`](sipnab::app::fleet_history::Answer::json) over one row.
+/// A live answer needs a center and a member that pushed a call;
+/// `tests/fleet_call_push_test.rs` runs both.
+#[cfg(feature = "fleet-store")]
+fn fleet_calls_keys() -> Result<BTreeSet<String>, TestError> {
+    use sipnab::app::fleet_history::Answer;
+    use sipnab::app::fleet_intake::{IntakeKind, IntakeRecord};
+    let at = chrono::DateTime::UNIX_EPOCH;
+    let answer = Answer {
+        rows: vec![IntakeRecord {
+            kind: IntakeKind::Call,
+            member: "edge-a".into(),
+            received_at: at,
+            stream: "s".into(),
+            seq: 1,
+            sent_at: at,
+            selected_by: "failed".into(),
+            call: serde_json::json!({"call_id": "a@example.com"}),
+            keys: None,
+        }],
+        more: false,
+        refused: Vec::new(),
+        files_read: 0,
+        files_not_read: 0,
+        groups: 0,
+        groups_read: 0,
+    };
+    let mut keys = BTreeSet::new();
+    harvest(&answer.json(), 3, &mut keys);
+    Ok(keys)
+}
+
+/// Without the `fleet-store` feature there is no center that holds calls.
+#[cfg(not(feature = "fleet-store"))]
+fn fleet_calls_keys() -> Result<BTreeSet<String>, TestError> {
+    Ok(BTreeSet::new())
+}
+
 /// Every documented `jq` field exists in the output its own block produces.
 #[test]
 fn documented_jq_fields_exist_in_the_output() -> Result<(), TestError> {
@@ -435,11 +480,16 @@ fn documented_jq_fields_exist_in_the_output() -> Result<(), TestError> {
     let stun = keys_for(Mode::Stun)?;
     let analyze = keys_for(Mode::Analyze)?;
     let fleet = keys_for(Mode::Fleet)?;
+    let fleet_calls = keys_for(Mode::FleetCalls)?;
 
     let mut bad = Vec::new();
     for r in &recipes {
         // A build without `api` has no `sipnab fleet` to check against.
         if r.mode == Mode::Fleet && !cfg!(feature = "api") {
+            continue;
+        }
+        // Nor does a build without `fleet-store` hold a center's calls.
+        if r.mode == Mode::FleetCalls && !cfg!(feature = "fleet-store") {
             continue;
         }
         let own;
@@ -457,6 +507,7 @@ fn documented_jq_fields_exist_in_the_output() -> Result<(), TestError> {
             Mode::Stun => &stun,
             Mode::Analyze => &analyze,
             Mode::Fleet => &fleet,
+            Mode::FleetCalls => &fleet_calls,
         };
         for f in &r.fields {
             if !keys.contains(f) {
@@ -470,6 +521,7 @@ fn documented_jq_fields_exist_in_the_output() -> Result<(), TestError> {
                         Mode::Stun => "--json-stun",
                         Mode::Analyze => "--json-analyze",
                         Mode::Fleet => "sipnab fleet inventory --json",
+                        Mode::FleetCalls => "sipnab fleet calls --json",
                     }
                 ));
             }

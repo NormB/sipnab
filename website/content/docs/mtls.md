@@ -356,7 +356,7 @@ into a member's own REST API, and HEP over TLS.
 - The center's own certificate and key, and the CA that issued them in
   `internal-ca.pem`.
 - The center's signing key and store key
-  ([Run a fleet center](@/docs/fleet.md#run-a-fleet-center)).
+  ([Run a fleet center](@/docs/fleet-center.md)).
 - `openssl` where the CA key is.
 - Other systems: none beyond the center and the member. The port is the one the
   center already serves.

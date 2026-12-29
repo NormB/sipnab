@@ -261,7 +261,7 @@ fn implementing_signature_verification_must_also_update_the_claims() -> Result<(
          were written for the non-verifying behavior must move with it:\n\
          \x20 - src/cli.rs, the --stir-shaken help (says it does NOT verify)\n\
          \x20 - docs/cli-reference.md, the flag table row and the audit example\n\
-         \x20 - docs/rest-api.md, which states the status is only NotChecked \
+         \x20 - docs/api-routes-calls.md, which states the status is only NotChecked \
          or Expired\n\
          \x20 - src/sip/stir_shaken.rs's own module doc\n\
          Update those, then relax this gate."

@@ -7519,7 +7519,7 @@ mod tests {
                 row(&read("docs/internals/build-ci-release.md")?, "| `vcon` |")?,
             ),
             ("docs/mcp-tools-vcon.md export_vcon section", mcp_section),
-            ("docs/vcon.md", read("docs/vcon.md")?),
+            ("docs/vcon-read.md", read("docs/vcon-read.md")?),
         ];
         let denials = [
             "no party names",

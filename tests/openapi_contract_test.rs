@@ -6,7 +6,7 @@
 //!
 //! # The gap this exists to close
 //!
-//! `docs/rest-api.md` is a hand-written reference describing every
+//! The `docs/api-routes-*.md` pages are a hand-written reference to every
 //! operation: its parameters, its response shapes, and its status codes.
 //! Nothing compared it to the router. A route added without a heading
 //! was invisible to a reader; a heading left behind after a route moved sent
@@ -54,8 +54,25 @@ use repo::repo;
 /// The published document, served at `https://sipnab.com/openapi.json`.
 const ARTIFACT: &str = "website/static/openapi.json";
 
-/// The hand-written reference the document must not contradict.
-const WRITTEN: &str = "docs/rest-api.md";
+/// The hand-written reference the document must not contradict: one page per
+/// subject, listed by `docs/rest-api.md`.
+const WRITTEN: [&str; 3] = [
+    "docs/api-routes-calls.md",
+    "docs/api-routes-counts.md",
+    "docs/api-routes-server.md",
+];
+
+/// The text of every page in [`WRITTEN`], one after the other. Each page opens
+/// with a `# ` title and prose, and ends with a `## ` section, so no section of
+/// one page runs into the next.
+fn written_reference() -> Result<String, TestError> {
+    let mut text = String::new();
+    for page in WRITTEN {
+        text.push_str(&std::fs::read_to_string(repo().join(page))?);
+        text.push('\n');
+    }
+    Ok(text)
+}
 
 /// Components taken from the canonical JSON Schemas rather than declared twice.
 ///
@@ -273,14 +290,14 @@ fn router_operations() -> Result<BTreeSet<(String, String)>, TestError> {
     Ok(out)
 }
 
-/// Every `(method, path)` `docs/rest-api.md` gives a heading to.
+/// Every `(method, path)` a page in [`WRITTEN`] gives a heading to.
 ///
 /// The page spells path parameters the axum 0.7 way (`:call_id`); the router
 /// and the document use axum 0.8's (`{call_id}`). Normalized here rather than
 /// rewritten in the page: the page's spelling is what its own anchors and
 /// every inbound link use.
 fn written_operations() -> Result<BTreeSet<(String, String)>, TestError> {
-    let text = std::fs::read_to_string(repo().join(WRITTEN))?;
+    let text = written_reference()?;
     let mut out = BTreeSet::new();
     for line in text.lines() {
         let Some(heading) = line.strip_prefix("### ") else {
@@ -389,7 +406,7 @@ fn the_document_and_the_written_reference_agree() -> Result<(), TestError> {
     let unwritten: Vec<_> = documented.difference(&written).collect();
     assert!(
         unwritten.is_empty(),
-        "the OpenAPI document describes these and {WRITTEN} has no `### METHOD \
+        "the OpenAPI document describes these and {WRITTEN:?} have no `### METHOD \
          /path` heading for them — a reader of the page cannot find them: \
          {unwritten:?}"
     );
@@ -397,7 +414,7 @@ fn the_document_and_the_written_reference_agree() -> Result<(), TestError> {
     let stale: Vec<_> = written.difference(&documented).collect();
     assert!(
         stale.is_empty(),
-        "{WRITTEN} documents these and the OpenAPI document does not — either \
+        "{WRITTEN:?} document these and the OpenAPI document does not — either \
          the route was removed and the page still advertises it, or the \
          handler lost its annotation: {stale:?}"
     );
@@ -408,7 +425,7 @@ fn the_document_and_the_written_reference_agree() -> Result<(), TestError> {
 /// keyed the way [`written_operations`] keys it. A section runs to the next
 /// `## ` or `### ` heading; `####` subsections belong to it.
 fn written_sections() -> Result<BTreeMap<(String, String), String>, TestError> {
-    let text = std::fs::read_to_string(repo().join(WRITTEN))?;
+    let text = written_reference()?;
     let mut out: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut current: Option<(String, String)> = None;
     for line in text.lines() {
@@ -520,7 +537,7 @@ fn every_documented_parameter_is_in_its_routes_written_section() -> Result<(), T
     );
     assert!(
         missing.is_empty(),
-        "the OpenAPI document declares these parameters and {WRITTEN} never \
+        "the OpenAPI document declares these parameters and {WRITTEN:?} never \
          names them in the route's section — a reader of the page cannot learn \
          they exist:\n  {}",
         missing.join("\n  ")

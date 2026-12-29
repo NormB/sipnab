@@ -8,7 +8,7 @@
         --url http://vcon.example:8000 --ingress-list sipnab [--once]
 
 sipnab's `--export-vcon-dir` is a queue that nothing drains: sipnab writes
-one container per dialog and makes no outbound connection (docs/vcon.md,
+one container per dialog and makes no outbound connection (docs/vcon-deliver.md,
 "The spool contract"). This posts each container, byte for byte, to the
 conserver's scoped route `POST /vcon/external-ingress?ingress_list=<list>`
 with the list's key in `x-conserver-api-token`, and on a 2xx deletes it.

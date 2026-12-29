@@ -1075,9 +1075,12 @@ jobs:
       # page-width.spec.js opens every page under /docs/ at 1440, 768 and
       # 390px: none may scroll sideways, and a table that scrolls in its own
       # box must be reachable from the keyboard.
+      #
+      # page-finder.spec.js looks up every message of docs/errors.md in the
+      # field above the list, and uses that field as a reader does.
       - name: Browser journeys (smoke, demo disclosure, web fonts)
         working-directory: e2e
-        run: npx playwright test ./tests/smoke.spec.js ./tests/demo-disclosure.spec.js ./tests/web-fonts.spec.js ./tests/console.spec.js ./tests/recording-law.spec.js ./tests/page-width.spec.js
+        run: npx playwright test ./tests/smoke.spec.js ./tests/demo-disclosure.spec.js ./tests/web-fonts.spec.js ./tests/console.spec.js ./tests/recording-law.spec.js ./tests/page-width.spec.js ./tests/page-finder.spec.js
 
       # A failed accessibility run should say WHICH element on WHICH page, and
       # the trace is how that is read without reproducing the run locally.

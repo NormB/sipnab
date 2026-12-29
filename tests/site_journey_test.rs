@@ -455,6 +455,7 @@ fn referenced_demo_assets() -> Result<BTreeSet<String>, TestError> {
     let mut out = BTreeSet::new();
     for tpl in [
         "website/templates/index.html",
+        "website/templates/tour.html",
         "website/templates/base.html",
     ] {
         for cap in re.captures_iter(&read(tpl)?) {
@@ -646,7 +647,7 @@ fn homepage_offers_a_zero_install_path() -> Result<(), TestError> {
 /// clicking it — the panel changes under a focus ring that never moved.
 #[test]
 fn homepage_demo_wall_leads_with_outcomes() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
 
     // The four the wall leads with. Rewording one is fine; doing it silently
     // is not — an interface name creeping back to the front is exactly the
@@ -686,7 +687,7 @@ fn homepage_demo_wall_leads_with_outcomes() -> Result<(), TestError> {
     // Anti-vacuity: a broken extractor must not pass by matching nothing.
     assert!(
         tabs.len() >= 8,
-        "only {} demo tabs parsed out of index.html — the extractor is broken, \
+        "only {} demo tabs parsed out of tour.html — the extractor is broken, \
          so every assertion below would be vacuous",
         tabs.len()
     );
@@ -792,7 +793,7 @@ struct Span {
 fn element_span(html: &str, open: &str, tag: &str) -> Result<Span, TestError> {
     let start = html
         .find(open)
-        .ok_or_else(|| format!("index.html has no `{open}`"))?;
+        .ok_or_else(|| format!("tour.html has no `{open}`"))?;
     let open_pat = format!("<{tag}");
     let close_pat = format!("</{tag}>");
     let mut depth = 0usize;
@@ -815,14 +816,14 @@ fn element_span(html: &str, open: &str, tag: &str) -> Result<Span, TestError> {
             _ => break,
         }
     }
-    Err(format!("`{open}` is never closed in index.html").into())
+    Err(format!("`{open}` is never closed in tour.html").into())
 }
 
 /// The full open tag (`<div …>`) beginning at `open`.
 fn element_open_tag(html: &str, open: &str) -> Result<String, TestError> {
     let start = html
         .find(open)
-        .ok_or_else(|| format!("index.html has no `{open}`"))?;
+        .ok_or_else(|| format!("tour.html has no `{open}`"))?;
     let end = start
         + html[start..]
             .find('>')
@@ -837,7 +838,7 @@ fn element_open_tag(html: &str, open: &str) -> Result<String, TestError> {
 /// `every_published_mcp_example_comes_from_its_generated_file` at the end of
 /// this file, which enumerates the directory instead of naming files.
 ///
-/// The chain is `live binary -> website/data/mcp-examples/* -> index.html`.
+/// The chain is `live binary -> website/data/mcp-examples/* -> tour.html`.
 /// `demos/gen-mcp-examples.sh --check` proves the first link and needs a built
 /// binary to do it; this proves the second, and needs nothing, so it runs in
 /// every CI job. Without it the page could be hand-edited to claim an answer no
@@ -851,7 +852,7 @@ fn element_open_tag(html: &str, open: &str) -> Result<String, TestError> {
 /// `&amp;lt;` in the data into `<` and compare equal to the wrong thing.
 #[test]
 fn homepage_mcp_examples_match_their_generated_source() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     for name in ["triage", "lint", "evidence", "correlate"] {
         let generated = read(&format!("website/data/mcp-examples/{name}.json"))?;
         let begin = format!("<!-- mcp-example:{name} BEGIN -->");
@@ -859,13 +860,13 @@ fn homepage_mcp_examples_match_their_generated_source() -> Result<(), TestError>
 
         let open = page
             .find(&begin)
-            .ok_or_else(|| format!("index.html has no {begin} — run demos/gen-mcp-examples.sh"))?;
+            .ok_or_else(|| format!("tour.html has no {begin} — run demos/gen-mcp-examples.sh"))?;
         let close = page
             .find(&end)
-            .ok_or_else(|| format!("index.html has no {end} — run demos/gen-mcp-examples.sh"))?;
+            .ok_or_else(|| format!("tour.html has no {end} — run demos/gen-mcp-examples.sh"))?;
         assert!(
             close > open,
-            "{name}: END marker precedes BEGIN in index.html"
+            "{name}: END marker precedes BEGIN in tour.html"
         );
 
         let published = page[open + begin.len()..close]
@@ -987,6 +988,7 @@ fn every_nav_docs_link_resolves_to_a_content_page() -> Result<(), TestError> {
     for tpl in [
         "website/templates/base.html",
         "website/templates/index.html",
+        "website/templates/tour.html",
     ] {
         for cap in re.captures_iter(&read(tpl)?) {
             seen += 1;
@@ -1726,7 +1728,7 @@ fn published_binary_size_matches_the_enforced_ceiling() -> Result<(), TestError>
         .to_string();
 
     // The homepage renders the key itself, so moving the ceiling is one edit.
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
     // MiB, not MB: scripts/check-binary-size.sh enforces ceiling * 1024 * 1024
     // bytes, and the 0.5.299 musl binary was 26.92 MiB but 28.2 MB.
     let key = "{{ config.extra.binary_size_ceiling_mb }}";
@@ -1834,7 +1836,7 @@ fn published_binary_size_matches_the_enforced_ceiling() -> Result<(), TestError>
 /// headline numbers on the front page were unfalsifiable by construction.
 #[test]
 fn homepage_throughput_tiles_match_the_benchmarks_page() -> Result<(), TestError> {
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
     let bench = read("website/content/docs/benchmarks.md")?;
 
     // The version comes from the committed baseline too, for the same reason
@@ -1946,7 +1948,7 @@ fn homepage_throughput_tiles_match_the_benchmarks_page() -> Result<(), TestError
 /// fails this gate until the page moves with it, and removing one does too.
 #[test]
 fn homepage_mcp_tool_tile_matches_the_server() -> Result<(), TestError> {
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
     let (registered, in_server_rs, files) = registered_mcp_tool_count()?;
 
     // A parser that matches nothing would agree with any tile.
@@ -1973,7 +1975,7 @@ fn homepage_mcp_tool_tile_matches_the_server() -> Result<(), TestError> {
         idx.contains(&tile),
         "the homepage advertises a different MCP tool count than the server \
          registers ({registered}). Expected the tile to carry:\n  {tile}\n\
-         Update website/templates/index.html — both the data-count and the \
+         Update website/templates/tour.html — both the data-count and the \
          no-JS fallback text — in the same commit as the tool change."
     );
     assert!(
@@ -2479,8 +2481,8 @@ struct Corpora<'a> {
     /// mirrored pages alone.
     mirror: &'a str,
     /// The output schema: `docs/output-formats.md` and the two references it
-    /// points at for per-field detail, `docs/rest-api.md` and the MCP tool
-    /// reference (`docs/mcp-tools.md` and its per-bundle pages).
+    /// points at for per-field detail, the REST routes
+    /// (`docs/api-routes-*.md`) and the MCP tool reference (`docs/mcp-tools.md` and its per-bundle pages).
     output_docs: &'a str,
 }
 
@@ -2802,7 +2804,7 @@ fn row_item_violations(
                     Kind::UnemittedField,
                     format!(
                         "{who} item {:?} names field {:?}, which docs/output-formats.md \
-                         and the references it points at (rest-api.md, mcp-tools.md) \
+                         and the references it points at (api-routes-*.md, mcp-tools.md) \
                          never document as an output field",
                         spec.title, spec.field
                     ),
@@ -2883,7 +2885,7 @@ fn site_mirror() -> Result<String, TestError> {
 /// `output-formats.md` may link any of them, so every page is read.
 fn output_schema_docs() -> Result<String, TestError> {
     let formats = read("docs/output-formats.md")?;
-    for pointed_at in ["rest-api.md", "mcp-tools"] {
+    for pointed_at in ["api-routes-calls.md", "mcp-tools"] {
         assert!(
             formats.contains(pointed_at),
             "docs/output-formats.md no longer points at {pointed_at} — the field \
@@ -2891,8 +2893,10 @@ fn output_schema_docs() -> Result<String, TestError> {
         );
     }
     Ok(format!(
-        "{formats}\n{}\n{}",
-        read("docs/rest-api.md")?,
+        "{formats}\n{}\n{}\n{}\n{}",
+        read("docs/api-routes-calls.md")?,
+        read("docs/api-routes-counts.md")?,
+        read("docs/api-routes-server.md")?,
         mcp_reference::read_all(repo())?
     ))
 }
@@ -3397,7 +3401,7 @@ fn homepage_tests_tile(idx: &str) -> Result<String, TestError> {
 
 /// The homepage carries no hand-set test count.
 ///
-/// The count used to be a number committed in `website/templates/index.html`,
+/// The count used to be a number committed in `website/templates/tour.html`,
 /// three times over, held to the suite by `.githooks/pre-commit` and by
 /// `ci.yml`. Every pull request that added a test had to edit it, so any two
 /// such pull requests conflicted on the same line, and the second one paid a
@@ -3406,12 +3410,12 @@ fn homepage_tests_tile(idx: &str) -> Result<String, TestError> {
 /// back in the template would be stale the first time a test lands.
 #[test]
 fn homepage_template_holds_no_literal_test_count() -> Result<(), TestError> {
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
 
     let prose = regex::Regex::new(r"(?i)\d[\d,]* automated tests")?;
     assert!(
         !prose.is_match(&idx),
-        "website/templates/index.html states a literal test count ({:?}). The \
+        "website/templates/tour.html states a literal test count ({:?}). The \
          count is generated at deploy time; write `{{{{ suite.automated_tests }}}} \
          automated tests` instead",
         prose.find(&idx).map(|m| m.as_str())
@@ -3438,11 +3442,11 @@ fn homepage_template_holds_no_literal_test_count() -> Result<(), TestError> {
 /// states the test count").
 #[test]
 fn homepage_test_count_comes_from_the_generated_data_file() -> Result<(), TestError> {
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
     let load = r#"load_data(path="data/test-count.toml", required=false)"#;
     assert!(
         idx.contains(load),
-        "website/templates/index.html no longer loads the generated test count \
+        "website/templates/tour.html no longer loads the generated test count \
          with `{load}`"
     );
 
@@ -3583,7 +3587,7 @@ fn pages_writes_the_test_count_before_it_builds_the_site() -> Result<(), TestErr
         &[],
         &|dir| {
             std::fs::create_dir_all(dir.join("website/data")).map_err(|e| format!("mkdir: {e}"))?;
-            std::fs::create_dir_all(dir.join("website/public"))
+            std::fs::create_dir_all(dir.join("website/public/tour"))
                 .map_err(|e| format!("mkdir: {e}"))?;
             std::fs::write(
                 dir.join("website/data/test-count.toml"),
@@ -3591,7 +3595,7 @@ fn pages_writes_the_test_count_before_it_builds_the_site() -> Result<(), TestErr
             )
             .map_err(|e| format!("write data: {e}"))?;
             std::fs::write(
-                dir.join("website/public/index.html"),
+                dir.join("website/public/tour/index.html"),
                 "<td>The full automated test suite runs on every pull request.</td>",
             )
             .map_err(|e| format!("write page: {e}"))?;
@@ -5065,7 +5069,7 @@ fn releases_are_attested_and_site_content_is_licensed() -> Result<(), TestError>
 /// Every homepage .arch-stat tile's visible fallback number equals its data-count animation target.
 #[test]
 fn homepage_stat_fallback_text_matches_data_count() -> Result<(), TestError> {
-    let html = read("website/templates/index.html")?;
+    let html = read("website/templates/tour.html")?;
     // Capture the data-count value and the element's inner text together.
     // A tile's data-count is a number or one template expression (the size
     // ceiling renders `config.extra.binary_size_ceiling_mb`); an expression
@@ -5220,7 +5224,7 @@ fn inline_script_edits_require_csp_hash_refresh() -> Result<(), TestError> {
             // of a data-attribute and assigned it to `hero.src`, and an image
             // src is a script-URL sink. The URL now comes from Zola.
             //
-            // Note that pulls index.html into base.html's situation: its
+            // Note that pulls tour.html into base.html's situation: its
             // script now contains a Tera expression, so THIS hash (over the
             // template) no longer equals the one production serves (over the
             // rendered page). That is fine and already the norm — the csp job
@@ -5247,8 +5251,11 @@ fn inline_script_edits_require_csp_hash_refresh() -> Result<(), TestError> {
             // #hero-pause (by class, so no layout box appears) once the
             // animation plays, and the button puts the
             // still frame and its alt text back.
-            "index.html",
-            "sha256-C3t70aWIcgs61geUxcir+3slG/ENjPVHrSnh7nY2C48=",
+            // Re-pinned when the script moved from index.html to tour.html
+            // with the sections it serves. The copy buttons stayed on the
+            // front page and moved to website/static/js/copy-button.js.
+            "tour.html",
+            "sha256-dJnw+3heDRTFOUOnQoySYZo8l4ypYcjkA2nyN8j6vwU=",
         ),
         (
             "page.html",
@@ -5323,8 +5330,7 @@ fn inline_script_edits_require_csp_hash_refresh() -> Result<(), TestError> {
 /// the demo exists to show.
 #[test]
 fn hero_swap_keeps_the_static_frame_off_the_critical_path() -> Result<(), TestError> {
-    let html = std::fs::read_to_string(repo().join("website/templates/index.html"))
-        .map_err(|e| format!("read index.html: {e}"))?;
+    let html = read("website/templates/tour.html")?;
 
     let hero_line = html
         .lines()
@@ -5339,15 +5345,18 @@ fn hero_swap_keeps_the_static_frame_off_the_critical_path() -> Result<(), TestEr
 
     // Above the fold is the hero section and nothing after it. A
     // high-priority hint is allowed only inside it.
-    let hero_start = html
+    // The animation's page has no hero section, so none of it may carry one.
+    let front = read("website/templates/index.html")?;
+    let hero_start = front
         .find("<section class=\"hero\">")
         .ok_or("index.html has no <section class=\"hero\">")?;
-    let hero_end = html[hero_start..]
+    let hero_end = front[hero_start..]
         .find("</section>")
         .map(|i| hero_start + i)
         .ok_or("the hero section is not closed")?;
-    let below_fold: Vec<&str> = html[hero_end..]
+    let below_fold: Vec<&str> = front[hero_end..]
         .lines()
+        .chain(html.lines())
         .filter(|l| l.trim_start().starts_with('<') && l.contains("fetchpriority=\"high\""))
         .collect();
     assert!(
@@ -7386,7 +7395,7 @@ fn every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist()
             "a literal in website/config.toml",
         ),
         (
-            "index.html",
+            "tour.html",
             r#"var animated = {{ get_url(path='demos/01-intro.webp') | json_encode | safe }} + '?v=10';"#,
             "a build-time get_url() over a repo-relative literal path, resolved \
              into the script rather than read back out of the DOM (which is the \
@@ -8899,7 +8908,7 @@ fn mcp_tool_walk_reports_nothing_when_it_can_read_nothing() -> Result<(), TestEr
 /// served to every crawler and every reader without JS.
 #[test]
 fn homepage_mcp_tile_carries_the_same_count_in_both_spellings() -> Result<(), TestError> {
-    let idx = read("website/templates/index.html")?;
+    let idx = read("website/templates/tour.html")?;
     let attr = regex::Regex::new(r#"data-count="(\d+)" data-suffix=" MCP tools""#)?
         .captures(&idx)
         .ok_or("no MCP tools tile with a data-count on the homepage")?;
@@ -10938,13 +10947,13 @@ fn published_example_block(page: &str, name: &str) -> Result<(Span, String), Tes
     let end = format!("<!-- mcp-example:{name} END -->");
     let open = page
         .find(&begin)
-        .ok_or_else(|| format!("index.html has no {begin} — run demos/gen-mcp-examples.sh"))?;
+        .ok_or_else(|| format!("tour.html has no {begin} — run demos/gen-mcp-examples.sh"))?;
     let close = page
         .find(&end)
-        .ok_or_else(|| format!("index.html has no {end} — run demos/gen-mcp-examples.sh"))?;
+        .ok_or_else(|| format!("tour.html has no {end} — run demos/gen-mcp-examples.sh"))?;
     assert!(
         close > open,
-        "{name}: END marker precedes BEGIN in index.html"
+        "{name}: END marker precedes BEGIN in tour.html"
     );
     let body = page[open + begin.len()..close]
         .trim_matches('\n')
@@ -10976,7 +10985,7 @@ fn published_example_block(page: &str, name: &str) -> Result<(Span, String), Tes
 /// marketing-screenshot failure the whole chain exists to prevent.
 #[test]
 fn every_published_mcp_example_comes_from_its_generated_file() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let dir = repo().join("website/data/mcp-examples");
 
     let mut on_disk: BTreeSet<String> = BTreeSet::new();
@@ -11040,7 +11049,7 @@ fn every_published_mcp_example_comes_from_its_generated_file() -> Result<(), Tes
 /// promises a reader.
 #[test]
 fn the_lead_demo_panel_shows_a_whole_call_lifecycle() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let lead = element_span(&page, "<div class=\"demo-panel active\"", "div")?;
 
     let (dialog_span, dialogs) = published_example_block(&page, "lifecycle")?;
@@ -11110,7 +11119,7 @@ fn the_lead_demo_panel_shows_a_whole_call_lifecycle() -> Result<(), TestError> {
 /// element by an edit that reorders the wall.
 #[test]
 fn the_lifecycle_panel_is_the_one_a_visitor_sees_first() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
 
     let actives = page.matches("class=\"demo-panel active\"").count();
     assert_eq!(
@@ -11124,7 +11133,7 @@ fn the_lifecycle_panel_is_the_one_a_visitor_sees_first() -> Result<(), TestError
     // and is 500 bytes earlier than any panel.
     let first_panel = regex::Regex::new(r#"<div class="demo-panel[ "]"#)?
         .find(&page)
-        .ok_or("index.html has no demo panels at all")?
+        .ok_or("tour.html has no demo panels at all")?
         .start();
     assert_eq!(
         first_panel, lead.start,
@@ -11148,7 +11157,7 @@ fn the_lifecycle_panel_is_the_one_a_visitor_sees_first() -> Result<(), TestError
 
     let first_tab_at = page
         .find("<button class=\"demo-tab")
-        .ok_or("index.html has no demo tabs at all")?;
+        .ok_or("tour.html has no demo tabs at all")?;
     let first_tab = element_open_tag(&page[first_tab_at..], "<button class=\"demo-tab")?;
     assert!(
         first_tab.contains("class=\"demo-tab active\"")
@@ -11179,7 +11188,7 @@ fn the_lifecycle_panel_is_the_one_a_visitor_sees_first() -> Result<(), TestError
 /// not.
 #[test]
 fn the_published_ladder_shows_a_settled_capture() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let (_, dialogs) = published_example_block(&page, "lifecycle")?;
     let (_, ladder) = published_example_block(&page, "ladder")?;
 
@@ -11419,7 +11428,7 @@ fn scss_block(scss: &str, selector: &str) -> Result<String, TestError> {
 /// the prose: `(class, links)`.
 fn dimmed_paragraphs_with_links() -> Result<Vec<(String, usize)>, TestError> {
     let scss = read("website/sass/style.scss")?;
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/index.html")? + &read("website/templates/tour.html")?;
     let page = regex::Regex::new(r"(?s)\{#.*?#\}")
         .map_err(|e| format!("regex: {e}"))?
         .replace_all(&page, "")
@@ -11626,50 +11635,80 @@ fn homepage_section_order(page: &str) -> Result<Vec<String>, TestError> {
 /// Quick Start still comes before the agent demos, which need a source
 /// checkout, so the rule above still holds.
 ///
-/// Norm, 2026-10-11, adopted this order: how sipnab fits together, what you
-/// can do with it, the animation that shows it, what it supports, how to
-/// install it, what an agent can ask it, the voice stack, the numbers, and the
-/// guides last, where a reader who has decided looks for the next step.
+/// Norm, 2026-10-11, adopted this order for the long sections: what you can do
+/// with it, the animation that shows it, what it supports, what an agent can
+/// ask it, the voice stack, the numbers, and the guides last. On 2026-12-27 he
+/// asked for pages that a technical reader who is no expert can follow, so the
+/// front page keeps the hero, the system map and the first commands, and those
+/// sections stand in the same order on /tour/.
 #[test]
 fn the_homepage_sections_follow_a_visitors_path() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
-    let order = homepage_section_order(&page)?;
-    let want = [
-        "hero",
-        "sysmap-section",
-        "features",
-        "hero-shot-section",
-        "comparison",
-        "quickstart",
-        "demos",
-        "arch-callout",
-        "notes-callout",
-    ];
+    for (template, want) in [
+        (
+            "website/templates/index.html",
+            &["hero", "sysmap-section", "quickstart", "front-section"][..],
+        ),
+        (
+            "website/templates/tour.html",
+            &[
+                "features",
+                "hero-shot-section",
+                "comparison",
+                "demos",
+                "arch-callout",
+                "notes-callout",
+            ][..],
+        ),
+    ] {
+        let order = homepage_section_order(&read(template)?)?;
+        let mut seen: Vec<&str> = order
+            .iter()
+            .map(String::as_str)
+            .filter(|c| want.contains(c))
+            .collect();
+        seen.dedup();
+        assert_eq!(
+            seen, want,
+            "the sections of {template} are out of order: {order:?}"
+        );
+    }
     // The voice-stack section's class is "features stack", which the class
     // scan above does not match, so its place is pinned by its id: after the
     // agent demos and before the numbers.
+    let page = read("website/templates/tour.html")?;
     let at = |needle: &str| {
         page.find(needle)
-            .ok_or_else(|| format!("the homepage has no {needle}"))
+            .ok_or_else(|| format!("tour.html has no {needle}"))
     };
     let stack = at("id=\"voice-stack\"")?;
     assert!(
         at("<section class=\"demos\"")? < stack && stack < at("<section class=\"arch-callout\"")?,
         "the voice-stack section is not between the agent demos and the numbers"
     );
-    let seen: Vec<&str> = order
-        .iter()
-        .map(String::as_str)
-        .filter(|c| want.contains(c))
-        .collect();
-    assert_eq!(
-        seen, want,
-        "the homepage sections are out of order: {order:?}"
-    );
-    assert!(
-        page.contains("Install and open your first capture"),
-        "the Quick Start heading no longer says what the reader will do"
-    );
+    Ok(())
+}
+
+/// A section that moved from the front page to /tour/ left its id behind, on
+/// the link to its new place, so an old link such as `/#demos` still leads to
+/// what it named.
+#[test]
+fn an_old_homepage_anchor_leads_to_the_section_that_moved() -> Result<(), TestError> {
+    let front = read("website/templates/index.html")?;
+    let tour = read("website/templates/tour.html")?;
+    for id in ["post-quantum", "features-list", "demos", "voice-stack"] {
+        let link = format!("<li id=\"{id}\"><a href=\"{{{{ get_url(path='@/tour.md') }}}}#{id}\">");
+        assert!(front.contains(&link), "the front page has no {link}");
+        assert!(
+            tour.contains(&format!("id=\"{id}\"")),
+            "tour.html has no element with the id {id}"
+        );
+    }
+    for id in ["features", "notes"] {
+        assert!(
+            front.contains(&format!("<li id=\"{id}\"><a ")),
+            "the front page lost the id {id}"
+        );
+    }
     Ok(())
 }
 
@@ -11679,7 +11718,7 @@ fn the_homepage_sections_follow_a_visitors_path() -> Result<(), TestError> {
 /// while its heading promised "what each new feature is for".
 #[test]
 fn the_homepage_notes_teaser_sorts_how_tos_and_features_by_date() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let set = page
         .lines()
         .find(|l| l.contains("{% set guides ="))
@@ -11745,7 +11784,7 @@ fn each_quick_start_block_holds_one_command() -> Result<(), TestError> {
 /// anyone who installed the binary.
 #[test]
 fn the_agent_demos_say_they_run_from_a_source_checkout() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let demos = element_span(&page, "<section class=\"demos\"", "section")?;
     let head = element_span(&page[demos.start..demos.end], "<header", "header")?;
     let head = &page[demos.start + head.start..demos.start + head.end];
@@ -11774,7 +11813,7 @@ fn the_agent_demos_say_they_run_from_a_source_checkout() -> Result<(), TestError
 /// while the animation played.
 #[test]
 fn the_hero_animation_can_be_paused_and_its_alt_follows_the_image() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let button = element_open_tag(&page, "<button type=\"button\" class=\"hero-pause\"")?;
     assert!(
         button.contains("id=\"hero-pause\"") && !button.contains("is-live"),
@@ -11797,7 +11836,7 @@ fn the_hero_animation_can_be_paused_and_its_alt_follows_the_image() -> Result<()
         button.contains("aria-pressed=\"false\""),
         "the pause control does not expose its state: {button}"
     );
-    let script = &page[page.find("<script>").ok_or("index.html has no script")?..];
+    let script = &page[page.find("<script>").ok_or("tour.html has no script")?..];
     assert!(
         script.contains("getElementById('hero-pause')"),
         "nothing in the homepage script wires the pause control"
@@ -11901,6 +11940,7 @@ fn visible_prose(html: &str) -> Result<String, TestError> {
 fn site_page_prose_carries_no_semicolons() -> Result<(), TestError> {
     for tpl in [
         "website/templates/index.html",
+        "website/templates/tour.html",
         STANDARDS_TEMPLATE,
         "website/templates/download.html",
     ] {
@@ -11951,6 +11991,7 @@ fn site_page_headings_are_sentence_case() -> Result<(), TestError> {
     let mut seen = 0;
     for tpl in [
         "website/templates/index.html",
+        "website/templates/tour.html",
         STANDARDS_TEMPLATE,
         "website/templates/download.html",
     ] {
@@ -12240,7 +12281,7 @@ fn the_analyze_drop_zone_names_the_archives_it_opens() -> Result<(), TestError> 
 /// the nav dropped.
 #[test]
 fn homepage_voice_stack_section_links_every_stack_guide() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let span = element_span(
         &page,
         "<section class=\"features stack\" id=\"voice-stack\"",
@@ -12282,7 +12323,7 @@ fn homepage_voice_stack_section_links_every_stack_guide() -> Result<(), TestErro
 /// blank until the pointer was over it (reported by Norm, 2026-09-28).
 #[test]
 fn every_homepage_tile_has_a_color_modifier() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let bare: Vec<String> = page
         .lines()
         .enumerate()
@@ -12317,7 +12358,7 @@ fn every_homepage_tile_has_a_color_modifier() -> Result<(), TestError> {
 /// 2026-09-28 (Norm).
 #[test]
 fn the_opensips_and_kamailio_tile_is_headed_sip_proxy() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let tile = page
         .split("class=\"feature-card")
         .find(|card| card.contains("@/docs/opensips.md") && card.contains("@/docs/kamailio.md"))
@@ -12340,7 +12381,7 @@ fn the_opensips_and_kamailio_tile_is_headed_sip_proxy() -> Result<(), TestError>
 #[test]
 fn the_telephony_platform_tile_pairs_asterisk_and_freeswitch_with_their_sipnab_guides()
 -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let tiles: Vec<&str> = page
         .split("class=\"feature-card")
         .filter(|card| card.contains("@/docs/asterisk.md") || card.contains("@/docs/freeswitch.md"))
@@ -12383,7 +12424,7 @@ fn the_telephony_platform_tile_pairs_asterisk_and_freeswitch_with_their_sipnab_g
 /// were verified (2026-09-30).
 #[test]
 fn the_media_relay_tile_pairs_each_relay_with_its_sipnab_guide() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let tile = page
         .split("class=\"feature-card")
         .find(|card| card.contains("@/docs/rtpengine-relay.md"))
@@ -12416,6 +12457,10 @@ fn the_home_page_names_no_peer_capture_tool_and_maps_rtpproxy() -> Result<(), Te
     }
     let item = "<li><a href=\"{{ get_url(path='@/docs/rtpproxy-sipnab.md') }}\">Media relay: rtpproxy</a> <code>--rtpproxy-control</code></li>";
     assert!(page.contains(item), "the map has no rtpproxy item: {item}");
+    let tour = read("website/templates/tour.html")?.to_ascii_lowercase();
+    for name in ["sngrep", "sipgrep"] {
+        assert!(!tour.contains(name), "the tour page names {name}");
+    }
     Ok(())
 }
 
@@ -12425,7 +12470,7 @@ fn the_home_page_names_no_peer_capture_tool_and_maps_rtpproxy() -> Result<(), Te
 /// no second tile for either remains.
 #[test]
 fn the_attack_blocking_tile_pairs_each_blocker_with_its_sipnab_guide() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     let tiles: Vec<&str> = page
         .split("class=\"feature-card")
         .filter(|card| card.contains("@/docs/tfps.md") || card.contains("@/docs/fail2ban.md"))
@@ -12453,7 +12498,7 @@ fn the_attack_blocking_tile_pairs_each_blocker_with_its_sipnab_guide() -> Result
 /// it", as the SIP proxy tile does.
 #[test]
 fn the_voice_stack_tiles_name_roles_and_pair_their_guides() -> Result<(), TestError> {
-    let page = read("website/templates/index.html")?;
+    let page = read("website/templates/tour.html")?;
     for (role, guide, use_text, sipnab_guide) in [
         (
             "Call history",

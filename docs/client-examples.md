@@ -234,7 +234,7 @@ proxy and relay report the same capture instance (9e22818dfa9f0a876b200-2) -- bo
 The caller sent G.722 and the relay forwarded PCMU. So transcoding shows as
 two codecs on one call.
 
-- [Cookbook recipe "Compare the same call at two nodes"](examples.md#compare-the-same-call-at-two-nodes)
+- [Cookbook recipe "Compare the same call at two nodes"](recipes-calls.md#compare-the-same-call-at-two-nodes)
   compares one call's messages at two nodes.
 - This example joins the halves that no single node holds.
 
@@ -384,14 +384,14 @@ than the capture holds, read it again a moment later: `packets_admitted` in
 
 The capture ID is the sender's claim. Nothing proves it without `--hep-auth`.
 
-[Cookbook recipe "Run sipnab as a HEP relay"](examples.md#run-sipnab-as-a-hep-relay) covers the
+[Cookbook recipe "Run sipnab as a HEP relay"](recipes-collect.md#run-sipnab-as-a-hep-relay) covers the
 listener's flags.
 
 ### Read TLS without keys: the half that needs no kernel
 
 `--uprobe-tls --uprobe-backend bpf` reads SIP out of the TLS library. It pairs
 each write with the socket that sent it
-([cookbook recipe "Read TLS *and* who the peer was"](examples.md#read-tls-and-who-the-peer-was)).
+([cookbook recipe "Read TLS *and* who the peer was"](recipes-tls.md#read-tls-and-who-the-peer-was)).
 
 - The live half needs root and a kernel with BTF.
 - [`tls_plaintext_records.rs`](../examples/tls_plaintext_records.rs) runs the
@@ -432,11 +432,11 @@ customer, a capture with nothing to judge, or no TFPS.
 
 | Program | Recipes | Example input |
 |---|---|---|
-| [triage.py](../clients/python/triage.py) | [1](examples.md#triage-a-pcap-fast), [16](examples.md#analyze-a-capture-into-one-machine-readable-verdict) | Four failed calls, one clean call, and a capture with no dialog to judge |
-| [failed_calls.py](../clients/python/failed_calls.py) | [3](examples.md#find-every-failed-call-grouped-by-response-code), [30](examples.md#find-calls-that-answered-and-were-never-acknowledged) | A sipnab serving four failed calls and one answer nobody acknowledged |
-| [one_way_audio.py](../clients/python/one_way_audio.py) | [4](examples.md#diagnose-a-one-way-audio-complaint), [11](examples.md#find-why-a-call-sounds-bad-in-one-direction-only), [22](examples.md#measure-whether-the-loss-is-yours-or-the-networks) | A phone behind NAT that hears the far end and is not heard |
-| [scanner_ban.py](../clients/python/scanner_ban.py) | [10](examples.md#detect-sip-scanners-and-auto-block-via-fail2ban), [23](examples.md#find-the-device-flooding-register) | A scanner and two flooding sources, banned through a stand-in for `tfps_ctl` |
-| [customer_export.py](../clients/python/customer_export.py) | [39](examples.md#collect-a-directory-of-rotated-captures-into-one-analysis), [32](examples.md#export-one-customers-calls-as-a-smaller-capture), [40](examples.md#open-the-same-evidence-in-wireshark) | Three rotated files, one export, opened by `tshark` and `capinfos` |
+| [triage.py](../clients/python/triage.py) | [Triage a pcap fast](recipes-calls.md#triage-a-pcap-fast), [Analyze a capture into one machine-readable verdict](recipes-calls.md#analyze-a-capture-into-one-machine-readable-verdict) | Four failed calls, one clean call, and a capture with no dialog to judge |
+| [failed_calls.py](../clients/python/failed_calls.py) | [Find every failed call, grouped by response code](recipes-calls.md#find-every-failed-call-grouped-by-response-code), [Find calls that answered and were never acknowledged](recipes-calls.md#find-calls-that-answered-and-were-never-acknowledged) | A sipnab serving four failed calls and one answer nobody acknowledged |
+| [one_way_audio.py](../clients/python/one_way_audio.py) | [Diagnose a one-way audio complaint](recipes-audio.md#diagnose-a-one-way-audio-complaint), [Find why a call sounds bad in one direction only](recipes-audio.md#find-why-a-call-sounds-bad-in-one-direction-only), [Measure whether the loss is yours or the network's](recipes-audio.md#measure-whether-the-loss-is-yours-or-the-networks) | A phone behind NAT that hears the far end and is not heard |
+| [scanner_ban.py](../clients/python/scanner_ban.py) | [Detect SIP scanners and auto-block via fail2ban](recipes-security.md#detect-sip-scanners-and-auto-block-via-fail2ban), [Find the device flooding REGISTER](recipes-security.md#find-the-device-flooding-register) | A scanner and two flooding sources, banned through a stand-in for `tfps_ctl` |
+| [customer_export.py](../clients/python/customer_export.py) | [Collect a directory of rotated captures into one analysis](recipes-capture.md#collect-a-directory-of-rotated-captures-into-one-analysis), [Export one customer's calls as a smaller capture](recipes-share.md#export-one-customers-calls-as-a-smaller-capture), [Open the same evidence in Wireshark](recipes-share.md#open-the-same-evidence-in-wireshark) | Three rotated files, one export, opened by `tshark` and `capinfos` |
 
 - The two programs that read a capture file, `triage.py` and
   `customer_export.py`, run sipnab themselves.
@@ -633,7 +633,7 @@ is a SPAN port that mirrors one direction.
 
 ### Ban a scanner through TFPS, and verify it
 
-sipnab recommends and applies nothing ([recipe "Block a scanner with a rule sipnab wrote, after reading the evidence"](examples.md#block-a-scanner-with-a-rule-sipnab-wrote-after-reading-the-evidence)).
+sipnab recommends and applies nothing ([recipe "Block a scanner with a rule sipnab wrote, after reading the evidence"](recipes-security.md#block-a-scanner-with-a-rule-sipnab-wrote-after-reading-the-evidence)).
 
 [`scanner_ban.py`](../clients/python/scanner_ban.py):
 
@@ -882,7 +882,7 @@ asks a sipnab serving `--mcp-transport http`.
 - The server holds a signing key.
 - Each agent gets a short-lived token minted from it with
   `--mint-token --token-scope read`. This is the shape
-  [cookbook recipe "Set up the MCP server for a hosted agent"](examples.md#set-up-the-mcp-server-for-a-hosted-agent)
+  [cookbook recipe "Set up the MCP server for a hosted agent"](recipes-agents.md#set-up-the-mcp-server-for-a-hosted-agent)
   deploys.
 - A `read` token reaches only the tools annotated read-only. That includes
   every tool this triage calls.

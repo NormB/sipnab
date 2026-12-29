@@ -289,8 +289,8 @@ SSRC         PT   Codec    Clock  Source                Destination           Pk
 - [NAT traversal issues](@/docs/troubleshooting.md#nat-traversal-issues)
 - [NAT discovery went unanswered](@/docs/troubleshooting.md#nat-discovery-went-unanswered)
 - [A relayed call that went quiet halfway through](@/docs/troubleshooting.md#a-relayed-call-that-went-quiet-halfway-through)
-- Cookbook [4. Diagnose a one-way audio complaint](@/docs/cookbook.md#diagnose-a-one-way-audio-complaint)
-  and [45. Check whether comfort noise explains a one-way finding](@/docs/cookbook.md#check-whether-comfort-noise-explains-a-one-way-finding)
+- Cookbook [Diagnose a one-way audio complaint](@/docs/recipes-audio.md#diagnose-a-one-way-audio-complaint)
+  and [Check whether comfort noise explains a one-way finding](@/docs/recipes-audio.md#check-whether-comfort-noise-explains-a-one-way-finding)
 - [STUN / TURN JSON (`--json-stun`)](@/docs/output-formats.md#stun-turn-json-json-stun)
 - [`get_sdp_timeline`](@/docs/mcp-tools-signaling.md#get-sdp-timeline) and
   [`check_codec_negotiation`](@/docs/mcp-tools-signaling.md#check-codec-negotiation)

@@ -462,7 +462,7 @@ leaves it by gaining a real entry here, or by the file being deleted.
   call as `Transferring`. SIPp, OpenSIPS and the capture ran on a private
   Docker network with RFC 5737 addresses only (198.51.100.1 and
   198.51.100.10), and every URI host is `example.com` or one of those
-  addresses. `docs/examples.md` uses it to find transferred calls. Running
+  addresses. `docs/recipes-calls.md` uses it to find transferred calls. Running
   the generator again writes the same messages with other timestamps, tags
   and branches, so the hash changes with each run.
 

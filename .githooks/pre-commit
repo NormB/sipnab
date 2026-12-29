@@ -44,7 +44,7 @@ fi
 # hook. A step's pass stamp is written as usual (the variable is one of
 # gate-cache.py's own and enters no key), so the commit reuses them; the
 # hook's own whole-run stamp is never written. Its step times go to
-# sipnab-precheck-steps.log, apart from the hook's. Under `git commit`
+# sipnab-pre-check-steps.log, apart from the hook's. Under `git commit`
 # (GIT_INDEX_FILE set) it refuses: a commit is never made on the pre-check
 # alone.
 #
@@ -161,7 +161,7 @@ fi
 # `nextest`, and nextest's Summary line (the tests run, passed and skipped).
 STEP_LOG="$(git rev-parse --git-dir 2>/dev/null || echo .)/sipnab-pre-commit-steps.log"
 if [ "$PRECHECK" = 1 ]; then
-	STEP_LOG="${STEP_LOG%/*}/sipnab-precheck-steps.log"
+	STEP_LOG="${STEP_LOG%/*}/sipnab-pre-check-steps.log"
 fi
 STEP_RUN="$(date -u +%Y-%m-%dT%H:%M:%SZ).$$"
 STEP_NAME=""
@@ -810,8 +810,8 @@ if git diff --cached --name-only | grep -q "^clients/python/"; then
 fi
 
 # ── 5. Homepage test count is generated, not committed ─────────────
-# The homepage's automated-test count used to be a number in
-# website/templates/index.html that this gate held to the suite's run. Every
+# The automated-test count of the homepage's tour (/tour/) used to be a number in
+# website/templates/tour.html that this gate held to the suite's run. Every
 # pull request that added a test edited it, so any two such pull requests
 # conflicted on it. pages.yml now writes it at deploy time, from CI's Linux
 # `cargo test --all-features` run, with scripts/published-test-count.py, and
@@ -822,16 +822,16 @@ fi
 # still reads the generated file, and no literal count has come back. This
 # hook no longer runs the suite (step 2), so it has no run to count.
 step "Homepage test count generated"
-if [ -f "website/templates/index.html" ]; then
-    if ! grep -qF 'load_data(path="data/test-count.toml", required=false)' website/templates/index.html; then
+if [ -f "website/templates/tour.html" ]; then
+    if ! grep -qF 'load_data(path="data/test-count.toml", required=false)' website/templates/tour.html; then
         echo -e "${RED}FAIL${NC}"
-        echo "  website/templates/index.html no longer loads data/test-count.toml,"
+        echo "  website/templates/tour.html no longer loads data/test-count.toml,"
         echo "  the file pages.yml generates the test count into."
         exit 1
     fi
-    if LITERAL=$(grep -oiE '[0-9][0-9,]* automated tests' website/templates/index.html); then
+    if LITERAL=$(grep -oiE '[0-9][0-9,]* automated tests' website/templates/tour.html); then
         echo -e "${RED}FAIL${NC}"
-        echo "  website/templates/index.html states a literal test count: $LITERAL"
+        echo "  website/templates/tour.html states a literal test count: $LITERAL"
         echo "  The count is generated at deploy time. Use {{ suite.automated_tests }}."
         exit 1
     fi

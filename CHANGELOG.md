@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The pages of sipnab.com are sorted by task, with examples that run.**
+  - Effect: one page lists ten jobs with their first command, and a field finds an error or an option.
+  - Effect: every old address still leads to its text.
+  - Docs: [What do you want to do?](docs/tasks.md), [Getting started](docs/get-started.md)
+
 ## [0.6.4] - 2026-12-28
 
 ### Added

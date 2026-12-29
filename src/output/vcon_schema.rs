@@ -2372,7 +2372,7 @@ mod tests {
     /// A `not` finding names the forbidden property in the words the
     /// documentation quotes.
     ///
-    /// `docs/mcp-tools.md`, `docs/examples.md` and the REST test show this
+    /// `docs/mcp-tools.md`, `docs/recipes-share.md` and the REST test show this
     /// detail verbatim, so it is pinned verbatim here.
     #[test]
     fn a_forbidden_property_is_named_verbatim() -> Result<(), TestError> {

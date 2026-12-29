@@ -47,7 +47,94 @@ type Landing = (&'static str, &'static str, &'static [&'static str]);
 /// Every internal link on the homepage, and what its landing must hold.
 const LANDINGS: &[Landing] = &[
     // Hero.
-    ("@/docs/install.md", "Get started", &["install"]),
+    (
+        "@/docs/get-started.md",
+        "Get started",
+        &["download", "Install", "--report", "--call-report"],
+    ),
+    // Front page: ten jobs.
+    (
+        "@/docs/tasks.md#see-the-calls-in-a-capture",
+        "See the calls in a capture",
+        &["--report", "Call-ID"],
+    ),
+    (
+        "@/docs/tasks.md#find-out-why-a-call-failed",
+        "Find out why a call failed",
+        &["--problems", "--call-report", "Final failure"],
+    ),
+    (
+        "@/docs/tasks.md#check-if-the-audio-was-good",
+        "Check if the audio was good",
+        &["MOS", "loss"],
+    ),
+    (
+        "@/docs/tasks.md#watch-calls-live",
+        "Watch calls live",
+        &["--setup-caps", "-d any"],
+    ),
+    (
+        "@/docs/tasks.md#export-calls",
+        "Export calls to a script or to Wireshark",
+        &["JSON", "Wireshark", "-O"],
+    ),
+    (
+        "@/docs/tasks.md#run-it-as-a-service",
+        "Run it as a service",
+        &["systemd", "systemctl"],
+    ),
+    (
+        "@/docs/tasks.md#send-calls-to-a-vcon-server",
+        "Send calls to a vCon server",
+        &["vCon", "--vcon-forward"],
+    ),
+    (
+        "@/docs/tasks.md#use-it-from-an-ai-tool",
+        "Use it from an AI tool (MCP)",
+        &["MCP", "--mcp"],
+    ),
+    (
+        "@/docs/tasks.md#read-encrypted-sip-with-the-key",
+        "Read encrypted SIP with the key",
+        &["TLS", "--keylog"],
+    ),
+    (
+        "@/docs/tasks.md#protect-personal-data",
+        "Protect personal data",
+        &["--redact"],
+    ),
+    // Front page: where to read more.
+    (
+        "@/tour.md",
+        "See what sipnab does",
+        &["what sipnab does", "terminal"],
+    ),
+    (
+        "@/tour.md#features-list",
+        "Everything it supports",
+        &["supports", "eBPF", "plugin"],
+    ),
+    (
+        "@/tour.md#demos",
+        "What an AI agent gets as an answer",
+        &["agent"],
+    ),
+    (
+        "@/tour.md#voice-stack",
+        "Guides for OpenSIPS, Kamailio, Asterisk, FreeSWITCH and more",
+        &["OpenSIPS", "Kamailio", "Asterisk", "FreeSWITCH"],
+    ),
+    (
+        "@/tour.md#post-quantum",
+        "Encryption that a quantum computer does not break",
+        &["quantum"],
+    ),
+    ("@/notes/_index.md", "How-tos for real jobs", &["how-to"]),
+    (
+        "@/docs/glossary.md",
+        "Glossary",
+        &["glossary", "PDD", "MOS"],
+    ),
     (
         "@/docs/_index.md",
         "Read the docs",
@@ -233,12 +320,12 @@ const LANDINGS: &[Landing] = &[
         &["MOS", "jitter", "loss", "G.107", "RTCP XR"],
     ),
     (
-        "@/docs/cookbook.md#diagnose-a-one-way-audio-complaint",
+        "@/docs/recipes-audio.md#diagnose-a-one-way-audio-complaint",
         "VoIP diagnosis",
         &["one-way", "NAT", "SDP"],
     ),
     (
-        "@/docs/cli.md#measure-post-dial-delay-across-calls",
+        "@/docs/cli-examples.md#measure-post-dial-delay-across-calls",
         "calls slow to ring",
         &["post-dial delay", "--slow-setup"],
     ),
@@ -258,7 +345,7 @@ const LANDINGS: &[Landing] = &[
         &["lint", "RFC", "--lint-fail-on", "exit"],
     ),
     (
-        "@/docs/cookbook.md#ask-a-relay-whether-it-is-dropping-packets",
+        "@/docs/recipes-collect.md#ask-a-relay-whether-it-is-dropping-packets",
         "Relay statistics",
         &["rtpengine", "counter"],
     ),
@@ -274,27 +361,27 @@ const LANDINGS: &[Landing] = &[
         &["vCon", "rule", "filter"],
     ),
     (
-        "@/docs/vcon.md#calls-through-a-pbx-or-a-b2bua",
+        "@/docs/vcon-rules.md#calls-through-a-pbx-or-a-b2bua",
         "Calls through a PBX",
         &["PBX", "leg", "per call"],
     ),
     (
-        "@/docs/vcon.md#enrich-a-call-before-it-is-written",
+        "@/docs/vcon-rules.md#enrich-a-call-before-it-is-written",
         "Enrichment",
         &["transcri", "summariz", "analysis"],
     ),
     (
-        "@/docs/vcon.md#hear-a-call-while-it-is-in-progress",
+        "@/docs/vcon-rules.md#hear-a-call-while-it-is-in-progress",
         "Live calls",
         &["WebSocket", "audio"],
     ),
     (
-        "@/docs/vcon.md#follow-a-call-while-it-is-in-progress",
+        "@/docs/vcon-rules.md#follow-a-call-while-it-is-in-progress",
         "containers rewritten as the call changes",
         &["rewrit"],
     ),
     (
-        "@/docs/vcon.md#encrypt-what-a-rule-writes",
+        "@/docs/vcon-sign-encrypt.md#encrypt-what-a-rule-writes",
         "Signed and encrypted",
         &["JWS", "JWE", "encrypt_to", "certificate"],
     ),
@@ -304,7 +391,7 @@ const LANDINGS: &[Landing] = &[
         &["vcon.store", "--vcon-forward", "--vcon-fetch"],
     ),
     (
-        "@/docs/vcon.md#analyze-a-stored-vcon",
+        "@/docs/vcon-analyze.md#analyze-a-stored-vcon",
         "Read stored vCons",
         &["-I", "TUI"],
     ),
@@ -341,17 +428,17 @@ const LANDINGS: &[Landing] = &[
         &["scanner", "fraud", "wangiri", "--reg-flood"],
     ),
     (
-        "@/docs/cookbook.md#detect-weak-digest-authentication-on-a-registrar",
+        "@/docs/recipes-security.md#detect-weak-digest-authentication-on-a-registrar",
         "Digest and STIR/SHAKEN",
         &["digest"],
     ),
     (
-        "@/docs/cookbook.md#check-what-a-stir-shaken-identity-header-actually-claims",
+        "@/docs/recipes-security.md#check-what-a-stir-shaken-identity-header-actually-claims",
         "decodes STIR/SHAKEN PASSporT claims",
         &["STIR", "PASSporT"],
     ),
     (
-        "@/docs/cookbook.md#detect-sip-scanners-and-auto-block-via-fail2ban",
+        "@/docs/recipes-security.md#detect-sip-scanners-and-auto-block-via-fail2ban",
         "fail2ban and firewall rules",
         &["fail2ban", "--recommend-block"],
     ),
@@ -569,10 +656,12 @@ const EXTERNAL: &[&str] = &[
 mod repo;
 use repo::repo;
 
-/// The homepage template with HTML and Tera comments removed: a comment is
-/// not something a visitor reads.
+/// The homepage template and the tour's, which holds its longer sections, with
+/// HTML and Tera comments removed: a comment is not something a visitor reads.
 fn homepage() -> Result<String, TestError> {
-    let raw = std::fs::read_to_string(repo().join("website/templates/index.html"))?;
+    let templates = repo().join("website/templates");
+    let raw = std::fs::read_to_string(templates.join("index.html"))?
+        + &std::fs::read_to_string(templates.join("tour.html"))?;
     let html = regex::Regex::new(r"(?s)<!--.*?-->")?.replace_all(&raw, "");
     Ok(regex::Regex::new(r"(?s)\{#.*?#\}")?
         .replace_all(&html, "")
@@ -738,8 +827,27 @@ fn missing_terms(
 }
 
 /// A page under `website/content`, by its path relative to that directory.
+///
+/// The body of `tour.md` is its template, so each element there that has an id
+/// becomes a `##` section named by the id, up to the next one.
 fn content_page(rel: &str) -> Option<String> {
-    std::fs::read_to_string(repo().join("website/content").join(rel)).ok()
+    let mut md = std::fs::read_to_string(repo().join("website/content").join(rel)).ok()?;
+    if rel == "tour.md" {
+        let html = std::fs::read_to_string(repo().join("website/templates/tour.html")).ok()?;
+        let block =
+            regex::Regex::new(r#"<(?:section|aside|div) class="[^"]*" id="([a-z-]+)""#).ok()?;
+        let tags = regex::Regex::new(r"<[^>]*>").ok()?;
+        let starts: Vec<(usize, &str)> = block
+            .captures_iter(&html)
+            .filter_map(|c| Some((c.get(0)?.start(), c.get(1)?.as_str())))
+            .collect();
+        for (i, (from, id)) in starts.iter().enumerate() {
+            let to = starts.get(i + 1).map_or(html.len(), |(next, _)| *next);
+            let text = tags.replace_all(&html[*from..to], " ").replace('#', " ");
+            md.push_str(&format!("\n## {id}\n{text}\n"));
+        }
+    }
+    Some(md)
 }
 
 /// Every homepage link has a row, and every row is a link on the homepage.

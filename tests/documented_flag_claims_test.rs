@@ -211,7 +211,7 @@ fn code_spans(text: &str) -> Vec<String> {
 /// place failures go to be silenced.
 const NOT_A_CLAIM: &[(&str, &str, &str)] = &[
     (
-        "docs/examples.md",
+        "docs/recipes-tls.md",
         "--features",
         "the sentence is explicitly telling the reader this invocation does NOT \
      exist: \"There is no `sipnab --features tls` invocation; pass \
@@ -219,9 +219,9 @@ const NOT_A_CLAIM: &[(&str, &str, &str)] = &[
      point of the paragraph.",
     ),
     (
-        "website/content/docs/cookbook.md",
+        "website/content/docs/recipes-tls.md",
         "--features",
-        "the generated mirror of docs/examples.md, carrying the same sentence \
+        "the generated mirror of docs/recipes-tls.md, carrying the same sentence \
      verbatim. Exempted separately because scripts/build-site-pages.py copies \
      the prose, so the two must be kept in step or the site half fails alone.",
     ),

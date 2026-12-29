@@ -125,9 +125,9 @@ Distribute the printed token to clients.
 | `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
 | `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](@/docs/fleet.md). |
-| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](@/docs/fleet.md#run-a-fleet-center). |
+| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](@/docs/fleet-center.md). |
 | `fleet-admin` | fleet center | A fleet center's write routes, which no release serves yet, and nothing else; `admin` does not reach them. A center takes it only with `--tls-bind-token-to-cert`, from a client whose certificate names its id. Audience `fleet`. |
-| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](@/docs/fleet.md#drill-into-a-call-the-center-does-not-hold). |
+| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](@/docs/fleet-calls.md#drill-into-a-call-the-center-does-not-hold). |
 
 Give each client the narrowest scope that does its job:
 
@@ -453,7 +453,7 @@ The exact refusal messages are in [When the service does not
 start](@/docs/run-as-a-service.md#when-the-service-does-not-start).
 
 The fleet center, `sipnab fleet serve`, is a listener in a command of its own
-([Run a fleet center](@/docs/fleet.md#run-a-fleet-center)). It always has a
+([Run a fleet center](@/docs/fleet-center.md)). It always has a
 credential, because it needs `--signing-key-file`, and it refuses to start
 without `--tls-cert` and `--tls-key`, with exit status 2.
 
@@ -669,7 +669,7 @@ What a client sees when something is missing:
 | metrics without `-u` | `401` |
 | a `metrics`-scope token on `/v1/stats` | `401` |
 
-[Run sipnab as a HEP relay](@/docs/cookbook.md#carry-the-feed-over-tcp-and-tls) shows
+[Run sipnab as a HEP relay](@/docs/recipes-collect.md#carry-the-feed-over-tcp-and-tls) shows
 the HEP sender's side. A sender that does not trust the collector's issuer
 stops at startup with exit status 2:
 

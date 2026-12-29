@@ -7605,7 +7605,7 @@ mod operator_footer_tests {
         let mut seen = 0;
         for rel in [
             "docs/filter-dsl.md",
-            "docs/rest-api.md",
+            "docs/api-routes-calls.md",
             "docs/mcp-tools-signaling.md",
             "examples/filter_dialogs.rs",
         ] {

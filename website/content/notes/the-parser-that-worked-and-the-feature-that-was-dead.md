@@ -159,7 +159,7 @@ sipnab -N -q -I tests/pcap-samples/siprec-opensips-invite.pcap --json-dialogs --
 
 ## Related guides
 
-- [See who is on a recorded call](@/docs/cookbook.md#see-who-is-on-a-recorded-call)
+- [See who is on a recorded call](@/docs/recipes-collect.md#see-who-is-on-a-recorded-call)
 - [The `siprec_metadata` MCP tool](@/docs/mcp-tools-vcon.md#siprec-metadata)
 - [Glossary: SIPREC, SRC and SRS](@/docs/glossary.md#siprec-src-and-srs)
-- [REST API: `GET /v1/dialogs/:call_id`](@/docs/api.md#get-v1-dialogs-call-id)
+- [REST API: `GET /v1/dialogs/:call_id`](@/docs/api-routes-calls.md#get-v1-dialogs-call-id)

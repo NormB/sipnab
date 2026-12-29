@@ -217,8 +217,8 @@ fi
 # 2026-08-19, macOS 26.5.2/aarch64). Under `set -eu` that aborted the whole
 # harness mid-run. The portable form has no `-i` to disagree about.
 sed 's/{{ suite.automated_tests }} automated tests/9999 automated tests/' \
-	"$D/website/templates/index.html" >"$D/index.html.new"
-mv "$D/index.html.new" "$D/website/templates/index.html"
+	"$D/website/templates/tour.html" >"$D/index.html.new"
+mv "$D/index.html.new" "$D/website/templates/tour.html"
 run_hook "$D"
 if [ "$HOOK_RC" -ne 0 ] && printf '%s' "$HOOK_OUT" | grep -q 'literal test count: 9999 automated tests'; then
 	ok "hook rejects a literal test count in the homepage template"
@@ -230,8 +230,8 @@ rm -rf "$D"
 # ...and a template that stopped loading the generated file.
 D=$(sandbox 5)
 sed 's/load_data(path="data\/test-count.toml", required=false)/false/' \
-	"$D/website/templates/index.html" >"$D/index.html.new"
-mv "$D/index.html.new" "$D/website/templates/index.html"
+	"$D/website/templates/tour.html" >"$D/index.html.new"
+mv "$D/index.html.new" "$D/website/templates/tour.html"
 run_hook "$D"
 if [ "$HOOK_RC" -ne 0 ] && printf '%s' "$HOOK_OUT" | grep -q 'no longer loads data/test-count.toml'; then
 	ok "hook rejects a template that no longer loads the generated count"

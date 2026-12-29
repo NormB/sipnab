@@ -52,7 +52,7 @@
 //! kept it: the self-hosted conserver once answered `204` for a container it
 //! then failed to store. So the forwarder reports "delivered", never "stored".
 //!
-//! The contract it reads the spool by is the one `docs/vcon.md` states: a
+//! The contract it reads the spool by is the one `docs/vcon-deliver.md` states: a
 //! container appears whole, by rename, under a stable name, and a dot-prefixed
 //! name is sipnab's staging file. A container sipnab rewrites under the same
 //! name (the call changed) is a new container to the forwarder, and goes out

@@ -85,7 +85,8 @@ const INCOMPLETE_NOT_GATED = ['color-contrast'];
 // One page per template that renders on the published site, because a
 // violation lives in a template and not in a URL:
 //
-//   /             index.html    -- hero, demo tablist, feature grid
+//   /             index.html    -- hero, system map, first commands
+//   /tour/        tour.html     -- demo tablist, feature grid, numbers
 //   /docs/        section.html  -- the generated docs index
 //   /docs/tui/    page.html     -- a generated docs page (Markdown body,
 //                                 sidebar, in-page table of contents)
@@ -115,6 +116,7 @@ const INCOMPLETE_NOT_GATED = ['color-contrast'];
 // `every_template_backed_page_is_covered` below.
 const PAGES = [
   { url: '/', template: 'index.html' },
+  { url: '/tour/', template: 'tour.html' },
   { url: '/docs/', template: 'section.html' },
   { url: '/docs/tui/', template: 'page.html' },
   { url: '/download/', template: 'download.html' },

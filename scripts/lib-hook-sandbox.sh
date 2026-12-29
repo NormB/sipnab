@@ -322,7 +322,7 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 	printf '%s\n' '------------' "     Summary [   0.004s] $_total tests run: $_total passed, 0 skipped" > "$_h/nextest-summary"
 	# The homepage the hook will check. It carries no number: the count is
 	# generated at deploy time from the file this loads.
-	cat > "$_d/website/templates/index.html" <<-'EOF'
+	cat > "$_d/website/templates/tour.html" <<-'EOF'
 		{% set suite = load_data(path="data/test-count.toml", required=false) %}
 		<span class="arch-stat" data-count="{{ suite.automated_tests }}" data-suffix="">{{ suite.automated_tests }}</span>
 		<p>Automated tests</p>

@@ -189,8 +189,8 @@ This allows analysis by country code or number range.
 
 - `-O` writes the packets sipnab read to a pcap file. pcap is the standard
   packet capture format.
-- `--filter` selects calls for display and reports.
-- It does not change what `-O` writes.
+- `--filter` and `--problems` select calls for display and reports.
+- They do not change what `-O` writes.
 
 The two files below are byte for byte the same:
 
@@ -320,6 +320,6 @@ The command exits with status 1.
   `--redact-key-file`, `--redact-keep-prefix` and `--redact-map`.
 - [CLI reference: pcapng metadata](@/docs/cli.md#pcapng-metadata), the row for
   `--strip-secrets`.
-- [vCon: The message trace carries the headers, and strips the credentials](@/docs/vcon.md#the-message-trace-carries-the-headers-and-strips-the-credentials)
-- [vCon: What sipnab refuses to put in a container](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
+- [vCon: The message trace carries the headers, and strips the credentials](@/docs/vcon-read.md#the-message-trace-carries-the-headers-and-strips-the-credentials)
+- [vCon: What sipnab refuses to put in a container](@/docs/vcon-read.md#what-sipnab-refuses-to-put-in-a-container)
 - [Filter DSL: What a filter narrows](@/docs/filter-dsl.md#what-a-filter-narrows)
