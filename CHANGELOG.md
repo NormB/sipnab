@@ -66,6 +66,12 @@ entry that carries them.
 - **A saved IPv6 call keeps its addresses.**
   - Was: the save window and `export_capture` wrote every IPv6 address as `0.0.0.0`.
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.6.3] - 2026-12-28
 
 ### Changed
