@@ -2924,9 +2924,21 @@ impl StreamStore {
         others: impl IntoIterator<Item = StreamStore>,
         read_position: impl Fn(Option<&crate::capture::packet::FrameRef>) -> K,
     ) {
-        let locator_position = |frame: Option<crate::capture::packet::FrameLocator>| {
-            let frame = frame.map(crate::capture::packet::FrameLocator::to_frame_ref);
-            read_position(frame.as_ref())
+        // One pointer for all frames of a source in a row: only `origin`
+        // differs between them, and a new pointer for each compares the source
+        // name with the known ones and counts a reference.
+        let mut last: Option<(&'static str, crate::capture::packet::FrameRef)> = None;
+        let mut locator_position = |frame: Option<crate::capture::packet::FrameLocator>| {
+            let Some(frame) = frame else {
+                return read_position(None);
+            };
+            match &mut last {
+                Some((source, pointer)) if std::ptr::eq(*source, frame.source) => {
+                    pointer.origin = frame.origin;
+                    read_position(Some(pointer))
+                }
+                _ => read_position(Some(&last.insert((frame.source, frame.to_frame_ref())).1)),
+            }
         };
         let mut streams = Vec::new();
         let mut endpoints: Vec<Remembered<SdpEndpoint>> = Vec::new();
@@ -3016,7 +3028,7 @@ impl StreamStore {
             .filter(|(_, e, _)| e.srtp)
             .map(|(k, ..)| *k)
             .collect();
-        for (ep, mut entry, learned) in latest_read(endpoints, locator_position) {
+        for (ep, mut entry, learned) in latest_read(endpoints, &mut locator_position) {
             if self.max_streams > 0 && self.sdp_endpoints.len() >= self.max_streams {
                 let batch = (self.max_streams / 10).max(1).min(self.sdp_endpoints.len());
                 self.sdp_endpoints.drain(0..batch);
@@ -3027,7 +3039,7 @@ impl StreamStore {
             self.endpoints_learned
                 .keep(index, self.sdp_endpoints.len(), learned);
         }
-        for (port, entry, learned) in latest_read(rtcp, locator_position) {
+        for (port, entry, learned) in latest_read(rtcp, &mut locator_position) {
             if self.max_streams > 0 && self.rtcp_ports.len() >= self.max_streams {
                 let batch = (self.max_streams / 10).max(1).min(self.rtcp_ports.len());
                 self.rtcp_ports.drain(0..batch);
@@ -3172,7 +3184,7 @@ type Chosen<K, V> = ((IpAddr, u16), (K, K, V, Learned));
 /// For [`StreamStore::merge_in_read_order`]'s remembered endpoints.
 fn latest_read<V, K: Ord>(
     entries: Vec<Remembered<V>>,
-    position: impl Fn(Option<crate::capture::packet::FrameLocator>) -> K,
+    mut position: impl FnMut(Option<crate::capture::packet::FrameLocator>) -> K,
 ) -> Vec<Remembered<V>> {
     let mut chosen: IndexMap<(IpAddr, u16), (K, K, V, Learned), ahash::RandomState> =
         IndexMap::default();
@@ -4785,6 +4797,59 @@ a=rtpmap:96 H264/90000\r\n";
             );
         }
         Ok(())
+    }
+
+    /// Endpoints learned from two files stand in the order the files were
+    /// read, however a worker's learnings alternate between them, and the
+    /// later file's refresh is the one kept.
+    #[test]
+    fn a_merge_orders_endpoints_of_two_files_by_file_then_frame() {
+        // (file, ordinal, port, call), in the order one worker learned them.
+        type Learning = (&'static str, u64, u16, &'static str);
+        let first: [Learning; 4] = [
+            ("a", 5, 1000, "early"),
+            ("b", 1, 1002, "second file"),
+            ("a", 7, 1004, "back in the first"),
+            ("b", 3, 1008, "second file again"),
+        ];
+        let second: [Learning; 2] = [("b", 0, 1000, "late"), ("a", 6, 1006, "between")];
+        let store = |learnings: &[Learning]| {
+            let mut store = StreamStore::new(64);
+            for &(source, ordinal, port, call) in learnings {
+                let frame = crate::capture::packet::FrameLocator {
+                    source,
+                    ..frame_at(ordinal)
+                };
+                store.learning_at(Some(frame), |s| {
+                    s.link_endpoint(v4(10, 0, 0, 2), port, call, &[]);
+                });
+            }
+            store
+        };
+        for flip in [false, true] {
+            let (a, b) = (store(&first), store(&second));
+            let workers = if flip { [b, a] } else { [a, b] };
+            let mut merged = StreamStore::new(64);
+            merged.merge_in_read_order(workers, |frame| {
+                frame.map(|f| (f.source.to_string(), f.origin.ordinal))
+            });
+            let order: Vec<(u16, &str)> = merged
+                .sdp_endpoints
+                .iter()
+                .map(|((_, port), e)| (*port, &*e.call_id))
+                .collect();
+            assert_eq!(
+                order,
+                [
+                    (1000, "late"),
+                    (1006, "between"),
+                    (1004, "back in the first"),
+                    (1002, "second file"),
+                    (1008, "second file again"),
+                ],
+                "flip {flip}"
+            );
+        }
     }
 
     /// Refreshing an endpoint moves its read position: a worker that learned

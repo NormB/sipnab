@@ -49,6 +49,10 @@ entry that carries them.
 - **sipnab looks for copies of a message only when a second source sent some.**
   - Was: it compared each message with the last 64.
   - Effect: the output stays the same.
+- **sipnab guards against broken records of a pcap file 64 at a time.**
+  - Was: it did so for each record.
+  - Effect: the packets before a broken record are still read.
+  - Limit: uncompressed pcap files only.
 
 ### Fixed
 

@@ -74,7 +74,7 @@ open, and it is what decides whether the remote viewer shows a MOS at all.
 ([`stream_store.rs:1651`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1651)<!-- "pub fn process_rtcp(" -->) files a report only
 against a stream whose SSRC it has already seen from the media itself — a
 report for an unknown SSRC records nothing, which `rtcp_unknown_ssrc_is_noop`
-([`stream_store.rs:6979`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6979)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
+([`stream_store.rs:7044`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L7044)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
 viewer fed by HEP alone decodes every RTCP report and can show no quality figure
 for any of them. Received RTCP reaches the MOS delay term (`MosDelay::resolve`,
 [`quality.rs:633`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L633)<!-- "pub fn resolve(&self," -->) only when the same

@@ -86,6 +86,15 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         within: None,
+        file: "src/capture/frames.rs",
+        entry: "next_frame",
+        via: &["read_ahead"],
+        calls: "contained_record(",
+        seam: "contained_record",
+        opens: "crate::capture::contained(\"capture record\"",
+    },
+    Entry {
+        within: None,
         file: "src/capture/archive/mod.rs",
         entry: "walk",
         via: &[],
