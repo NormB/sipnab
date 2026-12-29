@@ -456,10 +456,18 @@ fn is_hep_mirror(payload: &[u8], dst_port: u16) -> bool {
 /// it. The headers are not read: a copy that turns out to carry no SDP costs
 /// one worker one parse, and a datagram left uncopied gives `--cores N` an
 /// answer `--cores 1` does not, so this errs toward copying.
+///
+/// The two searchers are built once: the reader asks this of every SIP
+/// datagram that names no SDP, and building one costs more than its search.
 fn body_starts_sdp(payload: &[u8]) -> bool {
-    let body = memchr::memmem::find(payload, b"\r\n\r\n")
+    use memchr::memmem::Finder;
+    use std::sync::LazyLock;
+    static CRLF_CRLF: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new(b"\r\n\r\n"));
+    static LF_LF: LazyLock<Finder<'static>> = LazyLock::new(|| Finder::new(b"\n\n"));
+    let body = CRLF_CRLF
+        .find(payload)
         .map(|at| &payload[at + 4..])
-        .or_else(|| memchr::memmem::find(payload, b"\n\n").map(|at| &payload[at + 2..]));
+        .or_else(|| LF_LF.find(payload).map(|at| &payload[at + 2..]));
     body.is_some_and(|b| b.starts_with(b"v="))
 }
 
@@ -548,29 +556,24 @@ struct CopyLinks {
     learning: crate::pipeline::CopyLearning,
 }
 
-/// Hand `packet`, which worker `owner` of `n` owns, to `send`: first a copy
-/// to every other worker when `read` (from [`Fanout`]) says each of them
-/// reads it, then the packet to its owner. The copies of a packet with a
-/// [`CopyRead::Shared`] read share one [`SharedRead`].
+/// Hand `send` a copy of `packet`, which worker `owner` of `n` owns, for
+/// every other worker, each to be read as `read` (from [`Fanout`]) says. The
+/// copies of a packet with a [`CopyRead::Shared`] read share one
+/// [`SharedRead`]. The packet itself is the caller's to hand to its owner,
+/// after the copies.
 ///
-/// The one place both dispatchers decide what each worker receives. Stops at
-/// the first `send` that returns `false`, and returns `false` then.
-fn deliver(
-    packet: crate::capture::packet::Packet,
+/// Stops at the first `send` that returns `false`, and returns `false` then.
+fn send_copies(
+    packet: &crate::capture::packet::Packet,
     owner: usize,
     n: usize,
-    read: Option<CopyRead>,
+    read: CopyRead,
     mut send: impl FnMut(usize, Delivery) -> bool,
 ) -> bool {
-    if let Some(read) = read {
-        let shared = (read == CopyRead::Shared).then(std::sync::Arc::<SharedRead>::default);
-        for other in (0..n).filter(|&w| w != owner) {
-            if !send(other, Delivery::Copy(packet.clone(), shared.clone())) {
-                return false;
-            }
-        }
-    }
-    send(owner, Delivery::Owned(packet))
+    let shared = (read == CopyRead::Shared).then(std::sync::Arc::<SharedRead>::default);
+    (0..n)
+        .filter(|&w| w != owner)
+        .all(|other| send(other, Delivery::Copy(packet.clone(), shared.clone())))
 }
 
 /// Merged reconstruction output of all workers.
@@ -1324,14 +1327,18 @@ fn shard_opened<S: ShardSink>(
                 // The copies ride in each other worker's batch at the
                 // packet's place in the capture (see `Fanout`). They are not
                 // read packets: `read.count` counts the original once.
-                let copy = fanout.copy_read(&packet, peek.hosts, peek.transport);
-                let delivered = deliver(packet, s, n, copy, |w, delivery| {
-                    if matches!(delivery, Delivery::Owned(_)) {
-                        read.count += 1;
-                    }
-                    push_and_flush(&mut batches, w, delivery, sink)
-                });
-                if !delivered {
+                if let Some(copy) = fanout.copy_read(&packet, peek.hosts, peek.transport)
+                    && !send_copies(&packet, s, n, copy, |w, delivery| {
+                        push_and_flush(&mut batches, w, delivery, sink)
+                    })
+                {
+                    break;
+                }
+                // Straight into its owner's batch: nearly every packet is
+                // media, which nobody else reads, and this thread is the one
+                // all workers wait for.
+                read.count += 1;
+                if !push_and_flush(&mut batches, s, Delivery::Owned(packet), sink) {
                     break;
                 }
             }
@@ -1369,17 +1376,22 @@ fn shard_opened<S: ShardSink>(
 /// refuses is the queue one, and it refuses only once the run has already
 /// been refused — this file's verdict is on its way to a dispatcher that has
 /// stopped reading verdicts.
+///
+/// Inlined so that a delivery is built in its place in the batch, not moved
+/// there.
+#[inline]
 fn push_and_flush<S: ShardSink>(
     batches: &mut [Vec<Delivery>],
     shard: usize,
     delivery: Delivery,
     sink: &mut S,
 ) -> bool {
-    batches[shard].push(delivery);
-    if batches[shard].len() < BATCH {
+    let batch = &mut batches[shard];
+    batch.push(delivery);
+    if batch.len() < BATCH {
         return true;
     }
-    let full = std::mem::replace(&mut batches[shard], Vec::with_capacity(BATCH));
+    let full = std::mem::replace(batch, Vec::with_capacity(BATCH));
     sink.emit(shard, full)
 }
 
@@ -5047,6 +5059,26 @@ mod tests {
         Ok(())
     }
 
+    /// The second call binds only ONE of the two media sockets anew: the
+    /// capture missed its answer. Its media is still a stream of its own,
+    /// with the SIP on one worker and the media on the other.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_later_call_that_binds_one_socket_anew_is_its_own_stream_under_cores()
+    -> Result<(), TestError> {
+        use crate::capture::CaptureConfig;
+        let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e:?}"))?;
+        let rtp_hosts = hosts_on_the_other_worker(SIP_HOSTS)?;
+        let mut frames = two_calls_on_one_flow(SIP_HOSTS, rtp_hosts, Signaling::Udp);
+        // Offer, answer and five RTP packets a call: the second answer.
+        frames.remove(8);
+        let path = write_eth_pcap(dir.path(), "no-answer.pcap", &frames)?;
+        let r = run_offline_parallel_file(&[path], &CaptureConfig::default(), pcfg(2))?;
+        assert_one_stream_per_call(&r, "one socket bound anew");
+        assert_eq!((r.sip_count, r.rtp_count), (3, 10), "each packet once");
+        Ok(())
+    }
+
     /// DEF28-TUNNEL: SIP inside a tunnel shards by the tunnel's host pair,
     /// and its media, outside the tunnel, by its own. The worker that reads
     /// the media must still read the SDP, so the tunneled SIP is copied to
@@ -5450,11 +5482,11 @@ mod tests {
         Ok(())
     }
 
-    /// What each of three workers receives for one packet: its owner the
-    /// packet, marked owned, and each other worker a copy when every worker
-    /// reads it. The copies of a whole SDP-bearing datagram share ONE read;
-    /// the copies of a TCP segment or a fragment carry none, because each
-    /// worker reads those through its own reassembly.
+    /// What the workers that do not own a packet receive of it, of three: each
+    /// a copy when every worker reads it, and nothing of media. The copies of a
+    /// whole SDP-bearing datagram share ONE read; the copies of a TCP segment
+    /// or a fragment carry none, because each worker reads those through its
+    /// own reassembly.
     #[cfg(feature = "native")]
     #[test]
     fn every_worker_receives_a_copy_and_whole_datagrams_share_one_read() {
@@ -5462,11 +5494,13 @@ mod tests {
         let (a, b) = SIP_HOSTS;
         let received = |packet| {
             let mut got: Vec<(usize, Delivery)> = Vec::new();
-            let read = fanout.copy_of(&packet);
-            assert!(deliver(packet, 1, 3, read, |w, d| {
-                got.push((w, d));
-                true
-            }));
+            if let Some(read) = fanout.copy_of(&packet) {
+                let sent = send_copies(&packet, 1, 3, read, |w, d| {
+                    got.push((w, d));
+                    true
+                });
+                assert!(sent, "no worker refused");
+            }
             got
         };
         let kinds = |got: &[(usize, Delivery)]| -> Vec<(usize, &'static str)> {
@@ -5483,7 +5517,8 @@ mod tests {
         let got = received(eth_packet(eth_udp_between(a, b, 5060, 5060, &offer)));
         assert_eq!(
             kinds(&got),
-            [(0, "shared copy"), (2, "shared copy"), (1, "owned")]
+            [(0, "shared copy"), (2, "shared copy")],
+            "every worker but the owner"
         );
         let shared: Vec<_> = got
             .iter()
@@ -5498,19 +5533,36 @@ mod tests {
         );
 
         let got = received(eth_packet(rtp_frame(0x1122_3344, 1)));
-        assert_eq!(kinds(&got), [(1, "owned")], "media goes to its owner only");
+        assert!(kinds(&got).is_empty(), "media goes to its owner only");
 
         let segment = eth_tcp_between((a, 40_001), (b, 5060), 7, 0x18, &offer);
         assert_eq!(
             kinds(&received(eth_packet(segment))),
-            [(0, "copy"), (2, "copy"), (1, "owned")]
+            [(0, "copy"), (2, "copy")]
         );
         let mut fragment = eth_udp_between(a, b, 5060, 5060, &offer);
         fragment[20..22].copy_from_slice(&[0x20, 0x00]); // More Fragments
         assert_eq!(
             kinds(&received(eth_packet(fragment))),
-            [(0, "copy"), (2, "copy"), (1, "owned")]
+            [(0, "copy"), (2, "copy")]
         );
+    }
+
+    /// Copies stop at the first worker whose batch is refused: the read ends
+    /// there, so nobody after it gets one.
+    #[cfg(feature = "native")]
+    #[test]
+    fn copies_stop_at_the_first_refusal() {
+        let offer = sip_with_sdp("INVITE sip:b@x SIP/2.0", "c", ([10, 2, 0, 1], 20000));
+        let (a, b) = SIP_HOSTS;
+        let packet = eth_packet(eth_udp_between(a, b, 5060, 5060, &offer));
+        let mut asked = Vec::new();
+        let sent = send_copies(&packet, 0, 4, CopyRead::Shared, |w, _| {
+            asked.push(w);
+            w < 2
+        });
+        assert!(!sent, "a worker refused");
+        assert_eq!(asked, [1, 2], "none is asked after the refusal");
     }
 
     /// A worker that reaches a shared copy first reads it and records the

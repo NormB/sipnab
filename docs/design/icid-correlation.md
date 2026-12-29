@@ -370,7 +370,7 @@ router name in disguise.
 
 **The good news is that the existing surface already does the right thing and
 needs no new discipline.** `find_correlated`'s response
-([`server.rs:9624`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9624)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
+([`server.rs:9646`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9646)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
 `score`, `strategy`, `identifier_match` and `observed_gap_ms` — and never the
 matched identifier. `session_id` matches today without the `Session-ID` value
 ever reaching a client. **A sixth strategy that reports only its name inherits
@@ -412,7 +412,7 @@ No parser change is required, and that is worth stating because it is the part
 people assume is expensive. [`SipMessage.headers`](../../src/sip/message.rs) at
 [`message.rs:48`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L48)<!-- "/// eagerly parsed" --> holds *"All headers in message order,
 with compact forms expanded"*, and [`header()`](../../src/sip/message.rs) at
-[`:597`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L597)<!-- "pub fn header(&self," --> is a case-insensitive lookup over that vector.
+[`:607`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L607)<!-- "pub fn header(&self," --> is a case-insensitive lookup over that vector.
 `msg.header("P-Charging-Vector")` works today and returns the raw value.
 
 The shape, by file:
@@ -441,7 +441,7 @@ value of writing the section.
 
 **Message retention is not a hazard here, which is not obvious.** The header is
 usually on the initial INVITE, and sipnab drops messages in two places. The
-per-dialog cap at [`:3879-3881`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3879-L3881)<!-- "// Record the message (move instead of clone, capped per D17)" --> drops the *newest*
+per-dialog cap at [`:3898-3900`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3898-L3900)<!-- "// Record the message (move instead of clone, capped per D17)" --> drops the *newest*
 message when full, never the first. `compact_idle`'s
 [`retained_indices`](../../src/sip/dialog_store.rs) at
 [`:1091`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1091)<!-- "fn retained_indices(" --> treats the opening request as an anchor

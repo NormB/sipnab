@@ -10,6 +10,7 @@ expression: output
   [ │  Packet capture                                                      │
   [ │    ▸ PCAP      Universal baseline (Wireshark, tcpdump, Homer)        │
     │      PCAP-NG   Modern format with metadata and annotations           │
+    │      PCAP+RTP  PCAP-NG with the audio, from the capture file         │
     │                                                                      │
     │  SIP-specific                                                        │
     │      TXT       Plain text SIP messages                               │
@@ -22,7 +23,6 @@ expression: output
     │                                                                      │
     │  Reporting                                                           │
     │      HTML      Ladder diagram page (Mermaid), no dependencies        │
-    │      Markdown  Call summary for tickets and incidents                │
     │                                                                      │
     │  [Enter] Save  [Tab/⇧Tab] Format  [Esc] Cancel                       │
 Ente└──────────────────────────────────────────────────────────────────────┘

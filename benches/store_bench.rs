@@ -15,7 +15,7 @@ use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_mai
 use std::net::{IpAddr, Ipv4Addr};
 
 use sipnab::capture::parse::{ParsedPacket, TransportProto};
-use sipnab::rtp::parser::parse_rtp_header;
+use sipnab::rtp::parser::{RtpHeader, parse_rtp_header};
 use sipnab::rtp::rtcp::{ReceiverReport, ReceptionReport, RtcpPacket};
 use sipnab::rtp::stream_store::StreamStore;
 use sipnab::sip::SipMessage;
@@ -57,6 +57,10 @@ fn rtp_packet(ssrc: u32, seq: u16) -> Vec<u8> {
     p.extend_from_slice(&ssrc.to_be_bytes());
     p.extend_from_slice(&[0xaa; 160]); // 20ms G.711 frame
     p
+}
+
+fn rtp_header(pkt: &[u8]) -> RtpHeader {
+    parse_rtp_header(pkt).expect("rtp parses")
 }
 
 fn parsed_for(ssrc: u32, payload: Vec<u8>) -> ParsedPacket {
@@ -144,13 +148,38 @@ fn bench_stream_store(c: &mut Criterion) {
         let mut store = StreamStore::new(10_000);
         let pkt = rtp_packet(0x1111, 0);
         let parsed = parsed_for(0x1111, pkt.clone());
-        let hdr = parse_rtp_header(&pkt).expect("rtp parses");
+        let hdr = rtp_header(&pkt);
         store.process_rtp(&parsed, &hdr, parsed.timestamp);
         let mut seq = 0u16;
         b.iter(|| {
             seq = seq.wrapping_add(1);
             let pkt = rtp_packet(0x1111, seq);
-            let hdr = parse_rtp_header(&pkt).expect("rtp parses");
+            let hdr = rtp_header(&pkt);
+            store.process_rtp(&parsed, &hdr, parsed.timestamp);
+        });
+    });
+
+    // The same packet for a stream whose sender's socket SDP bound to a call,
+    // among the endpoints of 1000 calls: a packet of a call whose signaling
+    // sipnab saw. Nothing renegotiates a socket between two packets, so it
+    // must cost what `rtp_existing_stream` costs.
+    group.bench_function("rtp_negotiated_stream", |b| {
+        let mut store = StreamStore::new(10_000);
+        let rtpmap = vec![(0u8, "PCMU".to_string(), 8000u32)];
+        for ssrc in 0x1111..0x1111 + 1000 {
+            let parsed = parsed_for(ssrc, Vec::new());
+            let call_id = format!("bench-{ssrc}@10.0.0.1");
+            store.link_endpoint(parsed.src_addr, parsed.src_port, &call_id, &rtpmap);
+        }
+        let pkt = rtp_packet(0x1111, 0);
+        let parsed = parsed_for(0x1111, pkt.clone());
+        let hdr = rtp_header(&pkt);
+        store.process_rtp(&parsed, &hdr, parsed.timestamp);
+        let mut seq = 0u16;
+        b.iter(|| {
+            seq = seq.wrapping_add(1);
+            let pkt = rtp_packet(0x1111, seq);
+            let hdr = rtp_header(&pkt);
             store.process_rtp(&parsed, &hdr, parsed.timestamp);
         });
     });
@@ -163,7 +192,7 @@ fn bench_stream_store(c: &mut Criterion) {
         for i in 0..1000u32 {
             let pkt = rtp_packet(i, 0);
             let parsed = parsed_for(i, pkt.clone());
-            let hdr = parse_rtp_header(&pkt).expect("rtp parses");
+            let hdr = rtp_header(&pkt);
             store.process_rtp(&parsed, &hdr, parsed.timestamp);
         }
         let rtcp = vec![RtcpPacket::ReceiverReport(ReceiverReport {

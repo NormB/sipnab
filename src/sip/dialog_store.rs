@@ -15,7 +15,7 @@ use super::call_reuse::{NEWEST_CALLS, Owner, identity, owner, starts_new_call};
 use super::dialog::{DialogState, SipDialog, update_state};
 use super::method::SipMethod;
 use super::sdp::SdpRead;
-use super::sdp_timeline::{track_sdp_read, track_transfer};
+use super::sdp_timeline::{track_sdp_read, track_transfer_indexed};
 use super::timing::update_timing;
 
 /// Default maximum messages stored per dialog (D17 defense-in-depth).
@@ -3779,6 +3779,23 @@ pub(crate) fn copy_of(stored: &[SipMessage], msg: &SipMessage) -> Option<usize> 
         .map(|(i, _)| i)
 }
 
+/// [`copy_of`] among the messages of `dialog`, which looks at none of them
+/// when every one came from a source that delivered `msg` too.
+fn copy_in(dialog: &SipDialog, msg: &SipMessage) -> Option<usize> {
+    let another_source = dialog.message_sources & !msg.sources() != 0;
+    // A debug build searches anyway, so that every test finds a message that
+    // was stored without its source.
+    if !another_source && !cfg!(debug_assertions) {
+        return None;
+    }
+    let copied = copy_of(&dialog.messages, msg);
+    debug_assert!(
+        another_source || copied.is_none(),
+        "a stored message's source is missing from message_sources"
+    );
+    copied
+}
+
 /// Fold one more message into a dialog the store already holds: the rule both
 /// [`DialogStore::process_message`] and [`DialogStore::merge`] apply.
 ///
@@ -3817,7 +3834,9 @@ fn advance_dialog_read(
     // but the sources of the message it copies and the two times; above all
     // it is not a retransmission, which is what the CSeq probe below would
     // call it.
-    if let Some(i) = copy_of(&dialog.messages, &msg) {
+    let copied = copy_in(dialog, &msg);
+    dialog.message_sources |= msg.sources();
+    if let Some(i) = copied {
         let ts = msg.timestamp;
         if let Some(original) = dialog.messages.get_mut(i) {
             original.also_seen_by |= msg.sources();
@@ -3913,13 +3932,14 @@ fn keep_under_cap(
 /// arm runs them against a dialog `SipDialog::new` has already partly
 /// initialized, and folding them in would change that order.
 fn apply_message_derived(dialog: &mut SipDialog, msg: &SipMessage, sdp: &SdpRead) {
-    track_sdp_read(&mut dialog.sdp_timeline, msg, sdp);
+    let (timeline, senders) = (&mut dialog.sdp_timeline, &mut dialog.sdp_senders);
+    track_sdp_read(timeline, senders, msg, sdp);
 
     if msg.is_request && msg.method.as_ref() == Some(&SipMethod::Refer) {
         if let Some(refer_to) = msg.header("Refer-To") {
             dialog.refer_to = Some(refer_to.to_string());
         }
-        track_transfer(&mut dialog.sdp_timeline, msg);
+        track_transfer_indexed(&mut dialog.sdp_timeline, &mut dialog.sdp_senders, msg);
     }
 
     if let Some(metadata) = crate::sip::siprec::metadata_of(msg) {
@@ -11291,6 +11311,53 @@ mod copy_tests {
             origin_bit(InputOrigin::Wire) | origin_bit(InputOrigin::Hep),
             "both sources"
         );
+        Ok(())
+    }
+
+    /// A dialog whose messages came from one source is not searched for
+    /// copies. The first message of another source is one all the same, with
+    /// however many before it, and so is what a third source adds.
+    #[test]
+    fn a_copy_is_found_behind_a_long_run_from_one_source() -> Result<(), TestError> {
+        let ringing = |i: usize, origin| {
+            let branch = format!("y{i}");
+            msg("SIP/2.0 180 Ringing", "1 INVITE", &branch, "", origin, 1)
+        };
+        for first in [W, None] {
+            let run: Result<Vec<_>, _> = (0..=COPY_LOOKBACK).map(|i| ringing(i, W)).collect();
+            let mut d = dialog(invite(first, 0)?, run?)?;
+            let stored = d.messages.len();
+            for origin in [H, Some(InputOrigin::Uprobe)] {
+                let copy = ringing(COPY_LOOKBACK, origin)?;
+                advance_dialog(&mut d, copy, DEFAULT_MAX_MESSAGES_PER_DIALOG);
+                assert_eq!(d.messages.len(), stored, "{first:?}, {origin:?}: a copy");
+            }
+            let again = ringing(COPY_LOOKBACK, W)?;
+            advance_dialog(&mut d, again, DEFAULT_MAX_MESSAGES_PER_DIALOG);
+            assert_eq!(
+                d.messages.len(),
+                stored + 1,
+                "{first:?}: the wire's second one is a retransmission"
+            );
+        }
+        Ok(())
+    }
+
+    /// Compaction drops messages, and a copy of one that stays is still one.
+    #[test]
+    fn a_copy_is_found_after_compaction() -> Result<(), TestError> {
+        let ringing = |i: usize, origin| {
+            let branch = format!("y{i}");
+            msg("SIP/2.0 180 Ringing", "1 INVITE", &branch, "", origin, 1)
+        };
+        let run: Result<Vec<_>, _> = (0..COPY_LOOKBACK).map(|i| ringing(i, W)).collect();
+        let mut d = dialog(invite(None, 0)?, run?)?;
+        let now = d.latest_message_at + chrono::TimeDelta::days(400);
+        assert!(compact_dialog(&mut d, now) > 0, "the fixture compacts");
+        let stored = d.messages.len();
+        let copy = ringing(COPY_LOOKBACK - 1, H)?;
+        advance_dialog(&mut d, copy, DEFAULT_MAX_MESSAGES_PER_DIALOG);
+        assert_eq!(d.messages.len(), stored, "a copy of the newest message");
         Ok(())
     }
 

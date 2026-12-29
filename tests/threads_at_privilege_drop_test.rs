@@ -70,13 +70,15 @@ const AT_THE_DROP: [&str; 5] = [
 /// and the relay snapshot's fan-out of `--relay-holdings`), or they are
 /// joined before the capture starts (the archive password command's reader,
 /// the relay snapshot's fan-out).
-const AFTER_OR_WITHOUT_A_DROP: [&str; 27] = [
+const AFTER_OR_WITHOUT_A_DROP: [&str; 28] = [
     "src/app/fleet.rs",
     "src/app/fleet_asks.rs",
     "src/app/fleet_center.rs",
     "src/app/fleet_member.rs",
     "src/app/relay_poller.rs",
     "src/app/relay_reconciler.rs",
+    // The second read starts when the first is over, or on a key or a tool call.
+    "src/app/save_calls.rs",
     "src/app/servers.rs",
     "src/app/tui_mode.rs",
     "src/app/vcon_enrich.rs",
@@ -393,7 +395,7 @@ mod before_the_launch {
         // anything reads the command line, as clap's argument errors are.
         ("cli::given::refusal(&argv)", &["argument error"]),
         (
-            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),",
+            "Subcommand::Fleet => run_fleet_command(args),\nSubcommand::Cert => run_cert_command(args),\nSubcommand::Completions => bootstrap::run_completions_command(args),",
             &[
                 "g729 install",
                 "g729 internal-fetch",
@@ -410,6 +412,7 @@ mod before_the_launch {
                 "fleet calls",
                 "fleet dialogs",
                 "cert create",
+                "completions",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:

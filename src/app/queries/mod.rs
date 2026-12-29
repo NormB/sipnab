@@ -182,8 +182,47 @@ pub fn write_answer<T: Serialize>(
 /// Report that this run tracked no dialog with `call_id`, the message
 /// `--call-report` gives, on stderr so it survives `SIPNAB_LOG=off`. A query
 /// about one named call that cannot find it fails the run.
-pub fn call_not_found(call_id: &str) {
-    stderr_line!("Call-ID '{call_id}' not found in tracked dialogs");
+pub fn call_not_found(call_id: &str, dialogs: &DialogStore) {
+    let similar = similar_call_ids(call_id, dialogs);
+    stderr_line!("Call-ID '{call_id}' not found in tracked dialogs.{similar}");
+}
+
+/// The Call-IDs an operator who typed `wanted` may have meant, as a sentence
+/// after a space, or nothing when none is near: at most three that hold the
+/// text, or are held by it, or differ from it in one or two characters.
+pub fn similar_call_ids(wanted: &str, dialogs: &DialogStore) -> String {
+    /// How many to name.
+    const MOST: usize = 3;
+    /// A shorter text is within two characters of too much.
+    const LEAST_FOR_A_TYPO: usize = 6;
+    let wanted = wanted.trim().to_ascii_lowercase();
+    if wanted.is_empty() {
+        return String::new();
+    }
+    let mut near: Vec<(usize, &str)> = dialogs
+        .iter()
+        .filter_map(|dialog| {
+            let id = dialog.call_id.to_ascii_lowercase();
+            let distance = if id.contains(&wanted) || (!id.is_empty() && wanted.contains(&id)) {
+                0
+            } else if wanted.len() < LEAST_FOR_A_TYPO || id.len().abs_diff(wanted.len()) > 2 {
+                return None;
+            } else {
+                crate::sip::dsl::edit_distance(&wanted, &id)
+            };
+            (distance <= 2).then_some((distance, dialog.call_id.as_str()))
+        })
+        .collect();
+    near.sort_unstable();
+    let near: Vec<String> = near
+        .iter()
+        .take(MOST)
+        .map(|(_, id)| format!("'{id}'"))
+        .collect();
+    if near.is_empty() {
+        return String::new();
+    }
+    format!(" Similar Call-IDs in this run: {}", near.join(", "))
 }
 
 /// The exit status a query gate (`--expect`) asked for, `0` when none did.

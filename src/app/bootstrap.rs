@@ -699,6 +699,9 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
     refuse_cores_without_their_outputs(cli, config);
     warn_degraded_run_shape(cli, config);
     warn_settings_with_no_effect(cli, config);
+    if let Some(why) = output_holds_every_call_notice(cli, config) {
+        stderr_line!("{why}");
+    }
     warn_vcon_rules(&vcon_rules);
     if let Some(real) = unredacted_outputs(cli) {
         stderr_line!(
@@ -1288,6 +1291,11 @@ fn plan_file_source(cli: &Cli, config: &Config) -> Result<(CaptureSource, NamedS
             .check(std::path::Path::new(out), "-O/--output", split_active)
             .map_err(PlanError::arg)?;
     }
+    if let Some(ref out) = cli.capture_args.save_calls {
+        protected
+            .check(out, "--save-calls", false)
+            .map_err(PlanError::arg)?;
+    }
     // `--vcon-out` writes a file, so it reaches the same mistake by the
     // same route. A container written over the capture it describes
     // destroys the evidence the container is a summary of, and the run
@@ -1403,11 +1411,14 @@ fn warn_decrypted_outputs(
 }
 
 /// The outputs that write captured data from the `-I` set, each with the flag
-/// that names it: `-O/--output` and `--vcon-out`. Pure.
+/// that names it: `-O/--output`, `--save-calls` and `--vcon-out`. Pure.
 fn decrypted_output_targets(cli: &Cli) -> Vec<(&'static str, &std::path::Path)> {
     let mut targets = Vec::new();
     if let Some(ref out) = cli.capture_args.output {
         targets.push(("-O/--output", std::path::Path::new(out.as_str())));
+    }
+    if let Some(ref out) = cli.capture_args.save_calls {
+        targets.push(("--save-calls", out.as_path()));
     }
     if let Some(ref out) = cli.output_args.vcon_out {
         targets.push(("--vcon-out", out.as_path()));
@@ -2101,6 +2112,7 @@ fn cores_unsupported_flags(cli: &Cli, config: &Config) -> Vec<&'static str> {
         (out.text_dump, "--text-dump"),
         (out.fail2ban, "--fail2ban"),
         (cli.capture_args.output.is_some(), "-O/--output"),
+        (cli.capture_args.save_calls.is_some(), "--save-calls"),
         (out.hexdump, "--hexdump"),
         (out.group_by.is_some(), "--group-by"),
         (out.wireshark, "--wireshark"),
@@ -2629,6 +2641,9 @@ pub struct Launched {
     /// first file read, and for `-I /pcaps` is a directory. Empty for live and
     /// HEP sources, which read no files (#48).
     pub input_files: Vec<std::path::PathBuf>,
+    /// The same files, to be read once more when whole calls are saved.
+    /// `None` for a live or HEP source.
+    pub second_read: Option<capture::file::SecondRead>,
     /// The scanner-kill worker process, started in the privileged window when
     /// this run answers scanners (a live source, batch mode, and
     /// `--kill-scanner`, `[security] kill_scanner` or `-K`). It holds every
@@ -4009,13 +4024,28 @@ pub fn launch(
     {
         crate::capture::pcapng_meta::read_opened_before_use(&input_files, files);
     }
+    #[cfg(feature = "tui")]
+    let saves_from_tui = matches!(mode, RunMode::Tui);
+    #[cfg(not(feature = "tui"))]
+    let saves_from_tui = false;
     let capture_config = &CaptureConfig {
         open_set_up_front: handed.is_some(),
         handed_set: handed.map_or_else(
             capture::file::HandedSet::default,
             capture::file::HandedSet::new,
         ),
+        // A save of whole calls reads the set again, however late it comes.
+        keep_set_open: capture_config.keep_set_open
+            || saves_from_tui
+            || (cli.mcp_args.mcp && cli.mcp_args.mcp_allow_export),
         ..capture_config.clone()
+    };
+    let second_read = match &source {
+        CaptureSource::File { paths } => Some(capture::file::SecondRead::new(
+            paths.clone(),
+            capture_config.clone(),
+        )),
+        _ => None,
     };
 
     // The input files whose pcapng metadata, the TLS secrets embedded in it
@@ -4044,6 +4074,7 @@ pub fn launch(
         handle: capture.handle,
         rx: capture.rx,
         input_files,
+        second_read,
         kill_worker: confined.kill_worker,
         #[cfg(feature = "tls")]
         keylog_source: confined.keylog_source,
@@ -4898,7 +4929,12 @@ pub(crate) fn report_uncompiled(out: &mut dyn std::io::Write, message: &str) -> 
 fn unwritable_output_refusal(cli: &Cli) -> Result<(), PlanError> {
     use crate::capture::writer::{OutputKind, check_output_creatable, describe_output_error};
     let o = &cli.output_args;
-    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 4] = [
+    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 5] = [
+        (
+            cli.capture_args.save_calls.clone(),
+            OutputKind::File,
+            "Failed to create output file",
+        ),
         (
             cli.capture_args
                 .output
@@ -5953,14 +5989,7 @@ pub fn run_startup_commands(cli: &Cli) -> Option<i32> {
     // --completions <shell>: print a completion script and exit. Needs no
     // config, capture, or privileges.
     if let Some(shell) = cli.config_args.completions {
-        use clap::CommandFactory;
-        let mut cmd = crate::cli::Cli::command();
-        // Into a buffer first: `generate` panics when its writer fails, and
-        // the buffer goes out through the checked standard output.
-        let mut script = Vec::new();
-        clap_complete::generate(shell, &mut cmd, "sipnab", &mut script);
-        let script = String::from_utf8_lossy(&script);
-        return Some(i32::from(!super::batch::write_stdout(&script)));
+        return Some(print_completions(shell));
     }
 
     // --print-yang-module: the module the RFC 7951 export validates against.
@@ -8252,6 +8281,41 @@ fn warn_live_rtp(rules: &[crate::app::batch::VconRule], mode: &RunMode) {
     }
 }
 
+/// What a run that writes `-O` and chooses calls is told before it starts:
+/// the file holds every packet, whichever calls the run shows. `None` for
+/// every other run. Printed in the TUI too, whose log holds errors only.
+fn output_holds_every_call_notice(cli: &Cli, config: &Config) -> Option<String> {
+    let out = cli.capture_args.output.as_deref()?;
+    let (m, alias) = (&cli.matching_args, &cli.alias_args);
+    let mut chosen_by: Vec<&str> = [
+        (m.filter.is_some(), "--filter"),
+        (
+            m.filter.is_none() && config.filter.expression.is_some(),
+            "[filter] expression",
+        ),
+        (alias.problems, "--problems"),
+        (alias.slow_setup, "--slow-setup"),
+        (alias.short_calls, "--short-calls"),
+        (alias.one_way, "--one-way"),
+        (alias.nat_issues, "--nat-issues"),
+        (m.since.is_some(), "--since"),
+        (m.until.is_some(), "--until"),
+        (cli.output_args.call_report.is_some(), "--call-report"),
+    ]
+    .into_iter()
+    .filter_map(|(given, name)| given.then_some(name))
+    .collect();
+    chosen_by.extend(cli.message_match_flags());
+    (!chosen_by.is_empty()).then(|| {
+        format!(
+            "-O writes every packet of the capture to '{out}', the calls that {} leaves out \
+             included. To write only the chosen calls, read a capture file with -I and give \
+             --save-calls <FILE>.",
+            chosen_by.join(", ")
+        )
+    })
+}
+
 /// Log, once at startup, each setting this run accepts and does nothing
 /// with: a config-file key for a HEP side the run does not start, and a
 /// deprecated flag.
@@ -8287,6 +8351,7 @@ fn unredacted_outputs(cli: &Cli) -> Option<String> {
         ("--api", cli.listener_args.api.is_some()),
         ("--mcp", cli.mcp_args.mcp),
         ("--output", cli.capture_args.output.is_some()),
+        ("--save-calls", cli.capture_args.save_calls.is_some()),
         ("--call-report", o.call_report.is_some()),
         ("--evidence-out", security.evidence_out.is_some()),
         ("--on-dialog-exec", cli.exec_args.on_dialog_exec.is_some()),
@@ -8443,15 +8508,71 @@ fn resolved_filter_text(expr: &str, cli: &Cli, config: &Config) -> Result<String
 /// (#841), so the operator sees and edits what they typed rather than its
 /// expansion.
 ///
+/// A diagnostic flag such as `--problems` stands there as the reference to
+/// its alias (`@problems`), and narrows as [`filter_expr_from_sources`] lets
+/// it: any of the flags given, and `--filter`, but not `[filter] expression`.
+///
 /// # Returns
 ///
-/// `None` when the run has neither.
+/// `None` when the run has none of them.
 #[cfg(feature = "tui")]
-pub(crate) fn typed_filter_text<'a>(cli: &'a Cli, config: &'a Config) -> Option<&'a str> {
-    cli.matching_args
-        .filter
-        .as_deref()
-        .or(config.filter.expression.as_deref())
+pub(crate) fn typed_filter_text(cli: &Cli, config: &Config) -> Option<String> {
+    let explicit = cli.matching_args.filter.as_deref();
+    let flags: Vec<String> = diagnostic_flags(cli)
+        .into_iter()
+        .filter(|(given, _)| *given)
+        .map(|(_, alias)| format!("@{alias}"))
+        .collect();
+    if flags.is_empty() {
+        return explicit
+            .or(config.filter.expression.as_deref())
+            .map(str::to_owned);
+    }
+    let flags = flags.join(" OR ");
+    Some(match explicit {
+        None => flags,
+        Some(expr) => {
+            // An alias is a whole input by its bare name and a term by `@`.
+            let is_alias =
+                crate::sip::dsl::expand_alias(expr.trim(), &cli.alias_thresholds(config)).is_some();
+            let at = if is_alias { "@" } else { "" };
+            format!("({flags}) AND ({at}{})", expr.trim())
+        }
+    })
+}
+
+/// Print the completion script of `shell` on stdout. Returns the exit code.
+fn print_completions(shell: clap_complete::Shell) -> i32 {
+    use clap::CommandFactory as _;
+    let mut cmd = Cli::command();
+    // Into a buffer first: `generate` panics when its writer fails, and the
+    // buffer goes out through the checked standard output.
+    let mut script = Vec::new();
+    clap_complete::generate(shell, &mut cmd, "sipnab", &mut script);
+    let script = String::from_utf8_lossy(&script);
+    i32::from(!super::batch::write_stdout(&script))
+}
+
+/// `sipnab completions ...`, with `args` the words after its name. Returns
+/// the exit code.
+pub fn run_completions_command(args: Vec<std::ffi::OsString>) -> i32 {
+    use clap::Parser as _;
+    let args = std::iter::once(std::ffi::OsString::from("sipnab completions")).chain(args);
+    match crate::cli::completions_args::CompletionsCli::try_parse_from(args) {
+        Ok(cli) => print_completions(cli.shell),
+        Err(e) => crate::output::stdout::clap_exit_code(&crate::cli::given::without_value(e)),
+    }
+}
+
+/// The diagnostic flags, each with the alias it is another name for.
+fn diagnostic_flags(cli: &Cli) -> [(bool, &'static str); 5] {
+    [
+        (cli.alias_args.problems, "problems"),
+        (cli.alias_args.slow_setup, "slow-setup"),
+        (cli.alias_args.short_calls, "short-calls"),
+        (cli.alias_args.one_way, "one-way"),
+        (cli.alias_args.nat_issues, "nat-issues"),
+    ]
 }
 
 /// Build a `FilterExpr` from CLI `--filter` flag, diagnostic aliases, or
@@ -8490,13 +8611,7 @@ fn filter_expr_from_sources(cli: &Cli, config: &Config) -> Result<Option<FilterE
     // 1681, and `--slow-setup` measured `setup_time` where the alias measures
     // `pdd`. Two spellings of one flag cannot disagree if there is only one.
     let mut parts: Vec<String> = Vec::new();
-    for (enabled, alias) in [
-        (cli.alias_args.problems, "problems"),
-        (cli.alias_args.slow_setup, "slow-setup"),
-        (cli.alias_args.short_calls, "short-calls"),
-        (cli.alias_args.one_way, "one-way"),
-        (cli.alias_args.nat_issues, "nat-issues"),
-    ] {
+    for (enabled, alias) in diagnostic_flags(cli) {
         if enabled && let Some(expansion) = crate::sip::dsl::expand_alias(alias, &thresholds) {
             parts.push(expansion);
         }
@@ -8691,6 +8806,8 @@ fn build_capture_config(cli: &Cli, config: &Config) -> Result<CaptureConfig, Pla
         open_set_up_front: false,
         // Filled by `launch` once it has judged the set.
         handed_set: capture::file::HandedSet::default(),
+        // `--save-calls` reads the set a second time once the calls are known.
+        keep_set_open: cli.capture_args.save_calls.is_some(),
     })
 }
 
@@ -11127,7 +11244,7 @@ mod tests {
         let mut config = Config::default();
         config.filter.expression = Some("@sales".to_string());
         assert_eq!(
-            typed_filter_text(&cli, &config),
+            typed_filter_text(&cli, &config).as_deref(),
             Some("msg_count > 5"),
             "--filter wins over [filter] expression"
         );
@@ -11142,10 +11259,42 @@ mod tests {
         let mut config = Config::default();
         config.filter.expression = Some("@sales".to_string());
         assert_eq!(
-            typed_filter_text(&base_cli(), &config),
+            typed_filter_text(&base_cli(), &config).as_deref(),
             Some("@sales"),
             "the config text, unexpanded"
         );
+        Ok(())
+    }
+
+    /// `--problems` without `-N` used to open the TUI on every call and say
+    /// nothing. The Expression field now holds the flag's alias, and what it
+    /// holds selects what the same flags select with `-N`.
+    #[cfg(feature = "tui")]
+    #[test]
+    fn typed_filter_text_carries_the_diagnostic_flags() -> Result<(), TestError> {
+        for (args, want) in [
+            (&["--problems"][..], "@problems"),
+            (&["--problems", "--one-way"][..], "@problems OR @one-way"),
+            (
+                &["--one-way", "--filter", "method == 'INVITE'"][..],
+                "(@one-way) AND (method == 'INVITE')",
+            ),
+            (
+                &["--one-way", "--filter", "short-calls"][..],
+                "(@one-way) AND (@short-calls)",
+            ),
+        ] {
+            let mut line = vec!["sipnab"];
+            line.extend(args);
+            let cli = Cli::parse_from_args(line);
+            let mut config = Config::default();
+            config.filter.expression = Some("method == 'BYE'".to_string());
+            let text = typed_filter_text(&cli, &config).ok_or("the flags give a filter")?;
+            assert_eq!(text, want, "the filter of {args:?}");
+            let resolved = resolved_filter_text(&text, &cli, &config)
+                .map_err(|e| format!("{text}: {}", e.message))?;
+            FilterExpr::parse(&resolved).map_err(|e| format!("{resolved}: {e}"))?;
+        }
         Ok(())
     }
 
@@ -11154,7 +11303,7 @@ mod tests {
     #[test]
     fn typed_filter_text_is_none_without_either() -> Result<(), TestError> {
         assert_eq!(
-            typed_filter_text(&base_cli(), &Config::default()),
+            typed_filter_text(&base_cli(), &Config::default()).as_deref(),
             None,
             "no --filter and no [filter] expression"
         );

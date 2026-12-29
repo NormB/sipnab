@@ -22,7 +22,7 @@ the other bundles and finds any tool by name.
 | [`decode_evidence`](#decode_evidence) | `frame_ref`, `field?` | Decodes the frame one pointer names: link type, addressing, and each SIP header's byte range inside the message and the frame |
 | [`build_evidence_package`](#build_evidence_package) | `call_ids`, `filename` | **Write.** One directory of escalation artifacts in `--mcp-file-root`: pcapng, ladder and RTP stats per call, manifest, and the rebuilt-frames README |
 | [`save_findings`](#save_findings) | `summary`, `call_id?`, `detail?` | **Write.** Records the agent's conclusion to sipnab's log. Needs `--mcp-allow-save-findings`; no tool reads it back |
-| [`export_capture`](#export_capture) | `filename` | Writes held SIP signaling to a pcap in `--mcp-file-root` (re-synthesized frames, no RTP) |
+| [`export_capture`](#export_capture) | `filename`, `audio` | Writes held SIP signaling to a pcap in `--mcp-file-root` (re-synthesized frames, no RTP). With `audio`, each call's own packets, RTP included |
 | [`open_capture`](#open_capture) | `filename` | **Destructive.** Replaces every dialog and stream with another capture from `--mcp-file-root`. Needs `--mcp-allow-open-capture`; loads in the background |
 
 
@@ -987,20 +987,32 @@ the process.
 > around each message. The SIP layer is faithful. Everything under it is
 > reconstructed from the addresses and ports sipnab recorded.
 >
-> The file holds **no RTP, no RTCP and no non-SIP traffic**, and writes a
+> Without `audio`, the file holds **no RTP, no RTCP and no non-SIP traffic**, and writes a
 > SIP-over-TCP message as UDP. Exporting
 > [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), which holds 852 packets, writes 10.
 >
-> Nothing inside the file says that the frames were rebuilt. When you forward
-> it, say so. [`build_evidence_package`](#build_evidence_package) includes a
-> README that does.
+> A classic pcap has no place to say that the frames were rebuilt. When you
+> forward it, say so. A file name that ends in `.pcapng` gives a PCAP-NG file,
+> and its comment says so. [`build_evidence_package`](#build_evidence_package)
+> includes a README that does.
 
 **Parameters:** `filename` (string, required) — a bare filename inside
 `--mcp-file-root`. A path component of any kind fails with `'../escape.pcap' is
 not a bare filename. These tools take a name, not a path, and write only inside
 the configured --mcp-file-root.` sipnab does **not** require a `.pcap` extension and does
 not add one, so `notes.txt` writes a pcap under that name, which
-[`list_captures`](#list_captures) then never lists. No optional parameters.
+[`list_captures`](#list_captures) then never lists.
+
+`audio` (boolean, default `false`, from 0.6.4 on) — `true` copies each call's own packets out of the
+capture file: SIP, RTP and RTCP, as pcapng under any file name. sipnab reads
+the file once more for it. On a live capture it refuses with `no_data`: sipnab
+keeps no RTP packets of a live capture. The answer then has eight more counts:
+
+- `rebuilt_messages`: messages that did not travel alone in one UDP packet, written as one.
+- `rtp_packets`, and among them `telephone_event_packets`; `rtcp_packets`.
+- `shared_rtcp_packets`: RTCP that also reports on a stream of no saved call, so it is not in the file.
+- `rtp_packets_not_found`: RTP of the calls that the second read did not find.
+- `unlinked_streams` and `unlinked_rtp_packets`: RTP that belongs to no call, so it is not in the file.
 
 Returns `path` (the resolved absolute path, so you learn where the bytes went),
 `messages`, `bytes` and `schema_version`. The file gets the mode the `umask` of

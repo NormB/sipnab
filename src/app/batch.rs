@@ -373,6 +373,8 @@ pub struct BatchProcessing {
     /// makes not the first file read, and which for `-I /pcaps` is a directory
     /// (#48).
     pub input_files: Vec<PathBuf>,
+    /// The same files, to be read once more when whole calls are saved.
+    pub second_read: Option<capture::file::SecondRead>,
     /// What the relay said it was holding when sipnab started (RE4); empty
     /// unless `--rtpengine-control` was given on a live run.
     ///
@@ -3237,6 +3239,8 @@ pub struct BatchRunner {
     /// Kept because several late-stage features need the SET and `cli` can only
     /// give the first `-I` argument (#48).
     input_files: Vec<PathBuf>,
+    /// The same files, for `--save-calls` to read once more.
+    second_read: Option<capture::file::SecondRead>,
     /// Write pcapng (with DSB/NRB blocks) instead of classic pcap.
     use_pcapng: bool,
     /// What payload variant `-O` records (decrypted / encrypted+DSB / raw).
@@ -3675,11 +3679,13 @@ fn server_selection(
     cli: &Cli,
     config: &Config,
     evidence_ring: Option<Arc<RwLock<crate::capture::evidence_ring::EvidenceRing>>>,
+    second_read: capture::file::SharedSecondRead,
     actions: &crate::security::actions::Actions,
     engines: &DetectionEngines,
 ) -> crate::app::servers::Selection {
     crate::app::servers::Selection {
         evidence_ring,
+        second_read,
         mcp_tools: cli.mcp_tool_selection(config).unwrap_or_default(),
         mcp_output_schemas: cli.mcp_output_schemas(config),
         api_allowed_hosts: cli.api_allowed_hosts(config),
@@ -4116,6 +4122,7 @@ impl BatchRunner {
         #[cfg(feature = "tls")]
         let preopened_keylog = batch.keylog_source;
         let input_files = batch.input_files;
+        let second_read = batch.second_read;
         let filter_expr = batch.filter_expr;
         let vcon_rules = batch.vcon_rules;
         // `auto` color is decided here, once, rather than by an `isatty`
@@ -4225,7 +4232,14 @@ impl BatchRunner {
             &dialog_store,
             &stream_store,
             Some(&engines.alerts),
-            server_selection(&cli, config, evidence_ring.clone(), &actions, &engines),
+            server_selection(
+                &cli,
+                config,
+                evidence_ring.clone(),
+                Arc::new(parking_lot::Mutex::new(second_read.clone())),
+                &actions,
+                &engines,
+            ),
             // Captured above, before the reconciler moved to its own thread.
             // `None` here is what makes `query_relay` (and GET /v1/relay/...)
             // refuse: on a file-backed run no permit exists to capture.
@@ -4257,6 +4271,7 @@ impl BatchRunner {
             event_exec,
             writer,
             input_files,
+            second_read,
             use_pcapng,
             export_mode,
             #[cfg(feature = "hep")]
@@ -4411,6 +4426,9 @@ impl BatchRunner {
         }
 
         self.report_hep_exports(&capture_meter);
+
+        // 21a. --save-calls: which calls the filter chose is known only now.
+        self.save_chosen_calls();
 
         // 21b. --relay-compare <CALL-ID>: the relay's own per-call RTP count
         //      beside what sipnab measured (ST7 / C4). Here, not at startup,
@@ -5377,6 +5395,56 @@ impl BatchRunner {
             vcon_end,
         ) {
             crate::capture::archive::release_run_and_exit(1);
+        }
+    }
+
+    /// `--save-calls`: read the capture once more and write the packets of
+    /// the calls the filter chose. Exits the process (code 1) when the file
+    /// could not be written whole.
+    fn save_chosen_calls(&self) {
+        // `Cli::validate` refuses the flag without `-I`.
+        let (Some(out), Some(source)) = (
+            self.cli.capture_args.save_calls.as_deref(),
+            self.second_read.as_ref(),
+        ) else {
+            return;
+        };
+        let gate = self.servers.as_ref().map(|s| s.persistence_gate.as_ref());
+        if !crate::output::persistence::permits(gate) {
+            stderr_line!(
+                "--save-calls wrote no file: {}",
+                crate::output::persistence::WITHHELD
+            );
+            return;
+        }
+        let dialogs = self.dialog_store.read();
+        let streams = self.stream_store.read();
+        let chosen =
+            crate::sip::dsl::select_dialogs(self.filter_expr.as_ref(), &dialogs, &streams).dialogs;
+        let saved = crate::app::save_calls::save(
+            &crate::app::save_calls::Target {
+                path: out,
+                via: "--save-calls",
+                create: crate::new_file::CreateMode::Replace,
+                notes: None,
+            },
+            source,
+            &chosen,
+            &streams,
+        );
+        match saved {
+            Ok(saved) => {
+                if !self.cli.mode_args.quiet {
+                    stderr_line!("{saved}");
+                }
+                if let Some(gap) = saved.gap() {
+                    stderr_line!("--save-calls: {gap}");
+                }
+            }
+            Err(e) => {
+                stderr_line!("--save-calls: {e:#}");
+                crate::capture::archive::release_run_and_exit(1);
+            }
         }
     }
 
@@ -7801,6 +7869,7 @@ pub fn generate_reports(
 
     let reports = EndOfRunReports {
         cli,
+        config,
         read,
         filter,
         #[cfg(feature = "plugins")]
@@ -8003,6 +8072,8 @@ fn call_report_format(cli: &Cli) -> ReportFormat {
 struct EndOfRunReports<'a> {
     /// Which reports were asked for, and in what form.
     cli: &'a Cli,
+    /// The configuration, for the limits a finding is judged by.
+    config: &'a Config,
     /// The final stores and the frame count behind them.
     read: CaptureRead<'a>,
     /// The compiled `--filter` expression, or `None` for no filter.
@@ -8156,6 +8227,7 @@ impl EndOfRunReports<'_> {
             self.read.streams,
             self.filter,
             self.read.frames_read,
+            self.cli.alias_thresholds(self.config),
         );
         (!args.analyze
             || write_text(&output::print_analysis_report_as(
@@ -8173,9 +8245,7 @@ impl EndOfRunReports<'_> {
         };
         let stream_store = self.read.streams;
         let Some(dialog) = self.read.dialogs.get(call_id) else {
-            // eprintln (not tracing) so the failure is visible even with
-            // logging off — it decides the process exit code.
-            stderr_line!("Call-ID '{call_id}' not found in tracked dialogs");
+            crate::app::queries::call_not_found(call_id, self.read.dialogs);
             return false;
         };
         let dialog_streams: Vec<&crate::rtp::stream::RtpStream> =
@@ -11529,9 +11599,17 @@ fn export_vcon(
         return true;
     };
     let Some(dialog) = dialog_store.get(call_id) else {
+        // A file name here is what `-O` and `--vcon-out` take.
+        let hint = if call_id.ends_with(".json") || call_id.ends_with(".vcon") {
+            " To write the container to a file, name the call with --export-vcon <CALL-ID> \
+             and the file with --vcon-out <FILE>."
+                .to_string()
+        } else {
+            crate::app::queries::similar_call_ids(call_id, dialog_store)
+        };
         stderr_line!(
             "Call-ID '{call_id}' not found in tracked dialogs, so there is no \
-             dialog to export. --report lists the Call-IDs this run holds."
+             dialog to export. --report lists the Call-IDs this run holds.{hint}"
         );
         return false;
     };
@@ -20776,6 +20854,7 @@ mod tests {
             cli,
             config,
             None,
+            Default::default(),
             &crate::security::actions::Actions::default(),
             &unarmed_engines(),
         )

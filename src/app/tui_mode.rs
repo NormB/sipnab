@@ -708,6 +708,8 @@ pub fn run_tui_mode(
         crate::capture::archive::release_run_and_exit(2);
     });
 
+    // `O` in the TUI changes the capture for the MCP server beside it too.
+    let second_read = Arc::new(parking_lot::Mutex::new(launched.second_read));
     // Before the packet thread, which is handed the servers'
     // `source_exhausted` flag to flip when the input is read to the end.
     let servers = start_tui_servers(
@@ -720,6 +722,7 @@ pub fn run_tui_mode(
             scanner_response: sec_scanner_response,
         },
         &actions,
+        Arc::clone(&second_read),
         capture_meter,
     );
     let source_exhausted = servers.as_ref().and_then(|h| h.source_exhausted.clone());
@@ -849,6 +852,7 @@ pub fn run_tui_mode(
             // A capture opened inside the session is classified as the live
             // capture thread classifies, from the same function.
             capture_options: tui_pipeline_options(&cli, &config, no_rtp),
+            second_read,
             rescan_path: (cli.capture_args.input.len() == 1)
                 .then(|| std::path::PathBuf::from(&cli.capture_args.input[0])),
             // The source words the call list's `Y` puts in the command line
@@ -863,8 +867,7 @@ pub fn run_tui_mode(
             calls_only: cli.mode_args.calls_only,
             // --filter / [filter] expression: pre-filled in F7's Expression
             // field and applied (#841).
-            filter_expression: crate::app::bootstrap::typed_filter_text(&cli, &config)
-                .map(str::to_owned),
+            filter_expression: crate::app::bootstrap::typed_filter_text(&cli, &config),
             mouse_capture_off: tui_mouse_capture_off(&config),
             view_filter_detail: tui_view_filter_detail(&config),
             // `[display]` keys over the mode's defaults (CLI > key > mode).
@@ -1195,6 +1198,7 @@ fn start_tui_servers(
     (dialog_store, stream_store): (&Arc<RwLock<DialogStore>>, &Arc<RwLock<StreamStore>>),
     detections: TuiDetections<'_>,
     actions: &crate::security::actions::Actions,
+    second_read: crate::capture::file::SharedSecondRead,
     capture_meter: Option<crate::capture::channel::CaptureMeter>,
 ) -> Option<crate::app::servers::ServerHandles> {
     crate::app::servers::start_servers(
@@ -1208,6 +1212,7 @@ fn start_tui_servers(
             // every live pointer answer "nothing retained" where "no ring" is
             // the truth.
             evidence_ring: None,
+            second_read,
             mcp_tools: cli.mcp_tool_selection(config).unwrap_or_default(),
             mcp_output_schemas: cli.mcp_output_schemas(config),
             api_allowed_hosts: cli.api_allowed_hosts(config),

@@ -489,3 +489,32 @@ fn a_filtered_analysis_names_the_filter_and_an_unfiltered_one_does_not() -> Resu
     );
     Ok(())
 }
+
+/// Heavy loss is a finding, at the limit `--problems` uses: a call that one
+/// selects, the other names. `--analyze` said nothing of a stream at 64 % loss.
+#[test]
+fn heavy_loss_is_a_finding_at_the_limit_of_problems() -> Result<(), TestError> {
+    let lossy = fixture("pcap-samples", "Asterisk_ZFONE_XLITE.pcap");
+    let text = analyze(&lossy, &[])?;
+    assert!(
+        text.contains("[MAJOR] Heavy packet loss or jitter"),
+        "{text}"
+    );
+    assert!(text.contains("the worst: loss 64."), "{text}");
+    assert!(text.contains(", MOS 1."), "{text}");
+
+    let limits = [
+        "--loss-warn-pct",
+        "90",
+        "--loss-bad-pct",
+        "95",
+        "--jitter-bad-ms",
+        "5000",
+    ];
+    let text = analyze(&lossy, &limits)?;
+    assert!(
+        !text.contains("Heavy packet loss"),
+        "under the limit: {text}"
+    );
+    Ok(())
+}

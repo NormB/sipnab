@@ -3265,7 +3265,7 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-28.yang analysis.json
 ```
 
 It is the same analysis in a different encoding. The YANG section of

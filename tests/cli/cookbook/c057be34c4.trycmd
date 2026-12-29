@@ -1,0 +1,4 @@
+```
+$ sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --filter "from.user == 'sipp'" --save-calls c057be34c4/one-customer.pcapng --no-cli-print
+Saved 2 call(s) to 'c057be34c4/one-customer.pcapng': 10 SIP message(s), 839 RTP packet(s) (0 telephone-event), 0 RTCP packet(s)
+```

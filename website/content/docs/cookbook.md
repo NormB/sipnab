@@ -2212,7 +2212,7 @@ Save the whole call: highlight the call in the call list, or open its call
 flow, then press F2, cycle the format (Tab or Up/Down) to WAV and press Enter.
 
 A timestamped `.wav` lands at the path you choose.
-The Save dialog also exposes PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
+The Save dialog also exposes PCAP, PCAP-NG, PCAP+RTP (with the audio), TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
 WAV is the format you want for audio.
 
 Calls with more than two streams:
@@ -3340,17 +3340,28 @@ defaults, and nothing with `--duration-asymmetry-secs 5`.
 **Problem:** A vendor wants the packets, and the file is 4 GB of everyone's traffic.
 Sending all of it is both slow and a disclosure.
 
+Choose the calls with `--filter` and write them with `--save-calls`:
+
+```bash
+sipnab -I capture.pcap --filter "from.user == '1001'" --save-calls one-customer.pcapng --no-cli-print
+```
+
+- The file holds the SIP messages, the RTP and the RTCP of those calls, and no other packet.
+- sipnab reads the capture to its end first, because a filter can ask about the end of a call. Then it reads the capture once more and copies.
+- It says on stderr how many packets of each kind it wrote, and how many RTP streams belong to no call.
+- An RTCP packet that reports on another call too stays out, and stderr counts those.
+- A message sent over TCP or TLS, in fragments, or with another message in one UDP packet, becomes one UDP packet. Its interface in Wireshark is `rebuilt by sipnab`.
+- A TLS call that sipnab decrypted is in the file in clear.
+- Every other choice of calls works too, such as `--problems` or `--since`.
+
+Before 0.6.4, or for traffic that belongs to no call, `-O` is the way.
+
 **Only the BPF expression narrows `-O`.**
 
-- It writes each packet as it arrives, inside the capture loop.
-- That is before any dialog is complete enough to judge.
-- Nothing can tell whether a call matches `from.user == '1001'` until sipnab has seen and correlated its INVITE.
-- So `--filter` does not reach it.
-- A run with `-O` and a `--filter` that matches no dialog writes the same bytes as a run with no filter.
+- `-O` writes each packet as it arrives, before any call is complete enough to judge.
+- So `--filter` does not reach it, and sipnab says so on stderr.
 
-That matters here more than anywhere else on this page.
-The thing you are about to do is mail the result to somebody else.
-Narrow with the positional BPF expression. It runs in the kernel before sipnab sees a packet:
+Narrow with the positional BPF expression. It runs before sipnab decodes a packet:
 
 ```bash
 sipnab -N -I capture.pcap -O one-customer.pcap --no-cli-print "host 192.0.2.10"
@@ -3363,7 +3374,8 @@ sipnab -N -I capture.pcap -O one-customer.pcapng --pcapng --no-cli-print "host 1
 ```
 
 BPF is a network-level language. It selects by address, port and protocol, not by SIP user.
-The subset you need may be a SIP-level one. Then you have two honest options, and neither is `-O`.
+
+For a store of conversations rather than for Wireshark, export vCon containers.
 
 Export the dialogs as vCon containers. That export IS dialog-filtered:
 
@@ -4363,6 +4375,7 @@ sipnab --completions zsh
 
 - Accepted shells are `bash`, `elvish`, `fish`, `powershell` and `zsh`.
   - The script goes to stdout. So redirect it: `sipnab --completions bash > /etc/bash_completion.d/sipnab`.
+  - From 0.6.4 on, `sipnab completions bash` does the same.
 - sipnab generates the completions from the same flag definitions `--help` prints.
   - So they cannot drift from the binary that produced them.
 

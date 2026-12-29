@@ -51,6 +51,7 @@ const IGNORED: &[&[&str]] = &[
     &["--on-dialog-exec", "true"],
     &["--on-quality-exec", "true"],
     &["--wireshark"],
+    &["--save-calls", "/nonexistent/calls.pcapng"],
     &["--tshark-filter", "sip"],
     &["--recommend-block", "all"],
     &["--hep-send", "127.0.0.1:9"],

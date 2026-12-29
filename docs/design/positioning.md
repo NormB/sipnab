@@ -55,7 +55,7 @@ to leave the box and Homer never tried to avoid the database.
 | Conformance lint with RFC citations, triage, MOS diagnosis | — | ships |
 | Frame pointers with verifiable digests | `--show-frame` | ships |
 | Agent access | MCP | ships |
-| Bounded on-disk retention | `--split` rotates files and `--split-keep N` keeps the newest N ([`cli.rs:1195`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L1195)<!-- "/// Keep only the newest N split files" -->); **nothing indexes the set for search** | partial: a file ring buffer since 0.5.100 |
+| Bounded on-disk retention | `--split` rotates files and `--split-keep N` keeps the newest N ([`cli.rs:1223`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L1223)<!-- "/// Keep only the newest N split files" -->); **nothing indexes the set for search** | partial: a file ring buffer since 0.5.100 |
 
 The single most useful fact here: for OpenSIPS and Kamailio, **sipnab does not
 go on the production host at all** — the proxy's own HEP module points at a
@@ -71,10 +71,10 @@ travels over `--hep-send` as protocol type 5 (see the "Sender-side HEP" row in
 [section 2, "What already fits, verified"](#2-what-already-fits-verified)). The receiver-side half is
 open, and it is what decides whether the remote viewer shows a MOS at all.
 `--hep-send` never forwards RTP, and `StreamStore::process_rtcp`
-([`stream_store.rs:1633`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1633)<!-- "pub fn process_rtcp(" -->) files a report only
+([`stream_store.rs:1651`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1651)<!-- "pub fn process_rtcp(" -->) files a report only
 against a stream whose SSRC it has already seen from the media itself — a
 report for an unknown SSRC records nothing, which `rtcp_unknown_ssrc_is_noop`
-([`stream_store.rs:6948`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6948)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
+([`stream_store.rs:7044`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L7044)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
 viewer fed by HEP alone decodes every RTCP report and can show no quality figure
 for any of them. Received RTCP reaches the MOS delay term (`MosDelay::resolve`,
 [`quality.rs:633`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L633)<!-- "pub fn resolve(&self," -->) only when the same

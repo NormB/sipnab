@@ -223,6 +223,9 @@ pub enum FindingKind {
     IceRoleConflict,
     /// ICMP named an endpoint unreachable and the quote reached no dialog.
     IcmpUnreachableEndpoint,
+    /// An RTP stream lost more packets, or arrived with more jitter, than the
+    /// limits `--problems` uses.
+    DegradedAudio,
 
     // ── Minor: degradation, or an outcome to rule out ────────────────
     /// The dialog ended on a `4xx`, or on a `6xx` by which the callee declined.
@@ -253,7 +256,7 @@ impl FindingKind {
     /// [`Self::ordinal`] is an exhaustive `match`, a new variant does not
     /// compile until it has an arm there, and the assertion below this `impl`
     /// fails the build unless every entry here sits at its own ordinal.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::RebuiltFromVcon,
         Self::UndecodableFrames,
         Self::SipDiscardedByPortRange,
@@ -277,6 +280,7 @@ impl FindingKind {
         Self::TurnAllocationLapsed,
         Self::IceRoleConflict,
         Self::IcmpUnreachableEndpoint,
+        Self::DegradedAudio,
         Self::RequestFailure,
         Self::Abandoned,
         Self::PostDialDelay,
@@ -319,14 +323,15 @@ impl FindingKind {
             Self::TurnAllocationLapsed => 20,
             Self::IceRoleConflict => 21,
             Self::IcmpUnreachableEndpoint => 22,
-            Self::RequestFailure => 23,
-            Self::Abandoned => 24,
-            Self::PostDialDelay => 25,
-            Self::LateMedia => 26,
-            Self::CodecAsymmetry => 27,
-            Self::PtimeAsymmetry => 28,
-            Self::PayloadTypeAsymmetry => 29,
-            Self::DurationAsymmetry => 30,
+            Self::DegradedAudio => 23,
+            Self::RequestFailure => 24,
+            Self::Abandoned => 25,
+            Self::PostDialDelay => 26,
+            Self::LateMedia => 27,
+            Self::CodecAsymmetry => 28,
+            Self::PtimeAsymmetry => 29,
+            Self::PayloadTypeAsymmetry => 30,
+            Self::DurationAsymmetry => 31,
         }
     }
 
@@ -577,6 +582,16 @@ impl FindingKind {
                  Call-ID, or the dialog was never tracked, so the evidence appears against no \
                  call in this report. It is still a real router saying a real socket did not \
                  answer.",
+            ),
+            Self::DegradedAudio => m(
+                "degraded_audio",
+                Severity::Major,
+                "Heavy packet loss or jitter",
+                "call",
+                "At least one RTP stream of the call lost more packets, or arrived with more \
+                 jitter, than the limits --problems uses (--loss-bad-pct and --jitter-bad-ms). \
+                 The listener heard gaps or broken speech. The evidence names the worst stream \
+                 of the call.",
             ),
             Self::RequestFailure => m(
                 "request_failure",
@@ -1240,6 +1255,9 @@ impl RetentionCounts {
 /// facts a "no problems found" verdict is standing on.
 #[derive(Debug, Clone, Default)]
 pub struct CaptureFacts {
+    /// The limits a stream's loss and jitter are bad at: the ones the run's
+    /// `--problems` compares with, so the two never disagree about a call.
+    pub limits: crate::sip::dsl::AliasThresholds,
     /// Frames handed to the parser.
     pub frames_read: u64,
     /// Frames that produced nothing.
@@ -1287,7 +1305,8 @@ pub struct CaptureFacts {
 }
 
 impl CaptureFacts {
-    /// Read every fact off this process's stores.
+    /// Read every fact off this process's stores. The limits are the built-in
+    /// ones, which the blind spots do not read; [`analyze`] sets the run's.
     ///
     /// # Side effects
     ///
@@ -1299,6 +1318,7 @@ impl CaptureFacts {
         frames_read: u64,
     ) -> Self {
         Self {
+            limits: crate::sip::dsl::AliasThresholds::default(),
             frames_read,
             undecodable: crate::capture::undecodable_report(),
             portrange: crate::pipeline::portrange_skip_report(),
@@ -1332,6 +1352,8 @@ impl CaptureFacts {
 ///   selected dialogs are broken.
 /// * `frames_read` — frames handed to the parser, carried into the result as
 ///   the denominator every other number is read against.
+/// * `limits` — what the run's `--problems` compares with
+///   ([`CaptureFacts::limits`]).
 ///
 /// # Side effects
 ///
@@ -1343,8 +1365,12 @@ pub fn analyze(
     stream_store: &StreamStore,
     filter: Option<&FilterExpr>,
     frames_read: u64,
+    limits: crate::sip::dsl::AliasThresholds,
 ) -> CaptureAnalysis {
-    let facts = CaptureFacts::observed(dialog_store, stream_store, frames_read);
+    let facts = CaptureFacts {
+        limits,
+        ..CaptureFacts::observed(dialog_store, stream_store, frames_read)
+    };
     analyze_with(dialog_store, stream_store, filter, &facts)
 }
 
@@ -1376,6 +1402,7 @@ pub fn analyze_with(
     let selection = crate::sip::dsl::select_dialogs(filter, dialog_store, stream_store);
     let capture = CaptureMedia::of_store(stream_store);
     let thresholds = crate::rtp::diagnosis::AsymmetryThresholds::default();
+    let delay = crate::rtp::quality::MosDelay::from_capture(stream_store);
     let mut streams_examined = 0usize;
 
     for (dialog, dialog_streams) in &selection.dialogs {
@@ -1392,6 +1419,7 @@ pub fn analyze_with(
             &thresholds,
         );
         collect_media(&mut acc, dialog, dialog_streams, &diag);
+        collect_degraded_audio(&mut acc, dialog, dialog_streams, &facts.limits, &delay);
         collect_signaling(&mut acc, dialog, &cseqs);
     }
 
@@ -1569,6 +1597,46 @@ fn collect_media(
             )),
         );
     }
+}
+
+/// Record a dialog with a stream past the loss or the jitter limit of
+/// `--problems`: the same comparison its `rtp.loss` and `rtp.jitter` make.
+fn collect_degraded_audio(
+    acc: &mut Accumulator,
+    dialog: &SipDialog,
+    streams: &[&crate::rtp::stream::RtpStream],
+    limits: &crate::sip::dsl::AliasThresholds,
+    delay: &crate::rtp::quality::MosDelay<'_>,
+) {
+    let bad: Vec<_> = streams
+        .iter()
+        .filter(|s| s.loss_percent() > limits.loss_pct || s.jitter > limits.jitter_ms)
+        .collect();
+    let Some(worst) = bad.iter().max_by(|a, b| {
+        (a.loss_percent(), a.jitter)
+            .partial_cmp(&(b.loss_percent(), b.jitter))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) else {
+        return;
+    };
+    let mut note = format!(
+        "{} of {} stream(s); the worst: loss {:.1} %, jitter {:.1} ms",
+        bad.len(),
+        streams.len(),
+        worst.loss_percent(),
+        worst.jitter
+    );
+    if crate::rtp::quality::mos_is_grounded(worst.codec.as_deref()) {
+        note.push_str(&format!(", MOS {:.2}", delay.score(worst)));
+    }
+    acc.add(
+        FindingKind::DegradedAudio,
+        Evidence::for_dialog(dialog)
+            .endpoint(format!("RTP {} -> {}", worst.key.src, worst.key.dst))
+            .count(CountLabel::Streams, streams.len() as u64)
+            .count(CountLabel::RtpPackets, worst.packet_count)
+            .note(note),
+    );
 }
 
 /// Fold one dialog's signaling diagnosis into the accumulator. `cseqs` is
@@ -2401,6 +2469,7 @@ mod tests {
             FindingKind::TurnAllocationLapsed,
             FindingKind::IceRoleConflict,
             FindingKind::IcmpUnreachableEndpoint,
+            FindingKind::DegradedAudio,
             FindingKind::RequestFailure,
             FindingKind::Abandoned,
             FindingKind::PostDialDelay,
@@ -4345,7 +4414,7 @@ mod tests {
         for msg in invite_answered("answered@example.invalid", "200 OK")? {
             dialogs.process_message(msg);
         }
-        let analysis = analyze(&dialogs, &streams, None, 42);
+        let analysis = analyze(&dialogs, &streams, None, 42, Default::default());
         assert_eq!(analysis.frames_read, 42);
         assert_eq!(analysis.dialogs_examined, 1);
         assert_eq!(analysis.streams_examined, 0);

@@ -791,6 +791,7 @@ In the Save dialog, `Tab` cycles the format:
 
 - PCAP,
 - PCAP-NG,
+- PCAP+RTP (PCAP-NG with the audio of the calls),
 - TXT,
 - JSON,
 - NDJSON,
@@ -805,6 +806,9 @@ In the Save dialog, `Tab` cycles the format:
 
 `Enter` writes the file. `Shift+Tab` or `Up` / `Down` cycle the same list. With
 nothing selected, it saves everything.
+
+From a shell, `--save-calls` writes the calls of a filter with their audio:
+[Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 

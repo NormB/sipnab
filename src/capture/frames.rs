@@ -49,16 +49,91 @@ pub(crate) enum Frames<'a> {
     },
     /// The fast arm. Maps the file and reads records in place; see
     /// [`crate::capture::mapped`] for what it costs and what it declines.
-    Mapped(Box<crate::capture::mapped::MappedPcap>),
+    Mapped(Box<ReadAhead>),
 }
 
-/// Read one record so a panic in the reader becomes an error for this file
+/// The records of a mapped file, read [`Self::RECORDS`] at a time, so that one
+/// containment scope serves them all.
+///
+/// A scope for each record is work on the one thread that reads the file for
+/// every worker. Only the mapped arm reads ahead: its file is complete, while
+/// libpcap may be reading a pipe, where a record read must not wait for the
+/// next.
+///
+/// A reader that stops early (`--count`, `--duration`, a shutdown) drops the
+/// records read ahead, at most one less than [`Self::RECORDS`].
+pub(crate) struct ReadAhead {
+    /// The mapped file, read up to the last record in `ready`.
+    file: crate::capture::mapped::MappedPcap,
+    /// Records read and not handed out yet, oldest first.
+    ready: std::collections::VecDeque<crate::capture::mapped::MappedFrame>,
+    /// What stopped the reading ahead. Reported after `ready`, where the
+    /// record it stands for would have come.
+    failed: Option<anyhow::Error>,
+}
+
+impl ReadAhead {
+    /// How many records one scope reads.
+    const RECORDS: usize = 64;
+
+    /// `file`, with nothing read yet.
+    fn new(file: crate::capture::mapped::MappedPcap) -> Box<Self> {
+        Box::new(Self {
+            file,
+            ready: std::collections::VecDeque::with_capacity(Self::RECORDS),
+            failed: None,
+        })
+    }
+
+    /// The next record, `Ok(None)` at end of file.
+    fn next_frame(&mut self) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
+        if self.ready.is_empty() && self.failed.is_none() {
+            self.failed = read_ahead(&mut self.ready, || self.file.next_frame()).err();
+        }
+        if let Some(frame) = self.ready.pop_front() {
+            return Ok(Some(frame));
+        }
+        if let Some(e) = self.failed.take() {
+            return Err(e);
+        }
+        // A file that ended mid-record stops the read AND says so, in
+        // libpcap's own words, because the fallback path reports it and an
+        // operator must not learn that a capture is complete from whichever
+        // reader happened to open it.
+        match self.file.truncation() {
+            Some((wanted, got)) => Err(anyhow::anyhow!(
+                "truncated dump file; tried to read {wanted} captured bytes, only got {got}"
+            )),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Fill `ready` from `read` inside one containment scope, until it holds
+/// [`ReadAhead::RECORDS`] or `read` has no more. When `read` panics, the
+/// records read before stay in `ready`.
+fn read_ahead(
+    ready: &mut std::collections::VecDeque<crate::capture::mapped::MappedFrame>,
+    mut read: impl FnMut() -> Option<crate::capture::mapped::MappedFrame>,
+) -> Result<(), anyhow::Error> {
+    contained_record(|| {
+        while ready.len() < ReadAhead::RECORDS {
+            let Some(frame) = read() else {
+                break;
+            };
+            ready.push_back(frame);
+        }
+        Ok(())
+    })
+}
+
+/// Read records so a panic in the reader becomes an error for this file
 /// instead of ending the process (PANIC-ABORT-HOSTILE-INPUT). `read` is passed
 /// in so a test can hand it one that panics: no real record is known to make
 /// either reader panic.
-fn contained_record(
-    read: impl FnOnce() -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error>,
-) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
+fn contained_record<T>(
+    read: impl FnOnce() -> Result<T, anyhow::Error>,
+) -> Result<T, anyhow::Error> {
     crate::capture::contained("capture record", read)
         .unwrap_or_else(|message| Err(anyhow::anyhow!("the record reader panicked: {message}")))
 }
@@ -108,7 +183,7 @@ impl<'a> Frames<'a> {
         may_map: bool,
     ) -> Self {
         match premapped {
-            Some(mapped) if may_map => Frames::Mapped(Box::new(mapped)),
+            Some(mapped) if may_map => Frames::Mapped(ReadAhead::new(mapped)),
             _ => Self::open(cap, path, may_map),
         }
     }
@@ -123,7 +198,7 @@ impl<'a> Frames<'a> {
         mapped: Option<crate::capture::mapped::MappedPcap>,
     ) -> Self {
         match mapped {
-            Some(mapped) => Frames::Mapped(Box::new(mapped)),
+            Some(mapped) => Frames::Mapped(ReadAhead::new(mapped)),
             None => {
                 let link_type = cap.get_datalink().0;
                 Frames::Libpcap {
@@ -146,7 +221,7 @@ impl<'a> Frames<'a> {
                     "Mapped '{}' for a copy-free read",
                     crate::capture::archive::source_name(path)
                 );
-                Some(Frames::Mapped(Box::new(m)))
+                Some(Frames::Mapped(ReadAhead::new(m)))
             }
             Ok(None) => {
                 tracing::debug!(
@@ -171,7 +246,7 @@ impl<'a> Frames<'a> {
     pub(crate) fn link_type(&self) -> i32 {
         match self {
             Frames::Libpcap { link_type, .. } => *link_type,
-            Frames::Mapped(m) => m.link_type(),
+            Frames::Mapped(m) => m.file.link_type(),
         }
     }
 
@@ -183,28 +258,9 @@ impl<'a> Frames<'a> {
     pub(crate) fn next(
         &mut self,
     ) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
-        contained_record(|| self.next_record())
-    }
-
-    /// [`Self::next`] without the containment.
-    fn next_record(
-        &mut self,
-    ) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
         match self {
-            Frames::Mapped(m) => match m.next_frame() {
-                Some(f) => Ok(Some(f)),
-                // A file that ended mid-record stops the read AND says so, in
-                // libpcap's own words, because the fallback path reports it and
-                // an operator must not learn that a capture is complete from
-                // whichever reader happened to open it.
-                None => match m.truncation() {
-                    Some((wanted, got)) => Err(anyhow::anyhow!(
-                        "truncated dump file; tried to read {wanted} captured bytes, only got {got}"
-                    )),
-                    None => Ok(None),
-                },
-            },
-            Frames::Libpcap { cap, block, .. } => match cap.next_packet() {
+            Frames::Mapped(m) => m.next_frame(),
+            Frames::Libpcap { cap, block, .. } => contained_record(|| match cap.next_packet() {
                 Ok(pkt) => {
                     // NOT `n`: that name is already the SHARD COUNT in the
                     // caller, and shadowing it fed the frame length to
@@ -231,7 +287,7 @@ impl<'a> Frames<'a> {
                 }
                 Err(pcap::Error::NoMorePackets) => Ok(None),
                 Err(e) => Err(anyhow::Error::new(e)),
-            },
+            }),
         }
     }
 }
@@ -251,7 +307,7 @@ mod tests {
     #[test]
     fn a_record_reader_that_panics_is_an_error_for_the_file() -> Result<(), TestError> {
         let before = crate::crash::contained_panics();
-        let err = contained_record(|| panic!("hostile record probe"))
+        let err = contained_record::<()>(|| panic!("hostile record probe"))
             .err()
             .ok_or("a panicking reader must be an error")?;
         assert!(
@@ -263,6 +319,71 @@ mod tests {
             crate::crash::contained_panics() > before,
             "the panic is counted"
         );
+        Ok(())
+    }
+
+    /// A mapped file is read many records to a scope. When one of them
+    /// panics, the records before it still come out, in order, and only then
+    /// the error.
+    #[cfg(feature = "native")]
+    #[test]
+    fn records_read_before_a_panic_come_out_before_the_error() -> Result<(), TestError> {
+        let path = std::path::Path::new("tests/fixtures/sip_call.pcap");
+        let open = || -> Result<_, TestError> {
+            crate::capture::mapped::MappedPcap::open(path)?.ok_or("the fixture maps".into())
+        };
+        let mut source = open()?;
+        let mut frames = ReadAhead::new(open()?);
+        let mut left = 3;
+        frames.failed = read_ahead(&mut frames.ready, || {
+            assert!(left > 0, "hostile fourth record");
+            left -= 1;
+            source.next_frame()
+        })
+        .err();
+
+        let mut plain = open()?;
+        for n in 0..3 {
+            let (got, want) = (frames.next_frame()?, plain.next_frame());
+            assert_eq!(
+                got.ok_or("a record")?.data,
+                want.ok_or("the fixture has more")?.data,
+                "record {n}"
+            );
+        }
+        let err = frames.next_frame().err().ok_or("the fourth panicked")?;
+        assert!(err.to_string().contains("hostile fourth record"), "{err}");
+        Ok(())
+    }
+
+    /// A file of more records than one scope reads comes out whole and in
+    /// order, and its cut last record is reported after the last whole one.
+    #[test]
+    fn a_long_cut_file_gives_every_record_and_then_the_cut() -> Result<(), TestError> {
+        let records = 2 * ReadAhead::RECORDS + 3;
+        // Little-endian classic pcap, microseconds, Ethernet.
+        let mut bytes = Vec::new();
+        for word in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65_535, 1] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        for n in 0..=u32::try_from(records)? {
+            for word in [1_700_000_000, 0, 4, 4, n] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+        bytes.truncate(bytes.len() - 2);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("cut.pcap");
+        std::fs::write(&path, bytes)?;
+
+        let mapped = crate::capture::mapped::MappedPcap::open(&path)?.ok_or("it maps")?;
+        let mut frames = ReadAhead::new(mapped);
+        for n in 0..u32::try_from(records)? {
+            let frame = frames.next_frame()?.ok_or("a record")?;
+            assert_eq!(frame.data[..], n.to_le_bytes(), "record {n}");
+        }
+        let err = frames.next_frame().err().ok_or("the last record is cut")?;
+        assert!(err.to_string().contains("truncated dump file"), "{err}");
         Ok(())
     }
 }

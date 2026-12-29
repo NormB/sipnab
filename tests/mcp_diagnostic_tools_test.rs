@@ -509,6 +509,46 @@ fn export_capture_writes_a_real_pcap() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `export_capture` with `audio` copies each call's own packets: the answer
+/// counts every kind, and sipnab reads the audio back out of the file. Without
+/// it the file holds signaling alone, as before.
+#[test]
+fn export_capture_writes_the_audio_when_it_is_asked_for() -> Result<(), TestError> {
+    let root = tmp_root("export-audio")?;
+    let export = |filename: &str, audio: bool| -> Result<serde_json::Value, TestError> {
+        ok_payload(&call_tool_with_args(
+            G711,
+            &[
+                "--mcp-file-root",
+                root.to_str().ok_or("root is not UTF-8")?,
+                "--mcp-allow-export",
+            ],
+            "export_capture",
+            serde_json::json!({"filename": filename, "audio": audio}),
+        )?)
+    };
+    let streams = |filename: &str| -> Result<usize, TestError> {
+        let file = root.join(filename);
+        let stats = ok_payload(&call_tool_with_args(
+            file.to_str().ok_or("the path is UTF-8")?,
+            &[],
+            "rtp_stats",
+            serde_json::json!({}),
+        )?)?;
+        Ok(stats["streams"].as_array().map_or(0, Vec::len))
+    };
+    let plain = export("sip.pcapng", false)?;
+    assert!(plain.get("rtp_packets").is_none(), "{plain}");
+    assert_eq!(streams("sip.pcapng")?, 0, "signaling alone by default");
+
+    let whole = export("whole.pcapng", true)?;
+    assert_eq!(whole["messages"], plain["messages"], "{whole}");
+    assert!(whole["rtp_packets"].as_u64().unwrap_or(0) > 0, "{whole}");
+    assert_eq!(whole["rtp_packets_not_found"], 0, "{whole}");
+    assert!(streams("whole.pcapng")? > 0, "the audio reads back");
+    Ok(())
+}
+
 /// The file tools must refuse a path, not just a `..` sequence.
 #[test]
 fn file_tools_refuse_anything_that_is_not_a_bare_filename() -> Result<(), TestError> {

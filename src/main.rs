@@ -109,6 +109,7 @@ fn main() {
                     Subcommand::G729 => run_g729_command(args),
                     Subcommand::Fleet => run_fleet_command(args),
                     Subcommand::Cert => run_cert_command(args),
+                    Subcommand::Completions => bootstrap::run_completions_command(args),
                 };
                 std::process::exit(sipnab::output::stdout::exit_code(code));
             }
@@ -646,6 +647,7 @@ fn launch_and_dispatch(
                 output_opts: plan.output_opts,
                 event_exec: plan.event_exec,
                 input_files: launched.input_files,
+                second_read: launched.second_read,
                 relay: launched.relay,
                 #[cfg(feature = "tls")]
                 keylog_source: launched.keylog_source,

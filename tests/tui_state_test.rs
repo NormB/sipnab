@@ -2881,7 +2881,7 @@ mod tui_state {
         Ok(())
     }
 
-    /// Tab cycles through all 12 save formats in order and wraps back to Pcap.
+    /// Tab cycles through all 13 save formats in order and wraps back to Pcap.
     #[test]
     fn save_popup_tab_cycles_format() -> Result<(), TestError> {
         let mut app = app_with_three_dialogs()?;
@@ -2889,6 +2889,8 @@ mod tui_state {
         assert_eq!(app.save_format(), SaveFormat::Pcap);
         app.handle_key(KeyCode::Tab);
         assert_eq!(app.save_format(), SaveFormat::PcapNg);
+        app.handle_key(KeyCode::Tab);
+        assert_eq!(app.save_format(), SaveFormat::PcapNgAudio, "after PCAP-NG");
         app.handle_key(KeyCode::Tab);
         assert_eq!(app.save_format(), SaveFormat::Txt);
         app.handle_key(KeyCode::Tab);
@@ -2931,7 +2933,7 @@ mod tui_state {
         Ok(())
     }
 
-    /// Cycling the format rewrites the path extension (.pcapng, then .txt).
+    /// Cycling the format rewrites the path extension (.pcapng twice, then .txt).
     #[test]
     fn save_popup_tab_updates_extension() -> Result<(), TestError> {
         let mut app = app_with_three_dialogs()?;
@@ -2943,6 +2945,7 @@ mod tui_state {
             "got: {}",
             app.save_path()
         );
+        app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         assert!(
             app.save_path().ends_with(".txt"),
@@ -4161,7 +4164,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to JSON: Pcap -> PcapNg -> Txt -> Json = 3 tabs
+        // Cycle to JSON: Pcap -> PcapNg -> PcapNgAudio -> Txt -> Json = 4 tabs
+        app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
@@ -4185,8 +4189,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Ndjson: Pcap -> PcapNg -> Txt -> Json -> Ndjson = 4 tabs
-        for _ in 0..4 {
+        // Cycle to Ndjson: Pcap -> PcapNg -> PcapNgAudio -> Txt -> Json -> Ndjson = 5 tabs
+        for _ in 0..5 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Ndjson);
@@ -4209,8 +4213,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Csv: 5 tabs
-        for _ in 0..5 {
+        // Cycle to Csv: 6 tabs
+        for _ in 0..6 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Csv);
@@ -4234,8 +4238,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Html: 6 tabs
-        for _ in 0..6 {
+        // Cycle to Html: 7 tabs
+        for _ in 0..7 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Html);
@@ -4258,8 +4262,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Markdown: 7 tabs
-        for _ in 0..7 {
+        // Cycle to Markdown: 8 tabs
+        for _ in 0..8 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Markdown);
@@ -4282,8 +4286,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Wav: 8 tabs
-        for _ in 0..8 {
+        // Cycle to Wav: 9 tabs
+        for _ in 0..9 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Wav);
@@ -4306,8 +4310,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to SippXml: 9 tabs
-        for _ in 0..9 {
+        // Cycle to SippXml: 10 tabs
+        for _ in 0..10 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::SippXml);
@@ -4330,8 +4334,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to RtpJson: 10 tabs
-        for _ in 0..10 {
+        // Cycle to RtpJson: 11 tabs
+        for _ in 0..11 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::RtpJson);
@@ -4356,7 +4360,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Txt: Pcap -> PcapNg -> Txt = 2 tabs
+        // Cycle to Txt: Pcap -> PcapNg -> PcapNgAudio -> Txt = 3 tabs
+        app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         app.handle_key(KeyCode::Tab);
         assert_eq!(app.save_format(), SaveFormat::Txt);
@@ -4380,8 +4385,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Csv: 5 tabs
-        for _ in 0..5 {
+        // Cycle to Csv: 6 tabs
+        for _ in 0..6 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Csv);
@@ -4416,8 +4421,8 @@ mod tui_state {
         let mut app = app_with_three_dialogs()?;
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to Markdown: 7 tabs
-        for _ in 0..7 {
+        // Cycle to Markdown: 8 tabs
+        for _ in 0..8 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::Markdown);
@@ -4443,8 +4448,8 @@ mod tui_state {
         assert!(matches!(app.current_view(), View::CallFlow(_)));
         app.handle_key(KeyCode::F(2));
         app.set_save_path(path.to_str().ok_or("path.to_str() is None")?);
-        // Cycle to SippXml: 9 tabs
-        for _ in 0..9 {
+        // Cycle to SippXml: 10 tabs
+        for _ in 0..10 {
             app.handle_key(KeyCode::Tab);
         }
         assert_eq!(app.save_format(), SaveFormat::SippXml);

@@ -5825,7 +5825,7 @@ async fn get_stream(
     params(CaptureReportParams),
     security(("bearer" = [])),
     responses(
-        (status = 200, description = "The whole-capture analysis. `application/json` is sipnab's own encoding. `application/yang-data+json`, answered for `format=yang-json`, is the same analysis RFC 7951-encoded against the YANG module `sipnab-diagnosis` (https://sipnab.com/yang/sipnab-diagnosis@2026-12-23.yang, or `sipnab --print-yang-module`); the module is its schema.", content(
+        (status = 200, description = "The whole-capture analysis. `application/json` is sipnab's own encoding. `application/yang-data+json`, answered for `format=yang-json`, is the same analysis RFC 7951-encoded against the YANG module `sipnab-diagnosis` (https://sipnab.com/yang/sipnab-diagnosis@2026-12-28.yang, or `sipnab --print-yang-module`); the module is its schema.", content(
             (schema::CaptureReport = "application/json"),
             ("application/yang-data+json"),
         )),
@@ -5866,7 +5866,13 @@ async fn get_capture_report(
         let capture = state.capture.as_ref().map(|c| c.read());
         let ds = state.dialog_store.read();
         let ss = state.stream_store.read();
-        let analysis = crate::analysis::analyze(&ds, &ss, None, crate::capture::captured_packets());
+        let analysis = crate::analysis::analyze(
+            &ds,
+            &ss,
+            None,
+            crate::capture::captured_packets(),
+            state.alias_thresholds,
+        );
         (analysis, capture_etag(capture.as_deref(), &ds, &ss))
     };
 

@@ -180,7 +180,7 @@ AssertWithoutMessage	src/output/vcon_schema.rs	10
 AssertWithoutMessage	src/output/vcon_siprec.rs	18
 AssertWithoutMessage	src/output/websocket.rs	15
 AssertWithoutMessage	src/output/wireshark.rs	17
-AssertWithoutMessage	src/parallel.rs	46
+AssertWithoutMessage	src/parallel.rs	44
 AssertWithoutMessage	src/pipeline.rs	64
 AssertWithoutMessage	src/plugin/mod.rs	6
 AssertWithoutMessage	src/privilege.rs	30

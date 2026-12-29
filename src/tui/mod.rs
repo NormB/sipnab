@@ -349,6 +349,8 @@ pub struct App {
     /// (which re-applies instead), a multi-file input, or no input, where the
     /// editor stays validate-only. Only the render/controller read it.
     rescan_path: Option<std::path::PathBuf>,
+    /// The capture files on screen, for a save with the calls' audio.
+    second_read: crate::capture::file::SharedSecondRead,
     /// The command line's classification options, applied to a capture opened
     /// from inside the TUI exactly as to one named with `-I`. Without them an
     /// in-session open read the file as if no option had been given.
@@ -610,6 +612,7 @@ impl App {
             reconfigure_outcomes: None,
             bpf_pending: None,
             rescan_path: None,
+            second_read: Arc::default(),
             capture_options: crate::pipeline::PipelineOptions::default(),
             raw_msg_scroll: 0,
             help_scroll: 0,
@@ -1060,6 +1063,7 @@ impl App {
         let msg = match pending.format {
             SaveFormat::Pcap => save_to_pcap_path(self, &path, false),
             SaveFormat::PcapNg => save_to_pcap_path(self, &path, true),
+            SaveFormat::PcapNgAudio => save::save_with_audio(self, &path),
             SaveFormat::Txt => save_to_txt_path(self, &path),
             SaveFormat::Json => save_to_json_path(self, &path),
             SaveFormat::Ndjson => save_to_ndjson_path(self, &path),
@@ -5027,9 +5031,9 @@ mod tests {
     #[test]
     fn save_format_next_full_cycle() -> Result<(), TestError> {
         // 12 formats (Notes, the operator's notes file, is the twelfth) —
-        // next() applied 12 times returns to start.
+        // next() applied 13 times returns to start.
         let mut f = SaveFormat::Pcap;
-        for _ in 0..12 {
+        for _ in 0..13 {
             f = f.next();
         }
         assert_eq!(f, SaveFormat::Pcap);
@@ -5042,6 +5046,7 @@ mod tests {
         let formats = [
             SaveFormat::Pcap,
             SaveFormat::PcapNg,
+            SaveFormat::PcapNgAudio,
             SaveFormat::Txt,
             SaveFormat::Json,
             SaveFormat::Ndjson,
@@ -5067,6 +5072,7 @@ mod tests {
         let formats = [
             SaveFormat::Pcap,
             SaveFormat::PcapNg,
+            SaveFormat::PcapNgAudio,
             SaveFormat::Txt,
             SaveFormat::Json,
             SaveFormat::Ndjson,

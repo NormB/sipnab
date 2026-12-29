@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.3" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.4" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -105,6 +105,9 @@ Fetch the certificate chain of a signed vCon container that names it only by an 
 .TP
 \fB\-O\fR, \fB\-\-output\fR \fIFILE\fR
 Write captured packets to a pcap file.
+.TP
+\fB\-\-save\-calls\fR \fIFILE\fR
+Write the packets of the chosen calls to a pcapng file, and no other packet: their SIP messages and their RTP and RTCP.
 .TP
 \fB\-U\fR, \fB\-\-packet\-buffered\fR
 Write each packet to the \-O file as it arrives. Without it a packet is in the file within about a tenth of a second.

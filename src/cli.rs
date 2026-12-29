@@ -14,6 +14,7 @@ mod aggregate_args;
 pub mod argv_order;
 mod call_query_args;
 pub mod cert_args;
+pub mod completions_args;
 mod file_job_args;
 pub mod fleet_args;
 pub mod g729_args;
@@ -391,6 +392,20 @@ pub fn compiled_features() -> Vec<&'static str> {
     out
 }
 
+/// The layout of `-h` and `--help`: clap's own, with six common uses between
+/// the usage line and the options, where a first look at the screen ends.
+const HELP_TEMPLATE: &str = "{before-help}{about-with-newline}\n\
+    {usage-heading} {usage}\n\n\
+    Common uses:\n  \
+    sudo sipnab -d eth0                      Watch the calls on eth0\n  \
+    sipnab -I call.pcap                      Open a capture file\n  \
+    sipnab -N -I call.pcap --report          List its calls, one line each\n  \
+    sipnab -N -I call.pcap --analyze         Say what is wrong in it, worst first\n  \
+    sipnab -N -I call.pcap --call-report ID  Report on one call\n  \
+    sipnab -I call.pcap --problems --save-calls bad.pcapng\n                                           \
+    Save the calls with problems\n\n\
+    {all-args}{after-help}";
+
 /// The examples `-h` and `--help` print after the options.
 const EXAMPLES: &str = "EXAMPLES:\n  \
     sipnab -d eth0                    Capture on eth0\n  \
@@ -548,6 +563,7 @@ fn after_long_help() -> String {
     long_about = "sipnab — SIP & RTP capture, analysis, and security tool.\n\n\
         Live capture, call-flow TUI and text search, with security analysis, RTP quality \
         monitoring, and machine-readable output.",
+    help_template = HELP_TEMPLATE,
     after_help = after_help(),
     after_long_help = after_long_help()
 )]
@@ -983,6 +999,18 @@ pub struct CaptureArgs {
         value_name = "FILE"
     )]
     pub output: Option<String>,
+
+    /// Write the packets of the chosen calls to a pcapng file, and no other
+    /// packet: their SIP messages and their RTP and RTCP.
+    ///
+    /// Needs `-I`: sipnab reads the capture to its end, and then copies from
+    /// it. `--filter`, `--problems` and the other diagnostic flags, `--since`
+    /// and `--until` choose the calls; without them the file holds every call.
+    /// A message that did not travel as one UDP packet (TCP, TLS, WebSocket,
+    /// a fragmented one) is written as one rebuilt UDP packet, a decrypted one
+    /// in clear. Implies --no-tui.
+    #[arg(help_heading = "Capture", long = "save-calls", value_name = "FILE")]
+    pub save_calls: Option<std::path::PathBuf>,
 
     /// Write each packet to the -O file as it arrives. Without it a packet
     /// is in the file within about a tenth of a second.
@@ -7174,7 +7202,7 @@ impl Cli {
     }
 
     /// Whether this run writes call content other than vCon containers:
-    /// `-O`, `--export-audio`, or `--mcp-file-root`, where the MCP tools
+    /// `-O`, `--save-calls`, `--export-audio`, or `--mcp-file-root`, where the MCP tools
     /// write captures, audio and evidence packages.
     ///
     /// The part of [`Self::persists_content`] a TUI run carries out: the TUI
@@ -7183,6 +7211,7 @@ impl Cli {
     #[must_use]
     pub fn writes_content_outside_vcon(&self) -> bool {
         self.capture_args.output.is_some()
+            || self.capture_args.save_calls.is_some()
             || self.call_query_args.export_audio.is_some()
             || self.mcp_args.mcp_file_root.is_some()
     }
@@ -9486,11 +9515,23 @@ impl Cli {
         // (#823). Only that default line goes: a per-message format the
         // operator chose stays on, since `--json` beside them is still
         // NDJSON and the others were asked for by name.
-        if self.output_args.writes_post_capture_json()
+        //
+        // A run that asks about one named call is the same case: the answer
+        // came after every message of the capture, and a Call-ID typed wrong
+        // drew the messages of every call before its one line of error.
+        if (self.output_args.writes_post_capture_json() || self.asks_about_a_named_call())
             && !self.output_args.chose_per_message_format()
         {
             self.output_args.no_cli_print = true;
         }
+    }
+
+    /// Whether the run reports on calls named by their Call-ID.
+    fn asks_about_a_named_call(&self) -> bool {
+        self.output_args.call_report.is_some()
+            || self.call_query_args.call_tree.is_some()
+            || self.call_query_args.correlate.is_some()
+            || self.call_query_args.compare_dialogs.is_some()
     }
 
     /// Why an MCP opt-in cannot be used with the TUI up, if one is set.
@@ -9584,6 +9625,53 @@ impl Cli {
         None
     }
 
+    /// The flags of this command line that match single messages, which
+    /// choose what the run prints and never which calls a report holds.
+    #[must_use]
+    pub fn message_match_flags(&self) -> Vec<&'static str> {
+        let m = &self.matching_args;
+        [
+            (m.match_expr.is_some(), "--match"),
+            (m.from.is_some(), "--from"),
+            (m.to.is_some(), "--to"),
+            (m.contact.is_some(), "--contact"),
+            (m.ua.is_some(), "--ua"),
+        ]
+        .into_iter()
+        .filter_map(|(given, flag)| given.then_some(flag))
+        .collect()
+    }
+
+    /// Why `--save-calls` cannot be used as given, if it cannot.
+    fn save_calls_refusal(&self) -> Option<String> {
+        let out = self.capture_args.save_calls.as_ref()?;
+        if !self.has_input() {
+            return Some(
+                "--save-calls copies the packets of finished calls out of a capture file and \
+                 needs -I <FILE>. Record the live traffic with -O first"
+                    .to_string(),
+            );
+        }
+        let matches = self.message_match_flags();
+        if !matches.is_empty() {
+            return Some(format!(
+                "--save-calls writes whole calls, and {} only chooses the messages a run \
+                 prints. Choose the calls with --filter",
+                matches.join(", ")
+            ));
+        }
+        if self
+            .capture_args
+            .output
+            .as_deref()
+            .map(std::path::Path::new)
+            == Some(out.as_path())
+        {
+            return Some("--save-calls and -O/--output name the same file".to_string());
+        }
+        None
+    }
+
     /// Every one-shot query flag's declaration, from the four query groups.
     ///
     /// The single list `normalize` and `validate` read: a flag declared in its
@@ -9619,6 +9707,7 @@ impl Cli {
                 "--export-vcon-when",
                 self.output_args.export_vcon_when.is_some(),
             ),
+            named("--save-calls", self.capture_args.save_calls.is_some()),
             one_shot::ImpliesNoTui {
                 name: "--mcp",
                 active: self.mcp_owns_stdout(),
@@ -9896,6 +9985,9 @@ impl Cli {
                 "--relay-holdings-max sets how many held calls a relay ask covers and needs --rtpengine-control"
                     .to_string(),
             ));
+        }
+        if let Some(why) = self.save_calls_refusal() {
+            return Err(crate::Error::CliValidation(why));
         }
         // A forwarder option names something only the forwarder does. clap's
         // `requires = "vcon_forward"` does not fire when an argument that

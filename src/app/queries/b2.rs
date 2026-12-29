@@ -114,11 +114,11 @@ fn render_compare_dialogs(ctx: &QueryContext<'_>) -> bool {
         return true;
     };
     let Some(a) = ctx.dialogs.get(a_id) else {
-        call_not_found(a_id);
+        call_not_found(a_id, ctx.dialogs);
         return false;
     };
     let Some(b) = ctx.dialogs.get(b_id) else {
-        call_not_found(b_id);
+        call_not_found(b_id, ctx.dialogs);
         return false;
     };
     let answer = compare::comparison(a, b, ctx.capture_identity());
@@ -138,7 +138,7 @@ fn render_correlate(ctx: &QueryContext<'_>) -> bool {
     let Some(answer) =
         correlated::correlated(ctx.dialogs, call_id, ctx.row_cap, ctx.capture_identity())
     else {
-        call_not_found(call_id);
+        call_not_found(call_id, ctx.dialogs);
         return false;
     };
     ctx.answer("--correlate", &answer, |format| {
@@ -156,7 +156,7 @@ fn render_call_tree(ctx: &QueryContext<'_>) -> bool {
     };
     let Some(answer) = tree::call_tree(ctx.dialogs, call_id, ctx.row_cap, ctx.capture_identity())
     else {
-        call_not_found(call_id);
+        call_not_found(call_id, ctx.dialogs);
         return false;
     };
     ctx.answer("--call-tree", &answer, |format| {

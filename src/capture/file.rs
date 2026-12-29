@@ -626,13 +626,24 @@ pub fn capture_files(
         ..ReadTally::default()
     };
     let mut count: u64 = 0;
-    let up_front = config
+    let mut up_front = config
         .handed_set
         .take()
         .or_else(|| config.open_set_up_front.then(|| open_set_up_front(paths)));
     let result = read_set(
-        paths, up_front, config, &tx, ready_tx, &mut tally, &mut count,
+        paths,
+        up_front.as_mut(),
+        config,
+        &tx,
+        ready_tx,
+        &mut tally,
+        &mut count,
     );
+    if config.keep_set_open
+        && let Some(files) = up_front
+    {
+        config.handed_set.put_back(files);
+    }
 
     // Reported before the result is propagated, and on every path out: a
     // filter that fails against file twelve still read eleven, and what
@@ -642,6 +653,92 @@ pub fn capture_files(
     }
     tally.report(count);
     result
+}
+
+/// Read a set once more, after [`capture_files`] read it to its end: the same
+/// files in the same order under the same filter and limits, so each packet
+/// carries the source name and the ordinal it carried the first time.
+///
+/// A set opened up front is read through the descriptors the first read kept
+/// ([`CaptureConfig::keep_set_open`]). `--replay` does not apply: nothing
+/// waits for the original timing twice. The summary line and the notices of
+/// a file that ended early are the first read's, and are not repeated.
+///
+/// # Errors
+///
+/// As [`capture_files`].
+pub fn capture_files_again(
+    paths: &[std::path::PathBuf],
+    config: &CaptureConfig,
+    tx: PacketTx,
+) -> Result<()> {
+    let config = CaptureConfig {
+        replay: false,
+        ..config.clone()
+    };
+    let mut up_front = config.handed_set.take();
+    let result = read_set(
+        paths,
+        up_front.as_mut(),
+        &config,
+        &tx,
+        None,
+        &mut ReadTally::default(),
+        &mut 0,
+    );
+    if config.keep_set_open
+        && let Some(files) = up_front
+    {
+        config.handed_set.put_back(files);
+    }
+    result
+}
+
+/// A file set a run has read and can read once more: what a save of whole
+/// calls copies its packets from.
+#[derive(Debug, Clone)]
+pub struct SecondRead {
+    /// The files, in read order.
+    paths: Vec<std::path::PathBuf>,
+    /// What the first read ran with.
+    config: CaptureConfig,
+}
+
+/// The files behind the calls the stores hold, or `None` when there are none
+/// to read again. One slot for every surface that saves whole calls, so
+/// opening another capture on one of them changes it for all.
+pub type SharedSecondRead = std::sync::Arc<parking_lot::Mutex<Option<SecondRead>>>;
+
+impl SecondRead {
+    /// The set `config` read, whose descriptors it kept if it was opened up
+    /// front ([`CaptureConfig::keep_set_open`]).
+    #[must_use]
+    pub fn new(paths: Vec<std::path::PathBuf>, config: CaptureConfig) -> Self {
+        Self { paths, config }
+    }
+
+    /// One file, read through a descriptor of its own.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn opened(path: std::path::PathBuf, file: std::fs::File) -> Self {
+        Self::new(
+            vec![path],
+            CaptureConfig {
+                handed_set: HandedSet::new(vec![Ok(file)]),
+                keep_set_open: true,
+                ..CaptureConfig::default()
+            },
+        )
+    }
+
+    /// The capacity a channel for this read takes.
+    pub(crate) fn channel_capacity(&self) -> usize {
+        self.config.channel_capacity()
+    }
+
+    /// Read the set once more ([`capture_files_again`]).
+    pub(crate) fn read(&self, tx: PacketTx) -> Result<()> {
+        capture_files_again(&self.paths, &self.config, tx)
+    }
 }
 
 /// Open every file of `paths` now, for a set read after the run chroots or
@@ -687,6 +784,11 @@ impl HandedSet {
     /// reader took them.
     pub(crate) fn take(&self) -> Option<OpenResults> {
         self.0.lock().take()
+    }
+
+    /// Hand `files` back once they are read, for a second read of the set.
+    fn put_back(&self, files: OpenResults) {
+        *self.0.lock() = Some(files);
     }
 }
 
@@ -1060,19 +1162,19 @@ struct SetState<'a> {
 /// tests rather than through a log line.
 fn read_set(
     paths: &[std::path::PathBuf],
-    up_front: Option<Vec<std::io::Result<std::fs::File>>>,
+    mut up_front: Option<&mut OpenResults>,
     config: &CaptureConfig,
     tx: &PacketTx,
     ready_tx: Option<crossbeam_channel::Sender<Result<(), String>>>,
     tally: &mut ReadTally,
     count: &mut u64,
 ) -> Result<()> {
-    let Some((first, rest)) = paths.split_first() else {
+    if paths.is_empty() {
         if let Some(ready) = ready_tx {
             let _ = ready.send(Err("no capture files to read".to_string()));
         }
         anyhow::bail!("no capture files to read");
-    };
+    }
 
     let start = std::time::Instant::now();
     let mut state = SetState {
@@ -1088,19 +1190,13 @@ fn read_set(
     // type the filter cannot apply to — in which case the next one inherits
     // it, or the consumer would wait on a signal nothing will ever send.
     let mut ready = ready_tx;
-    let mut up_front = up_front.map(Vec::into_iter);
-    for path in std::iter::once(first).chain(rest) {
-        let opened = up_front.as_mut().map(Iterator::next);
-        let file;
-        let member = match opened {
+    for (at, path) in paths.iter().enumerate() {
+        let member = match up_front.as_deref().map(|files| files.get(at)) {
             None => Member::by_path(path),
-            Some(Some(Ok(f))) => {
-                file = f;
-                Member {
-                    path,
-                    up_front: Some(&file),
-                }
-            }
+            Some(Some(Ok(file))) => Member {
+                path,
+                up_front: Some(file),
+            },
             Some(Some(Err(e))) => {
                 let e = anyhow::anyhow!(
                     "Failed to open '{}': {e}",
@@ -1118,7 +1214,14 @@ fn read_set(
                 continue;
             }
         };
-        if !read_member(member, config, tx, start, &mut state, &mut ready)? {
+        let more = read_member(member, config, tx, start, &mut state, &mut ready)?;
+        // A file read once is closed as soon as it is read.
+        if !config.keep_set_open
+            && let Some(slot) = up_front.as_deref_mut().and_then(|files| files.get_mut(at))
+        {
+            *slot = Err(std::io::Error::other("already read"));
+        }
+        if !more {
             break;
         }
     }
@@ -3130,7 +3233,7 @@ mod tests {
     /// Read `paths` as a set whose files were opened up front as `up_front`.
     fn read_up_front(
         paths: &[std::path::PathBuf],
-        up_front: Vec<std::io::Result<std::fs::File>>,
+        mut up_front: Vec<std::io::Result<std::fs::File>>,
         config: &CaptureConfig,
     ) -> UpFrontRead {
         let (tx, _rx) = packet_channel(TEST_CAP);
@@ -3142,7 +3245,7 @@ mod tests {
         let mut count = 0u64;
         let result = read_set(
             paths,
-            Some(up_front),
+            Some(&mut up_front),
             config,
             &tx,
             Some(ready_tx),
@@ -3502,6 +3605,38 @@ mod tests {
             rx.try_iter().count(),
             5,
             "three frames and two, by descriptor"
+        );
+        Ok(())
+    }
+
+    /// `--save-calls` reads its set twice, and by then the run may be unable
+    /// to open it: the second read sees every frame under the same pointer,
+    /// through the descriptors the first read kept.
+    #[test]
+    fn success_a_set_kept_open_is_read_again_with_the_same_pointers() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let paths = two_pcaps(dir.path())?;
+        let config = CaptureConfig {
+            keep_set_open: true,
+            ..handed(&paths)
+        };
+        remove_all(&paths)?;
+        let pointers = |rx: &crate::capture::channel::PacketRx| -> Vec<(String, u64)> {
+            rx.try_iter()
+                .filter_map(|p| p.frame_locator())
+                .map(|at| (at.source.to_string(), at.origin.ordinal))
+                .collect()
+        };
+        let (tx, rx) = packet_channel(TEST_CAP);
+        capture_files(&paths, &config, tx, None).map_err(|e| format!("first read: {e:#}"))?;
+        let first = pointers(&rx);
+        assert_eq!(first.len(), 5, "three frames and two");
+        let (tx, rx) = packet_channel(TEST_CAP);
+        capture_files_again(&paths, &config, tx).map_err(|e| format!("second read: {e:#}"))?;
+        assert_eq!(
+            pointers(&rx),
+            first,
+            "the second read gives the first one's pointers"
         );
         Ok(())
     }

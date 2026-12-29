@@ -237,7 +237,7 @@ You gave `--lint` with a suppression file (`{name}`, from `--lint-suppress-file`
 
 - The first placeholder is the `--cores` value.
 - The second lists the flags on the command line, or the keys in the config file, that the parallel reader does not carry out:
-  - output: `--json`/`--json-pretty`, `--text-dump`, `--fail2ban`, `-O/--output`, `--hexdump`, `--group-by`, `--wireshark`, `--tshark-filter`, `--recommend-block`, `--evidence-out`;
+  - output: `--json`/`--json-pretty`, `--text-dump`, `--fail2ban`, `-O/--output`, `--save-calls`, `--hexdump`, `--group-by`, `--wireshark`, `--tshark-filter`, `--recommend-block`, `--evidence-out`;
   - matching: `--match`, `--from`, `--to`, `--contact`, `--ua`, `--tag`;
   - DTMF and hooks: `--telephone-event`, `--on-dialog-exec`, `--on-quality-exec`;
   - transmission and servers: `--hep-send`, `--api`, `--mcp`, `--relay-compare`, `--allow-action`, `--syslog`;
@@ -872,6 +872,30 @@ A fallback: sipnab checks the same values at startup and refuses them with `{fro
 **What to do:** Write the rule as `name:threshold/window`.
 
 **Exit code:** None. This is a warning, and the run continues.
+
+### `--save-calls copies the packets of finished calls out of a capture file and needs -I <FILE>. Record the live traffic with -O first`
+
+`--save-calls` reads the capture a second time, once it knows which calls the filter chose. sipnab cannot read a live capture twice.
+
+**What to do:** Record with `-O`, then run `sipnab -I <FILE> --save-calls <OUT>` on that file.
+
+**Exit code:** 2.
+
+### `--save-calls writes whole calls, and {} only chooses the messages a run prints. Choose the calls with --filter`
+
+`{}` lists the flags on the command line that match single messages: `--match`, `--from`, `--to`, `--contact` or `--ua`. They choose what a run prints, and never which calls a report or `--save-calls` holds.
+
+**What to do:** Say the same with `--filter`, for example `--filter "from.user =~ '^1001'"`.
+
+**Exit code:** 2.
+
+### `--save-calls and -O/--output name the same file`
+
+Both flags write a capture file, and the second would replace the first.
+
+**What to do:** Give each its own file name, or leave out `-O`.
+
+**Exit code:** 2.
 
 ### `--split-keep {n} needs --split: nothing rotates without it, so there is no older split file to delete. Add --split filesize:N or --split duration:N, or drop --split-keep.`
 
@@ -2740,9 +2764,11 @@ A query flag, named by `{flag}`, computed its answer, and sipnab could not write
 
 **Exit code:** 1.
 
-### `Call-ID '{call_id}' not found in tracked dialogs`
+### `Call-ID '{call_id}' not found in tracked dialogs.{similar}`
 
 `--call-report <CALL-ID>` asks for a detailed report of one call, `--call-tree <CALL-ID>` and `--correlate <CALL-ID>` for the legs of one call, and `--compare-dialogs <CALL-ID-A> <CALL-ID-B>` for two calls side by side. This run tracked no dialog with that exact Call-ID. The match is exact and case-sensitive. The run exits 1, and sipnab produces none of the later reports.
+
+`{similar}` names up to three Call-IDs of this run that hold the text you gave, or differ from it in one or two characters. It is empty when none does.
 
 **What to do:** Run with `--report` (or `--json-dialogs`) to list the Call-IDs this run holds, then pass one of them exactly. The text `--report` table shortens Call-IDs to 30 characters, and `--markdown` shows them in full.
 
@@ -2914,6 +2940,95 @@ sipnab could not write an end-of-run report to standard output.
 **What to do:** Add notes to the file (for example from the TUI), or name a notes file that contains them. Then run the command again.
 
 **Exit code:** 1.
+
+### `-O writes every packet of the capture to '{out}', the calls that {} leaves out included. To write only the chosen calls, read a capture file with -I and give --save-calls <FILE>.`
+
+The run has `-O` and a choice of calls or messages. `{out}` is the `-O` file, and `{}` names what chooses. sipnab writes `-O` packet by packet, before it knows a call, so no choice of calls narrows it.
+
+**What to do:** Nothing, when the file is to hold everything. For the chosen calls alone, read the capture with `-I` and give `--save-calls <FILE>`. A BPF filter (the positional argument) narrows `-O` by address and port.
+
+**Exit code:** None. This is a notice, and the run continues.
+
+### `--save-calls wrote no file: {}`
+
+An operator switched persistence off over `POST /v1/persistence` before the capture ended. `{}` says so in the words every writer uses.
+
+**What to do:** Switch persistence on and run again.
+
+**Exit code:** None. The run continues.
+
+### `--save-calls: {e:#}`
+
+sipnab could not write the file of `--save-calls` whole. `{e:#}` is the full error chain. The causes:
+
+- `no call was chosen`: no call of the capture matches the filter. sipnab writes no file.
+- sipnab could not write the file, for example because the disk is full.
+- sipnab could not read the capture a second time, for example because someone moved it.
+- A signal stopped the run before the end.
+
+**What to do:** For `no call was chosen`, look at the calls first with `--report` and the same filter. For the others, fix the cause, delete the incomplete file and run again.
+
+**Exit code:** 1.
+
+### `no call was chosen, so '{}' was not written`
+
+The filter chose no call of the capture, so there was nothing to save. `{}` is the file you named. `--save-calls`, the save window and the MCP tool `export_capture` print it.
+
+**What to do:** Run `sipnab -I <FILE> --report` to list the calls, then choose with a filter that one of them passes.
+
+**Exit code:** 1 with `--save-calls`. The save window and the tool show the message and go on.
+
+### `stopped before the end of the capture, so '{}' is not complete`
+
+You stopped sipnab, with Ctrl-C for example, while it copied the packets of the chosen calls. `{}` is the file. It holds the packets copied until then.
+
+**What to do:** Delete the file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `Failed to spawn file reader thread`
+
+To save calls, sipnab reads the capture a second time in a thread of its own, and the system gave it no thread. The rest of the message is the system's reason.
+
+**What to do:** Raise the limit on threads of the user or the container (`ulimit -u`, or `pids.max` of the control group), then save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `the file reader panicked`
+
+The thread that reads the capture a second time ended early. This is a fault in sipnab. The file you named is not complete.
+
+**What to do:** Delete the file. Report the fault with the version (`sipnab --version`) and the messages on stderr.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `writing '{}'`
+
+sipnab could not write the file of the chosen calls. `{}` is the file, and the rest of the message is the reason, such as `No space left on device`.
+
+**What to do:** Make room, or name a file in a directory you can write to. Delete the incomplete file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `reading the capture a second time`
+
+To save calls, sipnab reads the capture again, and this read failed. The rest of the message is the reason: someone moved, cut or replaced the file since the first read.
+
+**What to do:** Put the capture back, delete the incomplete file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `--save-calls: {gap}`
+
+sipnab wrote the file, and `{gap}` says what it lacks:
+
+- RTP packets of the saved calls that sipnab did not find on the second read, for example because the file changed.
+- RTCP packets that report on a saved call and on another one. They name the streams of both, so sipnab leaves them out.
+- RTP streams that belong to no call sipnab knows, for example because the capture misses the start of the call.
+
+**What to do:** To keep streams of no call, use `-O` with a BPF filter for their addresses.
+
+**Exit code:** None. This is a notice.
 
 ### `-O/--output cannot write a run that captures from two sources. '{out}' would be initialized from whichever member's first packet arrived first, and the two disagree about the link layer: the interface yields Ethernet frames, while HEP delivers a bare SIP payload with no link, IP or transport header to write. Capture the interface alone to write a pcap, or use --hep-send <ADDR> to forward the signaling to a collector instead of writing it.`
 
@@ -4492,9 +4607,11 @@ The vCon store URL contains a `#`. sipnab refuses any URL with a `#` in it, beca
 - 2 when the URL came from a flag (`--vcon-forward-url`, `--vcon-forward-replace-url` or `--vcon-fetch-url`);
 - 1 when it came from the config file (`[vcon_forward] url`, `[vcon_forward] replace_url` or `[vcon_fetch] url`).
 
-### `Call-ID '{call_id}' not found in tracked dialogs, so there is no dialog to export. --report lists the Call-IDs this run holds.`
+### `Call-ID '{call_id}' not found in tracked dialogs, so there is no dialog to export. --report lists the Call-IDs this run holds.{hint}`
 
 `--export-vcon <CALL-ID>` asks for one call as a vCon container (a JSON format for a call record). This run tracked no dialog with that exact Call-ID. So sipnab exports nothing.
+
+`{hint}` names up to three similar Call-IDs of this run. For a value that ends in `.json` or `.vcon`, it says that `--vcon-out <FILE>` names the file.
 
 **What to do:** Run with `--report` to list the Call-IDs this run holds, then pass one of them exactly. The match is exact. `--markdown` shows full Call-IDs in the table.
 

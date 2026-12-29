@@ -926,6 +926,43 @@ fn call_report_nonexistent_call() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A part of a Call-ID, or one typed wrong, draws the Call-IDs it may stand
+/// for, and no messages before that line. A Call-ID like none draws none.
+#[test]
+fn a_call_id_typed_wrong_names_the_similar_ones() -> Result<(), TestError> {
+    let calls = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/pcap-samples/sip-problem-call.pcap"
+    );
+    for flag in ["--call-report", "--call-tree", "--correlate"] {
+        for typed in [
+            "BUSY",
+            "busy-3a2b1d@192.0.2.30",
+            "x-busy-3a2b1c@192.0.2.30-y",
+        ] {
+            let (stdout, stderr, code) = run(&["-N", "-I", calls, flag, typed])?;
+            assert_eq!(code, 1, "{flag} {typed}: {stderr}");
+            assert_eq!(stdout, "", "{flag} {typed}: nothing before the error");
+            assert!(
+                stderr.contains(&format!(
+                    "Call-ID '{typed}' not found in tracked dialogs. \
+                     Similar Call-IDs in this run: 'busy-3a2b1c@192.0.2.30'"
+                )),
+                "{flag} {typed}: {stderr}"
+            );
+        }
+    }
+    let (_, stderr, _) = run(&["-N", "-I", calls, "--call-report", "nobody@example.com"])?;
+    assert!(!stderr.contains("Similar"), "{stderr}");
+    let (_, stderr, _) = run(&["-N", "-I", calls, "--call-report", "@"])?;
+    assert_eq!(
+        stderr.matches("@1").count() + stderr.matches("@2").count(),
+        3,
+        "three at most: {stderr}"
+    );
+    Ok(())
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 //  DIAGNOSIS FLAGS (--problems, --slow-setup, --short-calls, --one-way,
 //                   --nat-issues)

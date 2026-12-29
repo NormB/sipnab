@@ -215,8 +215,24 @@ def proving_pull(repo: str, commit: str, workflow: str, gh=None) -> tuple | None
     """The (number, head) of the pull request that proves `commit` for one
     workflow file, None when none does or GitHub does not say. For the scripts
     that look for a result of `workflow` on a commit where the proof skipped
-    it: code-scanning-clean.py and scheduled-runs.py."""
-    return _gather(repo, commit, workflow, gh or _proof.gh_api)[0]
+    it: code-scanning-clean.py and scheduled-runs.py.
+
+    `commit` is the merge commit, or the merged head itself, which a release is
+    tagged on: a pull request's CodeQL analysis is recorded on neither."""
+    gh = gh or _proof.gh_api
+    return _gather(repo, commit, workflow, gh)[0] or _own_pull(repo, commit, workflow, gh)
+
+
+def _own_pull(repo: str, commit: str, workflow: str, gh) -> tuple | None:
+    """`proving_pull` for a commit that is the head of a merged pull request.
+    A head that was behind main ran the workflow on another tree than its own;
+    the caller compares the trees."""
+    number = _proof.read_merged_head(repo, commit, gh)
+    if number is None:
+        return None
+    checks = {commit: _proof.read_checks(repo, commit, gh)}
+    runs = {commit: read_workflow_runs(repo, workflow, number, commit, gh)}
+    return judge(commit, workflow, read_required(repo, gh), [(number, commit, True)], checks, runs, {commit: True})[0]
 
 
 def _gather(repo: str, commit: str, workflow: str, gh):

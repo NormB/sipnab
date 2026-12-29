@@ -521,6 +521,26 @@ impl IcmpEvidenceStore {
     }
 }
 
+thread_local! {
+    /// Set while this thread parses packets the run already parsed.
+    static READING_AGAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f`, which parses packets this run already parsed, without recording
+/// the ICMP errors among them a second time.
+#[cfg(feature = "native")]
+pub(crate) fn reading_again<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            READING_AGAIN.set(false);
+        }
+    }
+    READING_AGAIN.set(true);
+    let _reset = Reset;
+    f()
+}
+
 /// Process-global ICMP evidence. See the note above for why it is global.
 static ICMP_EVIDENCE: parking_lot::Mutex<Option<Box<IcmpEvidenceStore>>> =
     parking_lot::Mutex::new(None);
@@ -678,6 +698,9 @@ fn quoted_header(prefix: &[u8], name: &[u8], compact: Option<u8>) -> Option<Stri
 /// Takes the process-global evidence lock, which is only ever contended by
 /// other ICMP errors.
 pub fn record_icmp_error(quote: &crate::capture::parse::IcmpQuote) -> bool {
+    if READING_AGAIN.get() {
+        return false;
+    }
     let Some(sip) = quoted_sip_prefix(&quote.quoted_payload) else {
         record_media_icmp_error(quote);
         return false;

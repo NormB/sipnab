@@ -27,6 +27,9 @@ use crate::sip::dialog_store::DialogStore;
 /// variable number of detectors.
 #[derive(Debug, Clone)]
 pub struct Selection {
+    /// The capture files this run reads, for `export_capture` to read once
+    /// more when a caller asks for the audio. Empty on a live run.
+    pub second_read: crate::capture::file::SharedSecondRead,
     /// Recent raw frames a live pointer can resolve in, when
     /// `--mcp-evidence-ring` asked for them. `None` leaves a live pointer
     /// refused, which is the honest answer for a run that kept nothing.
@@ -938,6 +941,7 @@ pub fn start_servers(
                 // The SAME ring the capture loop fills, so a live pointer
                 // resolves to bytes that were read rather than to a copy.
                 .with_evidence_ring(selection.evidence_ring.clone())
+                .with_second_read(Arc::clone(&selection.second_read))
                 .with_protected_inputs(protected_inputs.clone())
                 .with_max_concurrent(cli.mcp_args.mcp_max_concurrent as usize)
                 // Resolved and checked by `plan()`, which refuses an unknown
@@ -1390,6 +1394,7 @@ mod tests {
     fn selection_with(rate: u32, peers: usize) -> Selection {
         Selection {
             evidence_ring: None,
+            second_read: Default::default(),
             mcp_tools: crate::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),

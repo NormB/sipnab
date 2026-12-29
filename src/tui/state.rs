@@ -543,6 +543,9 @@ pub struct TuiOptions {
     /// sessions only). `Some` for `-I one.pcap`; `None` for a live capture, a
     /// multi-file input, or no input.
     pub rescan_path: Option<std::path::PathBuf>,
+    /// The capture files on screen, for a save that reads the calls' audio
+    /// from them. Empty on a live capture.
+    pub second_read: crate::capture::file::SharedSecondRead,
     /// The words that name the run's capture source, as given: each `-I`
     /// input, `--recursive`, or else `-d` and `-L`. The call list's `Y` puts
     /// them in the command line it copies. Empty when the run named none.
@@ -678,6 +681,7 @@ impl TuiOptions {
         app.relay_stats_interval = self.relay_stats_interval;
         app.set_reconfigure(self.reconfigure_control, self.reconfigure_outcomes);
         app.rescan_path = self.rescan_path;
+        app.second_read = self.second_read;
         app.capture_source = self.capture_source;
         app.set_live_capture(!self.offline);
         app.set_capture_options(self.capture_options);
@@ -742,6 +746,8 @@ pub enum SaveFormat {
     Pcap,
     /// PCAP-NG format.
     PcapNg,
+    /// PCAP-NG with the calls' RTP and RTCP, read from the capture file.
+    PcapNgAudio,
     /// Plain text SIP messages (.txt/.sip).
     Txt,
     /// JSON — full call detail with parsed headers, timings, RTP stats.
@@ -769,7 +775,8 @@ impl SaveFormat {
     pub fn next(self) -> Self {
         match self {
             Self::Pcap => Self::PcapNg,
-            Self::PcapNg => Self::Txt,
+            Self::PcapNg => Self::PcapNgAudio,
+            Self::PcapNgAudio => Self::Txt,
             Self::Txt => Self::Json,
             Self::Json => Self::Ndjson,
             Self::Ndjson => Self::Csv,
@@ -789,7 +796,8 @@ impl SaveFormat {
             Self::Pcap => Self::Notes,
             Self::Notes => Self::RtpJson,
             Self::PcapNg => Self::Pcap,
-            Self::Txt => Self::PcapNg,
+            Self::PcapNgAudio => Self::PcapNg,
+            Self::Txt => Self::PcapNgAudio,
             Self::Json => Self::Txt,
             Self::Ndjson => Self::Json,
             Self::Csv => Self::Ndjson,
@@ -805,7 +813,7 @@ impl SaveFormat {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Pcap => "pcap",
-            Self::PcapNg => "pcapng",
+            Self::PcapNg | Self::PcapNgAudio => "pcapng",
             Self::Txt => "txt",
             Self::Json => "json",
             Self::Ndjson => "ndjson",
@@ -824,6 +832,7 @@ impl SaveFormat {
         match self {
             Self::Pcap => "PCAP",
             Self::PcapNg => "PCAP-NG",
+            Self::PcapNgAudio => "PCAP+RTP",
             Self::Txt => "TXT",
             Self::Json => "JSON",
             Self::Ndjson => "NDJSON",
@@ -840,7 +849,7 @@ impl SaveFormat {
     /// Category grouping for the save dialog display.
     pub fn category(self) -> &'static str {
         match self {
-            Self::Pcap | Self::PcapNg => "Packet capture",
+            Self::Pcap | Self::PcapNg | Self::PcapNgAudio => "Packet capture",
             Self::Txt | Self::SippXml => "SIP-specific",
             Self::Json | Self::Ndjson | Self::Csv => "Structured/analytics",
             Self::Html | Self::Markdown => "Reporting",
@@ -854,6 +863,7 @@ impl SaveFormat {
         match self {
             Self::Pcap => "Universal baseline (Wireshark, tcpdump, Homer)",
             Self::PcapNg => "Modern format with metadata and annotations",
+            Self::PcapNgAudio => "PCAP-NG with the audio, from the capture file",
             Self::Txt => "Plain text SIP messages",
             Self::Json => "Full call detail for ELK, ClickHouse, etc.",
             Self::Ndjson => "Streaming-friendly for large captures",
@@ -956,11 +966,13 @@ pub(in crate::tui) struct SaveDialogState {
     pub(in crate::tui) path: String,
     /// Cursor position within the path string.
     pub(in crate::tui) cursor: usize,
-    /// Cached total dialog count for the dialog display.
+    /// How many dialogs the chosen format saves.
     pub(in crate::tui) dialog_count: usize,
-    /// Cached selected dialog count for the dialog display.
+    /// How many dialogs the session holds.
+    pub(in crate::tui) total_count: usize,
+    /// How many of the saved dialogs are checked in the call list.
     pub(in crate::tui) selected_count: usize,
-    /// Cached total message count for the dialog display.
+    /// How many messages the saved dialogs hold.
     pub(in crate::tui) message_count: usize,
     /// Selected save format (PCAP, PCAP-NG, TXT, ...).
     pub(in crate::tui) format: SaveFormat,
