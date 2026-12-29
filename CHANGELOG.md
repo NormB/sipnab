@@ -21,6 +21,8 @@ entry that carries them.
   - Do: upgrade the sipnab that sends to a build that emits version 2 tokens.
 - **SIP messages are read faster.**
   - Effect: reading one INVITE takes about 27 % less time on an arm64 machine. What sipnab reads from it is unchanged.
+- **Captures with many calls take less CPU time.**
+  - Effect: sipnab does less work for each packet while it holds many calls and streams. What it reports is unchanged.
 
 ## [0.6.4] - 2026-12-28
 

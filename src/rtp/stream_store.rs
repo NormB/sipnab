@@ -8,6 +8,7 @@
 //! dialog linking (from SDP), orphan detection, and capacity eviction.
 
 use crate::sip::call_reuse::occurrence_of;
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr};
 
 use indexmap::IndexMap;
@@ -869,7 +870,7 @@ pub struct StreamStore {
     /// reports identify streams by SSRC only; without this, every report
     /// block linear-scanned the whole store. Kept consistent on
     /// insert/evict/clear.
-    ssrc_index: std::collections::HashMap<u32, Vec<StreamKey>, ahash::RandomState>,
+    ssrc_index: std::collections::HashMap<u32, VecDeque<StreamKey>, ahash::RandomState>,
     /// Maximum number of concurrent streams before eviction.
     max_streams: usize,
     /// Per-stream frame cap for retained audio; `None` keeps the whole stream.
@@ -911,14 +912,15 @@ pub struct StreamStore {
     /// the whole store on every SDP-bearing SIP message — O(streams) per message,
     /// O(calls²) overall (SNB-0015). Kept consistent on insert/evict/clear, just
     /// like `ssrc_index`.
-    endpoint_index: std::collections::HashMap<(IpAddr, u16), Vec<StreamKey>, ahash::RandomState>,
+    endpoint_index:
+        std::collections::HashMap<(IpAddr, u16), VecDeque<StreamKey>, ahash::RandomState>,
     /// Call-ID → keys of the streams linked to that call. Without it,
     /// [`Self::streams_for`] scanned the whole store for each call, and a
     /// batch `--filter` reading a stream field asked once per SIP message:
     /// O(streams) per message. A stream's `associated_dialog` is set only
     /// while it is unset, so a key joins one call's list, once; the list is
     /// kept on insert, link, evict, merge and clear, like `ssrc_index`.
-    call_index: std::collections::HashMap<Box<str>, Vec<StreamKey>, ahash::RandomState>,
+    call_index: std::collections::HashMap<Box<str>, VecDeque<StreamKey>, ahash::RandomState>,
     /// Provenance side-table: what the far end asserted about a stream, and
     /// whether its jitter estimator was restarted. Separate from `streams` so
     /// a remote assertion can never be mistaken for a local measurement by a
@@ -1591,7 +1593,7 @@ impl StreamStore {
             self.ssrc_index
                 .entry(key.ssrc)
                 .or_default()
-                .push(key.clone());
+                .push_back(key.clone());
             self.index_endpoints(&key);
             // Linked at creation when SDP for this endpoint came first.
             if let Some(call_id) = stream.associated_dialog.as_deref() {
@@ -1977,9 +1979,10 @@ impl StreamStore {
     /// twice.
     fn index_call(&mut self, key: &StreamKey, call_id: &str) {
         match self.call_index.get_mut(call_id) {
-            Some(keys) => keys.push(key.clone()),
+            Some(keys) => keys.push_back(key.clone()),
             None => {
-                self.call_index.insert(call_id.into(), vec![key.clone()]);
+                self.call_index
+                    .insert(call_id.into(), VecDeque::from([key.clone()]));
             }
         }
     }
@@ -1987,7 +1990,7 @@ impl StreamStore {
     /// Forget that the stream `key` is linked to `call_id`.
     fn unindex_call(&mut self, key: &StreamKey, call_id: &str) {
         if let Some(keys) = self.call_index.get_mut(call_id) {
-            keys.retain(|k| k != key);
+            remove_key(keys, key);
             if keys.is_empty() {
                 self.call_index.remove(call_id);
             }
@@ -2746,7 +2749,7 @@ impl StreamStore {
         self.ssrc_index
             .entry(s.key.ssrc)
             .or_default()
-            .push(s.key.clone());
+            .push_back(s.key.clone());
         if let Some(call_id) = s.associated_dialog.as_deref() {
             self.index_call(&s.key, call_id);
         }
@@ -2815,7 +2818,7 @@ impl StreamStore {
             self.ssrc_index
                 .entry(key.ssrc)
                 .or_default()
-                .push(key.clone());
+                .push_back(key.clone());
             self.index_endpoints(key);
         }
         self.audio_release_cursor = 0;
@@ -2829,12 +2832,12 @@ impl StreamStore {
         self.endpoint_index
             .entry(src_ep)
             .or_default()
-            .push(key.clone());
+            .push_back(key.clone());
         if dst_ep != src_ep {
             self.endpoint_index
                 .entry(dst_ep)
                 .or_default()
-                .push(key.clone());
+                .push_back(key.clone());
         }
     }
 
@@ -2843,7 +2846,7 @@ impl StreamStore {
         let src_ep = (key.src.ip(), key.src.port());
         let dst_ep = (key.dst.ip(), key.dst.port());
         if let Some(keys) = self.endpoint_index.get_mut(&src_ep) {
-            keys.retain(|k| k != key);
+            remove_key(keys, key);
             if keys.is_empty() {
                 self.endpoint_index.remove(&src_ep);
             }
@@ -2851,7 +2854,7 @@ impl StreamStore {
         if dst_ep != src_ep
             && let Some(keys) = self.endpoint_index.get_mut(&dst_ep)
         {
-            keys.retain(|k| k != key);
+            remove_key(keys, key);
             if keys.is_empty() {
                 self.endpoint_index.remove(&dst_ep);
             }
@@ -2996,7 +2999,7 @@ impl StreamStore {
             self.ssrc_index
                 .entry(key.ssrc)
                 .or_default()
-                .push(key.clone());
+                .push_back(key.clone());
             self.index_endpoints(&key);
             if let Some(call_id) = stream.associated_dialog.as_deref() {
                 self.index_call(&key, call_id);
@@ -3137,7 +3140,7 @@ impl StreamStore {
             }
             for key in &evicted {
                 if let Some(keys) = self.ssrc_index.get_mut(&key.ssrc) {
-                    keys.retain(|k| k != key);
+                    remove_key(keys, key);
                     if keys.is_empty() {
                         self.ssrc_index.remove(&key.ssrc);
                     }
@@ -3156,6 +3159,20 @@ impl StreamStore {
                 }
             }
         }
+    }
+}
+
+/// Take `key` out of an index list that holds it at most once.
+///
+/// The lists are in insertion order and the store evicts in insertion order,
+/// so the key is the first of its list and comes off in constant time, also
+/// for a socket that carries every stream of a relay. Any other key is looked
+/// for in the list.
+fn remove_key(keys: &mut VecDeque<StreamKey>, key: &StreamKey) {
+    if keys.front() == Some(key) {
+        keys.pop_front();
+    } else if let Some(at) = keys.iter().position(|k| k == key) {
+        keys.remove(at);
     }
 }
 
@@ -3882,7 +3899,7 @@ a=rtpmap:96 H264/90000\r\n";
             let got: Vec<u32> = store.streams_for(&call).map(|s| s.key.ssrc).collect();
             assert_eq!(got, scanned(store, &call), "{step}: {call}");
         }
-        let indexed: usize = store.call_index.values().map(Vec::len).sum();
+        let indexed: usize = store.call_index.values().map(VecDeque::len).sum();
         let linked = store
             .iter()
             .filter(|s| s.associated_dialog.is_some())
@@ -5138,6 +5155,40 @@ a=rtpmap:96 H264/90000\r\n";
         let live: usize = store.iter().count();
         assert_eq!(live, store.len(), "iter and len agree after eviction");
         Ok(())
+    }
+
+    /// With every stream on one socket, as behind a relay that uses one port,
+    /// an eviction takes exactly the evicted streams out of that socket's
+    /// list and leaves the rest in store order. The streams are linked to
+    /// their call newest first, so the call's list is not in the order the
+    /// store evicts in.
+    #[test]
+    fn eviction_on_a_shared_socket_keeps_the_indexes_whole() {
+        let relay = (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)), 30_000);
+        let caller = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let mut store = StreamStore::new(20);
+        for i in 0..100u16 {
+            store.process_rtp(
+                &make_parsed(20_000 + i, relay.1, 160),
+                &make_rtp_header(0x0100_0000 + u32::from(i), 1),
+                ts(0),
+            );
+            if i % 5 == 4 {
+                for linked in (i - 4..=i).rev() {
+                    store.link_to_dialog(caller, 20_000 + linked, "shared@example.com");
+                }
+            }
+            let listed: Vec<&StreamKey> = store.endpoint_index[&relay].iter().collect();
+            let held: Vec<&StreamKey> = store.iter().map(|s| &s.key).collect();
+            assert_eq!(listed, held, "after stream {i}");
+            assert_streams_for_matches_a_scan(&store, "shared socket");
+        }
+        assert_eq!(
+            store.endpoint_index.len(),
+            store.len() + 1,
+            "one list for each caller port and one for the relay"
+        );
+        assert_eq!(store.ssrc_index.len(), store.len(), "one list per SSRC");
     }
 
     // SNB-0015: linking an SDP endpoint to its stream(s) must NOT scan the whole

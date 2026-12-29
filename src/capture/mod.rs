@@ -2393,36 +2393,52 @@ fn oversize_sip_warning(ceiling: usize, src: &str, dst: &str, total: u64) -> Str
 /// blank-line separator (i.e. where the body starts). Accepts CRLFCRLF and the
 /// lenient LFLF form. `None` if no complete header terminator is present yet.
 fn find_header_end(data: &[u8]) -> Option<usize> {
-    // SIMD substring search (memchr) rather than scalar `windows()` scans —
-    // this runs once per candidate message on the TCP framing path. Both
-    // forms are searched and the earliest wins; `\r\n\r\n` cannot contain
-    // `\n\n` (the `\r` separates the newlines), so the two never overlap.
-    let crlf = memchr::memmem::find(data, b"\r\n\r\n").map(|i| i + 4);
-    let lf = memchr::memmem::find(data, b"\n\n").map(|i| i + 2);
-    match (crlf, lf) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (Some(a), None) => Some(a),
-        (None, Some(b)) => Some(b),
-        (None, None) => None,
-    }
+    // One pass over the line feeds, which both forms hold, so the first that
+    // ends a header section is the earliest of either form. A flush can hold
+    // many messages and this runs once for each, so it reads no further than
+    // the end of the header section it looks for.
+    memchr::memchr_iter(b'\n', data).find_map(|at| match &data[at + 1..] {
+        [b'\n', ..] => Some(at + 2),
+        [b'\r', b'\n', ..] if data[..at].ends_with(b"\r") => Some(at + 3),
+        _ => None,
+    })
 }
 
 /// Parse `Content-Length` (or its compact form `l`) from a SIP header block.
 /// Returns 0 when absent or unparseable (the framer then treats the message as
 /// bodyless; a downstream parser still flags any real mismatch).
 fn parse_content_length(headers: &[u8]) -> usize {
-    for line in headers.split(|&b| b == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let Some(colon) = line.iter().position(|&b| b == b':') else {
+    let mut rest = headers;
+    while !rest.is_empty() {
+        let line;
+        (line, rest) = match memchr::memchr(b'\n', rest) {
+            Some(at) => (&rest[..at], &rest[at + 1..]),
+            None => (rest, &[][..]),
+        };
+        let Some(colon) = memchr::memchr(b':', line) else {
             continue;
         };
-        let name = std::str::from_utf8(&line[..colon]).unwrap_or("").trim();
-        if name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("l") {
+        if is_content_length(&line[..colon]) {
             let val = std::str::from_utf8(&line[colon + 1..]).unwrap_or("").trim();
             return val.parse::<usize>().unwrap_or(0);
         }
     }
     0
+}
+
+/// Whether a header field name, with any whitespace around it, is
+/// `Content-Length` or its compact form `l`.
+fn is_content_length(name: &[u8]) -> bool {
+    let is_name = |name: &[u8]| {
+        name.eq_ignore_ascii_case(b"content-length") || name.eq_ignore_ascii_case(b"l")
+    };
+    let printable = |b: Option<&u8>| b.is_some_and(u8::is_ascii_graphic);
+    // With nothing to trim the bytes answer, and that is the case of every
+    // header line of an ordinary message.
+    if printable(name.first()) && printable(name.last()) {
+        return is_name(name);
+    }
+    std::str::from_utf8(name).is_ok_and(|name| is_name(name.trim().as_bytes()))
 }
 
 /// Parse a duration string like "30s", "5m", "1h" into a [`Duration`].
@@ -2609,6 +2625,58 @@ mod tests {
         assert_eq!(msgs.len(), 1, "LFLF terminator accepted");
         assert_eq!(consumed, msg.len());
         Ok(())
+    }
+
+    /// `find_header_end` said plainly: the nearer end of the two forms.
+    fn header_end_by_two_searches(data: &[u8]) -> Option<usize> {
+        let end = |form: &[u8]| {
+            data.windows(form.len())
+                .position(|w| w == form)
+                .map(|at| at + form.len())
+        };
+        [end(b"\r\n\r\n"), end(b"\n\n")].into_iter().flatten().min()
+    }
+
+    /// `parse_content_length` said plainly: each line split at its first
+    /// colon, both halves decoded and trimmed.
+    fn content_length_by_splitting(headers: &[u8]) -> usize {
+        for line in headers.split(|&b| b == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            let Some(colon) = line.iter().position(|&b| b == b':') else {
+                continue;
+            };
+            let name = std::str::from_utf8(&line[..colon]).unwrap_or("").trim();
+            if name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("l") {
+                let val = std::str::from_utf8(&line[colon + 1..]).unwrap_or("").trim();
+                return val.parse::<usize>().unwrap_or(0);
+            }
+        }
+        0
+    }
+
+    proptest::proptest! {
+        /// The framer reads any bytes as the plain versions do: line ends of
+        /// either form, names with ASCII or Unicode whitespace around them,
+        /// bytes that are no UTF-8, values that are no number.
+        #[test]
+        fn framing_reads_any_header_block_as_the_plain_versions_do(
+            pieces in proptest::collection::vec(
+                proptest::sample::select(vec![
+                    &b"\r"[..], b"\n", b"\r\n", b"\r\n\r\n", b"\n\n", b":", b": ", b" ", b"\t",
+                    b"Content-Length", b"content-length", b"Content-Length: 12\r\n", b"l", b"L",
+                    b"Via", b"12", b"+7", b"99999999999999999999", b"\xc2\xa0", b"\xe2\x80\xa8",
+                    b"\xff", b"\0", b"x",
+                ]),
+                0..24,
+            ),
+        ) {
+            let data = pieces.concat();
+            proptest::prop_assert_eq!(find_header_end(&data), header_end_by_two_searches(&data));
+            proptest::prop_assert_eq!(
+                parse_content_length(&data),
+                content_length_by_splitting(&data)
+            );
+        }
     }
 
     /// The earliest of CRLFCRLF/LFLF wins and the index lands just past it.

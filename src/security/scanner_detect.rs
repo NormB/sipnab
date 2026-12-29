@@ -262,7 +262,14 @@ struct BehavioralState {
     /// The value carries when the probe opened, so a transaction still inside
     /// [`PROBE_ANSWER_GRACE_MS`] counts as awaiting an answer rather than as
     /// having gone without one.
+    ///
+    /// Changed through [`Self::open_transaction`] and [`Self::settle`] only,
+    /// which keep [`Self::pending`] and [`Self::rejected`] in step.
     transactions: HashMap<String, (DateTime<Utc>, Outcome)>,
+    /// How many of `transactions` are [`Outcome::Pending`].
+    pending: u32,
+    /// How many of `transactions` are [`Outcome::Rejected`].
+    rejected: u32,
     /// Probes this window whose top `Via` carried no branch, or that arrived
     /// once [`MAX_TRANSACTIONS_PER_SOURCE`] was reached.
     ///
@@ -293,6 +300,8 @@ impl BehavioralState {
     fn new(now: DateTime<Utc>) -> Self {
         Self {
             transactions: HashMap::new(),
+            pending: 0,
+            rejected: 0,
             unkeyed_probes: 0,
             targets: HashSet::new(),
             established: false,
@@ -307,23 +316,36 @@ impl BehavioralState {
     /// not about the last five seconds.
     fn reset_window(&mut self, now: DateTime<Utc>) {
         self.transactions.clear();
+        self.pending = 0;
+        self.rejected = 0;
         self.unkeyed_probes = 0;
         self.targets.clear();
         self.first_seen = now;
+    }
+
+    /// File a probe transaction the window does not hold yet, unanswered.
+    fn open_transaction(&mut self, branch: &str, now: DateTime<Utc>) {
+        self.transactions
+            .insert(branch.to_string(), (now, Outcome::Pending));
+        self.pending += 1;
+    }
+
+    /// Record what became of the probe transaction `branch`, if it is one.
+    fn settle(&mut self, branch: &str, outcome: Outcome) {
+        let Some((_, held)) = self.transactions.get_mut(branch) else {
+            return;
+        };
+        let was = std::mem::replace(held, outcome);
+        self.pending -= u32::from(was == Outcome::Pending);
+        self.rejected -= u32::from(was == Outcome::Rejected);
+        self.pending += u32::from(outcome == Outcome::Pending);
+        self.rejected += u32::from(outcome == Outcome::Rejected);
     }
 
     /// Probes this source sent in the window: one per transaction, plus the
     /// ones that could not be keyed.
     fn probe_count(&self) -> u32 {
         (self.transactions.len() as u32).saturating_add(self.unkeyed_probes)
-    }
-
-    /// Probe transactions in the window that were rejected.
-    fn rejected_count(&self) -> u32 {
-        self.transactions
-            .values()
-            .filter(|(_, outcome)| *outcome == Outcome::Rejected)
-            .count() as u32
     }
 
     /// Probes in the window that have now gone without any response for
@@ -372,13 +394,19 @@ impl BehavioralState {
         thresholds: &ScannerThresholds,
     ) -> bool {
         let factor = self.evidence_factor(thresholds.established_factor);
-        if self.rejected_count() >= thresholds.rejected_probes.saturating_mul(factor) {
+        if self.rejected >= thresholds.rejected_probes.saturating_mul(factor) {
             return true;
         }
-        let unanswered = self.unanswered_count(now, thresholds.answer_grace_ms);
+        // No more probes can be unanswered than are pending, so a source we
+        // answer is settled here, on every request it sends, without a look
+        // at each transaction in its window.
+        let sweeping = |unanswered: u32| {
+            unanswered >= thresholds.unanswered_probes.saturating_mul(factor)
+                && unanswered.saturating_mul(2) > self.probe_count()
+        };
         responses_seen
-            && unanswered >= thresholds.unanswered_probes.saturating_mul(factor)
-            && unanswered.saturating_mul(2) > self.probe_count()
+            && sweeping(self.pending)
+            && sweeping(self.unanswered_count(now, thresholds.answer_grace_ms))
     }
 }
 
@@ -445,7 +473,8 @@ const MAX_BEHAVIORAL_ENTRIES: usize = 10_000;
 
 /// Detects SIP scanners via UA signature matching and behavioral heuristics.
 pub struct ScannerDetector {
-    /// Compiled regex patterns for known scanner User-Agents.
+    /// Compiled regex patterns for known scanner User-Agents: the built-in
+    /// ones as a single pattern, then each one the operator added.
     known_patterns: Vec<Regex>,
     /// Per-source behavioral tracking state, least recently used first.
     behavioral: LruMap<IpAddr, BehavioralState>,
@@ -504,16 +533,16 @@ impl ScannerDetector {
     /// * `thresholds` — see [`ScannerThresholds`];
     ///   `ScannerThresholds::BUILT_IN` reproduces [`Self::new`].
     pub fn with_thresholds(custom_patterns: &[String], thresholds: ScannerThresholds) -> Self {
-        let mut patterns = Vec::with_capacity(KNOWN_SCANNER_PATTERNS.len() + custom_patterns.len());
+        let mut patterns = Vec::with_capacity(1 + custom_patterns.len());
 
-        // Compile built-in patterns (case-insensitive, size-limited)
-        for pat in KNOWN_SCANNER_PATTERNS {
-            if let Ok(re) = RegexBuilder::new(&format!("(?i){pat}"))
-                .size_limit(REGEX_SIZE_LIMIT)
-                .build()
-            {
-                patterns.push(re);
-            }
+        // Compile built-in patterns (case-insensitive, size-limited). As one
+        // alternation they cost each request one search instead of one per
+        // pattern, and which of them matched is in no alert.
+        if let Ok(re) = RegexBuilder::new(&format!("(?i){}", KNOWN_SCANNER_PATTERNS.join("|")))
+            .size_limit(REGEX_SIZE_LIMIT)
+            .build()
+        {
+            patterns.push(re);
         }
 
         // Compile user-supplied patterns (size-limited to cap compile cost).
@@ -616,9 +645,7 @@ impl ScannerDetector {
             match msg.top_via_branch() {
                 Some(branch) if state.transactions.contains_key(branch) => {}
                 Some(branch) if state.transactions.len() < MAX_TRANSACTIONS_PER_SOURCE => {
-                    state
-                        .transactions
-                        .insert(branch.to_string(), (now, Outcome::Pending));
+                    state.open_transaction(branch, now);
                 }
                 _ => state.unkeyed_probes = state.unkeyed_probes.saturating_add(1),
             }
@@ -713,12 +740,13 @@ impl ScannerDetector {
         // rejection ON A PROBE is evidence about probing: a `481` refusing a
         // stray NOTIFY is ordinary traffic, and the real corpus is full of
         // them.
-        if let Some((_, outcome)) = branch.and_then(|b| state.transactions.get_mut(b)) {
-            *outcome = if is_rejection(status) {
+        if let Some(branch) = branch {
+            let outcome = if is_rejection(status) {
                 Outcome::Rejected
             } else {
                 Outcome::Answered
             };
+            state.settle(branch, outcome);
         }
     }
 
@@ -815,6 +843,52 @@ mod tests {
             TransportProto::Udp,
         )
         .map_err(|e| format!("should parse: {e:?}"))?)
+    }
+
+    /// Every built-in signature is found inside a User-Agent, in any case.
+    #[test]
+    fn every_known_scanner_is_found_inside_a_user_agent() -> Result<(), TestError> {
+        for name in KNOWN_SCANNER_PATTERNS {
+            for ua in [format!("x {name}/1.0"), name.to_uppercase()] {
+                let mut detector = ScannerDetector::new(&[]);
+                let alert = detector.check(&make_request_with_ua("NOTIFY", &ua, scanner_ip())?);
+                assert_eq!(
+                    alert.map(|a| a.detection_method).as_deref(),
+                    Some("ua_pattern"),
+                    "{ua}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    proptest::proptest! {
+        /// The running counts of pending and rejected probes are what a count
+        /// over the window's transactions gives, after any run of probes,
+        /// answers and new windows.
+        #[test]
+        fn the_running_counts_match_the_transactions(
+            steps in proptest::collection::vec((0_u8..8, 0_u8..12), 0..120),
+        ) {
+            let mut state = BehavioralState::new(ts());
+            for (branch, step) in steps {
+                let branch = format!("z9hG4bK{branch}");
+                match step {
+                    0 => state.reset_window(ts()),
+                    1..=5 if !state.transactions.contains_key(&branch) => {
+                        state.open_transaction(&branch, ts());
+                    }
+                    6..=8 => state.settle(&branch, Outcome::Answered),
+                    9..=11 => state.settle(&branch, Outcome::Rejected),
+                    _ => {}
+                }
+                let count = |wanted: Outcome| {
+                    state.transactions.values().filter(|(_, o)| *o == wanted).count() as u32
+                };
+                proptest::prop_assert_eq!(state.pending, count(Outcome::Pending));
+                proptest::prop_assert_eq!(state.rejected, count(Outcome::Rejected));
+            }
+        }
     }
 
     /// A friendly-scanner User-Agent is detected via signature match.

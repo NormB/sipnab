@@ -22,6 +22,7 @@ use super::tls::{KeyLogEntry, TlsContentType, TlsRecord, parse_keylog_file};
 use super::tls_account::{OpenedRecord, UnreadRecords};
 use crate::analysis_crypto::rsa_key::RsaKey;
 use crate::analysis_crypto::{CryptoBackend, HashAlg, digest, hmac_hash};
+use crate::lru::LruMap;
 
 /// The `--tls-key` private key and the TLS 1.2 handshakes it is waiting on.
 struct RsaHandshakes {
@@ -746,6 +747,12 @@ pub struct TlsDecryptor {
     keylog: KeylogStore,
     /// Active sessions indexed by client random.
     sessions: HashMap<TlsSessionKey, TlsSession>,
+    /// The session that last opened a record of each connection
+    /// (`conn_key`), so the next record of it is tried under that session
+    /// first. Only an order to try them in: when that session is gone or
+    /// does not open the record, the rest are tried as they are for the
+    /// first record of a connection.
+    last_opened: LruMap<(SocketAddr, SocketAddr), TlsSessionKey>,
     /// Crypto backend for actual decryption operations.
     crypto: Box<dyn CryptoBackend>,
     /// Number of records successfully decrypted (for logging).
@@ -928,6 +935,7 @@ impl TlsDecryptor {
         Ok(Self {
             keylog: KeylogStore::from_startup(keylog_entries, MAX_KEYLOG_ENTRIES),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto,
             decrypted_count: 0,
             app_data_records: 0,
@@ -1627,6 +1635,7 @@ impl TlsDecryptor {
         // directly, so no key clone and no redundant map lookups remain.
         let Self {
             sessions,
+            last_opened,
             crypto,
             decrypted_count,
             lockon_budget,
@@ -1637,9 +1646,8 @@ impl TlsDecryptor {
         } = self;
         let lockon_window = *lockon_window;
         let crypto = crypto.as_ref();
-        for (key, session) in sessions.iter_mut() {
-            let cipher = session.cipher_suite;
-            if let Some(opened) = try_decrypt_with_session(
+        let mut open = |session: &mut TlsSession| {
+            let opened = try_decrypt_with_session(
                 session,
                 crypto,
                 record,
@@ -1650,20 +1658,46 @@ impl TlsDecryptor {
                     window: lockon_window,
                     replay: false,
                 },
-            ) {
-                session.last_used = Self::next_tick(session_tick);
-                unread.opened(src, dst, opened.record, false);
-                // A session ticket or a KeyUpdate: read, and nothing to hand on.
-                let plaintext = opened.application_data?;
-                *decrypted_count += 1;
-                crate::capture::note_tls_record_decrypted();
-                tracing::info!(
-                    "TLS session decrypted [session={}, cipher={}]",
-                    hex_id(&key.client_random),
-                    cipher,
-                );
-                return Some(plaintext);
+            )?;
+            session.last_used = Self::next_tick(session_tick);
+            Some((session.cipher_suite, opened))
+        };
+        // The session that opened this connection's last record first: the
+        // records of a connection belong to one session until its address and
+        // port are used again, so it is nearly always the right one.
+        let conn = conn_key(src, dst);
+        let several = sessions.len() > 1;
+        let last = several.then(|| last_opened.get_mut(&conn).cloned());
+        let mut found = last.flatten().and_then(|key| {
+            let (cipher, opened) = open(sessions.get_mut(&key)?)?;
+            Some((key, cipher, opened))
+        });
+        if found.is_none() {
+            // Not a second time under the one just tried.
+            let last = several.then(|| last_opened.peek(&conn)).flatten();
+            found = sessions
+                .iter_mut()
+                .filter(|(key, _)| Some(*key) != last)
+                .find_map(|(key, session)| {
+                    let (cipher, opened) = open(session)?;
+                    Some((key.clone(), cipher, opened))
+                });
+            if several && let Some((key, ..)) = &found {
+                last_opened.insert(conn, key.clone());
             }
+        }
+        if let Some((key, cipher, opened)) = found {
+            unread.opened(src, dst, opened.record, false);
+            // A session ticket or a KeyUpdate: read, and nothing to hand on.
+            let plaintext = opened.application_data?;
+            *decrypted_count += 1;
+            crate::capture::note_tls_record_decrypted();
+            tracing::info!(
+                "TLS session decrypted [session={}, cipher={}]",
+                hex_id(&key.client_random),
+                cipher,
+            );
+            return Some(plaintext);
         }
 
         // Nothing opened it. Hold the ciphertext rather than dropping it: the
@@ -3304,6 +3338,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -3387,6 +3422,7 @@ mod tests {
                 },
             ]),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: crate::analysis_crypto::default_backend(),
             decrypted_count: 0,
             keylog_path: None,
@@ -3437,6 +3473,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(Vec::new()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -3489,6 +3526,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(plaintext),
             }),
@@ -3559,6 +3597,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(plaintext),
             }),
@@ -3626,6 +3665,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(vec![0x42]),
             }),
@@ -3907,6 +3947,114 @@ mod tests {
         d.set_keys_may_still_arrive(true);
         d.keylog = keylog_of(make_keylog_entries());
         Ok((d, key, iv))
+    }
+
+    /// The shipped backend, counting the records it is asked to open.
+    #[cfg(feature = "tls")]
+    struct CountingCrypto(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+    #[cfg(feature = "tls")]
+    impl CryptoBackend for CountingCrypto {
+        fn aes_gcm_decrypt(
+            &self,
+            key: &[u8],
+            nonce: &[u8],
+            aad: &[u8],
+            ct: &[u8],
+        ) -> Result<Vec<u8>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            crate::analysis_crypto::AwsLcCryptoBackend.aes_gcm_decrypt(key, nonce, aad, ct)
+        }
+
+        fn aes_cbc_decrypt(&self, key: &[u8], iv: &[u8], ct: &[u8]) -> Result<Vec<u8>> {
+            crate::analysis_crypto::AwsLcCryptoBackend.aes_cbc_decrypt(key, iv, ct)
+        }
+
+        fn hmac_sha1(&self, key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+            crate::analysis_crypto::AwsLcCryptoBackend.hmac_sha1(key, data)
+        }
+
+        fn hkdf_expand(
+            &self,
+            prk: &[u8],
+            info: &[u8],
+            len: usize,
+            hash: HashAlg,
+        ) -> Result<Vec<u8>> {
+            crate::analysis_crypto::AwsLcCryptoBackend.hkdf_expand(prk, info, len, hash)
+        }
+    }
+
+    /// Once a connection has opened a record, its next one is tried once,
+    /// under its own session, however many sessions are loaded. A connection
+    /// whose address and port a later session takes over is still read, and
+    /// is then that session's.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn a_connection_is_read_under_the_session_that_read_it_last() -> Result<(), TestError> {
+        use crate::analysis_crypto::AwsLcCryptoBackend;
+        const SESSIONS: u8 = 20;
+
+        let opens = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut d = decryptor_with(Box::new(CountingCrypto(opens.clone())));
+        let secret = |b: u8, side: &str| {
+            crate::test_material::bytes_for(&format!("decrypt-last-opened-{side}-{b}"), 32)
+        };
+        let server: SocketAddr = "10.0.0.2:5061".parse()?;
+        let client = |b: u8| SocketAddr::new([10, 0, 0, 1].into(), 53_000 + u16::from(b));
+        // Record `seq` of session `b`, read on the connection of `on`: the
+        // plaintext it gave and how many times a key was tried. A session's
+        // keys arrive with its first record, so no session searches for its
+        // place in the records of the ones before it.
+        let mut read = |b: u8, seq: u64, on: u8| {
+            if seq == 0 {
+                for side in ["CLIENT", "SERVER"] {
+                    d.keylog.push(KeyLogEntry {
+                        label: format!("{side}_TRAFFIC_SECRET_0"),
+                        client_random: vec![b; 32],
+                        secret: secret(b, side),
+                    });
+                }
+            }
+            let (key, iv) = derive_key_iv(
+                &AwsLcCryptoBackend,
+                &secret(b, "CLIENT"),
+                CipherSuite::Aes128Gcm,
+            )?;
+            let record = seal_tls13_record(&key, &iv, seq, &[b; 40])?;
+            let before = opens.load(std::sync::atomic::Ordering::Relaxed);
+            let plaintext = d.try_decrypt_at(&record, client(on), server, chrono::Utc::now());
+            let tried = opens.load(std::sync::atomic::Ordering::Relaxed) - before;
+            Ok::<_, TestError>((plaintext, tried))
+        };
+
+        for b in 1..=SESSIONS {
+            assert_eq!(read(b, 0, b)?.0, Some(vec![b; 40]), "first record of {b}");
+        }
+        // Session 1 was the only one loaded then, so nothing was remembered
+        // for its connection: its next record is a search too.
+        assert_eq!(read(1, 1, 1)?.0, Some(vec![1; 40]), "record 1 of 1");
+        for b in 2..=SESSIONS {
+            assert_eq!(read(b, 1, b)?, (Some(vec![b; 40]), 1), "record 1 of {b}");
+        }
+        for seq in 2..4 {
+            for b in 1..=SESSIONS {
+                assert_eq!(
+                    read(b, seq, b)?,
+                    (Some(vec![b; 40]), 1),
+                    "record {seq} of {b}"
+                );
+            }
+        }
+        let (plaintext, tried) = read(2, 4, 1)?;
+        assert_eq!(plaintext, Some(vec![2; 40]), "a reused port is still read");
+        assert!(tried > 1, "control: the last session was tried and failed");
+        assert_eq!(
+            read(2, 5, 1)?,
+            (Some(vec![2; 40]), 1),
+            "and is now session 2's"
+        );
+        Ok(())
     }
 
     /// A capture started against a connection that was ALREADY running joins
@@ -5175,6 +5323,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -5235,6 +5384,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()), // 2 entries, same client_random
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -5313,6 +5463,7 @@ mod tests {
         TlsDecryptor {
             keylog: keylog_of(Vec::new()),
             sessions: HashMap::new(),
+            last_opened: LruMap::new(MAX_TLS_SESSIONS),
             crypto,
             decrypted_count: 0,
             app_data_records: 0,
