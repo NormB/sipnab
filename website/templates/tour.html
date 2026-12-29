@@ -651,15 +651,9 @@ document.querySelectorAll('.demo-tab').forEach(function(tab) {
 
   // Resolved by Zola at build time, NOT read back out of the DOM.
   //
-  // The first version of this stored the URL in a data-attribute and did
-  // `hero.src = hero.getAttribute('data-animated')`. CodeQL flagged it
-  // js/xss-through-dom (high) and was right to: an image `src` is a
-  // script-URL sink, so a DOM-sourced string reaching it is an XSS flow
-  // regardless of what the value happens to be today. "It is a constant I
-  // control" is an argument about the current template, not about the code —
-  // and the whole point of the alert is that the next edit does not have to
-  // keep that promise. Taking the value from the template removes the source
-  // rather than arguing with the sink.
+  // The template writes the URL into the script. No string goes from the DOM
+  // into an image `src`, so what an attribute holds after the next edit has
+  // no part in what the script loads.
   var animated = {{ get_url(path='demos/01-intro.webp') | json_encode | safe }} + '?v=10';
 
   // Honor the OS setting. The animation loops forever, which is precisely

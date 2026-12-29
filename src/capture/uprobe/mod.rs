@@ -1041,9 +1041,9 @@ mod tests {
         Ok(())
     }
 
-    /// The last line of defense for MCP-UPROBE-LIBRARY-INJECTION: whatever
-    /// planned the probe, a library path that would inject a second command
-    /// never reaches `uprobe_events`.
+    /// The last check before the kernel file: whatever planned the probe, a
+    /// library path that cannot be written as one word of one line never
+    /// reaches `uprobe_events`.
     #[test]
     fn install_refuses_a_library_path_that_injects_a_second_command() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;

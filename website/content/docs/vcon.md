@@ -377,8 +377,9 @@ credentials, keys, message bodies and audio. [What redaction keeps](#what-redact
 Only the written container changes: the TUI, the reports, every analysis, the log
 and the answers of `--api` and `--mcp` keep the real values.
 
-**Export again what 0.6.0 or an earlier release redacted.** Those releases left
-identities in the message trace, the SDP and the report.
+**Export again what 0.6.0 or an earlier release redacted**, and share the new
+container in place of the old one. Delete the older files, and ask whoever has
+one to do the same.
 
 In a container of syntax `0.5.0`, the default, sipnab redacts as
 [section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)

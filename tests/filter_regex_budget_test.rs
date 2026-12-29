@@ -7,12 +7,12 @@
 //! crate's 1,000,000-byte size limit bounds only the compiled program, not the
 //! work done before it. A case-insensitive bracket class such as `(?i)[\D]` is
 //! case-folded over the whole Unicode range it covers while the pattern is
-//! translated, before the size limit is consulted. Measured on 2026-11-20
-//! (optimized build, Jetson AGX Thor, 14 cores): 1 KiB of `(?i)[\D]` took 369 ms to compile, and
-//! one 3,862-byte value from the fuzz corpus took 102 ms (0.7 ms without
-//! `(?i)`). An expression held up to 512 such comparisons, so one `--filter`,
-//! REST `filter` or MCP filter argument could cost seconds of CPU and, with
-//! regexes near the size limit, hundreds of megabytes.
+//! translated, before the size limit is consulted. So one expression has a
+//! budget for the number of its regexes, for the length of their patterns and
+//! for the character classes in them, and it is checked on the text of the
+//! pattern before anything is compiled. The budget is the same for
+//! `--filter`, for the REST `filter` and for the MCP filter argument. The
+//! tests here hold its numbers and its error text.
 //!
 //! The same cost made the ClusterFuzzLite corpus merge of `fuzz_filter_dsl`
 //! (5,723 inputs, 36 s under the fuzzing sanitizer against a 38 s budget) time

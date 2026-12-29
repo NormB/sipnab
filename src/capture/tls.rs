@@ -500,8 +500,8 @@ impl KeyLogEntry {
     ///
     /// Clears the `secret`, the `client_random`, and the `label` — the label
     /// echoes the key type (e.g. `CLIENT_TRAFFIC_SECRET_0`) and is worth
-    /// wiping alongside the bytes. The old implementation was a plain byte
-    /// loop (elidable) that also skipped the label.
+    /// wiping alongside the bytes. A plain byte loop would not do: the
+    /// compiler may leave it out.
     fn zeroize_material(&mut self) {
         use zeroize::Zeroize;
         self.secret.zeroize();
@@ -1534,16 +1534,12 @@ mod tests {
         Ok(())
     }
 
-    /// Regression: hex decoding of multibyte-UTF-8 input returns an error
-    /// instead of panicking on a non-char-boundary slice (a remote DoS).
+    /// Hex decoding of multibyte-UTF-8 input returns an error: the decoder
+    /// works on bytes and never slices the text.
     #[test]
     fn decode_hex_multibyte_utf8_does_not_panic() -> Result<(), TestError> {
-        // Regression: decode_hex checked BYTE-length parity then sliced
-        // `&hex[i..i+2]` as a str. A multi-byte UTF-8 char (here '€',
-        // 3 bytes) split by the 2-byte window panicked with "byte index
-        // is not a char boundary" — a remote DoS via a crafted keylog
-        // line. Must return Err, never panic. (Found by the smoke-fuzz
-        // harness; the keylog_line fuzz target never ran here.)
+        // A multi-byte UTF-8 char (here '€', 3 bytes) does not end on the
+        // two-byte step of the decoder. The answer is Err, never a panic.
         assert!(decode_hex("€a").is_err());
         assert!(decode_hex("a€").is_err());
         assert!(parse_keylog_line("CLIENT_RANDOM €€€€€€ 0011").is_err());
@@ -1554,7 +1550,7 @@ mod tests {
         Ok(())
     }
 
-    // ── Security regression tests ────────────────────────────────────
+    // ── Key material in memory ───────────────────────────────────────
 
     /// Constructing and dropping a `KeyLogEntry` with known secret bytes runs
     /// the zeroizing `Drop` impl without panicking.

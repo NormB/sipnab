@@ -350,11 +350,11 @@ fn decode_dict(input: &[u8], depth: usize) -> Result<(Value<'_>, &[u8])> {
                 // first-wins are both silent, and a message with two `call-id`
                 // keys is one whose call cannot be named with confidence.
                 //
-                // Tracked in a set rather than by scanning `entries`, which is
-                // what this was. The scan is O(n^2) in the key count, and this
-                // parser is hostile-input facing: a single well-formed 65535-
-                // byte datagram of ~8200 distinct keys cost 97.8 ms of release
-                // build to parse, with no malformed-input path to reject it.
+                // Tracked in a set rather than by scanning `entries`. A scan
+                // is O(n^2) in the key count, and this parser reads input
+                // from the network, where the sender chooses how many keys a
+                // datagram has. With the set the cost grows with the size of
+                // the datagram and no faster.
                 // `HashSet` does not allocate until the first insert, so a
                 // five-key `ng` message pays one small allocation, the same
                 // order as the `entries` vector beside it.

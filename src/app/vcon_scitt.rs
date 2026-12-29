@@ -1281,7 +1281,7 @@ mod tests {
         )
     }
 
-    /// URL-CREDS-IN-LOGS: a `Location` comes from the transparency
+    /// A `Location` comes from the transparency
     /// service's answer, and one carrying credentials is not polled; the
     /// refusal must not print them, whatever origin the URL names.
     #[test]

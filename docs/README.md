@@ -333,11 +333,11 @@ Read these when you want to know *why*, not *how*.
 - [Fault model](fault-model.md): what sipnab does when things go wrong, and
   what it deliberately does not do.
 - [Threat model](threat-model.md): the security assessment, covering what an
-  attacker wants, where they can reach sipnab, what stops them, and the known
-  gaps.
+  attacker wants, where they can reach sipnab, what stops them, and what an
+  operator has to do.
 - [Assurance case](assurance-case.md): the argument that sipnab applies
-  secure design principles and that each of the CWE Top 25 weaknesses is
-  countered, with the ones that are only partly countered named.
+  secure design principles and that it counters the CWE Top 25 weaknesses,
+  with the evidence for each.
 - [Benchmarks](benchmarks.md): measure throughput and memory on your own
   capture, and the reference results with how to reproduce them.
 

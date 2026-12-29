@@ -25,19 +25,19 @@
 //! environment apart from a short allowlist, so a bearer token or signing key
 //! the parent read from its environment stays behind.
 //!
-//! # What the boundary does not cover
+//! # What the boundary is about
 //!
-//! Stated because an isolation claim nobody can bound is one nobody can rely
-//! on. The parsing process can still open an ordinary UDP socket, as any
-//! process of its user can; what it no longer holds is the kill path's
-//! sockets, and in particular the raw, source-spoofing one. On a run started
-//! as root that socket needs `CAP_NET_RAW`, which the parsing process gives up
-//! at the privilege drop (and keeps under `--no-priv-drop`). A run installed with `--setup-caps` is not root and
-//! keeps its file capabilities for the whole run, so there the parsing process
-//! could still open a raw socket of its own; shedding those after the capture
-//! opens is not done here. The worker runs without a syscall filter of its
-//! own, and without the parent's chroot and Landlock domain, both of which it
-//! is started before.
+//! The kill path's sockets, and in particular the raw, source-spoofing one.
+//! The parsing process does not hold them.
+//!
+//! On a run started as root, opening a raw socket needs `CAP_NET_RAW`, which
+//! the parsing process gives up at the privilege drop (and keeps under
+//! `--no-priv-drop`). A run installed with `--setup-caps` is not root;
+//! `crate::privilege` empties its capability sets once the capture is open.
+//!
+//! The worker is started before the parent enters its chroot, its Landlock
+//! domain and its syscall filter, because each of them can refuse the exec
+//! that starts it. It holds the descriptors named above, and no secret.
 //!
 //! # The capture thread never waits on this module
 //!
@@ -368,10 +368,10 @@ pub enum KillResponse {
 ///
 /// This is the *ledger*: every request the worker took a decision on is
 /// counted here, and it is complete whether or not anybody is reading the
-/// per-event stream behind [`ScannerKillHandle::try_recv_response`]. Getting
-/// that the wrong way round is the whole of the defect this type exists to
-/// close — outcomes used to live only in a bounded channel nothing drained,
-/// so they were both invisible and, once 256 of them had piled up, fatal.
+/// per-event stream behind [`ScannerKillHandle::try_recv_response`]. That
+/// stream is a bounded channel, and a reader that is slow or absent loses
+/// events from it. The ledger loses none, and the worker never waits for a
+/// reader.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct KillCounts {
     /// Responses the worker put on the wire.

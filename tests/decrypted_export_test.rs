@@ -3,9 +3,7 @@
 
 //! `--pcap-export-mode decrypted`, end to end.
 //!
-//! The mode used to exit 2 (RVW1, 3ada003c: before that it embedded TLS keys
-//! while the docs promised plaintext). Approved 2026-09-29 (backlog
-//! PCAPX-DEC): it writes what sipnab decrypted as plaintext -- SIP from TLS
+//! The mode writes what sipnab decrypted as plaintext -- SIP from TLS
 //! and WSS as plain TCP frames, SRTP as plain RTP -- on the captured
 //! addresses, ports and times, everything else as captured, and never any key
 //! material. These run the real binary over captures built in code with their

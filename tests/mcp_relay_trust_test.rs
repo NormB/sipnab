@@ -7,9 +7,9 @@
 //! authentication makes it worth: `hmac-verified` with `--hep-auth-mode hmac`,
 //! `plain-secret` with a shared secret, `port-gated-only` with none. The run
 //! decides that once, at startup, from its flags; these tests start the binary
-//! with each posture and read what the MCP server says back. Until 2026-10-11
-//! the server was built without the posture, so every run reported
-//! `port-gated-only`, `--hep-auth-mode hmac` included.
+//! with each posture and read what the MCP server says back. The answer has
+//! to name the posture of this run, and not a fixed one: three runs with
+//! three postures give three different answers.
 #![cfg(all(feature = "mcp", feature = "hep"))]
 
 #[path = "support/mcp_reference.rs"]

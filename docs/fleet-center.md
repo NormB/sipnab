@@ -289,7 +289,7 @@ How the member sends its spool:
 
 The member creates its spool directory mode `0700` and its files `0600`,
 whatever the process `umask`. When the member starts, it narrows to `0700` a
-spool directory that an earlier release created with more. Heartbeats carry
+spool directory that is open wider. Heartbeats carry
 the member's inventory.
 
 The output below comes from a second run on 2026-11-07 on one host: the
@@ -612,7 +612,7 @@ root. Since 0.5.256 it does not stay root.
 
   Then start the center with `--user sipnab`, or with `User=sipnab` in the
   unit.
-- `--no-priv-drop` keeps root, as before 0.5.256, and logs one warning line.
+- `--no-priv-drop` keeps root, and logs one warning line.
 - The center reads a `--revoked-file` again each time it changes, so the
   user the center serves as must be able to read it.
 

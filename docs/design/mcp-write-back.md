@@ -197,15 +197,15 @@ and a symlink to any of them are one file
 ([`output_guard.rs:17-25`](https://github.com/NormB/sipnab/blob/main/src/capture/output_guard.rs#L17-L25)<!-- "//! # Identity is" -->), covering the
 whole resolved `-I` set and every `--split` rotation name (`:26-39`).
 
-**A tool transmitted while reading a file.** `--kill-scanner` on `-I
-customer.pcap` sent SIP at addresses recorded in the capture.
+**A tool that reads a file must not transmit.** The addresses in a capture
+file belong to other people, so `--kill-scanner` is refused with `-I`.
 [`src/security/transmit_guard.rs:12-20`](https://github.com/NormB/sipnab/blob/main/src/security/transmit_guard.rs#L12-L20)<!-- "//! Applied to a" -->
-states the reasoning, and `:21-29` states why the fix is a type:
+states the reasoning, and `:21-29` states why the rule is a type:
 
 > The failure is silent and irreversible, so it must not depend on anyone
 > remembering.
 
-Both fixes reached MCP, and how they reached it is the point. `resolve_in_root`
+Both rules reached MCP, and how they reached it is the point. `resolve_in_root`
 ([`server.rs:1441`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1441)<!-- "pub(crate) fn resolve_in_root(" -->) accepts a bare filename and rejects
 any separator, `..`, root prefix or drive letter *before* touching the
 filesystem — its doc comment (`:163-173`) argues that requiring one component

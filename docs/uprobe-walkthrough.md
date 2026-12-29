@@ -455,7 +455,7 @@ when sipnab exits.
 | `no kernel programs: it was built on a machine without bpf-linker` | The binary carries the feature but not the programs | Rebuild where `cargo install bpf-linker` has run, or use `tracefs` |
 | Addresses are `0.0.0.0:0` on the eBPF backend | The write and its send did not pair on one thread | Expected, and honest — sipnab never guesses a peer |
 | Messages missing under load | The kernel dropped records the reader could not keep up with | sipnab reports the count on exit, so the loss is visible rather than hidden |
-| `a TLS library in use cannot be probed and will NOT be captured: <library>: <reason>` | From 0.6.3. sipnab found a file with a TLS library's name in use and cannot read it as one, or it is larger than 64 MiB. sipnab captures from the other libraries. Earlier releases stopped | Look at who runs the process that uses the file. If you need this library, name it with `--uprobe-library`: sipnab then puts no limit on its size |
+| `a TLS library in use cannot be probed and will NOT be captured: <library>: <reason>` | From 0.6.3. sipnab found a file with a TLS library's name in use and cannot read it as one, or it is larger than 64 MiB. sipnab captures from the other libraries. | Look at who runs the process that uses the file. If you need this library, name it with `--uprobe-library`: sipnab then puts no limit on its size |
 | `N TLS libraries are in use, and sipnab probes at most 64` | From 0.6.3. sipnab probes the files that root owns first, then the ones that the most processes use | Name the ones you need with `--uprobe-library` |
 | `none of the N TLS libraries found could be probed` | From 0.6.3. Each library has its own warning before this line | Read the warnings; the reason is in each |
 | `uprobe capture: N SIP write(s) were larger than 2048 bytes` on exit | A probe reads at most 2048 bytes of a write, so sipnab saw only the start of those messages | sipnab leaves them out rather than show a partial message as a whole one. Read them from a capture decrypted with a key log (`--keylog`) |
@@ -470,13 +470,9 @@ when sipnab exits.
 - Recover a session key. sipnab never sees one.
 - Work without root, or without Linux.
 - Answer a scanner. This input can never transmit, by design.
-- Promise every message with `--uprobe-backend bpf`.
-  - That backend holds at most 4096 writes until each one's send. A write whose
-    thread ends before a send keeps its place until sipnab stops.
-  - Once every place is full, sipnab loses the messages of new threads and does
-    not count them. A restart frees the places.
-  - The default backend has no such limit. Use it on a host where many threads
-    end during a TLS write.
+- Promise every message with `--uprobe-backend bpf`, which holds at most 4096
+  writes at once. When messages of new threads are missing, restart sipnab or
+  use the default backend, which has no such limit. Use that one on a busy host.
 
 ## See also
 

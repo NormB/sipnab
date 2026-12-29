@@ -1446,9 +1446,9 @@ impl SipnabMcp {
 
         // A symlink someone already placed in the root is one normal
         // component and passes every string check, and the kernel follows it
-        // at `open`. Measured before the confinement: an export wrote 77,736
-        // bytes through such a link to a path outside the root, exit 0, and
-        // returned the in-root path as though that were where the bytes went.
+        // at `open`. So the name is resolved first, and a name that leads
+        // outside the root is refused before anything is written. An export
+        // reaches only files that are in the root.
         // `confine_bare_name` resolves it with the same `canonical_target` that
         // `-O` uses, and it is the rule the REST file routes apply as well, so
         // the two surfaces cannot drift apart. The resolved path is what gets
@@ -1512,9 +1512,9 @@ impl SipnabMcp {
         // link at the name leads, and every writer opens its output with
         // `CreateMode::NewNoLinks`: a link anywhere in the path, at the name
         // or a directory on the way, dangling or swapped in after this check,
-        // fails the open (`crate::no_links`). Writing to a link's target
-        // instead left a window in which a directory the link passes through
-        // could be swapped for a link out of the root.
+        // fails the open (`crate::no_links`). So the check and the open speak
+        // about the same path, and nothing that changes between them changes
+        // where the bytes go.
         let target = self
             .file_root
             .as_ref()
@@ -1537,11 +1537,11 @@ impl SipnabMcp {
 
         // Refuse ANY name already taken, not merely the capture being read.
         //
-        // `protected_inputs` above knows only the files this server opened, so
-        // every other file in the root was destroyable by name collision — and
-        // the call reported success. A capture staged in the root for
-        // `open_capture`, which is the documented way to hand one over, could
-        // be destroyed by an agent picking an output name.
+        // `protected_inputs` above knows only the files this server opened. The
+        // root holds others: a capture staged in it for `open_capture`, which
+        // is the documented way to hand one over, and earlier exports. A name
+        // that belongs to one of them is refused, so an output never replaces
+        // a file.
         //
         // `symlink_metadata` rather than `exists`: it does not follow the link,
         // so a symlink is refused as itself rather than judged by whatever it
@@ -6375,13 +6375,13 @@ impl SipnabMcp {
                 .iter()
                 .map(|m| {
                     let mut v = crate::output::json::message_to_json_value(m);
-                    // The hole this closes was documented rather than
-                    // fixed: this array is the LARGEST run of
-                    // sender-written text the MCP surface returns, and it
-                    // used to arrive with no markers at all beside a
-                    // `dialog` summary that was fenced. One response
-                    // saying two different things about the same
-                    // provenance teaches an agent the markers are
+                    // This array is the LARGEST run of sender-written
+                    // text the MCP surface returns, so it carries the
+                    // same markers as the `dialog` summary beside it.
+                    //
+                    // One response that said two different things
+                    // about the same provenance would teach an agent
+                    // that the markers are
                     // decorative.
                     super::shape::fence_message_json(&mut v, self.body_cap);
                     v
@@ -11709,20 +11709,20 @@ mod tests {
 
     /// A bare filename that is a symlink out of the root is refused.
     ///
-    /// `resolve_in_root` rejected separators, `..` and anything that was not a
-    /// single normal component, then joined and returned. String validation
+    /// `resolve_in_root` rejects separators, `..` and anything that is not a
+    /// single normal component, and then resolves the path. String validation
     /// cannot see a symlink, because the escape is not in the string: the name
     /// really is one bare component, and the kernel does the rest at `open`.
     ///
-    /// Measured before this check existed: an export wrote 77,736 bytes through
-    /// an in-root symlink to a path outside the root, exit 0, and returned the
-    /// in-root path as though that were where the bytes went. The shipped
-    /// security model says "naming one directory means the worst an agent can
-    /// do is fill it", and that did not hold.
+    /// The export must be refused, the file outside the root must stay as it
+    /// was, and the answer must not name a path the bytes did not go to. The
+    /// shipped security model says "naming one directory means the worst an
+    /// agent can do is fill it", and this is the test that holds it
+    /// to that.
     ///
-    /// The escape needs prior write access inside the root, so this is not a
-    /// remote break. It is listed and fixed because it is the STATED boundary of
-    /// an agent-facing surface, and a boundary documented as absolute should be.
+    /// The file root is the STATED boundary of an agent-facing surface, and a
+    /// boundary documented as absolute should be one, so it has a test for each
+    /// way a name can lead out of the root.
     #[cfg(unix)]
     #[test]
     fn a_symlink_out_of_the_file_root_is_refused() -> Result<(), TestError> {
@@ -11778,7 +11778,7 @@ mod tests {
         Ok(())
     }
 
-    /// MCP-WRITE-TOCTOU: `export_capture`, `shutdown_server`'s `save_to` and
+    /// Writers never replace a file: `export_capture`, `shutdown_server`'s `save_to` and
     /// `build_evidence_package` write through `write_messages_to_pcap` after
     /// `resolve_in_root_for_write` found the name free. A file or link that
     /// appears between that check and the open must be refused at the open.
@@ -11818,11 +11818,11 @@ mod tests {
 
     /// A write refuses a name that already exists, and the bytes survive.
     ///
-    /// The overwrite guard covered only the capture being READ, so every other
-    /// file in the root was destroyable by name collision — and the call
-    /// returned success. An agent choosing an output name could silently
-    /// destroy a capture staged in the root for `open_capture`, which is the
-    /// documented workflow.
+    /// The overwrite guard covers every file in the root, and not only the
+    /// capture being READ. Staging a capture in the root for `open_capture` is
+    /// the documented workflow, so an agent that chooses an output name must
+    /// get a refusal when a staged capture has that name, and the capture must
+    /// stay as it is.
     ///
     /// A capture root holding real files, plus whatever junk the test wants.
     fn sweep_root(
@@ -11904,10 +11904,10 @@ mod tests {
         Ok(())
     }
 
-    /// MCP-SWEEP-FOLLOWS-SYMLINKS: a symbolic link in the root that points
-    /// at a capture outside it is not listed. `list_captures` opens each
-    /// listed file for its first packet time, so a listed link was a read
-    /// outside the root.
+    /// A symbolic link in the root that points at a capture outside it is
+    /// not listed. `list_captures` opens each listed file for its first
+    /// packet time, so what it lists is also what it reads, and it reads
+    /// only in the root.
     #[cfg(unix)]
     #[tokio::test]
     async fn list_captures_does_not_list_a_symbolic_link() -> Result<(), TestError> {
@@ -13432,9 +13432,9 @@ mod tests {
     /// `export_capture`, `export_audio`, `build_evidence_package`,
     /// `generate_repro` and `shutdown_server`'s `save_to` all resolve their output
     /// through `resolve_in_root_for_write`, so this is where the gate is
-    /// asked. The gate covered only the vCon exporter, and an agent could go
-    /// on writing call content to disk after an operator had switched
-    /// persistence off.
+    /// asked. The gate covers all of them, as it covers the vCon exporter:
+    /// when an operator has switched persistence off, no tool writes call
+    /// content to disk.
     #[test]
     fn a_closed_persistence_gate_refuses_every_file_write() -> Result<(), TestError> {
         let root = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
@@ -14939,10 +14939,10 @@ mod tests {
     }
 
     /// `get_dialog`'s default `max_messages` (the `None` arm) is capped by
-    /// `--mcp-max-rows`, like the `Some(n)` arm. It returned an uncapped 100,
-    /// so a server with a small row cap answered `get_dialog` with more
-    /// messages than any other list tool would — the "the knob silently does
-    /// nothing" failure `shape.rs` documents as worse than no knob.
+    /// `--mcp-max-rows`, like the `Some(n)` arm. A server with a small row
+    /// cap answers `get_dialog` with no more messages than any other list
+    /// tool would, whether the caller named a number or not. `shape.rs`
+    /// says why a knob that does nothing is worse than no knob.
     #[tokio::test]
     async fn get_dialog_default_max_messages_respects_row_cap() -> Result<(), TestError> {
         let server = server_with_dialog("cap@x")?.with_row_cap(1);
@@ -15766,12 +15766,12 @@ mod tests {
     ///
     /// `--mcp-max-rows` is what an operator sets to decide how many rows of a
     /// capture one answer may carry, and a Call-ID is the most identifying row
-    /// sipnab holds. Before this bound, `completion/complete` returned up to
-    /// the spec's 100 regardless — so a server configured to release two
-    /// dialogs per answer released fifty times that many Call-IDs through a
-    /// method that also skips the audit line, the scope check and the rate
-    /// limit. The cap has to be the SAME number, not a second one that happens
-    /// to be smaller today.
+    /// sipnab holds. `completion/complete` answers with Call-IDs too, and the
+    /// spec allows it 100 values. The operator's number wins: a server
+    /// configured to release two dialogs per answer completes at most two
+    /// Call-IDs. The cap has to be the SAME number, not a second one that
+    /// happens to be smaller today, so the test changes the number and looks
+    /// at both.
     #[test]
     fn completions_are_bounded_by_the_operators_row_cap() -> Result<(), TestError> {
         let ids: Vec<String> = (0..6).map(|i| format!("cap-{i}@10.0.0.1")).collect();

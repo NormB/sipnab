@@ -5,8 +5,8 @@
 //!
 //! clap shows `[env: NAME=value]` beside a flag unless the argument sets
 //! `hide_env_values`. Every environment variable sipnab reads carries a secret
-//! (`SIPNAB_API_KEY`, `SIPNAB_HEP_AUTH`, the signing keys), so until 2026-10-07
-//! `SIPNAB_HEP_AUTH=<key> sipnab --help` printed the key. The list is read from
+//! (`SIPNAB_API_KEY`, `SIPNAB_HEP_AUTH`, the signing keys), so the help names
+//! the variable and never shows its value. The list is read from
 //! clap, so a flag added later with an `env` is covered without editing this
 //! file.
 

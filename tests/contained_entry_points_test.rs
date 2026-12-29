@@ -2,15 +2,15 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! Every reader of untrusted bytes that has been given a containment scope
-//! runs its unit inside it (PANIC-ABORT-HOSTILE-INPUT).
+//! runs its unit inside it.
 //!
-//! A panic in a parser, sipnab's or a dependency's, used to end the process,
-//! so one hostile frame, record, archive member, vCon container, HEP packet,
-//! SIP message or RTP payload ended the whole run. Each reader now passes its unit through
+//! A panic in a parser, sipnab's or a dependency's, is an error for one frame,
+//! record, archive member, vCon container, HEP packet, SIP message or RTP
+//! payload, and the run goes on. Each reader passes its unit through
 //! `crate::capture::contained`, which turns the panic into an error for that
 //! unit. The unit tests beside each reader prove the error; this file holds
 //! the wiring, so a refactor that calls the uncontained half directly fails
-//! here rather than in production on the next hostile input.
+//! here rather than in production.
 //!
 //! What it holds:
 //!

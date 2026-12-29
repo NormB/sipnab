@@ -1419,7 +1419,7 @@ pub fn run_cores_file(
         crate::capture::archive::release_run_and_exit(1);
     };
     // Drops privileges first, then judges the set as the user it dropped
-    // to (CAPTURE-RESOLVE-AS-ROOT).
+    // to.
     let (paths, pre_opened) = match crate::app::bootstrap::prepare_cores_inputs(
         cli,
         config,
@@ -15257,10 +15257,10 @@ mod tests {
     /// `--hep-listen` sets this already, in the network parser. `--hep-parse`
     /// reads the wrapper off a pcap or interface, where the outer packet is
     /// `Wire`, and unwraps by cloning -- so the inner addressing, which the
-    /// remote sender asserted rather than sipnab observing, inherited `Wire`.
-    /// Left that way it passed `kill_response_eligible`, and a forged inner
-    /// source was eligible for both a jail line and a kill response: the exact
-    /// hole the origin gate closes for `--hep-listen`, open on the parse path.
+    /// remote sender asserted rather than sipnab observing, must not inherit
+    /// `Wire`. An asserted inner source is not `kill_response_eligible`: it
+    /// gets neither a jail line nor a kill response, and the origin gate is
+    /// the same one on `--hep-listen` and on the parse path.
     #[cfg(feature = "hep")]
     #[test]
     fn unwrapping_hep_marks_the_addressing_as_sender_asserted() -> Result<(), TestError> {
@@ -17551,8 +17551,8 @@ mod tests {
     ///
     /// `DialogSelection::streams` is documented as the streams linked to a
     /// SELECTED dialog, "so the media on screen belongs to the calls on
-    /// screen". Retaining only `dialogs` left a denied dialog's media in the
-    /// struct -- suppression that stops halfway, on the one feature whose
+    /// screen". So the filter that takes a denied dialog out of `dialogs`
+    /// takes its media out of `streams` as well: this feature's
     /// whole job is to suppress completely.
     ///
     /// The first version of this test ran through `vcon_selection` with an
@@ -20984,10 +20984,10 @@ mod tests {
     ///
     /// `--hep-listen 0.0.0.0:9060 --hep-allow 198.51.100.0/24 --reg-flood
     /// --fail2ban`: any host in that range, or a UDP source spoofed into it, sends
-    /// HEP-wrapped REGISTERs whose inner source is the customer's SBC, and
-    /// the jail bans the SBC. The kill path has refused sender-asserted
-    /// addressing without `--hep-allow-kill` since SN-01; the ban path wrote
-    /// the line unconditionally, and a firewall rule outlives the process
+    /// HEP-wrapped REGISTERs whose inner source is the customer's SBC. That
+    /// address is the sender's claim, so neither the kill path nor the ban
+    /// path acts on it without `--hep-allow-kill`.
+    /// The ban path matters as much: a firewall rule outlives the process
     /// that asked for it.
     #[test]
     fn hep_origin_reg_flood_never_reaches_the_jail_log() -> Result<(), TestError> {

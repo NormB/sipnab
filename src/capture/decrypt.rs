@@ -2417,19 +2417,19 @@ const SEQ_LOCKON_WINDOW: u64 = crate::capture::TLS_SEQ_LOCKON_WINDOW;
 /// Eight full windows, of which one address pair may spend half of what the
 /// others left ([`LockonBudget::allowance`]). Four windows are two for each of
 /// the two keys a record is tried under. Records no key opens are the normal
-/// case on a busy host, and anyone can send them past the capture point: with
-/// no share, one connection spent the whole run's allowance, and a later one
-/// that WOULD have locked on was left with none.
+/// case on a busy host. The share keeps one connection from spending the whole
+/// run's allowance, so that a later one that can lock on still has trials
+/// left.
 const LOCKON_TRIAL_BUDGET: u64 = 1 << 23;
 
 /// Lock-on trials each ApplicationData record gives back to the run, up to
 /// [`LOCKON_TRIAL_BUDGET`].
 ///
-/// Without it a spent budget stayed spent: about two dozen address pairs whose
-/// records no key opens, which anyone can send past the capture point, closed
-/// every session joined later for the rest of the run. 64 is what a record
+/// A spent budget fills again, so sessions joined later in a long run can
+/// still lock on, whatever the records before them were.
+/// The figure of 64 is what a record
 /// already costs with two sessions loaded ([`SEQ_RESYNC_WINDOW`] under both
-/// keys of each), so a flood does not get dearer by more than that, and the
+/// keys of each), so a record does not get dearer by more than that, and the
 /// budget is whole again after 131,072 records.
 const LOCKON_TRIALS_PER_RECORD: u64 = 64;
 
@@ -2544,10 +2544,10 @@ fn try_decrypt_with_session(
     } = lockon;
     let directions = candidate_directions(session.client_addr, src_addr, dst_addr);
 
-    // Refuse TLS 1.2 CBC: those suites are MAC-then-encrypt and we do not
-    // verify the record MAC, so emitting CBC plaintext would surface
-    // unauthenticated data — a crafted capture could inject forged
-    // "decrypted" SIP. AEAD suites (AES-GCM), which are authenticated by
+    // Refuse TLS 1.2 CBC: those suites are MAC-then-encrypt, and sipnab
+    // does not verify their record MAC.
+    // So it puts out no plaintext of their records.
+    // AEAD suites (AES-GCM), which are authenticated by
     // `aws-lc-rs`'s `open_in_place`, remain fully supported.
     if session.cipher_suite.is_cbc() {
         tracing::debug!(

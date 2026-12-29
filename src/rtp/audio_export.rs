@@ -1663,7 +1663,7 @@ fn g729_decoder(variant: G729Variant) -> Result<FrameDecoder> {
 /// [`FrameDecoder::decode`] with the decode passed in, so a test can hand it
 /// one that panics: no real frame is known to make a decoder panic.
 ///
-/// The decode runs in a containment scope (PANIC-ABORT-HOSTILE-INPUT): a
+/// The decode runs in a containment scope: a
 /// panic in it is an error for that one frame, which every caller counts and
 /// skips, instead of ending the process.
 fn contained_frame(decode: impl FnOnce() -> Result<Vec<i16>>) -> Result<Vec<i16>> {
@@ -1893,7 +1893,7 @@ pub(crate) fn resample_linear<T: LinearResampleSample>(
 #[cfg(test)]
 mod tests {
     type TestError = Box<dyn std::error::Error>;
-    /// PANIC-ABORT-HOSTILE-INPUT: a frame whose decoder panics is a decode
+    /// A frame whose decoder panics is a decode
     /// error for that frame, which every caller counts and skips, and the
     /// stream goes on. The panic comes from the decode handed in, because no
     /// real frame is known to make a decoder panic.
@@ -2630,9 +2630,9 @@ mod tests {
         Ok(())
     }
 
-    /// MCP-WRITE-TOCTOU: MCP's `export_audio` opens its file new-only, so a
-    /// file or link that appeared at the name after the caller's check is
-    /// refused rather than truncated or written through.
+    /// MCP's `export_audio` opens its file new-only, so a name that is taken,
+    /// by a file or by a link, is refused at the open and stays as
+    /// it was.
     #[test]
     fn a_new_only_wav_export_refuses_an_existing_file() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;

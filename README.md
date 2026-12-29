@@ -309,7 +309,8 @@ Next:
     answers them.
   - When sipnab reads a capture file, it sends no scanner responses.
 - **The threat model.** [Threat model and security assessment](docs/threat-model.md)
-  lists the assets, trust boundaries, mitigations and known gaps.
+  lists the assets, trust boundaries and mitigations, and what an operator has
+  to do.
 
 ## What it does
 

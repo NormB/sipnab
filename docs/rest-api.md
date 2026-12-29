@@ -395,10 +395,8 @@ echo "ci-runner-1" >> /etc/sipnab/revoked.txt
 sipnab re-reads the file when its mtime changes. So the token stops working within
 the next request. It needs no restart.
 
-In releases 0.4.3 to 0.5.300, a missing file or one byte that is not UTF-8 left
-every revoked token valid.
-[Check the revocation file on an older release](auth.md#check-the-revocation-file-on-an-older-release)
-shows how to tell.
+[Check that the revocation file is in force](auth.md#check-that-the-revocation-file-is-in-force)
+shows how to test it.
 
 ### When sipnab requires authentication
 

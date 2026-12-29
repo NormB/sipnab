@@ -169,16 +169,20 @@ fn label_and_anchor_agree_across_the_documentation_tree() -> Result<(), TestErro
     // experiment, not arithmetic: putting the old backlog content back at its
     // tracked path returns 790, so all 126 citations the count lost lived in
     // that one file. The floors move to 600 on the same ~10% rule.
+    //
+    // Re-measured 2026-12-28: 579 examined, 579 with both halves, across 381
+    // pages. Two review pages of August left the tree, with 74 citations.
+    // The floors move to 520 on the same ~10% rule.
     let examined = field(&report, "examined")?;
     let both = field(&report, "both_halves")?;
     assert!(
-        examined >= 600,
+        examined >= 520,
         "the label/anchor scan examined only {examined} line citation(s); this \
-         tree holds ~664, so the extraction narrowed and the gate below is \
+         tree holds ~579, so the extraction narrowed and the gate below is \
          checking almost nothing:\n{report}"
     );
     assert!(
-        both >= 600,
+        both >= 520,
         "only {both} of {examined} line citation(s) carry BOTH a label line and \
          an `#L` fragment. The agreement rule can only see citations that have \
          two halves, so stripping fragments is the way to make it vacuous:\n{report}"

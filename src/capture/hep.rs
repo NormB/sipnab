@@ -175,11 +175,11 @@ fn hep_to_packet(hep: HepPacket, source: &str, received: DateTime<Utc>) -> Packe
 /// configured receiver secret.
 ///
 /// * `expected = None` — no receiver secret configured: accept everything
-///   (backward compatible; HEP was previously unauthenticated on receive).
+///   (the bind policy limits where such a listener may stand).
 /// * `expected = Some(secret)` — the packet must carry an auth-key chunk
 ///   whose bytes equal `secret`. A missing chunk or any mismatch is
 ///   rejected. The comparison is constant time so a network attacker
-///   cannot recover the secret byte-by-byte from timing (SN-01, CWE-345).
+///   cannot recover the secret byte-by-byte from timing (CWE-345).
 ///
 /// # Arguments
 ///
@@ -398,14 +398,14 @@ use crate::cli::{HepAuthMode, HepTransport};
 
 /// Wire-format version byte of the HMAC auth token.
 ///
-/// **2, not 1.** Version 1 computed its MAC over `version || timestamp ||
-/// nonce || payload` and nothing else, which left every HEP chunk carrying
-/// the addressing OUTSIDE the signature. A packet signed by a legitimate
-/// sender could be replayed with extra `0x0003`/`0x0004`/`0x0008` chunks
-/// appended — no key needed, because the payload the MAC covered was
-/// untouched — and the last-wins chunk walk recorded the attacker's
-/// addresses. Those are the fields `--hep-allow-kill` aims a kill response
-/// at, so a forged chunk pointed sipnab at a third party.
+/// **2, not 1.** Version 2 computes its MAC over the whole datagram, so
+/// every HEP chunk is inside the signature, the chunks that carry the
+/// addressing among them. Those are the fields `--hep-allow-kill` aims a
+/// kill response at, and a receiver acts on them only when the sender that
+/// holds the key wrote them. Version 1 covered less, and this build neither
+/// sends nor accepts it: both ends of a `--hep-auth-mode hmac` link have to
+/// run a build that speaks version 2. Upgrade the two ends together, and
+/// see the error for `UnsupportedVersion` when only one of them moved.
 ///
 /// Version 2 signs the WHOLE datagram (see `hmac_over_datagram`), so a
 /// v1 token cannot be upgraded in place and a v2 receiver must be able to
@@ -449,17 +449,20 @@ pub const DEFAULT_HMAC_WINDOW_SECS: u64 = 30;
 pub enum HmacAuthError {
     /// Wrong length, or a version byte that names no scheme at all.
     BadFormat,
-    /// A token from the superseded version-1 scheme, whose MAC covered only
-    /// the payload and left the addressing chunks forgeable.
+    /// A token from the superseded version-1 scheme.
     ///
-    /// Refused, with no compatibility switch. Accepting v1 would recreate the
-    /// exact hole v2 exists to close while the receiver reported HMAC
-    /// authentication as active, and a security mode that silently downgrades
-    /// is worse than one that visibly refuses: the operator of a v1 sender
-    /// sees a named rejection and upgrades, where a silent acceptance would
-    /// have left them believing addresses were authenticated when they were
-    /// not. `--hep-auth-mode hmac` is opt-in and sipnab-to-sipnab, so both
-    /// ends move together.
+    /// Refused, with no compatibility switch. A security mode that silently
+    /// downgrades is worse than one that visibly refuses.
+    ///
+    /// The operator of a version-1 sender sees a named rejection, in the log
+    /// and in the sender roster, and upgrades that sender.
+    ///
+    /// Version 2 covers the whole datagram: the addressing chunks, the
+    /// ports, the correlation id and the payload.
+    ///
+    /// A build speaks one version: `--hep-auth-mode hmac` is opt-in and
+    /// sipnab-to-sipnab, so both ends
+    /// move together.
     UnsupportedVersion,
     /// Timestamp is further than the acceptance window from now.
     TimestampOutOfWindow,
@@ -541,13 +544,13 @@ impl From<crate::rate_limit::Refusal> for HepRefusal {
 /// timestamp and nonce. Only `datagram[mac_start..mac_start + 32]` is
 /// excluded.
 ///
-/// Version 1 signed `version || ts || nonce || payload`. The addressing lived
-/// entirely outside that, so an observed packet could be re-sent with extra
-/// address chunks appended and the receiver, walking chunks last-wins,
-/// recorded whatever the appended ones said — with the payload, and therefore
-/// the MAC, untouched. Signing a hand-picked list of "the fields that matter"
-/// would have left the same shape of hole open for the next chunk type
-/// somebody starts trusting, so the region is the datagram, not a list.
+/// The signature covers the payload, the timestamp, the nonce and every
+/// chunk, the ones that carry the addressing included. A chunk that is
+/// added, removed or changed after signing makes the MAC wrong, wherever in
+/// the datagram it stands. The region is the datagram and not a hand-picked
+/// list of "the fields that matter": a list has to be extended for each
+/// chunk type somebody starts trusting, and the datagram covers a new chunk
+/// type on the day it is added.
 ///
 /// # Arguments
 ///
@@ -958,20 +961,17 @@ fn warn_hmac_clock_skew(window_secs: u64, warned: &std::sync::atomic::AtomicBool
 /// version-1 sender.
 ///
 /// The same "receives nothing" symptom as clock skew, from the other cause an
-/// operator cannot guess: a sender still speaking the version-1 token, whose
-/// MAC covered only the payload and left the addressing chunks forgeable.
-/// Refused rather than accepted, and SAID rather than merely counted, because
-/// the alternative is a receiver reporting HMAC authentication as active over
-/// addresses nothing signed.
+/// operator cannot guess: a sender still speaking the version-1 token.
+/// Refused, and SAID rather than merely counted, because the operator has to
+/// upgrade the sender. A receiver that only counted would look like one that
+/// receives nothing.
+/// The line comes once in a process.
 #[cfg(feature = "hep")]
 fn warn_hmac_version_one_sender(warned: &std::sync::atomic::AtomicBool) {
     if first_claim(warned) {
         tracing::warn!(
-            "HEP HMAC auth is REFUSING version-1 tokens: that \
-             scheme signed only the payload, so the source and \
-             destination chunks a sender asserts were not \
-             authenticated and could be appended to a captured \
-             packet by anyone. There is no compatibility switch \
+            "HEP HMAC auth is REFUSING version-1 tokens. \
+             There is no compatibility switch \
              — upgrade the sending sipnab to a build that emits \
              version {HMAC_TOKEN_VERSION} tokens. Every packet \
              from a version-1 sender is dropped, so this looks \
@@ -1122,12 +1122,12 @@ pub fn parse_hep(data: &[u8]) -> Result<HepPacket> {
 ///
 /// # One chunk of each known type, or the packet is refused
 ///
-/// Every known HEP v3 chunk type is a singleton, and the walk used to take
-/// the LAST one it saw. That made a signed packet forgeable by anyone who
-/// could observe one: append a second `0x0003`/`0x0004`/`0x0007`/`0x0008`
-/// after the originals and the recorded source and destination became the
-/// appended values, while the payload — the only thing the version-1 HMAC
-/// covered — stayed byte-identical, so the packet still authenticated. Those
+/// Every known HEP v3 chunk type is a singleton: a packet makes one claim
+/// about each field. The walk does not choose between two claims, because
+/// neither the first nor the last is the better one.
+///
+/// The source and destination chunks (`0x0003`/`0x0004`/`0x0007`/`0x0008`)
+/// matter most here. The report names these addresses, and they
 /// are the fields `--hep-allow-kill` aims a kill response at.
 ///
 /// So a repeat is a hard error rather than an overwrite, in EVERY auth mode
@@ -2324,9 +2324,9 @@ impl HepConnection {
 /// The connection among `served` that gives way to a new one from `peer` when
 /// the listener is full and no silent one can.
 ///
-/// One admitted packet used to make a place permanent, so one host could hold
-/// the whole listener with a packet on each connection. An address that holds
-/// more than half of it now gives up the connection that has been quiet
+/// The places are shared between addresses. One admitted packet does not make
+/// a place permanent: an address that holds
+/// more than half of the listener gives up the connection that has been quiet
 /// longest: after [`HEP_FIRST_PACKET_TIMEOUT`] to another address, and after
 /// [`HEP_QUIET_TIMEOUT`] to itself. Every other connection that delivered a
 /// packet keeps its place, however long it is quiet. So does every one on a
@@ -2455,10 +2455,10 @@ impl<'a> HepIngest<'a> {
     ///
     /// The one place both transports hand a packet to, so the order of
     /// "check it" and "count it as traffic" is written once — and the order is
-    /// the point. Only an ADMITTED packet is traffic. The watch used to be fed
-    /// every arrival before the checks ran, so a sender whose every packet
-    /// failed authentication kept the "no packets" warning quiet while nothing
-    /// it sent reached the capture (HEP1).
+    /// the point. Only an ADMITTED packet is traffic. The watch is fed after
+    /// the checks ran, so the "no packets" warning comes when every packet of
+    /// a sender fails authentication and nothing it sends reaches the
+    /// capture.
     ///
     /// # Arguments
     ///
@@ -2619,7 +2619,7 @@ impl<'a> HepIngest<'a> {
         self.rate_limiter.allow(peer).map_err(HepRefusal::from)?;
         let hep = parse_admitted(datagram, parse_hep)?;
 
-        // Receiver-side authentication (SN-01): when a secret is configured,
+        // Receiver-side authentication: when a secret is configured,
         // the sender must prove it via the 0x000e auth-key chunk. This binds
         // the attacker-asserted inner src/dst metadata to a trusted producer.
         // Plain mode compares the secret verbatim; Hmac mode verifies a
@@ -2652,7 +2652,7 @@ impl<'a> HepIngest<'a> {
 /// passed in so a test can hand it one that panics: no real packet is known to
 /// make the parser panic.
 ///
-/// The parse runs in a containment scope (PANIC-ABORT-HOSTILE-INPUT), so a
+/// The parse runs in a containment scope, so a
 /// panic in it refuses that one packet instead of ending the process.
 ///
 /// # Errors
@@ -3874,7 +3874,7 @@ fn serve_hep_connection(
 ///
 /// Per design decision D18, the default bind address is `127.0.0.1:9060`.
 /// A non-loopback bind is refused unless `opts.auth_key` or a non-empty
-/// `opts.allowlist` is configured (SN-01), on every transport: TLS encrypts
+/// `opts.allowlist` is configured, on every transport: TLS encrypts
 /// the path and says nothing about who the peer is, since sipnab asks
 /// connecting agents for no certificate of their own.
 ///
@@ -4079,7 +4079,7 @@ fn hep_listener_preflight(
     opts: &HepListenerOpts<'_>,
 ) -> Result<Option<std::sync::Arc<rustls::ServerConfig>>> {
     // Fail closed on an unguarded non-loopback bind before touching the
-    // socket (SN-01, D18): a routable HEP listener must be constrained by a
+    // socket (D18): a routable HEP listener must be constrained by a
     // shared secret or a source allowlist. Ahead of the transport split
     // because it is a property of the ADDRESS, and a TLS listener earns no
     // exemption — encrypting the path says nothing about who is on it.
@@ -9649,7 +9649,7 @@ mod tests {
     fn parse_captures_auth_key_chunk() -> Result<(), TestError> {
         // The receiver must be able to READ the 0x000e auth-key chunk, not
         // just the sender write it — this is what enables receiver-side
-        // authentication (SN-01).
+        // authentication.
         let ts = Utc
             .timestamp_opt(1700000000, 0)
             .single()
@@ -10717,7 +10717,7 @@ mod tests {
         /// The superseded version-1 token is refused by NAME, not lumped in
         /// with corrupt input — the receiver has to be able to tell an
         /// out-of-date sender from a broken one, and it must never fall back
-        /// to the payload-only scheme.
+        /// to the older scheme.
         #[test]
         fn verify_refuses_the_superseded_version_one_token() -> Result<(), TestError> {
             let pkt = signed(b"p", NOW, &fixture_nonce());
@@ -11842,7 +11842,7 @@ mod tests {
         Ok(())
     }
 
-    // ── Silence: what counts as traffic (HEP1) ───────────────────────────
+    // ── Silence: what counts as traffic ────────────────────────────────
 
     /// The shared secret these listener tests hold, minted at runtime: a
     /// literal here is scanned like production code and is an open
@@ -12040,12 +12040,12 @@ mod tests {
     /// **A sender whose every packet is refused does not keep the silence
     /// warning quiet.**
     ///
-    /// The defect: the listener's idle watch was reset by every datagram that
-    /// ARRIVED, before the allowlist, rate limiter, parser or authentication
-    /// looked at it. A sender with the wrong key, sending once a second, kept
-    /// the "no packets for 30s" warning quiet forever while nothing it sent
-    /// reached the capture — contradicting `docs/mcp-estate.md`, which tells
-    /// operators that warning is how they learn the feed is not getting
+    /// The listener's idle watch counts what the allowlist, the rate limiter,
+    /// the parser and authentication let through, and not what ARRIVED. A
+    /// sender with the wrong key, sending once a second, gets nothing into
+    /// the capture, so the "no packets for 30s" warning comes.
+    /// `docs/mcp-estate.md` tells operators that this warning is how they
+    /// learn that the feed is not getting
     /// through.
     ///
     /// Driven on an injected clock through the one path both transports hand
@@ -12284,7 +12284,7 @@ mod tests {
 
     // ── The roster, as the listener feeds it ─────────────────────────────
 
-    /// PANIC-ABORT-HOSTILE-INPUT: a received packet whose parser panics is
+    /// A received packet whose parser panics is
     /// refused as malformed, like one that does not parse, and the listener
     /// goes on with the next packet. The panic comes from the parser handed
     /// in, because no real packet is known to make the parser panic.

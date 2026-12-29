@@ -74,7 +74,7 @@
 --metrics-insecure-plain-http-on-network	behavior	metrics_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it
 --hep-tls-extra-ca	behavior	the_hep_keys_carry_a_tls_feed_with_an_extra_ca (tests/listener_tls_test.rs, via [hep] tls_extra_ca) delivers a packet to a real TLS collector; unit an_extra_ca_joins_the_host_bundle_rather_than_replacing_it, the_sender_trusts_a_collector_issued_by_the_extra_ca; refused on a plaintext sender, without a sender, beside --hep-tls-ca (the_extra_ca_flag_is_refused_where_it_would_do_nothing)
 --api-max-conn	parse-only	DoS BOUND. Asserts the server still serves with the flag set; the 503 saturation path is untested
---metrics-max-conn	parse-only	DoS BOUND (SN-02). Resolver precedence tested, ConnGate tested, the join between them is not
+--metrics-max-conn	parse-only	DoS BOUND. Resolver precedence tested, ConnGate tested, the join between them is not
 --api-max-rows	parse-only	Resolver tested and enforcement tested by setting state.max_rows directly; the wiring between them is not
 --api-rate-limit-per-peer	behavior	via config key: probe_api_rate_limit_per_peer counts HTTP 503 refusals from one peer
 --mcp-max-body-bytes	behavior	via config key: probe_mcp_max_body_bytes changes the search_messages snippet length

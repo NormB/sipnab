@@ -1034,7 +1034,7 @@ mod tests {
         Ok(())
     }
 
-    // ── Report-directory safety classification (SN-03 follow-up) ──────
+    // ── Report-directory safety classification ─────────────────────────
 
     /// An owner-private (0700) directory owned by us is accepted.
     #[test]

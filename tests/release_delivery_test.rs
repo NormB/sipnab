@@ -10,13 +10,13 @@
 //! entry. Not one of them can fire while work is finished, committed, green,
 //! and simply not shipped.
 //!
-//! That gap is not hypothetical. On 2026-08-28 three P0 fixes — a filter
-//! expression that aborted the process over authenticated HTTP, a HEP HMAC that
-//! did not cover the addresses a packet asserts, and sniffed relay control
-//! accepted from any source — sat on `main` behind a green tree while the
-//! release commit kept growing. The suite was green the entire time. Nothing
-//! objected, because nothing was watching the distance between "done" and
-//! "deployed".
+//! A fix that is on `main` helps nobody who runs the released program. A green
+//! tree says that the work is right, and it says nothing about whether anybody
+//! can install it. A release commit can keep growing for days while finished
+//! fixes wait behind it, and every test stays green. So one test watches the
+//! distance between "done" and "deployed", and it
+//! turns red when finished work has waited
+//! too long.
 //!
 //! These tests watch that distance. They are deliberately about LATENCY rather
 //! than correctness: the question each one asks is not "is this right" but

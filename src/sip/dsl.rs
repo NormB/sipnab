@@ -45,10 +45,10 @@ const MAX_NESTING_DEPTH: usize = 50;
 /// makes a tree deep. `a OR b OR c OR …` carries no parenthesis at all and
 /// still builds one [`Expr::Or`] per term, left-associated, so the tree is as
 /// deep as the chain is long. Every walk of that tree — evaluation, `Clone`,
-/// `Debug` — recurses once per level, so an unbounded chain is an unbounded
-/// recursion. Measured on the 0.5.130 debug build (2026-08-28): a
-/// 4,633-term chain evaluated, a 4,634-term chain overflowed the MCP server
-/// thread's stack and aborted the process.
+/// `Debug` — recurses once per level, so the number of terms needs a bound of
+/// its own. The bound is chosen so that the deepest tree it allows fits the
+/// stack of the smallest thread that evaluates one, the MCP server thread's,
+/// with room to spare in a debug build.
 ///
 /// 1024 nodes admits a 512-term chain (512 leaves + 511 combinators = 1023
 /// nodes), which is far past anything sipnab or its operators write:
@@ -64,8 +64,8 @@ const MAX_NESTING_DEPTH: usize = 50;
 /// Those three figures are measured, not remembered:
 /// `node_counts_the_cap_is_justified_against` asserts each one.
 ///
-/// The cap also keeps the deepest legal recursion 4.5× below the depth
-/// measured to fail, in the build whose frames are largest.
+/// The cap also keeps the deepest legal recursion well inside the stack, in
+/// the build whose frames are largest.
 const MAX_EXPRESSION_NODES: usize = 1024;
 
 /// Maximum regex size in bytes (D17).
@@ -76,13 +76,13 @@ pub(crate) const REGEX_SIZE_LIMIT: usize = 1_000_000;
 // [`REGEX_SIZE_LIMIT`] bounds a compiled program, not the work done to reach
 // it. The regex crate case-folds a bracket class or a Unicode class under
 // `(?i)` over the whole range it covers while it translates the pattern, before
-// the size limit is consulted. Measured 2026-11-20 on an optimized build: 1 KiB
-// of `(?i)[\D]` took 369 ms to compile and 16 KiB took 98 s in a debug build;
-// a near-limit `\w{n}` costs about 6 ms each. Every `=~` value is compiled when
-// the expression is parsed, so before this budget one `--filter`, REST `filter`
-// or MCP filter argument of 512 comparisons could cost seconds of CPU and,
-// near the size limit, hundreds of megabytes. The same cost timed out the
-// ClusterFuzzLite corpus merge of `fuzz_filter_dsl`.
+// the size limit is consulted. So the work has a limit of its own. Every `=~`
+// value is compiled when the expression is parsed, and this budget holds for
+// all the values of one expression together: one `--filter`, one REST `filter`
+// or one MCP filter argument. An expression over the budget is refused with an
+// error that says so, before the regex crate sees the value that passes it.
+// The budget also keeps the ClusterFuzzLite corpus merge of
+// `fuzz_filter_dsl` in its time.
 //
 // The three limits below are spent by all regexes of one expression together
 // and are checked on the pattern text before the regex crate sees it, so a
@@ -360,11 +360,11 @@ impl Drop for Expr {
     ///
     /// The compiler's generated drop glue walks a tree the way it is shaped:
     /// one stack frame per level. A left-associative `a OR b OR c …` chain is
-    /// exactly as deep as it is long, so *freeing* one is its own stack
-    /// overflow — reached without ever evaluating the expression. Measured on
-    /// the 0.5.130 debug build (2026-08-28): parsing a 17,901-term chain and
-    /// then rejecting it for trailing input returned an error, while the same
-    /// at 17,902 terms aborted the process while freeing the tree.
+    /// exactly as deep as it is long, so *freeing* one needs as much stack as
+    /// evaluating it. This destructor walks the tree with a list on the heap
+    /// instead, one node at a time, so freeing a tree takes the same small
+    /// stack whatever its depth, also for a tree that was parsed and then
+    /// refused.
     ///
     /// [`MAX_EXPRESSION_NODES`] bounds what `parse` will *accept*, but the
     /// oversized tree has to be built before it can be counted and refused,
@@ -1290,8 +1290,8 @@ impl FilterExpr {
 
         // Size, not grouping depth. `check_nesting_depth` above measures
         // parentheses, and a flat `a OR b OR c …` chain has none while still
-        // building one node per term — so it walked straight past that guard
-        // and overflowed the stack later, during evaluation. Counted here,
+        // building one node per term. So the number of terms is counted as
+        // well, and an expression over the bound is refused. Counted here,
         // after the syntax checks, so that a malformed expression is still
         // reported as malformed rather than as oversized.
         let nodes = count_nodes(&expr);
@@ -6018,10 +6018,10 @@ mod parse_error_render_robustness_tests {
 
     type TestError = Box<dyn std::error::Error>;
 
-    /// proptest (filter_dsl_parse_is_total) found: with whitespace before a
-    /// multibyte token at the error position, `pos + token.len()` sliced the
-    /// expression mid-character and panicked. Parsing must be total —
-    /// adversarial input yields Err, never a panic.
+    /// With whitespace before a multibyte token at the error position, the
+    /// error still points at a character boundary of the expression. Parsing
+    /// must be total (filter_dsl_parse_is_total checks the same with random
+    /// input): any input yields Ok or Err, never a panic.
     #[test]
     fn parse_error_rendering_survives_multibyte_and_whitespace() -> Result<(), TestError> {
         for expr in [

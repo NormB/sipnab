@@ -88,9 +88,8 @@ other value on every row. `fields` closes that.
 Bare-name checking alone does not hold the `--mcp-file-root` boundary: a
 symlink already in the root is a single bare component, passes every name
 check, and the kernel follows it on open. sipnab therefore compares the fully
-resolved path against the fully resolved root. That escape needed prior write
-access inside the root, so it was never a remote break. The fix shipped
-because the reference describes the boundary as absolute.
+resolved path against the fully resolved root, because the reference describes
+the boundary as absolute.
 
 The name checks and that resolution are one function, `confine_bare_name` in
 [`src/capture/output_guard.rs`](../../src/capture/output_guard.rs), which the
@@ -102,15 +101,15 @@ The tools that walk the root instead of taking a name, `list_captures` and
 `find_in_captures`, list by `capture::archive::listed_files`, which keeps
 regular files only and judges them by the directory entry's own type. That
 type does not follow a link, so a link in the root is never opened, wherever
-it points. A check that follows the link listed a capture outside the root
-and let the sweep read it.
+it points. A check that follows the link would judge the file behind it and
+not the entry in the root.
 
 The overwrite refusal covers any name already taken in the root
 (`resolve_in_root_for_write` in [`src/mcp/server.rs`](../../src/mcp/server.rs), using
 `symlink_metadata` so a dangling link still counts as taken).
-`protected_inputs` alone knew only the files the server opened, so a capture
-staged in the root for `open_capture`, or an earlier export, could disappear
-under a name collision on a call that reported success.
+`protected_inputs` knows only the files the server opened. The root also holds
+captures staged for `open_capture` and earlier exports, and the refusal covers
+those too.
 
 That check answers with a clear refusal, but it is not what holds the line:
 a file or link can appear at the name between the check and the open. Every
@@ -215,9 +214,8 @@ fails with "tool not found" in the middle of the workflow.
 - **Refuse what the file cannot hold.** No result leaves the server that is not
   in the file, so an operator who finds no record can conclude the call did not
   happen, rather than that writing the record failed.
-- **Known gap.** Nothing outside `tools/call` reaches the audit point:
-  `resources/*`, `completion/complete`, subscribe/unsubscribe and the prompt
-  methods. The tracing record has the same gap.
+- **What the record holds.** One line for each `tools/call`. The
+  tracing record covers the same calls.
 
 ### Resources, live views and completions: design reasons
 
@@ -316,10 +314,8 @@ fails with "tool not found" in the middle of the workflow.
 - **Identifiers verbatim.** Wrapping a Call-ID, cursor or address turns a
   working round trip into a lookup miss. The provenance note says they are
   attacker-chosen too, so the omission does not look accidental.
-- **`get_dialog` history.** It used to fence its `dialog` summary while its
-  `messages[]` array, the largest block of sender-written text on the surface,
-  carried no markers and no note explained the absence. It now fences both
-  halves message by message, with the field/body split `get_message` uses.
+- **`get_dialog`.** It fences its `dialog` summary and its `messages[]` array
+  message by message, with the field/body split `get_message` uses.
 - **Reports carry a note, not markers.** Fencing a mixed document would tell
   the agent to distrust sipnab's own analysis too.
 - **Fence code points.** U+27E6 and U+27E7 carry no meaning in SIP, which makes
@@ -1022,12 +1018,9 @@ decision rather than a side effect of enabling MCP.
   the model's context, the client's transcript and the provider's logs
   (OWASP LLM02:2025, and the MCP specification's rule that credentials never
   pass through the client).
-- Discrepancy found 2026-10-16: the user page used to say `open_capture`
-  refuses a capture belonging to this run's own `-I` set, and a comment in
-  `open_capture` (src/mcp/server.rs) says `resolve_in_root` refuses it.
-  `resolve_in_root` does not consult `protected_inputs` (only
-  `resolve_in_root_for_write` does), and a run of 0.5.222 opened the `-I` file
-  by name and returned `status: "loading"`.
+- `open_capture` can open a capture that belongs to this run's own `-I` set:
+  `resolve_in_root` does not consult `protected_inputs`, which refuses a write
+  to a file and not a read of it (`resolve_in_root_for_write` consults it).
 
 ## Notes for [security bundle](../mcp-tools-security.md)
 

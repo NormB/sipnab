@@ -312,8 +312,8 @@ impl Walker<'_> {
         // `sevenz-rust2` computes the map from blocks to packed streams only
         // after it reads the header's file information. A header that declares
         // blocks and no file information leaves the map empty, and decoding
-        // then indexes it for block 0 and panics, which a release build turns
-        // into an abort. One entry per block is the map the crate computes and
+        // needs an entry for block 0. Such an archive is refused here. One
+        // entry per block is the map the crate computes and
         // bounds-checks when it gets that far.
         let archive = reader.archive();
         if archive.stream_map.block_first_pack_stream_index().len() != archive.blocks.len() {
@@ -705,10 +705,10 @@ mod tests {
     }
 
     /// A 7z header that declares blocks and no file information leaves the
-    /// decoder's stream map empty, and `sevenz-rust2` indexed it for block 0
-    /// and panicked: in a release build, which aborts on a panic, one hostile
-    /// archive ended the run. Found by `archive_fuzz_replay_test`; the input
-    /// is a bit-flipped AES-256 7z it built. It is refused, not opened.
+    /// decoder's stream map empty. Such an archive is refused before the
+    /// decoder reads block 0, and the run goes on with the next input. The
+    /// input is a bit-flipped AES-256 7z that `archive_fuzz_replay_test`
+    /// built.
     #[test]
     fn a_7z_whose_blocks_have_no_stream_map_is_refused() -> Result<(), TestError> {
         let archive = std::fs::read(concat!(
@@ -1325,9 +1325,9 @@ mod tests {
         Ok(())
     }
 
-    /// The entry cap counts every archive of one input together. A 7z's
-    /// members were counted and never compared with the cap, so a 7z inside
-    /// another container could take the walk past it.
+    /// The entry cap counts every archive of one input together. The members
+    /// of a 7z inside another container count toward it like any other
+    /// member, and the walk stops at the cap.
     #[test]
     fn a_7z_member_past_the_entry_cap_stops_the_walk() -> Result<(), TestError> {
         let tmp = tempfile::tempdir().map_err(|e| format!("tmp: {e:?}"))?;

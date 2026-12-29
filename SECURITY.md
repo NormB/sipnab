@@ -39,13 +39,13 @@ publishes it.
 | Acknowledgment | 48 hours |
 | Initial assessment | 7 days |
 | Fix for critical issues | 30 days |
-| Public disclosure | After fix is released |
+| Release | The latest release contains the current security fixes |
 
 ## Scope
 
 This list says what to report. It is not a threat model. The assets, trust
-boundaries, mitigations and known gaps are in the security assessment,
-[docs/threat-model.md](docs/threat-model.md).
+boundaries, mitigations and what an operator has to do are in the security
+assessment, [docs/threat-model.md](docs/threat-model.md).
 
 The following are in scope for security reports:
 
@@ -244,25 +244,19 @@ and how the maintainer checks it.
   apply.
 - Every dismissal records a reason in GitHub's code-scanning history.
 
-## Published advisories
+## Security fixes
 
-The project publishes each vulnerability it fixes as a security advisory of
-this repository, after the fixed release is out. GitHub lists them all at
-<https://github.com/NormB/sipnab/security/advisories>.
+> [!IMPORTANT]
+> **Install the latest release. It contains the current security fixes.**
+> Get it from <https://github.com/NormB/sipnab/releases/latest>.
 
-- [GHSA-vjqw-738j-4chx](https://github.com/NormB/sipnab/security/advisories/GHSA-vjqw-738j-4chx),
-  published 2026-11-25: RSA-OAEP decryption of vCon containers, reachable
-  over the network, used a non-constant-time RSA implementation (the Marvin
-  attack, CVE-2023-49092). Affects 0.5.218 to 0.5.247; fixed in 0.5.248.
-- [GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458),
-  published 2026-12-22: a revocation file that was missing, or held a byte
-  that is not UTF-8, revoked nothing, so revoked REST API and MCP tokens
-  stayed valid until they expired. Affects 0.4.3 to 0.5.300; fixed in
-  0.5.301.
+Security fixes are part of the latest release. The project does not describe
+them in public. Report a security problem in private, as
+[Reporting a Vulnerability](#reporting-a-vulnerability) says.
 
-Maintainers: when you publish an advisory, add its line to
-`.config/published-advisories.txt` and its entry here in the same change. A
-test in `tests/security_policy_doc_test.rs` fails while the two disagree.
+Maintainers: a changelog section, a release page or a pull request says that a
+release contains security fixes, what the program does now and what a user has
+to do. A test in `tests/security_policy_doc_test.rs` holds this section.
 
 ## Accepted advisories in VEX form
 

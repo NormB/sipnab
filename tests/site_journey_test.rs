@@ -5254,8 +5254,10 @@ fn inline_script_edits_require_csp_hash_refresh() -> Result<(), TestError> {
             // Re-pinned when the script moved from index.html to tour.html
             // with the sections it serves. The copy buttons stayed on the
             // front page and moved to website/static/js/copy-button.js.
+            // Re-pinned for a shorter comment above the hero's URL. No
+            // executable line changed.
             "tour.html",
-            "sha256-dJnw+3heDRTFOUOnQoySYZo8l4ypYcjkA2nyN8j6vwU=",
+            "sha256-dnaNd0ICGe6bxuNNWc6EwwJ2xUOlfK+GWMoEUJvRlQg=",
         ),
         (
             "page.html",
@@ -7482,13 +7484,13 @@ fn every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist()
 // CSP asymmetry journey: production's script-src is hash-pinned at the
 // Cloudflare edge, but the two policies this repository stores in its own
 // tree — the meta tag in base.html and the reference set in static/_headers —
-// both still granted `script-src 'unsafe-inline'`. That is not a second
-// opinion, it is a weaker one being published under the same name: anyone
-// adopting _headers believes they copied the real policy while running one
-// under which an injected <script> executes.
+// are published under the same name. Anyone adopting _headers has to get a
+// policy as strict as the real one, so the reference set carries no
+// `script-src 'unsafe-inline'`, and the meta tag carries the strictest rule
+// a browser can enforce beside the edge policy.
 //
 // _headers can be made strict outright, because nothing enforces it today and
-// a missing hash fails CLOSED (a visibly dead nav, not a silent hole). The
+// a missing hash fails CLOSED (a visibly dead nav). The
 // meta tag cannot: a browser enforces every delivered policy independently,
 // so a meta policy with no hashes would reject the very scripts the edge
 // policy allows and blank the nav, the dropdown and search on every page. It

@@ -110,8 +110,8 @@ patterns match only: the members list and the alerts leave the others out,
 the calls, traffic and legs hold no record of theirs, `members_waiting` names
 none of them, and a question that names another member gets `403`. The
 `intake` and `history` totals of the members answer, `GET /metrics` and
-`GET /v1/inventory` stay those of the whole center and name no member. A center of release 0.5.302 or earlier ignores the
-claim.
+`GET /v1/inventory` stay those of the whole center and name no member. Run
+0.5.303 or later on the center for this.
 
 - **[center]** Mint a reader for the members whose ids start with `edge-`:
 

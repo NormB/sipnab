@@ -346,7 +346,7 @@ Doing both makes it a tap in the middle. You analyze at the edge, and keep the c
   - So the signature covers the source and destination the sender asserts, not only the payload.
   - That is what makes `--hep-allow-kill` safe to pair with it.
   - The kill response targets exactly those fields. An unsigned assertion could aim it at a third party.
-  - The listener **refuses** a version-1 HMAC token, the payload-only signature older sipnab senders produce.
+  - The listener **refuses** a version-1 HMAC token, which sipnab senders up to 0.5.130 produce.
     - It logs a warning containing `REFUSING version-1 tokens`, and the sender roster lists the source under `hmac_unsupported_version`.
     - There is no compatibility switch. Upgrade the sender to the same release as the listener.
 - Give each agent its own `--hep-id`. Otherwise the collector cannot tell your nodes apart.

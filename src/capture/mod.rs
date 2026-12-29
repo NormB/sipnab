@@ -1531,7 +1531,7 @@ fn decode_frame_with(
 
 /// Run a parser of untrusted bytes so a panic inside it, from sipnab or a
 /// dependency, becomes a decode error for that one unit instead of ending
-/// the process (PANIC-ABORT-HOSTILE-INPUT). The panic is counted by
+/// the process. The panic is counted by
 /// [`crate::crash::contained_panics`]. Builds without the crash module (the
 /// WASM build) cannot catch a panic and call the parser directly.
 fn contained_parse<T>(
@@ -1547,7 +1547,7 @@ fn contained_parse<T>(
 }
 
 /// Run `parse` over untrusted bytes, and the panic's message when it panicked
-/// (PANIC-ABORT-HOSTILE-INPUT): the one place the capture readers call
+///: the one place the capture readers call
 /// [`crate::crash::contain`], so each wraps its unit the same way and
 /// `tests/contained_entry_points_test.rs` can name them. Builds without the
 /// crash module (the WASM build) cannot catch a panic and call `parse`
@@ -4472,7 +4472,7 @@ mod tests {
             Ok(())
         }
 
-        /// PANIC-ABORT-HOSTILE-INPUT: a frame whose parser panics is counted
+        /// A frame whose parser panics is counted
         /// as a decode error, the caller gets an error for that frame, and the
         /// run goes on. The panic comes from the parser handed in, because no
         /// real frame is known to make the decoder panic.

@@ -337,11 +337,11 @@ const MAX_EXEC_CHILDREN: usize = 100;
 /// Maximum per-source exec budgets tracked before LRU eviction.
 ///
 /// Deliberately the same bound as the cooldown and event maps: the key is a
-/// source IP and is therefore attacker-influenced on a live interface. An
-/// attacker with more than this many source addresses can evict a bucket and
-/// so reset one source's per-minute count, but reaching that state means
-/// firing alerts from 10,000 distinct sources, and the global per-second
-/// budget still applies to every one of them.
+/// source IP, and on a live interface the network decides how many of those
+/// there are. When the map is full the least recently used goes. The global
+/// per-second budget applies to every source together, whatever the map
+/// holds, so the number of spawned commands has a bound that does not depend
+/// on the number of addresses.
 #[cfg(feature = "native")]
 const MAX_EXEC_SOURCE_ENTRIES: usize = MAX_COOLDOWN_ENTRIES;
 
@@ -467,9 +467,9 @@ pub struct AlertEngine {
     /// still falls inside the window then the threshold is met, and any older
     /// event cannot change that. That caps the memory a noisy source can cost
     /// at the threshold it configured. The map itself is bounded at
-    /// [`MAX_COOLDOWN_ENTRIES`] by construction -- it used to be trimmed only
-    /// after a key reached its threshold, so sources that never did grew it
-    /// without bound -- evicting the least recently seen key in constant time.
+    /// [`MAX_COOLDOWN_ENTRIES`] by construction, for sources that never reach
+    /// their threshold too. It evicts
+    /// the least recently seen key in constant time.
     events: LruMap<AlertKey, EventWindow>,
     /// Optional external command template to execute on alert.
     /// After construction, legacy `%variable` placeholders are rewritten to
@@ -1579,7 +1579,7 @@ mod tests {
         Ok(())
     }
 
-    // ── Security regression tests ────────────────────────────────────
+    // ── What a log line may hold ─────────────────────────────────────
 
     /// CR and LF in a log value are each replaced with a space.
     #[test]
@@ -1938,11 +1938,11 @@ mod tests {
     }
 
     /// A flood of distinct sources under a rule whose threshold none of them
-    /// reaches must not grow the event map without bound. The map was
-    /// trimmed only after a key REACHED its threshold, so ten thousand and
-    /// one sources firing once each under `scanner:5/1m` held ten thousand
-    /// and one windows, and a spoofed-source flood on a live interface was a
-    /// remote allocation with no ceiling.
+    /// reaches must not grow the event map without bound. The cap holds when
+    /// a new key is admitted, and not only when a key REACHES its
+    /// threshold, so ten thousand and one sources firing once each under
+    /// `scanner:5/1m` hold no more windows than the cap allows, and the
+    /// memory has a ceiling.
     #[test]
     fn the_event_map_stays_bounded_when_no_source_reaches_its_threshold() -> Result<(), TestError> {
         let rule = AlertRule::parse("scanner:5/1m").map_err(|e| format!("a valid rule: {e:?}"))?;

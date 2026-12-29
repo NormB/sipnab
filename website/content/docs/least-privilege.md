@@ -149,7 +149,7 @@ started as root changes in nothing.
   ([Verify the history store](@/docs/fleet-store.md#verify-the-history-store)).
 - Under `sudo`, the message names the calling user in `--user` when that
   user can write the path. Otherwise it prints `--user USER`.
-- `--no-priv-drop` keeps root, as before 0.5.256, and the command logs one
+- `--no-priv-drop` keeps root, and the command logs one
   warning line that says so.
 - On macOS a command started as root with no `--user` keeps root, as a
   capture does there, and logs one warning line.

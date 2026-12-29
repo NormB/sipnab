@@ -2295,10 +2295,10 @@ pub fn unwrap_hep(pp: &ParsedPacket) -> Option<Result<ParsedPacket, crate::error
     });
     // The inner addressing was asserted by the HEP sender, not observed on the
     // wire, so it is Hep however the wrapper arrived. Under --hep-parse the
-    // wrapper is read from a pcap or interface (Wire) and cloned; without this
-    // the inner source inherited Wire and passed the kill/jail origin gate,
-    // leaving --hep-parse the hole kill_response_eligible closes for
-    // --hep-listen.
+    // wrapper is read from a pcap or interface (Wire) and cloned, so the origin
+    // is set here: kill_response_eligible then treats --hep-parse as it treats
+    // --hep-listen, for the kill path and for the
+    // jail.
     unwrapped.input_origin = crate::capture::parse::InputOrigin::Hep;
     Some(Ok(unwrapped))
 }
@@ -2633,7 +2633,7 @@ fn parse_sip_action(
 /// it one that panics: no real message is known to make the parser panic.
 ///
 /// The parse, the SIP message and the SDP it carries, runs in a containment
-/// scope (PANIC-ABORT-HOSTILE-INPUT): a panic in it is the `None` action for
+/// scope: a panic in it is the `None` action for
 /// that one packet, as a parse failure is, instead of ending the process. The
 /// panic hook logs it.
 fn contained_sip_action(parse: impl FnOnce() -> ClassifiedPacket) -> ClassifiedPacket {
@@ -3151,10 +3151,10 @@ fn claim_rtpengine_ng(pp: &ParsedPacket) -> Option<PacketAction> {
     // socket an operator bound and can put behind `--hep-allow` and
     // `--hep-auth`; this one reads whatever is on the segment. Nothing
     // authenticates it, the Call-ID comes verbatim out of the correlation-id
-    // chunk, and the media address comes out of the SDP — so an unbounded
-    // version of this arm let anything that could transmit here name a call
-    // and bind media wherever it liked. `sniffed_ng_sdp_links` holds the
-    // gate, and `docs/rtpengine.md` says plainly what a sniffed assertion is
+    // chunk, and the media address comes out of the SDP, so what this arm
+    // reads counts only when it is addressed to a HEP mirror port. A copy on
+    // any other port asserts nothing. `sniffed_ng_sdp_links` holds
+    // the gate, and `docs/rtpengine.md` says plainly what a sniffed assertion is
     // and is not worth.
     //
     // Consumed either way. A datagram that parsed as HEP and decoded as
@@ -3244,9 +3244,9 @@ fn classify_media(
     // opposite conclusions rendered identically (backlog NAT4).
     //
     // One level only. A relay puts a client's application data in a frame, and
-    // no TURN client sends a frame as that data. Following each further frame
-    // let one 64 KB datagram nest 16,374 of them, each a call and a copy of
-    // the rest, and that many calls overflow the stack.
+    // no TURN client sends a frame as that data. So a frame inside a frame is
+    // left as data, and the work for one datagram does not grow with what is
+    // nested in it.
     if let Some(inner) =
         crate::stun::channel_data_payload_on_port(&pp.payload, pp.src_port, pp.dst_port)
     {
@@ -3510,7 +3510,7 @@ pub fn process_packet(
 
 #[cfg(all(test, feature = "native"))]
 mod contained_sip_tests {
-    //! PANIC-ABORT-HOSTILE-INPUT: a SIP message whose parse panics is dropped
+    //! A SIP message whose parse panics is dropped
     //! like one that does not parse, and the run goes on.
 
     use super::*;

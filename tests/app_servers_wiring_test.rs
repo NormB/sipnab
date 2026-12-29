@@ -114,8 +114,8 @@ fn start_metrics(cli: &Cli) -> Result<bool, String> {
 /// `resolve_file_or_inline_secret` refuses an unreadable file precisely "so a
 /// mis-set secret fails loudly instead of silently disabling authentication",
 /// and `--api` / `--mcp` both exit 2 on an unreadable key file. The metrics arm
-/// logged the refusal and started anyway with no credential at all, so on a
-/// loopback bind the endpoint came up open and the run exited 0.
+/// does the same, on a loopback bind too: an endpoint whose credential cannot
+/// be read does not start.
 #[test]
 fn an_unreadable_metrics_auth_file_is_a_startup_error_not_an_open_endpoint() -> Result<(), TestError>
 {

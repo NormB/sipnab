@@ -135,10 +135,10 @@ mod tests {
 
     type TestError = Box<dyn std::error::Error>;
 
-    // MCP-WRITE-TOCTOU: an MCP writer checked that its target name was free
-    // and then opened it with a create-or-truncate that follows a link. A
-    // file or link placed at the name between the check and the open was
-    // truncated, or written through.
+    // An MCP writer creates its target and never takes over a name that is
+    // already there. The open itself refuses a file or a link at the name, so
+    // the answer does not depend on a check that was made before
+    // the open.
 
     #[test]
     fn new_only_creates_a_file_that_was_not_there() -> Result<(), TestError> {

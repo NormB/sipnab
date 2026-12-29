@@ -293,13 +293,13 @@ impl Plugin {
         // after it.
         //
         // WASM allocates a module's declared *minimum* linear memory at
-        // instantiation. The first version of this checked `mem.size()` once
-        // the instance existed, by which point a module declaring 2 GiB had
-        // already been given 2 GiB — a check that reliably reported the
-        // problem after causing it. Loading a plugin is a deliberate act, but
-        // "the file you downloaded OOMs your capture host on load" is still a
-        // denial of service, and the engine is the only thing positioned to
-        // refuse it in time.
+        // instantiation, so the cap has to stand before the instance exists. A
+        // look at `mem.size()` afterwards would be a report about memory that
+        // is already taken. The limit is therefore given to the engine, which
+        // refuses a module that declares more than the cap and allocates
+        // nothing for it. Loading a plugin is a deliberate act, and the
+        // engine is the only thing positioned to refuse
+        // it in time.
         store.limiter(|state| &mut state.limits);
         store
             .set_fuel(FUEL_PER_DIALOG)
@@ -610,13 +610,13 @@ mod tests {
     /// A plugin declaring a huge linear memory must be refused **before** the
     /// allocation happens.
     ///
-    /// The first version of `instantiate` checked `mem.size()` after
-    /// `instantiate_and_start`, which is too late: WASM allocates a module's
-    /// declared minimum memory at instantiation, so a module declaring 2 GiB
-    /// got 2 GiB before the check could object. On a capture host that is a
-    /// remote-ish OOM triggered by loading a file someone was talked into
-    /// downloading — the cap has to be enforced by the engine, not audited
-    /// afterwards.
+    /// WASM allocates a module's declared minimum memory at instantiation, so
+    /// a check of `mem.size()` after `instantiate_and_start` would be too
+    /// late.
+    ///
+    /// The engine enforces the cap: a module that declares 2 GiB
+    /// is refused, and no memory is taken for
+    /// it.
     #[test]
     fn a_plugin_declaring_huge_memory_is_refused_before_allocating() -> Result<(), TestError> {
         // 32768 pages = 2 GiB, well over the 256-page (16 MiB) cap.

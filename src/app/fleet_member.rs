@@ -4753,8 +4753,8 @@ mod operation_tests {
     }
 
     /// The spool directory is the member's alone and its files are `0600`,
-    /// whatever the umask; a spool an earlier release created open is
-    /// narrowed (OPS-16).
+    /// whatever the umask; a spool directory that is open wider is
+    /// narrowed.
     #[test]
     fn the_spool_is_private_whatever_the_umask() -> Result<(), TestError> {
         use std::os::unix::fs::PermissionsExt as _;

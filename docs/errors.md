@@ -400,7 +400,7 @@ A secret file given with `--hep-auth-file` or `--metrics-auth-file` is empty or 
 
 ### `{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)`
 
-A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing. The message of release 0.5.301 still said so. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
+A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. [Check that the revocation file is in force](auth.md#check-that-the-revocation-file-is-in-force) shows how to test it.
 
 **What to do:** Make the file readable by the `--user` account, for example `chown root:sipnab` and `chmod 640` with `--user sipnab`.
 
@@ -4686,7 +4686,7 @@ The run has `--redact` and one or more outputs that `--redact` does not change. 
 
 The file `--redact-key-file` names has fewer than 16 bytes, so sipnab wrote no redacted vCon. With a key that is empty or short, somebody can try every key and every telephone number, and find the number behind a token.
 
-**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file.
+**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file. Export again what you redacted with a key of fewer than 16 bytes.
 
 **Exit code:** 1.
 
@@ -6333,8 +6333,7 @@ a newer one on the center.
 From 0.5.302 on. A warning. The center has been away long enough to fill the spool, and the
 member removed its oldest heartbeats to stay under the cap, then its oldest
 rollups when it held no heartbeat. A newer heartbeat carries everything an
-older one did. Releases before 0.5.301 removed deliveries of call records
-alike.
+older one did.
 
 **What to do:** Bring the center back. Raise `[fleet] spool_max_files` to keep
 more of the history while it is away.
@@ -7152,8 +7151,7 @@ fleet-store)`, with what follows from it: it refuses call records and
 rollups with `422`, keeps no heartbeat history, and `GET /v1/fleet/calls`
 answers `501`. The `422` of `POST /v1/fleet/ingest` to a batch that holds a call record
 or a rollup says `this center has no history store (cargo feature
-fleet-store) and takes heartbeats only`. Releases before 0.5.301
-acknowledged such records and removed them without filing them. A member
+fleet-store) and takes heartbeats only`. A member
 that sends each spool file alone after a refused batch still delivers its
 heartbeats. The text names the builds that have the
 store. The route's `501` carries the same text as its `detail`.
@@ -8014,7 +8012,7 @@ Root started a command that opens no capture: `sipnab fleet serve`, `sipnab flee
 
 - Give the path to the user: `chown {target} '{path}'`. For a center's store or a forwarder's spool, give it the whole directory with `chown -R`. For `sipnab fleet verify` on a store that a center uses, do not change the owner: name the center's user with `--user`.
 - Name a user who can use the path, with `--user`.
-- Pass `--no-priv-drop` to keep root, as before 0.5.256.
+- Pass `--no-priv-drop` to keep root.
 
 [Commands that do not capture](least-privilege.md#commands-that-do-not-capture) lists what each command needs.
 

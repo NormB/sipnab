@@ -5,7 +5,7 @@
 //! belongs: off the JSON-RPC wire, inside one log line, and under the limits
 //! of a call.
 //!
-//! Each test runs the real binary, because each fault was in how two parts of
+//! Each test runs the real binary, because the rule is about how two parts of
 //! one process share a descriptor, a log or a limit.
 
 #![cfg(all(unix, feature = "native", feature = "mcp"))]

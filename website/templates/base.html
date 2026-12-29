@@ -162,8 +162,8 @@
 
        `json_encode` does NOT escape the forward slash, so a value carrying a
        closing script tag would terminate this element early and the rest of
-       the page would be parsed as markup. That is the entire exploit, and it
-       needs only an unlucky edit to config.toml. The property is asserted in
+       the page would be parsed as markup. So no value in config.toml may
+       carry one. The property is asserted in
        no_config_value_in_the_json_ld_block_can_close_the_script_element, and
        every bypass on the page is held to a reviewed allowlist by
        every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist. #}

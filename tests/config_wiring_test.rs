@@ -545,7 +545,7 @@ fn no_build_enables_parquet_modular_encryption() -> Result<(), TestError> {
 ///
 /// `unwind`, not `abort`: `crash::contain` catches a panic in a parser of
 /// untrusted input only when the panic unwinds back to it
-/// (PANIC-ABORT-HOSTILE-INPUT). Under `abort` the shipped binary would end on
+///. Under `abort` the shipped binary would end on
 /// the first hostile capture, archive, HEP packet or SIP message that makes a
 /// dependency panic. Read from the `[profile.release]` section itself, since
 /// other profiles set `panic` too.
@@ -3111,7 +3111,7 @@ fn mcp_find_in_captures(
 /// it is still reading when the next tool call arrives.
 ///
 /// Hard links rather than symbolic ones: the sweep skips a symbolic link in
-/// the file root (MCP-SWEEP-FOLLOWS-SYMLINKS), and a hard link is a regular
+/// the file root, and a hard link is a regular
 /// file that writes none of the fixture's bytes. Where the temp directory is
 /// on another filesystem than the repository, a hard link fails and the file
 /// is copied instead.

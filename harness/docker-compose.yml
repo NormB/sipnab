@@ -60,11 +60,7 @@ services:
       #
       # BIND ADDRESS DEFAULTS TO LOOPBACK, and that default is load-bearing.
       # Published on 0.0.0.0 this is an open SIP service: it answers calls from
-      # anyone who can route to the host. That is not hypothetical -- with this
-      # stack on 0.0.0.0 a public address placed calls into it, OpenSIPS
-      # answered them and rtpengine anchored media for them, and twelve of that
-      # caller's control-plane exchanges had to be filtered out of a test
-      # fixture by correlation-id before the fixture was safe to commit.
+      # anyone who can route to the host.
       #
       # The laptop workflow this was opened for still works: set HARNESS_BIND
       # to the LAN address of this host (not 0.0.0.0) in .env, so the exposure

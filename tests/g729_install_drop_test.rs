@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 //! `sipnab g729 install` started as root downloads and unpacks the package
-//! as another user (G729-INSTALL-DOWNLOADS-AS-ROOT).
+//! as another user.
 //!
 //! No test here reaches a network. Every run names `SSL_CERT_FILE`: a file
 //! of the test's user with mode 0000 in a directory every user can search.

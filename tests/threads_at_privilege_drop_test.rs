@@ -473,7 +473,7 @@ mod before_the_launch {
     const PARSER_EXITS: [&str; 3] = ["--help", "--version", "argument error"];
 
     /// The commands that parse a file the caller named: each opens and
-    /// reads as root, drops, and then parses (COMMANDS-PARSE-AS-ROOT).
+    /// reads as root, drops, and then parses.
     const FILE_COMMANDS: [&str; 7] = [
         "--show-frame",
         "--write-annotated",

@@ -3,9 +3,9 @@
 
 //! sipnab changes no external system unless the operator enables it (REST).
 //!
-//! Written before the behavior exists. Until it did, `POST /v1/tfps/ban` and
-//! `/v1/tfps/unban` ran `tfps_ctl` for any credential that could read, on any
-//! host where TFPS was installed. Defaults are secure: sipnab updates no
+//! Written before the behavior. `POST /v1/tfps/ban` and `/v1/tfps/unban` run
+//! `tfps_ctl` only where the configuration allows it and only for a
+//! credential that has the scope for it. Defaults are secure: sipnab updates no
 //! external system unless configuration enables it, per surface (MCP, REST)
 //! and per system (TFPS, fail2ban) (Norm, 2026-09-28).
 //!

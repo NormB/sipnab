@@ -622,10 +622,10 @@ fn resolve_in_file_root(
 /// drift... the deployment that reads the same knob on two surfaces gets two
 /// behaviors."
 ///
-/// It got two behaviors. `[limits] max_tracked_peers` reached MCP and HEP and
-/// stopped here, so the bucket map had no configured bound against a
-/// spoofed-source flood, and the private version anchored a window per IP
-/// where the shared one resets a single window for every peer.
+/// It would get two behaviors. With the shared one, `[limits]
+/// max_tracked_peers` bounds the bucket map here as it does for MCP and HEP,
+/// and a single window resets for every peer, so the limit an operator sets
+/// means the same thing on every surface.
 pub struct RateLimiter {
     /// The shared limiter, keyed by source address. No global ceiling: the
     /// REST surface has only ever capped per peer, and `0` there disables it.
@@ -5143,9 +5143,9 @@ fn is_json_media_type(headers: &HeaderMap) -> bool {
 /// every route that calls it.
 ///
 /// A route that names its body in its signature has it read, and for JSON
-/// parsed, before the handler runs, so before the guard: a caller with no
-/// credential, or over the rate limit, still had the server take and parse up
-/// to [`MAX_REQUEST_BODY_BYTES`]. A body past that limit is a `413`; any other
+/// parsed, before the handler runs, so before the guard. This one reads after
+/// the guard, so only a caller that may use the route has a body read. At most
+/// [`MAX_REQUEST_BODY_BYTES`] are taken: a body past that is a `413`; any other
 /// failure to read one is a `400` carrying `unreadable`.
 async fn request_body(
     request: axum::extract::Request,
@@ -14785,11 +14785,11 @@ mod tests {
 
     /// REST honors `max_tracked_peers`, like every other listener.
     ///
-    /// It used to carry its own limiter, so `[limits] max_tracked_peers` was
-    /// inert here: the knob an operator sets to bound the bucket map against a
-    /// spoofed-source flood reached MCP and HEP and stopped at the REST door.
-    /// `rate_limit.rs` exists because this rule was written twice before, and
-    /// says so in its own module doc.
+    /// `[limits] max_tracked_peers` is the knob an operator sets to bound the
+    /// bucket map against a flood of source addresses. It has one meaning on
+    /// REST, MCP and HEP, because all three use the limiter of
+    /// `rate_limit.rs`. Two copies of the rule would drift, and
+    /// that module's own doc says so.
     #[test]
     fn the_rest_limiter_bounds_its_peer_map() -> Result<(), TestError> {
         let mut limiter = RateLimiter::new(1_000_000, 2);
@@ -15155,9 +15155,9 @@ mod tests {
     /// A dialog the run's `--content-deny-header` names is not handed out as a
     /// vCon through REST either.
     ///
-    /// The flag suppresses the whole dialog's container on the command line;
-    /// `GET /v1/dialogs/{id}/vcon` ignored it, so the same call came back
-    /// through the server the operator started beside the export. A dialog
+    /// The flag suppresses the whole dialog's container on the command line,
+    /// and `GET /v1/dialogs/{id}/vcon` follows the same rule on the server
+    /// the operator starts beside the export. A dialog
     /// without the header still exports.
     #[cfg(feature = "vcon")]
     #[tokio::test]
@@ -18273,11 +18273,11 @@ mod tests {
 
     /// A JSON sequence never reaches the gate.
     ///
-    /// Its own test rather than a row in the table above, because it is the
-    /// one shape that got through. A derived `Deserialize` accepts a sequence
-    /// as well as a map, filling fields in declaration order, so `[true]`
-    /// arrived as `enabled: true` and reopened a gate an operator had closed.
-    /// A one-field struct makes the array that does it a single token long.
+    /// Its own test rather than a row in the table above, because it is a
+    /// shape of its own. A derived `Deserialize` accepts a sequence as well as
+    /// a map, filling fields in declaration order. The route takes an object
+    /// and nothing else, so an array is refused and the gate stays as the
+    /// operator left it.
     #[tokio::test]
     async fn a_json_sequence_never_reaches_the_gate() -> Result<(), TestError> {
         for body in ["[true]", "[false]", "[]", r#"[true,"ignored"]"#, "[[true]]"] {
@@ -18591,9 +18591,9 @@ mod tests {
     /// The guard answers before a body is read.
     ///
     /// A route that extracts its body in its signature has it read, and for
-    /// JSON parsed, before the handler runs, so before the guard: a caller
-    /// without a credential, or over the rate limit, still had the server
-    /// take and parse up to 1 MiB. A body that never ends shows the order: a
+    /// JSON parsed, before the handler runs, so before the guard. The routes
+    /// here read the body after the guard has admitted the caller, so a
+    /// refused caller costs no read. A body that never ends shows the order: a
     /// guard that runs first answers `401` at once, a route that reads first
     /// waits for the body until the 30 s request timeout.
     #[tokio::test]

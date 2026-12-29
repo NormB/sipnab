@@ -31,13 +31,8 @@ Everything here is `tracefs` and `perf_event_open`.
 - The write is whatever length the application passed.
 - Those two disagree constantly.
 
-The disagreement is not benign. Measured on a live OpenSIPS in August 2026:
-
-- A 512-byte fetch ran against a 128-byte SIP message.
-- It returned the message followed by **384 bytes of
-  adjacent process heap**.
-- Those bytes were pointers, not zeros.
-- On a SIP proxy that heap holds other calls' plaintext.
+The disagreement is not benign. A fetch that is longer than the message returns
+the message followed by whatever is next to it in the memory of the process.
 
 So the module exists to enforce one rule: *only the bytes the application
 actually wrote may ever leave*.
@@ -125,9 +120,8 @@ namespace.
   - Otherwise it returns `None`.
   - It does not probe a file that merely has the right name.
 
-**A discovered library is input from any local user.** Whoever maps a file
-named `libssl.so.3` chooses its bytes, its size and what the path names a moment
-later. [`library::locate`](../../src/capture/uprobe/library.rs) treats it so:
+**A discovered library is untrusted input.**
+[`library::locate`](../../src/capture/uprobe/library.rs) treats it so:
 
 - It takes hold of the file with `O_PATH`, which opens no FIFO and no device.
 - It checks that file: a regular file, the inode discovery found, and at most
@@ -136,12 +130,12 @@ later. [`library::locate`](../../src/capture/uprobe/library.rs) treats it so:
   - The kernel follows that link to the open file (`kern_path` with
     `LOOKUP_FOLLOW`, for `uprobe_events`, `perf_event_open` and a multi-uprobe
     link).
-  - So an offset from one file never lands in another file put in its place.
+  - So an offset always belongs to the file it came from.
 - It does not compare the device number. On an overlay or `btrfs` mount,
   `/proc/<pid>/maps` and `stat` can disagree about it.
 
 When a discovered library fails, sipnab warns and goes on with the others. When
-one that the operator named fails, the capture ends, as before.
+one that the operator named fails, the capture ends.
 
 ### Flavors
 

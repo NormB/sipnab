@@ -2837,8 +2837,8 @@ mod tests {
 
     /// A refused URL is quoted in the message with its userinfo replaced by
     /// `[redacted]`, whichever check refuses it: the message reaches the
-    /// terminal and the log. Before 2026-10-07 the userinfo refusal itself
-    /// printed the password it was refusing.
+    /// terminal and the log. That holds for the refusal of the userinfo
+    /// itself as well.
     #[test]
     fn a_refused_url_never_echoes_its_userinfo() {
         for bad in [

@@ -209,9 +209,9 @@ pub const ALERT_MARK: &str = "[ALERT]";
 /// a sender wrote cannot name the address a log filter bans.
 ///
 /// A filter finds the source of an event by these marks, and one whose
-/// pattern begins with a greedy `^.*`, as sipnab's own did up to 0.6.1, takes
-/// the LAST place that fits: a `User-Agent` holding a second event chose the
-/// address. A reader that knows backslash escapes reads the text as sent.
+/// pattern begins with a greedy `^.*` takes the LAST place that fits. With no
+/// mark in captured text, each filter finds the one sipnab wrote.
+/// A reader that knows backslash escapes reads the text as sent.
 /// Borrowed when there is nothing to change, as in ordinary text.
 #[must_use]
 pub fn defuse_ban_marks(s: &str) -> std::borrow::Cow<'_, str> {

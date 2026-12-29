@@ -203,10 +203,10 @@ mod tests {
     }
 
     /// A quoted display name that contains `>;expires=…` is not the header
-    /// parameter. `find('>')` matched the `>` inside the quotes, so a crafted
-    /// display name reported the decoy `expires` — masking a de-registration
-    /// (`;expires=0`) as a normal registration, or fabricating a shortened
-    /// grant. [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) admits `>` and `;` inside a `quoted-string`.
+    /// parameter. The parser steps over the quoted name first, so the
+    /// `expires` it reports is the one after the address, and a
+    /// de-registration (`;expires=0`) is reported as one, whatever the name
+    /// says. [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) admits `>` and `;` inside a `quoted-string`.
     #[test]
     fn a_quoted_display_name_does_not_steal_the_registration_expiry() -> Result<(), TestError> {
         let msg = contact_msg(r#""x>;expires=99;y" <sip:alice@10.0.0.1>;expires=3600"#)?;

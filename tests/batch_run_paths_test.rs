@@ -1683,7 +1683,7 @@ fn hep_send_with_a_secret_forwards_authenticated_hep_to_the_collector() -> Resul
 ///
 /// The resolver refuses an unreadable file "so a mis-set secret fails loudly
 /// instead of silently disabling authentication", and `-L` already turns the
-/// same refusal into exit 2. `--hep-send` logged it and sent anyway.
+/// same refusal into exit 2. `--hep-send` does the same.
 #[test]
 fn an_unreadable_hep_auth_file_refuses_the_run_and_sends_nothing() -> Result<(), TestError> {
     let collector = std::net::UdpSocket::bind("127.0.0.1:0")?;

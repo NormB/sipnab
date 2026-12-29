@@ -1629,11 +1629,9 @@ fn summary_reports_correct_counts() -> Result<(), TestError> {
 // ═══════════════════════════════════════════════════════════════════════
 //
 // `--strip-secrets` is a privacy control: it exists so an operator can hand a
-// capture to a vendor without handing over the TLS keys embedded in it. It
-// used to act on `cli.primary_input()` — the FIRST `-I` *argument* — while `-I`
-// is repeatable and expands directories and globs. Every file past the first
-// kept its Decryption Secrets Block, the command exited 0, and nothing said so.
-// A partial sanitization that reports success is worse than a refusal, so these
+// capture to a vendor without handing over the TLS keys embedded in it.
+// `-I` is repeatable and expands directories and globs, and the option writes
+// one output. A partial sanitization that reports success is worse than a refusal, so these
 // tests pin both halves: one resolved file gets stripped, anything else is
 // rejected loudly with the input untouched.
 

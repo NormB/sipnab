@@ -694,18 +694,12 @@ Two harnesses exercise every parser reachable from packet or file bytes:
     argument where `parse_sip` takes `TransportProto`.
     The whole suite stopped compiling, with nothing in `cargo test` to say so.
 
-The smoke layer is the regression floor. It found a UTF-8 char-boundary
-panic in the TLS keylog hex decoder
-([`src/capture/tls.rs`](../../src/capture/tls.rs)).
-Nobody had ever run the committed fuzz target against that decoder.
+The smoke layer is the regression floor. It runs every fuzz target, the TLS
+keylog hex decoder ([`src/capture/tls.rs`](../../src/capture/tls.rs)) among them.
 
-- The decoder checked **byte**-length parity, then sliced `&hex[i..i+2]` as a `str`.
-- So a multi-byte UTF-8 char (for example `€`, 3 bytes) split by the 2-char window panicked.
-  The message was "byte index is not a char boundary".
-- That was a remote DoS via a crafted `SSLKEYLOGFILE` line.
-- The decoder now works on raw bytes with explicit nibble validation instead.
+- The decoder works on raw bytes with explicit nibble validation.
   Any non-ASCII or non-hex byte gives a clean parse error naming its offset.
-- The regression test `decode_hex_multibyte_utf8_does_not_panic` and the corpus seeds in
+- The test `decode_hex_multibyte_utf8_does_not_panic` and the corpus seeds in
   [`fuzz/corpus/keylog_line/`](../../fuzz/corpus/keylog_line) pin it there.
 
 **Contained panics**: the fuzzers look for panics. These tests hold what

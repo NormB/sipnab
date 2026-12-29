@@ -416,8 +416,8 @@ mod tests {
 
     /// A secret given inline is not written to the record: the value after
     /// `--hep-auth`, or after `--api-key=`, is replaced, and every other
-    /// argument is kept as given. Before 2026-10-07 the record held argv as
-    /// the shell passed it, so `--run-provenance-file` wrote the key to disk.
+    /// argument is kept as given. The record that `--run-provenance-file`
+    /// writes is a file other people read, so it holds no key.
     #[test]
     fn inline_secrets_are_redacted_from_the_recorded_argv() {
         let argv: Vec<String> = [
@@ -557,8 +557,8 @@ mod tests {
 
     /// A URL with userinfo is not written to the record from any flag, in
     /// either the `--flag value` or the `--flag=value` form, and an argument
-    /// that is not a URL keeps its `@`. Before 2026-10-07 a password in
-    /// `--vcon-forward-url` reached the record unchanged.
+    /// that is not a URL keeps its `@`. `--vcon-forward-url` is one of the
+    /// flags that take a URL.
     #[test]
     fn url_userinfo_is_redacted_from_every_recorded_argument() {
         let argv: Vec<String> = [

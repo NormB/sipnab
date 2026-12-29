@@ -10,8 +10,8 @@ use chrono::Local;
 
 /// Sanitize a value for safe inclusion in log lines.
 ///
-/// Replaces `\r` and `\n` with spaces to prevent CRLF log injection attacks
-/// where attacker-controlled SIP header values could forge log entries, and
+/// Replaces `\r` and `\n` with spaces, so that one event stays one line
+/// whatever a SIP header value holds, and
 /// what would drive the terminal the log is read on with U+FFFD.
 fn sanitize_log_value(s: &str) -> String {
     crate::text::terminal_line(&s.replace(['\r', '\n'], " ")).into_owned()
@@ -28,25 +28,25 @@ fn sanitize_log_value(s: &str) -> String {
 /// A quoted, escaped value, or the bare absent marker `-`.
 ///
 /// This is the ONE place the absent marker is decided, and every field of a
-/// scanner line now goes through it. Before, FIVE spellings of the same
-/// condition were in the tree at once — `"unknown"` and `""` and `"-"` for a
-/// missing `User-Agent`, `"UNKNOWN"` and `"-"` for a missing method — so two
-/// lines describing identical input could disagree, and no filter could match
-/// them all. The first pass through this fixed only `ua`, which left the claim
-/// on this very comment untrue for `method` for one release.
+/// scanner line goes through it: `User-Agent` and method alike.
+///
+/// Two lines that describe identical input are then identical, and one filter
+/// matches them all. A second spelling of the same condition, such as
+/// `"unknown"` or `""`, would break that, so a new field uses this function
+/// too.
 ///
 /// Present values are QUOTED, which is what makes the absent case
 /// unambiguous: a `User-Agent` whose value is literally `-` renders as `"-"`
 /// and cannot be confused with a message that carried no header at all.
 ///
-/// Quoting also closes a field-injection hole. `sanitize_log_value` strips CR
-/// and LF, so a crafted header could not forge a whole log *line* — but the
-/// fields are space-separated, so it could forge a field *within* one:
-/// `User-Agent: evil method=REGISTER src=1.2.3.4` produced
-/// `… src=<real> ua=evil method=REGISTER src=1.2.3.4 method=OPTIONS`, giving a
-/// parser two `src=` values, one of them attacker-chosen, in the output that
-/// feeds a ban decision. Escaping `\` and `"` inside the quotes closes the
-/// quoted form against the same trick.
+/// Quoting also keeps a value inside its own field. The fields are
+/// space-separated, and a header value can hold spaces and text that looks
+/// like a field.
+///
+/// `sanitize_log_value` keeps a value on its line, and the quotes keep it in
+/// its field. A `\` or a `"` inside the value is escaped, so the value cannot
+/// end the quoted form early: a parser that knows the quotes reads the value
+/// whole.
 ///
 /// A fail2ban filter is a regular expression and knows no quotes, so the
 /// value also cannot hold the marks such a filter finds an address by
@@ -189,10 +189,10 @@ mod tests {
     ///
     /// This is the whole reason `ua` is an `Option`. A request with no
     /// `User-Agent` is itself a scanner signal — many scanners omit it — and
-    /// the callers used to substitute the string `"unknown"` for it, which any
-    /// client can send. The two collapsed into one log line, so a fail2ban
-    /// filter could not tell "no UA header" from "UA: unknown", and the more
-    /// suspicious case was the one that disappeared.
+    /// any client can send the string `"unknown"` as its value.
+    /// The two are different log lines, so a fail2ban
+    /// filter can tell "no UA header" from "UA: unknown", and the more
+    /// suspicious case stays visible.
     ///
     /// The assertion is deliberately about the two being DIFFERENT rather than
     /// about either exact spelling: it must keep holding when the absent marker
@@ -223,11 +223,11 @@ mod tests {
 
     /// A crafted User-Agent cannot forge another field in the same line.
     ///
-    /// `sanitize_log_value` strips CR/LF, so a whole forged LINE was already
-    /// impossible — but the fields are space-separated, and before quoting a
-    /// `User-Agent` of `evil method=REGISTER src=1.2.3.4` produced a line
-    /// carrying two `src=` values, the second attacker-chosen. In a fail2ban
-    /// pipeline that is an attacker-chosen ban target.
+    /// `sanitize_log_value` strips CR/LF, so a value cannot start a new LINE.
+    /// The fields are space-separated, so a value with a space in it is
+    /// quoted: a `User-Agent` of `evil method=REGISTER src=1.2.3.4` is one
+    /// value, and the line carries exactly one `src=`, the address the packet
+    /// came from. That address is what a fail2ban pipeline bans.
     /// Split a log line into `key=value` fields the way a correct reader must:
     /// honoring the quotes, so text inside a quoted value is one token and not
     /// a field of its own.
@@ -369,7 +369,7 @@ mod tests {
         assert!(event.contains("count=42"), "should contain count");
     }
 
-    // ── Security regression tests ────────────────────────────────────
+    // ── What a field may hold ────────────────────────────────────────
 
     /// CR/LF embedded in every field is stripped — no forged log entries.
     #[test]

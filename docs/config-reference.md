@@ -519,7 +519,7 @@ In both cases the collector receives nothing from that sender. A newer
 collector also logs this warning once:
 
 ```text
-WARN sipnab::capture::hep: HEP HMAC auth is REFUSING version-1 tokens: that scheme signed only the payload, so the source and destination chunks a sender asserts were not authenticated and could be appended to a captured packet by anyone. There is no compatibility switch — upgrade the sending sipnab to a build that emits version 2 tokens. Every packet from a version-1 sender is dropped, so this looks like a collector that receives nothing.
+WARN sipnab::capture::hep: HEP HMAC auth is REFUSING version-1 tokens. There is no compatibility switch — upgrade the sending sipnab to a build that emits version 2 tokens. Every packet from a version-1 sender is dropped, so this looks like a collector that receives nothing.
 ```
 
 To upgrade without losing packets, upgrade each sender and the collectors it

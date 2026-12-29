@@ -21,7 +21,7 @@
 //! `aud` names the surface the token was minted for. A REST API token is
 //! rejected by HTTP MCP and vice versa, so configuring the *same* signing key
 //! on both surfaces — an easy mistake, since they are separate flags reading
-//! separate env vars — can no longer silently grant cross-surface access.
+//! separate env vars — cannot silently grant cross-surface access.
 //! The version prefix is part of the signed input, so an `s2` token cannot be
 //! downgraded to `s1` to shed its binding.
 //!
@@ -39,9 +39,9 @@
 //!
 //! # Backward compatibility
 //!
-//! The pre-`aud` `s1` format is **no longer accepted**. It carried no audience,
-//! so an `s1` token authenticated against both surfaces; honoring it would have
-//! left the binding above best-effort rather than absolute. An `s1.` value now
+//! The older `s1` format is **not accepted**. It carried no audience, and the
+//! binding above is absolute.
+//! An `s1.` value
 //! falls through to the static-secret path and is compared as an opaque string,
 //! which a real minted token will never match — so it is simply rejected.
 //! Re-mint with `--mint-token`.
@@ -62,9 +62,9 @@ use serde::{Deserialize, Serialize};
 use crate::crypto::hmac_sha256;
 
 /// The only accepted token version. `s2` tokens carry an `aud` claim binding
-/// them to one surface. The pre-`aud` `s1` format is no longer minted *or*
-/// accepted: it carried no audience, so an `s1` token authenticated against
-/// either surface, which is exactly the weakness `s2` exists to remove.
+/// them to one surface. The older `s1` format, which carried no
+/// audience, is neither minted
+/// nor accepted.
 const VERSION: &str = "s2";
 
 /// Audience value for REST API tokens.
@@ -222,8 +222,8 @@ struct Payload {
     ///
     /// Optional, and absent means [`SCOPE_FULL`] — unlike `aud`, which fails
     /// closed when missing. The asymmetry is deliberate: `aud` was introduced
-    /// with a format bump (`s1` → `s2`) that stopped accepting the old tokens
-    /// outright, whereas tokens minted before `scope` existed are still valid
+    /// with the format `s2`, the only one accepted,
+    /// whereas tokens minted before `scope` existed are still valid
     /// `s2` tokens in the field, and treating them as unscoped-therefore-denied
     /// would revoke live credentials on upgrade. Defaulting to `full` keeps
     /// them working exactly as they did.
@@ -350,10 +350,10 @@ pub fn mint_claims(signing_key: &[u8], claims: &MintClaims<'_>) -> String {
     // a non-string map key, or non-UTF-8 output — none of which this type can
     // produce. Handle the Result without unwrap/expect (production forbids
     // them) by failing closed on the unreachable error path. An empty payload
-    // yields a token that cannot verify; the earlier hand-built fallback
-    // interpolated `id` UNESCAPED (`{"id":"<id>",...}`), so a crafted id
-    // carrying a quote/backslash/control char could break the JSON — that
-    // dead branch is removed rather than escaped.
+    // yields a token that cannot verify. The payload is never built by hand:
+    // an id may carry a quote, a backslash or a control character, and the
+    // serializer is what escapes them, so there is no second way to write
+    // this JSON.
     let payload_json = serde_json::to_string(&payload).unwrap_or_default();
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
     let signing_input = format!("{VERSION}.{payload_b64}");
@@ -620,8 +620,8 @@ pub struct VerifierConfig {
 /// the public bind while every request still short-circuited — unauthenticated
 /// REST and MCP on a non-loopback interface. This file already says, of token
 /// verification, that "two parallel implementations ... is exactly the kind of
-/// divergence that turns into a bypass"; the same sentence applied here and
-/// nobody had noticed.
+/// divergence that turns into a bypass"; the same sentence applies here, so
+/// there is one body.
 ///
 /// # Arguments
 /// * `signing_keys` — HMAC signing keys.
@@ -1897,9 +1897,9 @@ mod tests {
         Ok(())
     }
 
-    /// A legacy `s1` token (no `aud`) must now be REJECTED. It was accepted
-    /// during the transition; honoring it left the audience binding
-    /// best-effort, since an `s1` token authenticates against both surfaces.
+    /// A legacy `s1` token (no `aud`) must be REJECTED. It names no
+    /// audience, and the audience binding holds only if every token
+    /// that is accepted names one.
     #[test]
     fn legacy_s1_token_is_rejected() -> Result<(), TestError> {
         // Hand-build an s1 token: payload without `aud`, signed over "s1.".

@@ -469,9 +469,8 @@ sipnab: decrypted export: 7 SIP from TLS, 0 SIP from WSS, 0 RTP from SRTP; 0 TLS
 
 An `encrypted+dsb` run logs `Wrote DSB (992 bytes of key material)` instead.
 Treat a `decrypted` or `encrypted+dsb` file like the call itself.
-From 0.5.304, sipnab creates an `encrypted+dsb` file with mode `0600`, readable
-by its owner only. Up to 0.5.303 the file gets the mode your `umask` gives, so
-run `chmod 600` on it.
+sipnab creates an `encrypted+dsb` file with mode `0600`, readable by its owner
+only. Run `chmod 600` on one you made with an older release.
 [Export encrypted packets for Wireshark](@/docs/recipes-tls.md#export-encrypted-packets-for-wireshark)
 has the three commands side by side.
 
@@ -652,7 +651,7 @@ probe run labels each dialog `uprobe:<process>/<pid>`.
 | Up to 0.5.303: advice to restart the connection, although the capture holds the whole handshake | The suite is ChaCha20-Poly1305 or CBC, or the run used `--tls-key` on a connection with the extended master secret. Those releases give the wrong advice. Look at the cipher suite in the ServerHello, for example in Wireshark. For the extended master secret, use a key log |
 | Keys load, sessions listed, nothing decrypts | The capture joined TLS 1.3 connections already running, past the record numbers sipnab searches. Restart the connection while capturing, or raise `--tls-lockon-window` |
 | Keys load, no sessions listed | TLS 1.2 without the handshake — the ServerHello never got captured, and the master secret alone cannot make record keys. Restart the connection while capturing |
-| TLS 1.2, right keys, still nothing | A CBC suite. sipnab does not check the MAC of such records, so it puts out none of their plaintext: a forged capture could inject SIP. Configure an AES-GCM suite |
+| TLS 1.2, right keys, still nothing | A CBC suite. sipnab puts out no plaintext of such records. Configure an AES-GCM suite |
 | Addresses show `0.0.0.0:0` | Expected on the tracefs backend; use [Plaintext and the peer address](#plaintext-and-the-peer-address) for peers |
 
 More in [Troubleshooting](@/docs/troubleshooting.md) and the

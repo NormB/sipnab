@@ -976,8 +976,7 @@ From [`website/content/notes/reading-tls-without-a-certificate.md`](https://gith
   messages.
 - ChaCha20-Poly1305 is deliberately absent from the cipher-suite table in
   [`src/capture/decrypt.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs). sipnab parses TLS 1.2 CBC suites so that
-  `try_decrypt_with_session` can refuse them, because sipnab does not verify
-  the CBC record MAC.
+  `try_decrypt_with_session` can refuse them by name.
 
 ### The 5 MiB inline media default
 

@@ -315,7 +315,7 @@ Other stores:
 - TCP/IP reassembly caps entries, per-datagram size and fragments,
   and per-stream buffered bytes and segments in [`reassembly.rs`](../../src/capture/reassembly.rs).
   - A stream at its ceiling behind a hole gives the hole up. A flush of the
-    data in order alone releases nothing there, and the ceiling did not hold.
+    data in order alone releases nothing there.
 - A list inside one entry needs a cap as much as the table does. The table
   bounds how many dialogs, sessions or fragments there are, and one peer can
   feed one of them for as long as it likes.
@@ -421,10 +421,8 @@ The per-source maps of the other four security detectors are
   - `MAX_EXEC_SOURCE_ENTRIES` is the same figure for its per-source exec budgets.
 
 Admitting a key past the cap evicts the least recently used entry in constant time.
-
-- Each of these used to pick its victim with `min_by_key` over the whole map.
-- That was ten thousand comparisons per packet once a spoofed-source flood had filled it.
-- It ran on the capture thread under both store write locks.
+It runs on the capture thread under both store write locks, so do not pick the
+entry with a scan of the whole map.
 
 A HEP listener's sender roster
 ([`hep_roster.rs`](../../src/capture/hep_roster.rs)) holds two such maps.
@@ -563,8 +561,8 @@ It is an exposure with no error message attached to it.
   - So an operator putting one secret in both
     `SIPNAB_API_SIGNING_KEY` and `SIPNAB_MCP_SIGNING_KEY` looks like tidy
     configuration.
-  - Before audience binding, that silently made every API token a valid MCP token.
-  - There was no warning and nothing in the logs.
+  - Audience binding keeps the two apart: a token minted for one surface is
+    refused on the other, also when both have the same key.
 - For `scope`: sipnab decrypts TLS.
   - So `/v1/dialogs` and `/v1/streams` return message bodies — the call content itself.
   - Without a scope split, a monitoring system that needs one counter must hold the keys to all of it.
@@ -617,12 +615,11 @@ It still serves the call content to a scrape job.
 **Coverage.** (Named so rather than "Scope", which now means a claim.)
 
 - The audience check is unconditional.
-  - sipnab no longer accepts the pre-`aud` `s1` format.
+  - sipnab accepts the `s2` format only.
   - So there is no token version that reaches a surface without an audience.
 - The scope check is deliberately *not* symmetric with it.
   - An absent `scope` means `full`.
   - An absent `aud` fails closed.
-- `aud` arrived with a format bump that stopped accepting the old tokens outright.
 - Tokens minted before `scope` existed are still valid `s2` tokens in the field.
   - Denying them would revoke live credentials on upgrade.
 - Static `--api-key` / `--mcp-token` secrets remain audience-less and `full` by design.
@@ -994,10 +991,9 @@ recommendation it implements.
   - Swapping them one layer later, in the code that fills the evidence
     a reader sees, left the test green.
 - `--hep-send` forwards a whole capture to an operator-named collector.
-  - That is a legitimate feature.
-  - Nothing said it happens.
-  - It sits outside the permit system.
-  - So an audit of "what can transmit" finds `TransmitPermit` and stops.
+  - That is a legitimate feature, and a run says so before it sends.
+  - It has a permit of its own, `HepExportPermit`.
+  - So an audit of "what can transmit" has to look for both permits.
 
 None of these were oversights in implementation.
 

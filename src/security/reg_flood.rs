@@ -1051,8 +1051,8 @@ mod tests {
     /// response copies the request's `Via` (section 8.2.6.2), so neither side
     /// has one. RFC 2543 identified the transaction by `Call-ID` and `CSeq`,
     /// and that is the fallback: the same `Call-ID`, `CSeq` number and method.
-    /// Branch-only matching let a branchless credential-stuffing run through
-    /// without one failure counted.
+    /// Failures of a client without a branch are counted like those of
+    /// every other client.
     #[test]
     fn a_challenge_without_a_via_branch_matches_on_call_id_and_cseq() -> Result<(), TestError> {
         let mut det = RegFloodDetector::new(1);
@@ -1576,11 +1576,11 @@ mod tests {
     /// A response never creates a source entry; it only settles an existing
     /// one.
     ///
-    /// The cap on tracked sources was applied on the REGISTER branch alone,
-    /// so a 401 flood aimed at a /16 of destinations -- fifty thousand a
-    /// second, none of them answering a REGISTER this detector ever saw --
-    /// created an entry per destination, millions before the first sweep,
-    /// and none of them evidence of anything.
+    /// The cap on tracked sources holds on every branch, and only a REGISTER
+    /// creates an entry. A 401 that answers no REGISTER this detector ever
+    /// saw is evidence of nothing and takes no memory, whatever number of
+    /// them arrives and whatever number of destinations they are
+    /// aimed at.
     #[test]
     fn a_response_never_creates_a_source_entry() -> Result<(), TestError> {
         let mut det = RegFloodDetector::new(50);
@@ -1650,13 +1650,13 @@ mod tests {
         Ok(walked)
     }
 
-    /// The failure this shipped with. A spoofed-source flood fills the map,
-    /// and from then on every REGISTER from a new address paid for a scan of
-    /// all ten thousand entries to choose a victim -- on the capture thread,
-    /// inside `process_parsed_packet`, under both store write locks, while
-    /// every MCP and API reader waits and the kernel's drop counter climbs.
-    /// That scan made admission at the cap 371x dearer than admission to an
-    /// empty map.
+    /// Admission costs the same at the cap as below it. When the map is
+    /// full, a REGISTER from a new address takes the place of the entry that
+    /// was touched least recently, found without a scan. This runs on
+    /// the capture thread, inside `process_parsed_packet`, under both store
+    /// write locks, while MCP and API readers wait, so the
+    /// time per packet must not grow with the number of
+    /// sources.
     ///
     /// Counted, not timed. The map counts every entry its walks (`iter`,
     /// `values_mut`, `retain`) visit, and choosing a victim by scanning the

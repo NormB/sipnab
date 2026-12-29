@@ -5,8 +5,8 @@
 //!
 //! The MCP per-peer rate limit counts tool calls, and it counts them after
 //! the bearer guard has admitted the request. A request whose token fails
-//! never reaches it, so before this module a client could guess a short
-//! static `--mcp-token` as fast as the server answered `401`s.
+//! never reaches it, so this module counts the failures: an address that
+//! fails too often waits before its next try is looked at.
 //!
 //! # The rule
 //!
@@ -39,10 +39,10 @@
 //! one shared overflow count instead, and so is every other address the map
 //! does not hold: while that count is locked out, so are they.
 //!
-//! The map never drops an address whose count still runs. Dropping the
-//! oldest one handed it a fresh set of free failures, so an attacker with one
-//! address more than the map holds could cycle through them and guess at full
-//! speed, locked out by nothing.
+//! The map never drops an address whose count still runs. An address that
+//! was dropped would start again with a fresh set of free failures, so a
+//! count ends when its time is over and not when the map needs
+//! the room.
 //!
 //! The clock belongs to the caller, as in [`crate::rate_limit`]: every method
 //! takes `now`, so the tests step through a lockout without sleeping.

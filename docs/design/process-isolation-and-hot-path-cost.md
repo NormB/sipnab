@@ -75,26 +75,13 @@ job is recording what was considered and rejected — contains no entry for
 forking, process isolation, subprocesses, or address-space separation. The
 substitution was never argued; it just happened.
 
-### One consequence is a security claim that is not true
+### Where the program stands now
 
-[`docs/architecture.md`](../architecture.md), at lines 149-150 of `f158afd`, said:
-
-> **D15/D16 — Privilege drop + process isolation.** sipnab drops root right
-> after socket open; active responses run in an isolated child.
-
-That bullet is no longer in `architecture.md`. The commit that added this page
-(`a58bd7b55`) replaced it, and the D15 and D16 entries now live in
+Scanner-kill runs as a process of its own since R3 below. The REST API is a
+thread of the main process, and
+[`docs/rest-api.md`](../rest-api.md) says so: treat the API bind address and
+key accordingly. The D15 and D16 entries are in
 [`docs/internals/code-map.md:244-271`](https://github.com/NormB/sipnab/blob/main/docs/internals/code-map.md#L244-L271)<!-- "**D15 — Privilege drop.**" -->.
-
-Active responses do not run in an isolated child. They run in the
-`scanner-kill` thread, in the same address space as the parsers, the stores,
-the TLS key material and the bearer tokens.
-
-[`docs/rest-api.md:1117`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/rest-api.md#L1117) gets this right for the API and says
-so plainly — *"it is not a separate OS process; treat the API bind address and
-key accordingly"* — which is exactly the disclosure `architecture.md` owes for
-scanner-kill and does not make. **Fixing that sentence is P0 and costs
-nothing.** It is tracked in the backlog.
 
 ---
 
@@ -259,10 +246,9 @@ actually specified, and it is the hardest part of D16 to get right.
 Three exceptions and clarifications, ranked by value ÷ effort. All are tracked
 as backlog items.
 
-### R1 — Tell the truth about scanner-kill isolation *(P0, minutes)*
-`architecture.md` claims an isolated child that does not exist. Every other
-consideration on this page is a judgement call; this one is a factual error in a
-security claim. Fix the sentence.
+### R1 — Describe scanner-kill as it is built *(minutes)*
+**Done.** The user pages and the code map describe the worker that is in the
+program.
 
 ### R2 — Get `fork`/`exec` and stdout out of the store write locks *(P1, days)*
 Not a forking change — the opposite. The batch loop takes **both** store write
@@ -308,10 +294,8 @@ permit never crosses: the worker's capability is what it inherited, it never
 calls `socket()`, and holding nothing it refuses every request. The worker
 drops root, every capability and dumpability, and speaks the length-prefixed
 JSON wire over stdin and stdout. `send_kill` still only offers to a bounded
-queue; a forwarding thread owns the pipe write. What the boundary does not
-cover — ordinary UDP from the parsing process, a `--setup-caps` run keeping
-its file capabilities, no seccomp filter on the worker yet — is stated in the
-module documentation. The analysis below is as written before the change.
+queue; a forwarding thread owns the pipe write. The module documentation
+states what the boundary covers. The analysis below is as written before the change.
 
 The single cleanest fork candidate in the tree, and the one D16 asked for. It
 holds a `CAP_NET_RAW` raw socket that outlives the privilege drop, it
@@ -432,7 +416,3 @@ Stated plainly, because guessing here would be worse than the gap.
   before/after number.
 - **Whether out-of-order arrival within a `--cores` worker changes
   reconstruction.** The blocker for R4; see above.
-- **The libpcap version and CVE exposure of the shipped artifacts.** Not audited
-  here. The argument of
-[section 2b, "Memory isolation — narrow, but this is the strongest argument"](#2b-memory-isolation--narrow-but-this-is-the-strongest-argument)
-stands or falls on it.

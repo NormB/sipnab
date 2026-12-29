@@ -128,7 +128,7 @@ fn read_ahead(
 }
 
 /// Read records so a panic in the reader becomes an error for this file
-/// instead of ending the process (PANIC-ABORT-HOSTILE-INPUT). `read` is passed
+/// instead of ending the process. `read` is passed
 /// in so a test can hand it one that panics: no real record is known to make
 /// either reader panic.
 fn contained_record<T>(
@@ -254,7 +254,7 @@ impl<'a> Frames<'a> {
     ///
     /// A panic while reading the record stops this file with an error, as a
     /// broken record does, instead of ending the process
-    /// (PANIC-ABORT-HOSTILE-INPUT).
+    ///.
     pub(crate) fn next(
         &mut self,
     ) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
@@ -299,7 +299,7 @@ mod tests {
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
 
-    /// PANIC-ABORT-HOSTILE-INPUT: a record reader that panics is an error for
+    /// A record reader that panics is an error for
     /// this file, as a broken record is, and the process goes on. The panic
     /// comes from the reader handed in, because no real record is known to
     /// make either reader panic.

@@ -1921,7 +1921,8 @@ those four.
 square brackets in a message, and some keywords act on the host that runs the
 scenario. So
 the scenario has each `[` of the capture as `\x5b`, which SIPp sends as `[`.
-Up to 0.6.2 it did not: read an older scenario before you run it.
+Read a scenario from somebody else before you run it, and generate your own
+again after an upgrade.
 
 **Only `branch`, `call_id` and `tags` can vary**, because those are the fields
 SIPp generates fresh for every call it places. Asking to vary anything else

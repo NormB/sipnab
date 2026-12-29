@@ -7,9 +7,9 @@
 //! A DTMF digit decoded after answer is not a diagnostic detail, it is the
 //! caller's secret — voicemail PINs, calling-card numbers, account numbers and
 //! card numbers are all keyed in as telephone-events, in the clear, however
-//! well the signaling itself was protected. sipnab used to write those values
-//! to the log at `info`, which is the widest surface it has: the terminal, a
-//! redirected file, journald, and every aggregator that ships journald onward.
+//! well the signaling itself was protected. The log is the widest surface
+//! sipnab has: the terminal, a redirected file, journald, and every aggregator
+//! that ships journald onward.
 //!
 //! These tests assert the EFFECT on real log output from a real run, not the
 //! presence of a flag or a branch:

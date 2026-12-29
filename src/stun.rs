@@ -658,9 +658,9 @@ pub fn parse(payload: &[u8]) -> Option<StunMessage> {
             }
             // RFC 8489 §14: "Any attribute type MAY appear more than once...
             // only the first occurrence needs to be processed by a receiver."
-            // Last-wins was attacker-reachable — MESSAGE-INTEGRITY covers only
-            // the bytes preceding it, so an attribute appended after it is
-            // unauthenticated and was the one sipnab reported.
+            // So the first one wins. MESSAGE-INTEGRITY covers only the bytes
+            // preceding it, and an attribute that stands after it is not
+            // authenticated.
             0x8022 if msg.software.is_none() => msg.software = Some(attribute_text(value)),
             _ => {}
         }
@@ -869,10 +869,10 @@ mod tests {
     /// The FIRST occurrence of a repeated attribute wins.
     ///
     /// [RFC 8489 section 14](https://www.rfc-editor.org/rfc/rfc8489.html#section-14): "Any attribute type MAY appear more than once... only the
-    /// first occurrence needs to be processed by a receiver." Taking the last
-    /// is attacker-reachable: MESSAGE-INTEGRITY covers only the bytes before
-    /// it, so an attribute appended AFTER it is unauthenticated — and that was
-    /// the one sipnab reported.
+    /// first occurrence needs to be processed by a receiver." sipnab reports
+    /// the first one. MESSAGE-INTEGRITY covers only the bytes before it, so
+    /// an attribute that stands AFTER it is not authenticated and must not
+    /// replace the one before.
     #[test]
     fn a_repeated_attribute_takes_the_first_occurrence() -> Result<(), TestError> {
         // Two SOFTWARE attributes; the second is what an appender would add.

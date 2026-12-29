@@ -4,10 +4,10 @@
 //! The scanner-kill worker is a process of its own, and the process parsing
 //! captured traffic holds none of its send descriptors.
 //!
-//! `--kill-scanner` is the only part of sipnab that transmits. Its worker used
-//! to be a thread in the same address space as libpcap, the parsers, TLS key
-//! material and bearer tokens, holding the `CAP_NET_RAW` raw sockets for the
-//! whole run. It is now this binary re-executed: the parent creates every
+//! `--kill-scanner` is the only part of sipnab that transmits. Its worker is a
+//! process of its own, apart from libpcap, the parsers, TLS key material and
+//! bearer tokens, and it alone holds the `CAP_NET_RAW` raw sockets.
+//! It is this binary re-executed: the parent creates every
 //! descriptor the worker sends through, hands them over at fixed numbers, and
 //! closes its own copies. These tests drive that against the real binary.
 //!
@@ -772,7 +772,7 @@ fn the_worker_starts_before_anything_that_could_stop_an_exec() -> Result<(), Tes
             .join("\n")
     };
     // The steps run in two halves, the privileged one first
-    // (CAPTURE-RESOLVE-AS-ROOT: a file run starts its reader between them).
+    // (a file run starts its reader between them).
     let whole = code_of(fn_body("fn confine_after_capture_start(")?);
     let first = whole.find("confine_privileged(").ok_or(
         "confine_after_capture_start no longer runs confine_privileged; repoint this test",

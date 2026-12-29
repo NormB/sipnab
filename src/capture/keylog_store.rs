@@ -4,12 +4,10 @@
 //! The key log entries a TLS decryptor holds, grouped by client random and
 //! bounded in number.
 //!
-//! The decryptor used to keep every entry in one `Vec` for the life of the
-//! run and regroup all of them by client random each time a key arrived. A
-//! `--keylog-watch` run or a capture with Decryption Secrets Blocks adds keys
-//! for as long as it runs, so the memory grew without a bound and the work per
-//! new key grew with every key before it. This store keeps the entries grouped
-//! as they arrive, remembers which client randoms need a session derived, and
+//! A `--keylog-watch` run or a capture with Decryption Secrets Blocks adds
+//! keys for as long as it runs, so the memory needs a bound, and the work for
+//! one new key must not grow with the keys before it. This store keeps the
+//! entries grouped as they arrive, remembers which client randoms need a session derived, and
 //! holds at most a fixed number of entries.
 
 use indexmap::{IndexMap, IndexSet};

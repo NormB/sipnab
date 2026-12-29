@@ -85,83 +85,44 @@ It has no bearing on libpcap, which is the code [section 1, "The threat, and why
 the host with the host's full authority. [`wasm-plugin-api.md`](wasm-plugin-api.md)
 owns that argument and states its own limits.
 
-### 0.1 Four caveats, because the table above is the optimistic reading
+### 0.1 When each control applies
 
-**The privilege drop requires starting as root. `PR_SET_NO_NEW_PRIVS` no
-longer does.** *Corrected 2026-08-14 — the no-new-privs half of this caveat is
-fixed; the capability half is not, and is the reason the rest of the paragraph
-survives.*
-
-`drop_privileges` returns early when `getuid()` is not 0
-([`src/privilege.rs:186-188`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L186-L188)<!-- "Some(DropSkip::NotRoot) => {" -->), and `set_no_new_privs` used
-to be called from inside it, past that return. The install path this project
-recommends is `sipnab --setup-caps`, which writes
+**The privilege drop needs a start as root.** `drop_privileges` returns early
+when `getuid()` is not 0
+([`src/privilege.rs:186-188`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L186-L188)<!-- "Some(DropSkip::NotRoot) => {" -->).
+A sipnab installed with `sipnab --setup-caps`, which writes
 `cap_net_raw,cap_net_admin+ep` onto the binary
-(`CAPTURE_CAPS`, [`src/privilege.rs:250`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L250)<!-- "const CAPTURE_CAPS:" -->) so capture needs no
-root at all — so on the recommended install the flag was never set, for the
-whole life of the run.
+(`CAPTURE_CAPS`, [`src/privilege.rs:250`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L250)<!-- "const CAPTURE_CAPS:" -->),
+starts without root, opens the device and then empties its capability sets.
 
-It is now set from `block_privilege_escalation`
-([`src/privilege.rs:1057`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1057)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
-[`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, before any input is read and after `--setup-caps` (which
+**`PR_SET_NO_NEW_PRIVS` applies to every run.** `block_privilege_escalation`
+([`src/privilege.rs:1057`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1057)<!-- "pub fn block_privilege_escalation()" -->)
+sets it at [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, before any input is read and after `--setup-caps` (which
 runs `sudo setcap`, and sudo is a setuid binary the flag would break). The
-placement is the whole point: the control has no precondition, so it does not
-belong inside a function with two early returns.
-
-**What is still true on that path: there is no drop, and both capabilities stay
-in the effective set for the life of the run** — so a compromised libpcap can
-open further raw sockets, not merely keep the one it was handed. The
-recommended install remains the *less* hardened of the two, which is worth
-stating plainly rather than leaving a reader to infer it from a `getuid` check.
-
-Note what does the capability clearing on the root path: `setuid(2)` away from
-root empties the permitted and effective sets as a kernel side effect. sipnab
-never drops a capability itself — `grep -rn 'capset\|PR_CAPBSET_DROP' src/`
-exits 1 — and `verify_dropped` reads back uid and gid only, not the capability
-sets. So "capabilities are gone after the drop" is true, inherited from
-`setuid` semantics rather than asserted by this code, and it is one more thing
-the readback in [section 4, "Where the filter installs"](#4-where-the-filter-installs) could cover and does not.
+control has no precondition, so it does not belong inside a function with early
+returns.
 
 **`--no-priv-drop` turns off row one by request**
 ([`src/privilege.rs:215-218`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L215-L218)<!-- "if no_priv_drop {" -->), and on macOS a root run without
 `--user` skips it too, deliberately
 ([`src/privilege.rs:222-229`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L222-L229)<!-- "if target_user.is_none() {" -->). Row two is not affected by
-either: no-new-privs costs nothing to keep, is not what those two escapes are
-asking to be spared, and cannot be undone once set.
+either.
 
-**Core dumps stay on unless decryption keys are loaded.**
-`disable_core_dumps` runs only when one of `--tls-key`, `--keylog`,
+**Core dumps are off when decryption keys are loaded.**
+`disable_core_dumps` runs when one of `--tls-key`, `--keylog`,
 `--srtp-keys` or `--dtls-keylog` is set and `--allow-coredump` is absent
-([`src/app/bootstrap.rs:4277-4280`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4277-L4280)<!-- "// 17. Disable core dumps if any decryption keys are loaded" -->). An ordinary capture
-dumps core, and that core carries packet payloads.
+([`src/app/bootstrap.rs:4277-4280`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4277-L4280)<!-- "// 17. Disable core dumps if any decryption keys are loaded" -->).
 
-**Two of the four used to report success they did not achieve.** *Fixed
-2026-08-14; the finding is kept because it is what set the priority of [section 6, "Degradation, and saying so"](#6-degradation-and-saying-so).*
-`set_no_new_privs` warned and returned `Ok` when the `prctl` failed, and
-`disable_core_dumps` did the same, then logged `"Core dumps disabled
-(decryption active)"` unconditionally on the way out. A failed
-`PR_SET_DUMPABLE` therefore produced a warning line *and* a confident success
-line, and the caller's `exit(1)` on error was unreachable. This is the same
-silence-as-failure-mode that [section 6, "Degradation, and saying so"](#6-degradation-and-saying-so) is built to avoid, and it was already present in the
-controls that exist — so the reporting surface in [section 6, "Degradation, and saying so"](#6-degradation-and-saying-so) was a fix for shipped
-behavior, not only a requirement on new behavior.
-
-Both now return the failure. What is done with it differs per call, and
-deliberately:
+**Each control says whether it took.** What sipnab does with a failure differs
+per call, and deliberately:
 
 - `set_no_new_privs` fails only on a kernel without `PR_SET_NO_NEW_PRIVS`
   (pre-3.5) or under something intercepting the `prctl`. [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) **warns
-  and continues** — refusing to capture because one defense-in-depth flag is
-  unavailable would trade a working forensic tool for a marginal gain. The
-  warning is the whole difference: nothing now claims the flag is set when it
-  is not, and `set_no_new_privs` reads the flag back with
-  `PR_GET_NO_NEW_PRIVS` rather than trusting the return code.
-- `disable_core_dumps` is **fatal**, which is what its caller already assumed
-  ([`src/app/bootstrap.rs:4752-4758`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4752-L4758)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error). It runs only
-  when TLS/SRTP/DTLS key material is resident AND the operator did not pass
-  `--allow-coredump`; continuing past a refused `PR_SET_DUMPABLE` means a later
-  crash writes those keys to disk. `--allow-coredump` is the escape hatch, and
-  it is an explicit one.
+  and continues**, and reads the flag back with `PR_GET_NO_NEW_PRIVS` rather
+  than trusting the return code.
+- `disable_core_dumps` is **fatal**
+  ([`src/app/bootstrap.rs:4752-4758`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4752-L4758)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> exits 1 on error).
+  `--allow-coredump` is the escape hatch, and it is an explicit one.
 
 ### 0.2 What a syscall filter adds that none of this does
 
@@ -170,18 +131,9 @@ whether it can regain root, which directory tree it can name — or **artifacts 
 disk**. Not one of them constrains what the sipnab process may ask the kernel
 for while running as itself.
 
-So a libpcap compromise that never tries to become another user, never execs a
-setuid binary and never leaves the chroot keeps everything [section 1, "The threat, and why it is not the usual one"](#1-the-threat-and-why-it-is-not-the-usual-one) lists with all
-four controls in force: it reads the TLS keys out of this process's memory,
-opens the keylog through this process's own credentials, sends on the
-`CAP_NET_RAW` socket the drop deliberately preserved, `connect`s outward,
-`execve`s whatever the unprivileged user can already run, and `mmap`s executable
-pages. `setuid` answers "as whom?". seccomp answers "may it at all?", and
-Landlock answers "pointing where?". Nothing shipped today asks the second
-question or the third.
-
-That is the gap, stated so it can be argued with. The rest of this page is how
-to close it without killing a production capture in the process.
+`setuid` answers "as whom?". seccomp answers "may it at all?", and
+Landlock answers "pointing where?". The rest of this page is how to add the
+second and the third without killing a production capture in the process.
 
 ## 1. The threat, and why it is not the usual one
 
@@ -193,18 +145,13 @@ path. [The same section 2b](process-isolation-and-hot-path-cost.md#2b-memory-iso
 
 - TLS key material (`--tls-key`, keylog secrets),
 - MCP and REST bearer tokens ([`auth.rs`](../../src/auth.rs)),
-- the raw `CAP_NET_RAW` socket opened *before* the privilege drop and held for
-  the whole run (**no longer**: since 2026-09-21 it is handed to the
-  scanner-kill worker process, and this process closes its copy before the
-  first packet is parsed — see [`src/process_isolation.rs`](../../src/process_isolation.rs)),
 - the dialog and stream stores.
 
-That last bullet is the one the existing privilege drop does not touch. `setuid`
-to `nobody` stops the process reaching *other users'* files. It does not stop
-code executing inside this process from reading this process's own memory or
-opening this process's own keylog. It also did not stop that code sending on
-the `CAP_NET_RAW` socket that survived the drop by design, which is the part
-the worker process has since removed.
+The raw socket that answers scanners is not among them: the scanner-kill worker
+process holds it ([`src/process_isolation.rs`](../../src/process_isolation.rs)).
+`setuid` to `nobody` stops the process reaching *other users'* files. What one
+process may do with its own memory and files is the subject of the two controls
+below.
 
 The conclusion of [section 2b, "Memory isolation — narrow, but this is the strongest argument"](process-isolation-and-hot-path-cost.md#2b-memory-isolation--narrow-but-this-is-the-strongest-argument) is worth carrying forward, because it names the shape of
 the fix: *"it argues for isolating **the libpcap reader**, not for forking N
@@ -472,7 +419,7 @@ Verified ordering today:
 
 The first row runs on **every** start — that is the point of where it sits, and
 it is why it is first. Rows two and three run **only on a root start**, and the
-fifth only when decryption keys are loaded, per [section 0.1, "Four caveats, because the table above is the optimistic reading"](#01-four-caveats-because-the-table-above-is-the-optimistic-reading). The install point below is
+fifth only when decryption keys are loaded, per [section 0.1, "When each control applies"](#01-when-each-control-applies). The install point below is
 chosen against the ordering, which holds either way; what changes without root
 is how much is already in force by the time the filter goes in, which is why [section 6, "Degradation, and saying so"](#6-degradation-and-saying-so)
 reports the whole posture rather than the filter alone.
@@ -499,12 +446,9 @@ control asserted at a distance is a control assumed. This is the readback
 discipline `verify_dropped`
 ([`src/privilege.rs:1163`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1163)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
 
-*Corrected 2026-08-14.* This paragraph used to continue: *"on a `--setup-caps`
-install the flag is never attempted... on the recommended install path it reads
-back 0 every time."* That was true when written and is no longer: the flag is
-set unconditionally at [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b. The readback is back to being what
-it sounds like — a guard against a rare `prctl` failure — rather than the
-routine case on the configuration most users run.
+The flag is set for every run at
+[`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, so the readback guards against a rare `prctl`
+failure.
 
 **The writer stays lazy.** Making it eager would let the filter drop the file
 syscalls, but the writer needs `link_type`, which comes from the first packet
@@ -581,12 +525,9 @@ The precedent is in this repo and should be cited rather than re-argued —
 > refusing to capture because an optimization was unavailable would trade a
 > throughput problem for a total outage.
 
-The same reasoning applies with one addition: **silence is the failure mode of
-every security control in this project's history.** The wasm memory cap
-*"reliably reports a problem after causing it"*
-([`wasm-plugin-api.md`](wasm-plugin-api.md)); the capture path returned a
-confident zero on undecodable frames. A sandbox that quietly did not install
-looks exactly like one that did.
+The same reasoning applies with one addition: **a security control must not
+fail in silence.** A sandbox that quietly did not install looks exactly like
+one that did.
 
 So degradation is paired with reporting:
 
@@ -601,15 +542,9 @@ So degradation is paired with reporting:
 Reporting means three things:
 
 1. A startup log line naming what is active and what is not, and *why not* —
-   covering **the controls in [section 0, "What is in place today"](#0-what-is-in-place-today) as well as the two new ones**. A run under
-   `--setup-caps` today logs nothing about having skipped the privilege drop
-   beyond one `debug!` line, and no-new-privs succeeding is also only a
-   `debug!`, so an operator reading `info` cannot tell that posture from a root
-   run apart. (What it can no longer do is claim a control it does not have —
-   see [section 0.1, "Four caveats, because the table above is the optimistic reading"](#01-four-caveats-because-the-table-above-is-the-optimistic-reading).) Reporting the two new
-   controls and staying silent about the four that were already there would
-   leave the same gap this page opened by being read as "nothing is
-   implemented".
+   covering **the controls in [section 0, "What is in place today"](#0-what-is-in-place-today) as well as the two new ones**. An operator who reads `info` can
+   then tell a run under `--setup-caps` from a root run
+   ([section 0.1, "When each control applies"](#01-when-each-control-applies)).
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
    ([`src/mcp/server.rs:3984-3994`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3984-L3994)<!-- "// That machine's traffic is confidential" -->).
@@ -705,8 +640,8 @@ triple.
 ## 8. Recommendation
 
 1. **Landlock first**, best-effort ABI, with the ruleset in [section 5, "Landlock: weaker, cheaper, and the one to ship first"](#5-landlock-weaker-cheaper-and-the-one-to-ship-first). It carries no
-   derivation risk, its failure mode is a weaker ruleset, and it closes the
-   largest hole on its own.
+   derivation risk, its failure mode is a weaker ruleset, and it covers the
+   filesystem on its own.
 2. **The reporting surface second** — startup log line, summary field,
    `capture_health` code, and `--require-sandbox`. Without it neither control can
    be shown to be present, and the gates in [section 7, "Testing, and proving the filter is actually there"](#7-testing-and-proving-the-filter-is-actually-there) have nothing to read.

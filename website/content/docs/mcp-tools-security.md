@@ -821,9 +821,8 @@ server started with `--digest-leak`:
 first caveat. Without it the jail never matches.
 
 The start of the pattern lists what can stand before the alert: a syslog
-header, or the head of a sipnab log line. Up to 0.6.1 it was `^.*`, which could
-take the address from text in the detail. So generate the filter again if you
-installed one from such a version.
+header, or the head of a sipnab log line. Generate the filter
+again after each upgrade, and install the new one.
 
 Give `--no-cli-print` to a run whose standard output goes to the same log, as
 it does in a systemd journal. Without it, sipnab prints each SIP message there

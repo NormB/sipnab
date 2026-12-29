@@ -403,9 +403,9 @@ fn is_annotation(line: &str) -> bool {
 ///
 /// Not defensive padding: these inputs cannot vary. The netmap headers are
 /// pinned to a commit and libpcap to a release tarball, so each host has
-/// exactly one correct answer and until 0.5.120 nothing checked which one it
-/// gave. A substituted or truncated header would have surfaced as a compiler
-/// error deep inside libpcap rather than as "the download is wrong", which is
+/// exactly one correct answer and the checksum says whether it gave that one.
+/// Without it a truncated header is a compiler
+/// error deep inside libpcap rather than "the download is wrong", which is
 /// the confusing-build-error case a checksum turns into a clear one.
 ///
 /// The count of checksums is compared against the count of URLs in the same

@@ -44,8 +44,7 @@
 //!
 //! # Why one implementation
 //!
-//! The MCP transport used to lean on rmcp's check while the REST API had
-//! none. Two servers answering the same attack with two rules drift: one
+//! Two servers answering the same attack with two rules drift: one
 //! learns the bound address and the other does not, and the operator who
 //! reads one flag's documentation is wrong about the other. The matching
 //! lives here; each server keeps only the shape of its own refusal.

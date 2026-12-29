@@ -585,9 +585,9 @@ fn split_top_level(value: &str, delim: u8) -> Vec<&str> {
 /// follows the opening one.
 ///
 /// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1): `quoted-pair = "\\" (%x00-09 / %x0B-0C / %x0E-7F)`, so a
-/// backslash escapes the next byte and `\\"` does NOT close the string. Scanning
-/// for the first bare `"` let a sender end the display name early and carry
-/// every following byte — the real URI included — past the rewriter.
+/// backslash escapes the next byte and `\\"` does NOT close the string. The scan
+/// skips such a pair, so the display name ends where the grammar ends it and
+/// the rewriter sees every byte that follows, the URI included.
 fn quoted_string_end(after_open_quote: &str) -> Option<usize> {
     let mut escaped = false;
     for (i, b) in after_open_quote.bytes().enumerate() {
@@ -1303,12 +1303,12 @@ mod tests {
     ///
     /// [RFC 7315 section 5.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-5.6) gives `icid-value = "icid-value" EQUAL gen-value`, and
     /// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) makes `gen-value` admit a `quoted-string` whose `qdtext`
-    /// includes `;` (%x3B). The redactor had its OWN `split(';')` — a second
-    /// P-Charging-Vector parser beside `src/sip/charging_vector.rs`, which
-    /// gets this right and whose module docs describe this exact attack.
+    /// includes `;` (%x3B). The redactor uses the one P-Charging-Vector parser
+    /// there is, `src/sip/charging_vector.rs`, which reads a quoted value as
+    /// one value.
     ///
-    /// The consequence was a leak: the tail of the icid emerged in clear, and
-    /// the rewritten header was syntactically broken as well.
+    /// The whole icid is replaced, the part after the `;` included, and the
+    /// rewritten header still parses.
     #[test]
     fn a_quoted_icid_value_containing_a_semicolon_is_not_split() -> Result<(), TestError> {
         let p = policy();
@@ -1408,9 +1408,9 @@ mod tests {
     /// URI. That two-value form is the ordinary shape in an IMS core, not an
     /// exotic one.
     ///
-    /// The defect this pins: `name_addr` parsed exactly one value and returned
-    /// everything after the comma **verbatim**, so a container the tool calls
-    /// redacted carried a real E.164 subscriber number in clear.
+    /// A header may carry a list of values with commas between them, and
+    /// `name_addr` redacts **every** one, so no subscriber number is left in a
+    /// container the tool calls redacted.
     #[test]
     fn both_values_of_a_two_value_identity_header_are_redacted() -> Result<(), TestError> {
         let p = policy();
@@ -1457,10 +1457,10 @@ mod tests {
 
     /// A semicolon inside a quoted parameter value does not split it.
     ///
-    /// `header_params` split on every `;`, so a `+sip.instance` whose value
-    /// contains one was torn in half and the tail emitted verbatim — the same
-    /// shape as the duplicate `P-Charging-Vector` splitter that tore a quoted
-    /// `icid-value` and leaked its tail.
+    /// `header_params` splits on a `;` only outside a quoted value, so a
+    /// `+sip.instance` whose value contains one stays one value and is
+    /// replaced as a whole, the same rule `P-Charging-Vector` has for a
+    /// quoted `icid-value`.
     #[test]
     fn a_semicolon_inside_a_quoted_parameter_does_not_split_it() -> Result<(), TestError> {
         let p = policy();
@@ -1548,10 +1548,10 @@ mod tests {
     /// Every routing header that carries a list redacts every element.
     ///
     /// `Path`, `Route`, `Record-Route` and `Service-Route` all have
-    /// `*(COMMA value)` grammars and all carry core hostnames. The leak hit
-    /// each of them identically, so the fix is asserted on each rather than on
-    /// one representative — a per-header dispatch is exactly where a fix
-    /// reaches some and not others.
+    /// `*(COMMA value)` grammars and all carry core hostnames. The rule is
+    /// asserted on each rather than on one representative: a per-header
+    /// dispatch is exactly where a rule can reach some and
+    /// not others.
     #[test]
     fn every_list_valued_routing_header_redacts_every_element() -> Result<(), TestError> {
         let p = policy();

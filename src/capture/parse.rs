@@ -81,7 +81,7 @@ pub struct TcpFlags {
 /// - [`Hep`](Self::Hep) — asserted by a remote HEP sender in chunks. Absent
 ///   `--hep-auth` an attacker chooses those bytes and could steer a response at
 ///   a victim of their choosing, so this is ineligible unless the operator opts
-///   in with `--hep-allow-kill` (SN-01).
+///   in with `--hep-allow-kill`.
 /// - [`Uprobe`](Self::Uprobe) — read out of a process's TLS library, where
 ///   **there is no addressing at all**. sipnab never observed a socket, so there
 ///   is no address a response could honestly be sent to. Ineligible always,
@@ -5847,7 +5847,7 @@ mod tests {
 
     /// A pre-parsed (HEP-listener-origin) packet is flagged `Hep` so
     /// downstream active responses (scanner-kill) can refuse to trust its
-    /// attacker-assertable addressing by default (SN-01).
+    /// attacker-assertable addressing by default.
     #[test]
     fn parse_packet_flags_pre_parsed_as_hep_origin() -> Result<(), TestError> {
         let pkt = Packet::with_pre_parsed(

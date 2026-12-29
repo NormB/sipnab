@@ -276,8 +276,7 @@ beyond the first 180 characters. They still get two names:
   - the spool,
   - the `--vcon-digest` lines,
   - the forwarder's `delivered/` and `failed/` directories and log lines.
-- The name matches the `uuid` inside the container. Releases before 0.6.1 made
-  the name from a pseudonym of the Call-ID, which joined the calls of one host.
+- The name matches the `uuid` inside the container.
 - With the same `--redact-key-file`, a re-export produces the same
   name and overwrites the file.
 - An encrypted or signed container has its `uuid` as its name with or without `--redact`.
@@ -338,16 +337,7 @@ stop, such as what leaves the host over the network.
   can use it.
 - It only narrows. A run started without any of those writers reports
   `"authorized": false`, and no request makes it write.
-- In sipnab 0.5.232 and earlier the control stops vCon containers only:
-  `-O`, `--export-audio` and the MCP file tools go on writing, and a run whose
-  only writer is `-O` reports `"authorized": false`. From 0.5.233 the
-  control stops them all.
-- In sipnab 0.5.232 and earlier, a run that writes through `[[vcon.rule]]`
-  and serves `--api` reports `"authorized": false` from the start, and its
-  rules write no container.
-  [#630](https://github.com/NormB/sipnab/pull/630) fixes it in 0.5.233.
-  On 0.5.232 and earlier, use `--export-vcon-when` on a run that
-  serves the API.
+- Run 0.5.233 or later. The control then stops every writer of call content.
 
 **Steps.** This run takes its calls from a HEP listener, so it keeps
 running while calls come and go. [Collect and forward
@@ -424,8 +414,7 @@ Every result above is from a run of sipnab 0.5.299 on 2026-12-18.
 
 - `{"authorized":false,"enabled":false}`, and `{"enabled":true}` changes
   nothing: the run started without any writer of call content. Restart it
-  with one. On sipnab 0.5.232 and earlier only the vCon writers count, and a
-  `[[vcon.rule]]` does not; see the notes above.
+  with one.
 - `400`: the body is not exactly `{"enabled": true}` or `{"enabled": false}`.
 - `401`: the token is missing, wrong or expired.
   [POST /v1/persistence](api-routes-server.md#post-v1persistence) lists every answer.

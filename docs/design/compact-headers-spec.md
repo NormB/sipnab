@@ -1,8 +1,8 @@
 # sipnab — Full [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) / IANA Compact-Form Header Support
 
 **Status:** IMPLEMENTED (2026-07-03) — table extended to all 19 forms,
-three gap tests (parser expansion, `r:` transfer tracking, `y:` STIR/SHAKEN
-evasion regression) written red-first and green, edge pins added, fuzz
+three tests (parser expansion, `r:` transfer tracking, `y:` STIR/SHAKEN
+extraction) written red-first and green, edge pins added, fuzz
 corpus seeded. Kept for the determination record.
 **Date:** 2026-07-03.
 **Effort:** S (hours, single PR).
@@ -76,11 +76,8 @@ long-form lookup misses it. Concrete consumer impact found by audit:
    `sip/sdp_timeline.rs:97` records the transfer target. A REFER sent with
    the compact form silently produces no transfer event.
 2. **`y:` (Identity)** — `sip/stir_shaken.rs:186` extracts the STIR/SHAKEN
-   PASSporT from `Identity`. A compact-form Identity header is **silently
-   invisible to STIR/SHAKEN analysis** — for a security-analysis tool this
-   is the worst gap: a caller-ID–spoofing party could deliberately emit
-   `y:` to evade sipnab's attestation inspection while remaining fully
-   standards-compliant toward RFC 8224 verifiers.
+   PASSporT from `Identity`. The analysis has to read the header in both
+   forms, because RFC 8224 allows both.
 3. The remaining seven (`a b d j o u x`) have no direct consumer today, but
    they surface in the TUI/JSON with the bare single-letter name, and any
    future feature (session-timer analysis via Session-Expires, SUBSCRIBE
@@ -171,10 +168,9 @@ Write these failing tests first, run RED, then apply [section 3.1, "Parser table
 2. **Transfer detection** (`sip/dialog_store.rs` tests): a REFER using
    `r: <sip:transfer-target>` drives the same state transition /
    `Refer-To` visibility as the long form. RED today.
-3. **STIR/SHAKEN evasion regression** (`sip/stir_shaken.rs` tests): an
+3. **STIR/SHAKEN extraction** (`sip/stir_shaken.rs` tests): an
    INVITE carrying the PASSporT in `y:` yields the identical
-   `stir_shaken()` result as `Identity:`. RED today (this is the security
-   fix — name the test so it reads as an evasion regression, e.g.
+   `stir_shaken()` result as `Identity:`. RED today (test:
    `compact_identity_header_cannot_evade_extraction`).
 4. **Adversarial/edge pinning** (should pass before AND after — add if
    missing): unknown single letters (`z:`, `q:`) keep their name as-is;

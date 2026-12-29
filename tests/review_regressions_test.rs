@@ -82,9 +82,7 @@ fn plaintext_export_without_tls_is_refused_and_names_the_feature() -> Result<(),
     Ok(())
 }
 
-/// RVW1's guard, now that `decrypted` works (PCAPX-DEC, 2026-09-29): the mode
-/// used to embed TLS keys while the docs promised plaintext, then refused to
-/// run. It runs now, and what RVW1 was about still holds: the file carries no
+/// The `decrypted` export runs, and its file carries no
 /// Decryption Secrets Block, and a library caller's writer never embeds one.
 #[cfg(feature = "tls")]
 #[test]

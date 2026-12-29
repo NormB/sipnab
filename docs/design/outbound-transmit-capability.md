@@ -1,7 +1,7 @@
 # Deliberate outbound transmit as an explicit capability
 
-**Status:** DESIGN, plus one defect found while writing it (section 3) that
-should be filed and fixed regardless of whether anything in section 5 is built.
+**Status:** DESIGN. Section 3 describes what `--hep-send` does on a capture
+file.
 **Verified against:** `63b771b`, working tree.
 **The constraint, stated first because it governs everything below.** The offline
 transmit guard is not up for negotiation. No proposal on this page relaxes it,
@@ -102,78 +102,31 @@ replay tool, an active prober or a telemetry exporter has an
 operator-supplied destination, which changes the risk but does not remove it: the
 *content* is still the capture, and the capture is still customer data.
 
-## 3. A defect found while writing this: `--hep-send` transmits from a file
+## 3. `--hep-send` on a capture file
 
-`--hep-send` is not gated by anything in section 1, and it sends while reading a
-capture file.
+`--hep-send` forwards every matched SIP message to the collector the operator
+names, also when the source is a capture file. Replaying an archived capture
+into a Homer instance is a real workflow, so sipnab does not refuse it. It says
+what it does, before it does it:
 
-The chain, verified:
-
-- `HepSender::send` ([`hep.rs:1741`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/capture/hep.rs#L1741)) builds a HEP v3
-  packet around `msg.raw` and calls `self.socket.send(&pkt)`
-  ([`:1759`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/capture/hep.rs#L1759)). No permit parameter.
-- It is constructed unconditionally from `cli.hep_send` inside `BatchRunner::new`
-  ([`batch.rs:606-636`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/app/batch.rs#L606-L636)). That constructor **receives**
-  `transmit_permit: Option<TransmitPermit>` ([`:593`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/app/batch.rs#L593)) and
-  consumes it only for the kill worker
-  ([`:731-734`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/app/batch.rs#L731-L734)). The HEP sender block never looks at it.
-- It fires once per matched SIP message in the run loop
-  ([`batch.rs:1335`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/app/batch.rs#L1335)).
-- `bootstrap::plan`'s refusal tests only the kill flags —
-  `cli.kill_scanner || !cli.kill_target.is_empty() || config.security.kill_scanner`
-  ([`bootstrap.rs:245-247`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/app/bootstrap.rs#L245-L247)) — so no warning fires
-  either.
-
-So `sipnab -I customer.pcap --hep-send collector.example:9060` forwards every SIP
-message in a customer capture to a network destination, with no permit, no
-refusal and no warning.
-
-This is a *different* failure from the kill path and should not be conflated with
-it. The destination is operator-supplied, so sipnab is not spraying packets at
-uninvolved third parties. What it does instead is **exfiltrate the capture**:
-customer signaling, including whatever the capture holds, leaves the analyst's
-machine because a flag that reads like a live-capture forwarding option was left
-in a shell history and reused on a file.
-
-Note it is not obviously *wrong* to want this — replaying an archived capture
-into a Homer instance is a real workflow, and section 5 is partly about how to
-support it deliberately. The defect is that it happens by default, unannounced,
-on a flag whose name says nothing about files.
-
-**Recommendation, independent of everything else on this page: give `--hep-send`
-an explicit offline opt-in.** On a file source it should refuse by default,
-through `offline_refusal`-shaped messaging naming `--hep-send`, and proceed only
-when the operator adds a flag that says they mean it (section 5 names it
-`--replay-to`). That is a small change and it does not need the rest of this
-design to land.
-
-### 3.1 Resolved — announce, do not refuse
-
-The paragraph above proposed a refusal. The shipped fix announces instead, on
-the project owner's standing rule that HEP and OpenTelemetry transmit are
-permitted. Read section 3 with that correction in mind. The word
-"exfiltrate" above also overstates the case, because the operator chose the
-destination.
-
-Refusing would break replaying an archived capture into a Homer instance, which
-section 4 itself lists as a legitimate want. What was actually wrong was
-narrower, and all three parts now have a fix:
-
-1. **Nothing said a file source forwards the file's contents.**
-   `capture::hep::file_export_notice` now says exactly that, and
-   `bootstrap::plan` logs it beside the kill-path refusal, before the capture
-   thread opens anything. It names the flag, the destination, and the capture
-   files. [`docs/cli-reference.md`](https://github.com/NormB/sipnab/blob/main/docs/cli-reference.md) carries the same warning under
+1. **A notice names the consequence.** `capture::hep::file_export_notice` says
+   that the contents of the file leave the machine, and `bootstrap::plan` logs
+   it beside the kill-path refusal, before the capture thread opens anything. It
+   names the flag, the destination, and the capture files.
+   [`docs/cli-reference.md`](https://github.com/NormB/sipnab/blob/main/docs/cli-reference.md) carries the same warning under
    "What `--hep-send` sends".
-2. **The run described the socket, not the consequence.** "HEP sender targeting
-   `<addr>`" stays, and the announcement above it supplies the meaning.
-3. **The export sat outside the permit system.** It now has
-   `capture::hep::HepExportPermit`, minted from a
+2. **The export is part of the permit system.**
+   `capture::hep::HepExportPermit` is minted from a
    `capture::hep::OperatorDestination` and required by the one function that
    touches the socket. Per section 5.1 this is a second permit rather than a
    wider `TransmitPermit`, and neither converts into the other.
    [`tests/hep_send_file_export_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/hep_send_file_export_test.rs) pins the absence of every conversion
    that would let a recorded address become a destination.
+
+The destination is operator-supplied, so sipnab sends nothing to the addresses
+in the capture. That is the difference from the kill path. Check the
+destination before you run `--hep-send` on a capture that belongs to a
+customer.
 
 `OperatorDestination` lived in `capture/hep.rs` rather than in `security/`
 while HEP export was its only caller, which is recommendation 2 of section 7.
@@ -185,7 +138,7 @@ and `capture::hep` re-exports it. The fork has its own permit,
 required by the one function that sends; it converts into neither of the
 other two permits.
 
-**A related, smaller one.** `--reverse-dns` calls `reverse_dns`
+**Reverse DNS sends too.** `--reverse-dns` calls `reverse_dns`
 ([`names.rs:638`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L638)<!-- "fn reverse_dns(ip: IpAddr) -> Option<String> {" -->), whose own doc comment says *"Emits DNS
 queries on the network"*. On a file source the addresses queried are the
 capture's, so the analyst's resolver — and its upstream — learn the address set
@@ -349,8 +302,7 @@ extending it:
 **The obvious way is a flag on the existing guard.** `--allow-offline-transmit`,
 threaded into `for_source`. It is three lines and it destroys the property in
 section 1: the guarantee stops being "there is no code path to forget" and
-becomes "there is a flag, and the operator's shell history decides". Section 3 is
-what a flag left in a shell history already does today with no guard at all.
+becomes "there is a flag, and the operator's shell history decides".
 
 **The second-obvious way is reusing `TransmitPermit` for the new capability.** It
 compiles, it looks like consistency, and it silently licenses the new sender to
@@ -366,9 +318,8 @@ change mid-run. Layer 2 exists because of this.
 
 ## 7. Recommendation
 
-1. **File and fix the `--hep-send` gap** (section 3). It is a live defect at
-   `63b771b`, it needs no new design, and it is the one thing on this page with a
-   customer-data consequence today.
+1. **Keep `--hep-send` under its own permit and with its notice** (section 3).
+   Both are in the program.
 2. **Do not build the general capability until something concrete needs it.**
    Nobody has asked for replay or OTLP export. Building `OriginatePermit` with no
    caller produces an abstraction shaped by guesses rather than by a use.

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! Security regression tests for the sipnab security audit.
+//! How sipnab behaves with malformed, oversized and hostile input.
 //!
-//! Each test validates that a specific audit finding is fixed and cannot
-//! regress. Tests are organized by audit finding ID (C1, H1, M2, etc.).
+//! One section for each subject, named in the
+//! banner above it.
 #![cfg(feature = "native")]
 
 use std::net::{IpAddr, Ipv4Addr};
@@ -64,7 +64,7 @@ fn build_sip(first_line: &str, headers: &[&str], body: &[u8]) -> Vec<u8> {
 }
 
 // =====================================================================
-// C1+C2: Command Injection Prevention
+// Command Injection Prevention
 // =====================================================================
 
 /// Poll `cond` every 10ms until it returns Some or `deadline` expires.
@@ -136,7 +136,7 @@ impl tracing::Subscriber for WarnCapture {
     fn exit(&self, _span: &tracing::span::Id) {}
 }
 
-/// C1/C2: Verify that command injection via SIP Call-ID is not possible.
+/// Verify that command injection via SIP Call-ID is not possible.
 /// Attacker crafts Call-ID with `$(id)` shell metacharacter -- the spawned
 /// command receives the value via env var, not interpolated into the shell
 /// command string. We verify by spawning a command that writes the env var
@@ -199,7 +199,7 @@ fn exec_template_no_command_injection_via_call_id() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: From header with shell command substitution must not be
+/// From header with shell command substitution must not be
 /// interpolated into the command string.
 #[test]
 fn exec_template_no_injection_via_from_header() -> Result<(), TestError> {
@@ -261,7 +261,7 @@ fn exec_template_no_injection_via_from_header() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: Backtick-based command injection in Call-ID must not execute.
+/// Backtick-based command injection in Call-ID must not execute.
 #[test]
 fn exec_template_no_injection_via_backticks() -> Result<(), TestError> {
     let raw = build_sip(
@@ -311,7 +311,7 @@ fn exec_template_no_injection_via_backticks() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: Semicolon in Call-ID must not allow command chaining.
+/// Semicolon in Call-ID must not allow command chaining.
 #[test]
 fn exec_template_no_injection_via_semicolon() -> Result<(), TestError> {
     let raw = build_sip(
@@ -361,7 +361,7 @@ fn exec_template_no_injection_via_semicolon() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: Pipe character in Call-ID must not allow command piping.
+/// Pipe character in Call-ID must not allow command piping.
 #[test]
 fn exec_template_no_injection_via_pipe() -> Result<(), TestError> {
     let raw = build_sip(
@@ -411,7 +411,7 @@ fn exec_template_no_injection_via_pipe() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: Alert exec detail with shell metacharacters must be passed as an
+/// Alert exec detail with shell metacharacters must be passed as an
 /// env var, not interpolated. We actually fire the alert with a payload full
 /// of shell metacharacters and confirm the spawned command received it as
 /// inert data: the value lands in the temp file verbatim. Had the detail been
@@ -448,7 +448,7 @@ fn alert_exec_no_injection_via_detail() -> Result<(), TestError> {
     Ok(())
 }
 
-/// C1/C2: Legacy %variable placeholders are migrated to $SIPNAB_* env
+/// Legacy %variable placeholders are migrated to $SIPNAB_* env
 /// var references at construction time. We verify by spawning a command
 /// with legacy syntax and checking that the env vars are set.
 #[test]
@@ -504,10 +504,10 @@ fn template_migration_converts_percent_to_env_vars() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// H1: Regex Size Limit on Scanner Patterns
+// Regex Size Limit on Scanner Patterns
 // =====================================================================
 
-/// H1: Scanner detector rejects oversized regex patterns. A massive regex
+/// Scanner detector rejects oversized regex patterns. A massive regex
 /// must be silently skipped, not compiled.
 ///
 /// The limit caps compile-time and memory cost, not ReDoS: the `regex` crate
@@ -552,7 +552,7 @@ fn scanner_detect_rejects_oversized_regex() -> Result<(), TestError> {
     Ok(())
 }
 
-/// H1: Invalid regex patterns must not panic -- they are silently skipped.
+/// Invalid regex patterns must not panic -- they are silently skipped.
 #[test]
 fn scanner_detect_handles_invalid_regex_gracefully() -> Result<(), TestError> {
     // Unclosed group, invalid regex syntax
@@ -567,10 +567,10 @@ fn scanner_detect_handles_invalid_regex_gracefully() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// H2: X-Forwarded-For Not Trusted
+// X-Forwarded-For Not Trusted
 // =====================================================================
 
-/// H2: The API rate limiter must use the actual connection IP, not a
+/// The API rate limiter must use the actual connection IP, not a
 /// forged X-Forwarded-For header. The extract_client_ip function ignores
 /// proxy headers entirely.
 #[cfg(feature = "api")]
@@ -604,10 +604,10 @@ fn api_ignores_x_forwarded_for_header() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// H4: Security Detector HashMap Caps
+// Security Detector HashMap Caps
 // =====================================================================
 
-/// The H4 entry cap shared by every security detector and the alert engine.
+/// The entry cap shared by every security detector and the alert engine.
 const H4_CAP: u32 = 10_000;
 
 /// IP used for the "victim" whose accumulated state we track across a flood.
@@ -619,7 +619,7 @@ fn victim_ip() -> IpAddr {
 /// One probe transaction `n` from `src`, and the `403` that refuses it.
 ///
 /// Scaffolding for [`scanner_detector_caps_behavioral_entries`], whose subject
-/// is the H4 entry cap rather than the signature. All it has to do is
+/// is the entry cap rather than the signature. All it has to do is
 /// accumulate per-source state the cap can then be seen to evict — but it can
 /// only do that by satisfying whatever arms the detector, so it is worth being
 /// explicit about what that now is.
@@ -697,7 +697,7 @@ fn refused_probe(
     Ok((probe, refusal))
 }
 
-/// The H4 caps are enforced by evicting the *oldest* entry once the map is
+/// The caps are enforced by evicting the *oldest* entry once the map is
 /// full. These tests prove that directly and deterministically, with no
 /// dependence on allocator/RSS behavior:
 ///
@@ -707,10 +707,10 @@ fn refused_probe(
 ///    oldest entry, then `H4_CAP + 1` fresh source IPs are fed — enough to fill
 ///    the map and evict the oldest (the victim);
 /// 3. a final probe from the victim must NOT alert: a working cap evicted its
-///    state (fresh count), whereas a regressed cap would have retained it and
+///    state (fresh count), whereas a missing cap would have retained it and
 ///    the extra probe would cross the threshold and alert — failing the test.
 ///
-/// H4: Scanner detector behavioral tracking must be capped to prevent memory
+/// Scanner detector behavioral tracking must be capped to prevent memory
 /// exhaustion from diverse source IPs. Rate alert fires when probe count
 /// exceeds `BEHAVIORAL_THRESHOLD` (10) within the 5s window **and** the
 /// capture shows the source being refused — see [`refused_probe`].
@@ -755,7 +755,7 @@ fn scanner_detector_caps_behavioral_entries() -> Result<(), TestError> {
     Ok(())
 }
 
-/// H4: Fraud detector call patterns must be capped. Uses the wangiri path: a
+/// Fraud detector call patterns must be capped. Uses the wangiri path: a
 /// 3rd short call to the same numeric prefix alerts (`WANGIRI_THRESHOLD` = 3).
 ///
 /// Each probe is a call that has ENDED: a `BYE` against a dialog whose span is
@@ -908,7 +908,7 @@ fn challenged_failure(
     Ok(detector.check(&refusal))
 }
 
-/// H4: Registration flood detector source tracking must be capped. The alert
+/// Registration flood detector source tracking must be capped. The alert
 /// fires when challenged FAILURES -- credentialed REGISTERs the registrar
 /// refused -- exceed the threshold within the 1s window.
 #[test]
@@ -944,11 +944,11 @@ fn reg_flood_detector_caps_source_entries() -> Result<(), TestError> {
 /// A flood of responses must not be able to evict a tracked source.
 ///
 /// The cap is applied where entries are created, and a response never
-/// creates one. The shipped code created an entry for every 401 aimed at a
-/// destination this detector had never seen a REGISTER from -- uncapped, on
-/// the branch the cap did not reach -- so ten thousand stray challenges made
-/// the one real source the oldest entry, and the next REGISTER from anyone
-/// evicted its state in the middle of the brute force it was counting.
+/// creates one. A 401 aimed at a destination this detector has never seen a
+/// REGISTER from is left out of the count and takes no entry, so ten thousand
+/// stray challenges do not make the one real source the oldest entry. Its
+/// state stays, and the brute force it is counting is counted to
+/// the end.
 #[test]
 #[serial_test::serial]
 fn reg_flood_response_flood_cannot_evict_a_tracked_source() -> Result<(), TestError> {
@@ -977,7 +977,7 @@ fn reg_flood_response_flood_cannot_evict_a_tracked_source() -> Result<(), TestEr
     Ok(())
 }
 
-/// H4: Alert engine cooldown tracking must be capped. A fired (src, rule) pair
+/// Alert engine cooldown tracking must be capped. A fired (src, rule) pair
 /// is suppressed until its cooldown expires; a long cooldown makes "does the
 /// engine still remember this pair?" directly observable via `fire`'s return.
 #[test]
@@ -1013,7 +1013,7 @@ fn alert_engine_caps_cooldown_entries() -> Result<(), TestError> {
     for ip in 1..=H4_CAP + 1 {
         engine.fire("test", IpAddr::V4(Ipv4Addr::from(ip)), "d", at_t()?);
     }
-    // A working cap evicted the victim, so it fires again; a regressed cap
+    // A working cap evicted the victim, so it fires again; a missing cap
     // would still hold its (hour-long) cooldown and suppress it.
     assert!(
         engine.fire("test", victim_ip(), "d", at_t()?),
@@ -1023,10 +1023,10 @@ fn alert_engine_caps_cooldown_entries() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// H5: Zombie Process Reaping
+// Zombie Process Reaping
 // =====================================================================
 
-/// H5: EventExecEngine reaps completed children, preventing zombies.
+/// EventExecEngine reaps completed children, preventing zombies.
 #[test]
 fn event_exec_reaps_completed_children() -> Result<(), TestError> {
     let mut engine = EventExecEngine::new(
@@ -1078,7 +1078,7 @@ fn event_exec_reaps_completed_children() -> Result<(), TestError> {
     Ok(())
 }
 
-/// H5: Queue depth recovers after reaping completed children, allowing
+/// Queue depth recovers after reaping completed children, allowing
 /// new commands to be spawned.
 #[test]
 fn event_exec_queue_depth_recovers_after_reaping() -> Result<(), TestError> {
@@ -1135,10 +1135,10 @@ fn event_exec_queue_depth_recovers_after_reaping() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M1: Recursive Parsing Depth Limit
+// Recursive Parsing Depth Limit
 // =====================================================================
 
-/// M1: Deeply nested IP-in-IP encapsulation must be rejected, not cause
+/// Deeply nested IP-in-IP encapsulation must be rejected, not cause
 /// a stack overflow. The parser enforces a MAX_ENCAP_DEPTH of 5.
 #[test]
 fn parse_rejects_deeply_nested_ip_in_ip() -> Result<(), TestError> {
@@ -1219,7 +1219,7 @@ fn parse_rejects_deeply_nested_ip_in_ip() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M1: Reasonable nesting depth (3 layers) should parse successfully.
+/// Reasonable nesting depth (3 layers) should parse successfully.
 #[test]
 fn parse_accepts_reasonable_nesting() -> Result<(), TestError> {
     use sipnab::capture::packet::Packet;
@@ -1300,10 +1300,10 @@ fn parse_accepts_reasonable_nesting() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M2: Prometheus Label Escaping
+// Prometheus Label Escaping
 // =====================================================================
 
-/// M2: Prometheus output must escape double quotes in label values
+/// Prometheus output must escape double quotes in label values
 /// to prevent exposition format injection.
 #[test]
 fn prometheus_escapes_quotes_in_labels() -> Result<(), TestError> {
@@ -1330,7 +1330,7 @@ fn prometheus_escapes_quotes_in_labels() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M2: Prometheus output must escape backslashes in label values.
+/// Prometheus output must escape backslashes in label values.
 #[test]
 fn prometheus_escapes_backslash_in_labels() -> Result<(), TestError> {
     let mut metrics = PrometheusMetrics::default();
@@ -1344,7 +1344,7 @@ fn prometheus_escapes_backslash_in_labels() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M2: Prometheus output must escape newlines in label values.
+/// Prometheus output must escape newlines in label values.
 #[test]
 fn prometheus_escapes_newline_in_labels() -> Result<(), TestError> {
     let mut metrics = PrometheusMetrics::default();
@@ -1360,10 +1360,10 @@ fn prometheus_escapes_newline_in_labels() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M3: CRLF Injection Prevention
+// CRLF Injection Prevention
 // =====================================================================
 
-/// M3: Fail2ban scanner event output must sanitize newlines in User-Agent
+/// Fail2ban scanner event output must sanitize newlines in User-Agent
 /// to prevent log injection.
 #[test]
 fn fail2ban_sanitizes_newlines_in_ua() -> Result<(), TestError> {
@@ -1383,7 +1383,7 @@ fn fail2ban_sanitizes_newlines_in_ua() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M3: Fail2ban output must sanitize carriage returns in User-Agent.
+/// Fail2ban output must sanitize carriage returns in User-Agent.
 #[test]
 fn fail2ban_sanitizes_carriage_return_in_ua() -> Result<(), TestError> {
     let event = fail2ban::format_scanner_event("10.0.0.5", Some("scanner\rfake"), Some("OPTIONS"));
@@ -1394,7 +1394,7 @@ fn fail2ban_sanitizes_carriage_return_in_ua() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M3: Alert detail field with embedded newlines must be sanitized.
+/// Alert detail field with embedded newlines must be sanitized.
 #[test]
 fn alert_detail_sanitizes_newlines() -> Result<(), TestError> {
     let sanitized = sanitize_log_value("alert detail\ninjected line\ranother");
@@ -1414,10 +1414,10 @@ fn alert_detail_sanitizes_newlines() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M4: Constant-Time Comparison
+// Constant-Time Comparison
 // =====================================================================
 
-/// M4: Constant-time comparison must return false for different-length
+/// Constant-time comparison must return false for different-length
 /// strings without early return.
 #[cfg(feature = "api")]
 #[test]
@@ -1486,7 +1486,7 @@ fn constant_time_eq_different_lengths_still_compares() -> Result<(), TestError> 
     Ok(())
 }
 
-/// M4: Constant-time comparison returns true for matching strings.
+/// Constant-time comparison returns true for matching strings.
 #[cfg(feature = "api")]
 #[test]
 fn constant_time_eq_matching_strings() -> Result<(), TestError> {
@@ -1569,7 +1569,7 @@ fn constant_time_eq_matching_strings() -> Result<(), TestError> {
     Ok(())
 }
 
-/// M4: Constant-time comparison returns false for different strings of
+/// Constant-time comparison returns false for different strings of
 /// the same length.
 #[cfg(feature = "api")]
 #[test]
@@ -1651,10 +1651,10 @@ fn constant_time_eq_different_strings_same_length() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M5: Path Traversal Warning
+// Path Traversal Warning
 // =====================================================================
 
-/// M5: PcapWriter with a path containing ".." must emit a traversal warning.
+/// PcapWriter with a path containing ".." must emit a traversal warning.
 /// The writer still opens the file (the user may have a legitimate reason),
 /// so the security signal is the warning — which we capture via a scoped
 /// `tracing` subscriber and assert actually fired.
@@ -1684,10 +1684,10 @@ fn writer_warns_on_path_traversal() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M6: Scanner Kill Per-Destination Rate Limiting
+// Scanner Kill Per-Destination Rate Limiting
 // =====================================================================
 
-/// M6: Scanner kill per-destination rate limiter must cap responses to
+/// Scanner kill per-destination rate limiter must cap responses to
 /// the same destination IP at 3 per minute.
 ///
 /// Driven through the real worker process: the limiter lives there, in the
@@ -1762,20 +1762,18 @@ fn scanner_kill_per_destination_rate_limit() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// M7: Rate Limiter Cleanup
+// Rate Limiter Cleanup
 // =====================================================================
 
-/// M7: the API rate limiter's memory is bounded by configuration, not by a
+/// The API rate limiter's memory is bounded by configuration, not by a
 /// sweep that has to keep up.
 ///
-/// This used to measure process heap: the REST door carried its own limiter
-/// whose bucket map grew with every unique source address and was pruned every
-/// hundredth `check`, so the test drove 200,000 addresses through it twice and
-/// asserted the heap had not doubled. That design's ceiling was whatever the
-/// sweep managed to keep up with, and the assertion needed a nine-megabyte
-/// budget because it was hostage to every other allocation in this binary.
+/// The test looks at the map and not at the heap of the process. A heap
+/// measurement needs a budget of several megabytes, because it is hostage to
+/// every other allocation in this binary, and it says nothing about where the
+/// ceiling is.
 ///
-/// The door now uses the shared `FixedWindowLimiter`, which never admits more
+/// The door uses the shared `FixedWindowLimiter`, which never admits more
 /// than `max_tracked_peers` entries. That is a property about the map, so it
 /// is asserted about the map — no allocator, no budget, no serial marker.
 #[cfg(feature = "api")]
@@ -1818,10 +1816,10 @@ fn api_rate_limiter_memory_is_bounded_by_max_tracked_peers() -> Result<(), TestE
 }
 
 // =====================================================================
-// L5: Kill Response Range Validation
+// Kill Response Range Validation
 // =====================================================================
 
-/// L5: --kill-response must reject code 0 (below SIP range).
+/// --kill-response must reject code 0 (below SIP range).
 #[test]
 #[serial_test::serial]
 fn kill_response_rejects_code_zero() -> Result<(), TestError> {
@@ -1831,7 +1829,7 @@ fn kill_response_rejects_code_zero() -> Result<(), TestError> {
     Ok(())
 }
 
-/// L5: --kill-response must reject code 99 (below SIP range).
+/// --kill-response must reject code 99 (below SIP range).
 #[test]
 #[serial_test::serial]
 fn kill_response_rejects_code_99() -> Result<(), TestError> {
@@ -1841,7 +1839,7 @@ fn kill_response_rejects_code_99() -> Result<(), TestError> {
     Ok(())
 }
 
-/// L5: --kill-response must reject code 700 (above SIP range).
+/// --kill-response must reject code 700 (above SIP range).
 #[test]
 #[serial_test::serial]
 fn kill_response_rejects_code_700() -> Result<(), TestError> {
@@ -1851,7 +1849,7 @@ fn kill_response_rejects_code_700() -> Result<(), TestError> {
     Ok(())
 }
 
-/// L5: --kill-response must accept valid SIP response code 100.
+/// --kill-response must accept valid SIP response code 100.
 #[test]
 #[serial_test::serial]
 fn kill_response_accepts_code_100() -> Result<(), TestError> {
@@ -1862,7 +1860,7 @@ fn kill_response_accepts_code_100() -> Result<(), TestError> {
     Ok(())
 }
 
-/// L5: --kill-response must accept valid SIP response code 200.
+/// --kill-response must accept valid SIP response code 200.
 #[test]
 #[serial_test::serial]
 fn kill_response_accepts_code_200() -> Result<(), TestError> {
@@ -1873,7 +1871,7 @@ fn kill_response_accepts_code_200() -> Result<(), TestError> {
     Ok(())
 }
 
-/// L5: --kill-response must accept valid SIP response code 699.
+/// --kill-response must accept valid SIP response code 699.
 #[test]
 #[serial_test::serial]
 fn kill_response_accepts_code_699() -> Result<(), TestError> {
@@ -1885,10 +1883,10 @@ fn kill_response_accepts_code_699() -> Result<(), TestError> {
 }
 
 // =====================================================================
-// I1: Key Material Zeroized on Drop
+// Key Material Zeroized on Drop
 // =====================================================================
 
-/// I1: SRTP key material must be zeroized when dropped to prevent key
+/// SRTP key material must be zeroized when dropped to prevent key
 /// leakage through memory. Verify the Drop impl runs without panic.
 #[cfg(feature = "tls")]
 #[test]

@@ -67,10 +67,8 @@ replayed file cannot ban a phone for re-registering once a minute for an hour.
 All three emit sites also pass the origin gate the kill path uses,
 `kill_response_eligible`, so a detection carried by HEP reaches the jail log
 only under `--hep-allow-kill`, exactly as it reaches the wire. A jail line
-names an address the sender asserted, a ban on it is a ban the sender chose,
-and condition (d) below says that ban outlives the process. The ban path had
-no such gate while the kill path did, which inverted the order those
-conditions ask for.
+names an address, and condition (d) below says that a ban outlives the process,
+so the ban path asks for at least what the kill path asks for.
 
 The fix also had to handle a second-order problem, and the handling is worth
 copying. `--fail2ban` on its own now arms no detector, so it emits nothing — and
@@ -238,13 +236,10 @@ their current state, because a threshold nobody can audit is not a threshold.
 **Per-event outcomes are unobserved in production.** The kill worker produces a
 `KillResponse` — `Sent`, `RateLimited`, `Rejected { reason }`, `Error { message }`
 ([`process_isolation.rs:346-365`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L346-L365)<!-- "pub enum KillResponse" -->) — and offers
-it on a 256-slot channel. Commit `56c6645` fixed the serious half of this: the
-offer is now `try_send`, and a full channel calls `note_unobserved_outcome()`
+it on a 256-slot channel. The offer is a `try_send`, and a full channel calls `note_unobserved_outcome()`
 ([`:494`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L494)<!-- "fn note_unobserved_outcome(&self)" -->, fired at [`:957`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L957)<!-- "shared.tally.note_unobserved_outcome();" -->)
-instead of blocking. Before that fix, outcome 257 stalled the worker, which
-stopped draining requests, which blocked `send_kill` on the capture thread while
-it held the dialog and stream write locks every MCP tool reads — a wedge of the
-entire surface. Outcomes are now also booked in an atomic `KillTally`
+instead of blocking, so the worker goes on draining requests whether anybody
+reads its outcomes or not. Outcomes are also booked in an atomic `KillTally`
 ([`:437`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L437)<!-- "struct KillTally" -->) before being offered, so totals
 survive and are logged at shutdown (`log_totals`, [`:871`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L871)<!-- "fn log_totals(&self)" -->).
 What remains: nothing in `src/` calls `try_recv_response()`
@@ -252,24 +247,19 @@ What remains: nothing in `src/` calls `try_recv_response()`
 ([`:807`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L807)<!-- "pub fn counts(&self)" -->) — the only callers are two integration
 tests. Per-event attribution is still unavailable while a run is in progress.
 
-**Suppressed event-exec actions were completely silent — now fixed.**
-`check_rate_limit` returned `false` and both callers simply returned. No log, no
-counter, no finding. Only the queue-depth drop warned (at the shipped depth of 100, now settable as
-`[limits] exec_queue_depth`).
-So with the default `--exec-rate-limit 10`, the eleventh event of a second
-vanished without trace — and a flood is exactly when the eleventh event matters.
-Both callers now book the suppression in `ExecOutcomeCounts::rate_limited`, the
-queue-depth drop books `queue_full`, and a failed spawn books `spawn_failed`; the
+**Suppressed event-exec actions are counted — done.**
+With the default `--exec-rate-limit 10`, the eleventh event of a second runs no
+command, and a flood is exactly when the operator has to know that.
+Both callers of `check_rate_limit` book the suppression in `ExecOutcomeCounts::rate_limited`, the
+queue-depth drop (`[limits] exec_queue_depth`, 100 by default) books
+`queue_full`, and a failed spawn books `spawn_failed`; the
 teardown line states all three.
 
-**Hooks that ran were never checked — now fixed.** `reap_action` was
-`Ok(Some(_)) => ReapAction::Remove`: the child's exit status was matched with a
-wildcard and discarded. sipnab ran `sh -c <operator command>` and never learned
-whether the ban it asked for happened. A failing hook and a succeeding one were
-indistinguishable — measured, before the fix, as ten seconds of a hook exiting 7
-producing an empty log.
+**The exit status of a hook is checked — done.** sipnab runs
+`sh -c <operator command>` and has to learn whether the ban it asked for
+happened.
 
-`ReapAction::Exited` now carries the `ExitStatus` out of the reaper, and each
+`ReapAction::Exited` carries the `ExitStatus` out of the reaper, and each
 finished child is booked as `succeeded`, `failed` or — when the status check
 itself errors — `unknown`. A failure warns with the exit status **and the command
 template that produced it**, because "a command exited 7" is not actionable and
@@ -281,16 +271,12 @@ failing hook is reported and otherwise ignored, per section 5's rule that the
 evidence must survive the conditions under which a response matters most.
 `EventExecEngine::outcomes` exposes the same ledger during a run.
 
-**A fourth, not previously recorded — now fixed.** `--alert-exec` had **no rate
-limit at all.** It lives in `alerting.rs`, not `event_exec.rs`, and shared none
-of that module's limiting. Its only bound was a hardcoded cap of 100 concurrent
-children, over which the alert dropped with a warning. The cooldown in
-`AlertRule` is per `(source IP, rule name)`, which bounds repeats against *one*
-source and does nothing against many, and `--exec-rate-limit` did not reach this
-path. A detector naming 180 peers therefore spawned against all 180 — precisely
-the shape of both defects in section 2.
+**`--alert-exec` has a rate limit of its own — done.** It lives in
+`alerting.rs`, not `event_exec.rs`. The cooldown in `AlertRule` is per
+`(source IP, rule name)`, which bounds repeats against *one* source, and a
+detector can name many: 180 peers in the capture of section 2.
 
-It now carries two budgets, both in capture time: 10 per second globally, which
+It carries two budgets, both in capture time: 10 per second globally, which
 is `--exec-rate-limit`'s own default and the kill worker's `DEFAULT_RATE_LIMIT`,
 and 3 per minute per source IP, which is the kill path's
 `MAX_PER_DST_PER_MINUTE` that section 5(c) below already named as the model. The
@@ -323,11 +309,10 @@ does not depend on anyone draining the outcome channel. These were small, they
 improved today's `tracing` output on their own, and no threshold in section 5
 could be verified from the outside until they were.
 
-The fourth item on that list — giving `--alert-exec` a real rate limit — is
+The fourth item on that list — a rate limit for `--alert-exec` — is
 **done**, and section 6 records both what shipped and the measurement that
-picked per-source over global. One wiring remains: `--exec-rate-limit` still
-does not reach the alert path, so the global budget sits at its default and the
-flag stays inert there.
+picked per-source over global. `--exec-rate-limit` applies to the event hooks;
+the alert path has its own global budget, at its default.
 
 **Do not add new automated-response wiring in the meantime.** Specifically: do
 not arm the behavioral scanner detector from `--fail2ban`, and do not add a

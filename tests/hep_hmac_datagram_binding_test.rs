@@ -1,24 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! VAL9: `--hep-auth-mode hmac` must authenticate the addresses a packet
-//! asserts, not merely its payload.
+//! `--hep-auth-mode hmac` must authenticate the addresses a packet asserts,
+//! not merely its payload.
 //!
-//! # What was wrong
-//!
-//! The version-1 token computed its MAC over `version || timestamp || nonce ||
-//! payload` and nothing else. Every HEP chunk — source address, destination
-//! address, both ports, the correlation id — sat outside the signature, and
-//! the chunk walk took the LAST value it saw for each field. So an observed,
-//! validly signed packet could be re-sent with extra address chunks appended
-//! to it and it still verified: the payload the MAC covered had not been
-//! touched. **No key was needed.** The receiver then recorded the appended
-//! addresses.
-//!
-//! That is not an abstract loss of integrity. `--hep-allow-kill` documents
-//! itself as safe to enable when "HEP input is authenticated", and the kill
-//! response is aimed at exactly these fields — so a forged chunk pointed
-//! sipnab's transmission at a third party.
+//! The MAC covers the whole datagram: every HEP chunk with it, so also the
+//! source and destination address, both ports and the correlation id. The
+//! receiver records these, and `--hep-allow-kill` aims a response at them.
 //!
 //! # What the tests assert
 //!
@@ -28,8 +16,8 @@
 //! catches it — the parser refusing a repeated chunk, or the MAC refusing a
 //! changed byte — because they are independent and both are load-bearing.
 //!
-//! The regression direction is asserted too. A fix that refuses everything
-//! would be worse than the bug, so an untouched signed datagram must still be
+//! The other direction is asserted too. A verifier that refuses everything
+//! would be of no use, so an untouched signed datagram must still be
 //! accepted AND still record the addresses that were signed.
 
 #![cfg(feature = "hep")]
@@ -141,7 +129,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 ///
 /// First in the file on purpose. Every rejection below is only evidence if
 /// this passes: a verifier that refused everything would satisfy all of them
-/// while being strictly worse than the bug it replaced. It is also the
+/// and would be of no use. It is also the
 /// arrival proof for the rest — it establishes that a datagram built this way
 /// reaches the verifier and is understood.
 #[test]
@@ -169,14 +157,13 @@ fn an_unmodified_signed_datagram_is_accepted_and_records_the_addresses_it_signed
     Ok(())
 }
 
-// ── VAL9's core: appended chunks ─────────────────────────────────────
+// ── Appended chunks ────────────────────────────────────────────────
 
-/// The reported attack: address and port chunks APPENDED to a validly signed
-/// packet. Refused.
+/// Address and port chunks APPENDED to a validly signed packet are refused.
 ///
 /// Refused by the parser, before anything reads the appended values — a
-/// repeated chunk type is now a hard error rather than an overwrite. The
-/// test proves the attack was well formed by first showing the same appended
+/// repeated chunk type is a hard error, not an overwrite. The
+/// test proves the packet was well formed by first showing the same appended
 /// bytes are present and that the unappended original is accepted; a crafted
 /// packet that never arrived would pass a rejection test for the wrong reason.
 #[test]
@@ -358,7 +345,7 @@ fn ports_and_correlation_id_are_inside_the_signature_as_well() -> Result<(), Tes
 /// mode, including none.
 ///
 /// The sniffed and `--hep-parse` paths read the same chunks with no token at
-/// all, so last-wins was exploitable there whatever `--hep-auth-mode` said.
+/// all, so the rule for a repeated chunk holds on every path that reads one.
 /// Both families of address chunk count as one assertion about one field:
 /// `SRC_IPV4` followed by `SRC_IPV6` is two claims about the source, not two
 /// fields.
@@ -442,12 +429,12 @@ fn an_unknown_chunk_type_may_still_repeat() -> Result<(), TestError> {
 
 // ── The version decision ─────────────────────────────────────────────
 
-/// Version 1 — the payload-only scheme — is refused BY NAME, and no other
+/// Version 1 is refused BY NAME, and no other
 /// version byte is accepted either.
 ///
 /// The whole 0..=255 sweep, not just the byte 1, because the failure this
 /// guards against is a silent fallback: a receiver that quietly accepted some
-/// other encoding would look fixed and still be forgeable. Exactly one value
+/// other encoding would look right and be wrong. Exactly one value
 /// verifies, and it is the current one.
 #[test]
 fn only_the_current_token_version_is_accepted_and_version_one_is_refused_by_name()
