@@ -963,10 +963,10 @@ mod tests {
     /// distinct-target signal.
     #[test]
     fn detect_invite_extension_enumeration_with_randomized_ua() -> Result<(), TestError> {
-        // EVASION: attacker enumerates extensions over INVITE with a different,
-        // innocuous UA each probe. ua_pattern never fires; the old behavioral
-        // path only summed REGISTER+OPTIONS, so INVITE enumeration slipped
-        // through entirely. The distinct-target signal must catch it.
+        // One source enumerates extensions over INVITE with a different,
+        // innocuous UA each probe. ua_pattern has nothing to match. The
+        // distinct-target signal counts the targets of INVITE as it counts
+        // those of REGISTER and OPTIONS, and it must catch it.
         let src = scanner_ip();
         let uas = [
             "PolyUA/1",

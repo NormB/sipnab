@@ -3383,7 +3383,7 @@ The crash report records what the symbol file needs:
 
 The number after `+` is the address inside the file.
 That is the form `addr2line`, `llvm-symbolizer` and `atos` take.
-[Send us a crash report](@/docs/troubleshooting.md#send-us-a-crash-report) is the
+[Send us a crash report](@/docs/troubleshoot-sipnab.md#send-us-a-crash-report) is the
 user's side of it.
 
 ### Reproducible builds

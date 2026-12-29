@@ -129,21 +129,16 @@ and skipped rather than fatal.
 
 ### The memory cap has to be a limiter, not an audit
 
-The first implementation read `mem.size()` *after* `instantiate_and_start` and
-refused anything over the cap. That is too late by construction: WASM allocates
-a module's declared **minimum** linear memory at instantiation, so a module
-declaring `(memory 32768)` was handed 2 GiB and only then rejected.
+WASM allocates a module's declared **minimum** linear memory at instantiation.
+So the cap has to stand before the instance exists: it is a `StoreLimits` on
+the store, and the engine refuses a module that declares more than the cap
+during instantiation, without allocating memory for it. A look at
+`mem.size()` after `instantiate_and_start` would come too late by
+construction. A test loads a module that declares `(memory 32768)` and checks
+that it is refused at once.
 
-The regression test caught it by passing — in 25 seconds. A check that reliably
-reports a problem after causing it is the shape worth naming, because it looks
-exactly like a working control from the outside: the error message is right,
-the test is green, and the host has already been made to allocate two
-gigabytes. The cap is now a `StoreLimits` on the store, refused by the engine
-during instantiation; the same test completes in 0.00s.
-
-Loading a plugin is a deliberate act, so this is not a remote hole. It is still
-a denial of service reachable by talking someone into a file, which is the
-normal way plugins arrive.
+Loading a plugin is a deliberate act. Load only a plugin whose source you
+trust.
 
 ## Feature gating
 

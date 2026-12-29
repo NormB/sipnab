@@ -4,11 +4,10 @@
 //! A fail2ban filter bans the address sipnab saw, never one that the text of
 //! a packet names.
 //!
-//! Up to 0.6.1 each filter sipnab shipped, documented or generated began with
-//! a greedy `^.*`. A `User-Agent` holding a second event with a `src=` of its
-//! own then chose the banned address. Each test runs the real binary on such
-//! a request and gives its lines to the filters, new and old: a filter
-//! installed before the repair must find the real source too.
+//! Each test runs the real binary on a request whose `User-Agent` looks like
+//! an event, and gives its lines to the filters: those of this release, and
+//! an older form that a host can still have installed. All must find the real
+//! source.
 
 #![cfg(feature = "native")]
 
@@ -29,13 +28,13 @@ const SCANNER: &str = "198.51.100.7";
 /// The address its `User-Agent` names.
 const VICTIM: &str = "192.0.2.200";
 
-/// The filters of 0.6.1 for the `--fail2ban` lines: shipped, and documented.
+/// The older form of the filters for the `--fail2ban` lines.
 const OLD_JAIL_FILTERS: [&str; 2] = [
     r"^.* sipnab\[\d+\]: scanner_detected src=<HOST> ua=.* method=.*$",
     r"^.*sipnab\[\d+\]: scanner_detected src=<HOST>.*$",
 ];
 
-/// The filters 0.6.1 generated for the alert lines, from MCP and from
+/// The older form of the filters for the alert lines, from MCP and from
 /// `--recommend-block`.
 const OLD_ALERT_FILTERS: [&str; 2] = [
     r"^.*\[ALERT\] scanner src=<HOST> .*$",
@@ -118,7 +117,7 @@ fn fail2ban_filters_extract_only_the_real_source() -> Result<(), TestError> {
     let (jail, alert) = lines_of_a_run()?;
 
     let shipped = patterns(include_str!("../contrib/fail2ban/sipnab-scanner.conf"));
-    let documented = patterns(include_str!("../docs/examples.md"));
+    let documented = patterns(include_str!("../docs/recipes-security.md"));
     assert_eq!(shipped.len(), 2, "the shipped filter: {shipped:?}");
     assert_eq!(documented, shipped, "the page shows the shipped patterns");
     let in_journal = format!(" voip-gw sipnab[7]: {jail}");

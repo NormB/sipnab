@@ -4,7 +4,7 @@
 
 """GET /v1/streams/{id}: one RTP stream's codec and packet count.
 
-The example docs/rest-api.md shows is the body of show(), between the snippet
+The example docs/api-routes-calls.md shows is the body of show(), between the snippet
 markers; this file adds where the inputs come from and what a failure prints.
 
 SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080) and

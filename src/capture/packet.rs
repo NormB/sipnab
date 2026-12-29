@@ -473,8 +473,8 @@ fn source_table() -> &'static parking_lot::Mutex<SourceInterner> {
 /// One leaked `str` per distinct source NAME for the process lifetime, capped
 /// at [`DEFAULT_MAX_CAPTURE_SOURCES`]. The name is the key, not the `Arc`: the HEP
 /// listener and the uprobe readers build a fresh source `Arc` for every packet,
-/// and keying on the pointer leaked a copy of the name per packet (measured
-/// 2026-09-29: linear RSS growth under HEP, ~9 B per packet sent).
+/// so the pointer says nothing about whether the name is new. Memory stays
+/// flat under HEP, however many packets one source sends.
 ///
 /// The common path takes no lock: a per-thread memo answers when the source is
 /// the same `Arc` as last time (a pointer comparison) or the same text (a
@@ -1400,11 +1400,11 @@ mod tests {
         p
     }
 
-    /// The leak this closes: `intern_source` recognized a source only by
-    /// `Arc` pointer, and the HEP listener and the uprobe readers build a new
-    /// source `Arc` for every packet, so every packet leaked a fresh copy of
-    /// its source name. Measured 2026-09-29: RSS grew linearly, ~9 bytes per
-    /// HEP packet sent, on a workload that should hold flat. The same text
+    /// `intern_source` recognizes a source by its name and not by its `Arc`
+    /// pointer, because the HEP listener and the uprobe readers build a new
+    /// source `Arc` for every packet. One name takes memory once, for the
+    /// whole life of the process, and resident memory holds flat on a steady
+    /// workload with a steady set of sources. The same text
     /// must intern to the same pointer, however many `Arc`s carry it.
     #[test]
     fn a_source_rebuilt_for_every_packet_is_interned_once() -> Result<(), TestError> {

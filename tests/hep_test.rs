@@ -711,10 +711,10 @@ fn the_skew_warning_quotes_the_configured_window() -> Result<(), TestError> {
 /// A sender reaching the listener with the wrong key trips the silence
 /// warning, and the warning says why nothing got through.
 ///
-/// The defect (HEP1): every datagram that ARRIVED reset the listener's idle
-/// watch, before authentication had looked at it. A sender with the wrong key
-/// kept the "no packets" warning quiet for as long as it kept sending, so the
-/// operator `docs/mcp-estate.md` tells to watch for that warning never saw it.
+/// Only a packet that authentication let through resets the listener's idle
+/// watch, and not every datagram that ARRIVED. `docs/mcp-estate.md` tells the
+/// operator to watch for the "no packets" warning, so it has to come while a
+/// sender with the wrong key keeps sending.
 /// Sent every 50 ms — faster than the listener's 100 ms read timeout — so the
 /// check must also run while refused packets keep arriving.
 #[test]
@@ -2123,11 +2123,11 @@ fn invite_for(call_id: &str) -> Vec<u8> {
 /// `POST /v1/persistence {"enabled": false}` stops `-O` writing, and
 /// `{"enabled": true}` starts it again.
 ///
-/// The gate paused the vCon writers only, while `-O` went on writing every
-/// captured packet to its pcap. The REST reference says the route stops "call
+/// The gate covers every writer: the vCon writers and the pcap that `-O`
+/// writes. The REST reference says the route stops "call
 /// content reaching disk" and that a token "can stop and start recording to
-/// disk", and `GET /v1/persistence` on a run with only `-O` answered
-/// `authorized: false` while the pcap grew. Three calls go through a live
+/// disk", and `GET /v1/persistence` answers for both. Here a run has only
+/// `-O`. Three calls go through a live
 /// HEP listener: before the close, during it, and after the reopen. The pcap
 /// holds the first and the third and not the second.
 #[cfg(feature = "api")]

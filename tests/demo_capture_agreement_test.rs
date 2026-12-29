@@ -99,10 +99,10 @@ fn analyze_sample() -> Result<String, TestError> {
 /// template rather than hard-coding the name, so renaming the asset moves this
 /// test with it instead of leaving it pinned to a file nobody serves.
 fn hero_animation_asset() -> Result<String, TestError> {
-    let html = read("website/templates/index.html")?;
+    let html = read("website/templates/tour.html")?;
     let at = html
         .find("var animated =")
-        .ok_or("index.html swaps the hero for an animation")?;
+        .ok_or("tour.html swaps the hero for an animation")?;
     let tail = &html[at..];
     let open = tail.find("path='").ok_or("the swap names an asset path")? + 6;
     let rest = &tail[open..];

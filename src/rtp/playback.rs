@@ -442,9 +442,9 @@ fn started_privileged() -> bool {
 /// world-writable plugin, or one in a directory another user can write, is
 /// attacker-controlled no matter who set the variable.
 ///
-/// The check is on the path as given. A symlink whose *intermediate* directories
-/// are writable by others is not detected; catching that needs a resolve-and-lock
-/// dance that `dlopen`'s own open would still race.
+/// The check is on the path as given. Name a plugin in a directory where every
+/// directory above it belongs to root or to the user that runs sipnab, and
+/// that nobody else can write.
 #[cfg(unix)]
 fn vet_override(path: &Path) -> Result<(), OverrideRefusal> {
     use std::os::unix::fs::MetadataExt;
@@ -496,7 +496,7 @@ fn vet_override(_path: &Path) -> Result<(), OverrideRefusal> {
 /// is installed, always wins and the variable cannot preempt it. It is honored
 /// at all only for a genuinely unprivileged process pointing at a file that
 /// nobody else can rewrite — and it says so loudly when it is used, because a
-/// developer override that goes unnoticed in production is the same bug again.
+/// developer override must not go unnoticed in production.
 fn env_override_candidate() -> Option<OsString> {
     let raw = std::env::var_os(PLUGIN_OVERRIDE_ENV)?;
     let path = PathBuf::from(&raw);

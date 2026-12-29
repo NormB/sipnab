@@ -937,8 +937,8 @@ fn zero_meaning_no_limit_is_stated_where_the_flag_is_documented() -> Result<(), 
 }
 
 /// HEP options that only the listener (`-L`) or the sender (`--hep-send`)
-/// reads were accepted on a run with neither, and did nothing: `--hep-allow
-/// 192.0.2.1` on a pcap run looked like an allowlist and was none. Given on
+/// reads have no effect on a run with neither. An operator who gives
+/// `--hep-allow 192.0.2.1` on a pcap run has to hear that. Given on
 /// the command line, each is refused naming what it needs. `-E` is not a HEP
 /// surface for them: it unwraps HEP found in the capture and reads no
 /// allowlist, rate limit or credential.

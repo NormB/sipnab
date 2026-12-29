@@ -57,13 +57,10 @@ const NOTICE_TERMS: [&str; 11] = [
 const INTRODUCTIONS: [(&str, &str); 10] = [
     ("docs/vcon.md", "## Before you start"),
     ("docs/tls-capture.md", "## Media as well as signaling"),
+    ("docs/cli-examples.md", "### One call's audio as a WAV file"),
+    ("docs/cli-examples.md", "### Export call audio as WAV"),
     (
-        "docs/cli-reference.md",
-        "### One call's audio as a WAV file",
-    ),
-    ("docs/cli-reference.md", "### Export call audio as WAV"),
-    (
-        "docs/cli-reference.md",
+        "docs/cli-examples.md",
         "### One stream of a call as a WAV file",
     ),
     ("docs/cli-reference.md", "## RTP"),
@@ -108,29 +105,50 @@ const CALLOUT_TEXT: &str = "Important: Check the law before you capture calls. T
 
 /// Every page in `docs/` that tells a reader to keep, write, decrypt or
 /// forward call audio or call content, and the two a first run starts from.
-const CALLOUT_PAGES: [&str; 25] = [
+const CALLOUT_PAGES: [&str; 46] = [
     // Where a reader starts, and the terminal UI, which keeps the audio of
     // the calls it shows, plays it and saves it.
     "install.md",
+    "tasks.md",
     "tui-walkthrough.md",
     "keybindings.md",
     "run-as-a-service.md",
     // The references that hold every such flag and key.
+    "cli-examples.md",
     "cli-reference.md",
     "config-reference.md",
+    "output-formats.md",
     "examples.md",
+    "recipes-calls.md",
+    "recipes-audio.md",
+    "recipes-capture.md",
+    "recipes-tls.md",
+    "recipes-collect.md",
+    "recipes-security.md",
+    "recipes-share.md",
+    "recipes-agents.md",
     "troubleshooting.md",
+    "troubleshoot-sipnab.md",
     // Audio: the WAV export, retention and the decoder.
     "call-quality.md",
     "g729.md",
     "mcp-tools-media.md",
+    "api-routes-calls.md",
+    "api-routes-counts.md",
+    "api-routes-server.md",
     "rest-api.md",
+    "web-console.md",
     // Decryption.
     "tls-capture.md",
     "uprobe-walkthrough.md",
     "mcp-tools-tls.md",
     // vCon export, recording and delivery to a store.
     "vcon.md",
+    "vcon-read.md",
+    "vcon-rules.md",
+    "vcon-sign-encrypt.md",
+    "vcon-deliver.md",
+    "vcon-analyze.md",
     "vcon-sipnab.md",
     "vcon-store.md",
     "vcon-server-store.md",
@@ -166,9 +184,21 @@ const CONTENT_FLAGS: [&str; 16] = [
 ];
 /// Pages whose fenced code names one of [`CONTENT_FLAGS`] and that turn
 /// nothing on, each with why.
-const NO_CALLOUT: [(&str, &str); 3] = [
+const NO_CALLOUT: [(&str, &str); 6] = [
     (
-        "fleet.md",
+        "fleet-center.md",
+        "its `--tls-key` is the listener key of `sipnab fleet`, another command's flag",
+    ),
+    (
+        "fleet-calls.md",
+        "its `--tls-key` is the listener key of `sipnab fleet`, another command's flag",
+    ),
+    (
+        "fleet-history.md",
+        "its `--tls-key` is the listener key of `sipnab fleet`, another command's flag",
+    ),
+    (
+        "fleet-store.md",
         "its `--tls-key` is the listener key of `sipnab fleet`, another command's flag",
     ),
     (
@@ -192,7 +222,7 @@ const PAGE_HEADINGS: [&str; 4] = [
 const SIPNAB_LINKS: [&str; 7] = [
     "](cli-reference.md#output)",
     "](config-reference.md#audio-retention-budget)",
-    "](vcon.md#stop-writing-call-content-partway-through-a-run)",
+    "](vcon-deliver.md#stop-writing-call-content-partway-through-a-run)",
     "](auth.md#use-a-token)",
     "](mtls.md)",
     "](least-privilege.md)",
@@ -807,7 +837,7 @@ Pointers.
 
 It has no consent mechanism.
 [a](cli-reference.md#output) [b](config-reference.md#audio-retention-budget)
-[c](vcon.md#stop-writing-call-content-partway-through-a-run) [d](auth.md#use-a-token)
+[c](vcon-deliver.md#stop-writing-call-content-partway-through-a-run) [d](auth.md#use-a-token)
 [e](mtls.md) [f](least-privilege.md) [g](confine.md)
 ";
 

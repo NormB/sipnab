@@ -633,7 +633,7 @@ timer's output rather than a one-shot answer.
 
 With `--api` or `--mcp` on the same run, the newest reading is readable
 without asking the relay again:
-[`GET /v1/relay/stats/polled`](rest-api.md#get-v1relaystatspolled) and the MCP
+[`GET /v1/relay/stats/polled`](api-routes-server.md#get-v1relaystatspolled) and the MCP
 tool `relay_stats_polled` return it, with its age. Neither needs
 `--api-allow-relay-query` or `--mcp-allow-relay-query`, because neither sends
 anything.
@@ -663,7 +663,7 @@ sipnab never subtracts one tier from another.
   capture measured 3 gaps".
 
 The cookbook works each question end to end.
-[The relay-statistics recipes](examples.md#ask-a-relay-whether-it-is-dropping-packets)
+[The relay-statistics recipes](recipes-collect.md#ask-a-relay-whether-it-is-dropping-packets)
 cover:
 
 - whether a relay drops packets (recipe "Ask a relay whether it is dropping packets"),

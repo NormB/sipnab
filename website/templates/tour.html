@@ -1,0 +1,865 @@
+{% extends "base.html" %}
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The sipnab contributors #}
+
+{% block title %}{{ page.title }} -- {{ config.title }}{% endblock title %}
+{% block description %}{{ page.description }}{% endblock description %}
+{% block og_title %}{{ page.title }} -- {{ config.title }}{% endblock og_title %}
+{% block og_description %}{{ page.description }}{% endblock og_description %}
+
+{% block content %}
+{# The long half of the old front page. A newcomer needs the first command
+   there, and not 82 tools, so these sections moved here whole. The gates that
+   read them read this file. #}
+{# The automated-test count is generated, never committed. pages.yml takes the
+   output of CI's Linux `cargo test --all-features` run of the commit it
+   deploys, and scripts/published-test-count.py writes data/test-count.toml
+   from it before `zola build`. A local build has no such file and renders the
+   sentences below that carry no number, rather than a stale one; the deploy
+   refuses to publish those. See homepage_test_count_comes_from_the_generated_data_file
+   in tests/site_journey_test.rs. #}
+{% set suite = load_data(path="data/test-count.toml", required=false) %}
+{% set has_test_count = suite and suite.automated_tests is number %}
+<header class="standards-head">
+  <h1>{{ page.title }}</h1>
+  <p class="standards-lead">{{ page.description }}</p>
+</header>
+
+<!-- Post-quantum TLS. Its text stands word for word in the README
+     (tests/post_quantum_docs_test.rs). -->
+<section class="pq-callout" id="post-quantum">
+  <div class="pq-inner">
+    <header class="section-head">
+      <h2>Post-quantum TLS</h2>
+    </header>
+    <p class="pq-text">Under the default TLS profile, every TLS connection sipnab makes offers the hybrid key exchange <code>X25519MLKEM768</code> (X25519 with ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client that lists it first. A peer that lacks it gets a classical group. The hybrid group protects a connection that agrees on it against decryption later by a quantum computer. <code>--no-classical-tls</code> refuses a peer without it. <code>sipnab cert create</code> makes a certificate with ML-DSA (FIPS 204) beside a classical one, and a listener serves both. The opt-in CNSA 2.0 profile, <code>--tls-profile cnsa2</code>, uses ML-KEM-1024 alone for key exchange and refuses a peer without it.</p>
+    <p class="pq-links"><a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum TLS</a> lists each connection and how to check the agreed group. <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">Use the CNSA 2.0 TLS profile</a> turns that profile on.</p>
+  </div>
+</section>
+
+<section class="features" id="features">
+  <div class="features-inner">
+    <header class="section-head">
+      <h2>What you can do with it</h2>
+    </header>
+    <div class="features-grid">
+      <a class="feature-card feature-card--amber fade-in-up" href="{{ get_url(path='@/docs/tui.md') }}">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        </div>
+        <h3>Inspect</h3>
+        <p>Read the whole call together with sipnab: ladder diagrams, auth exchanges collapsed, retransmits folded, and mark-and-delta timing to help you follow it at a glance.</p>
+      </a>
+      <a class="feature-card feature-card--green fade-in-up" href="{{ get_url(path='@/docs/cookbook.md') }}">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        </div>
+        <h3>Diagnose</h3>
+        <p>Per-stream jitter, loss and MOS, with one-way audio, NAT mismatches and post-dial delay pointed out, so you and your team can start from the evidence.</p>
+      </a>
+      <a class="feature-card feature-card--blue fade-in-up" href="{{ get_url(path='@/docs/output-formats.md') }}">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </div>
+        <h3>Export</h3>
+        <p>Share what you found in the formats your other tools already speak: PCAP-NG, JSON/NDJSON, Mermaid, Wireshark filters, fail2ban and WAV. The full list is below.</p>
+      </a>
+    </div>
+  </div>
+</section>
+
+<!-- The animation, below what you can do with it: it shows that work being done -->
+<section class="hero-shot-section">
+  <!-- Hero — static screenshot of the TUI -->
+  <div class="terminal-wrap">
+    <img id="hero-shot" src="{{ get_url(path='demos/hero-static.webp') }}?v=2" width="1200" height="700" alt="sipnab interactive TUI — call-flow ladder of a complete call: INVITE with SDP, 100 Trying, 180 Ringing, 200 OK, ACK, the RTP media line, then BYE and its 200 OK, with the decoded INVITE in the detail pane. One of seven dialogs in the same sample capture the analyze page loads" class="hero-screenshot">
+    {# Shown by the script only once the looping animation replaces the still
+       frame. Motion that runs longer than five seconds needs a way to stop it
+       (WCAG 2.2.2), and pausing puts the still frame, and its alt text, back.
+       It ships `visibility: hidden` rather than `hidden`: the box exists from
+       first paint, so revealing it after `load` changes no layout box, which
+       the web-fonts layout-stability check measures. A hidden-visibility
+       button is out of the tab order and the accessibility tree until then. #}
+    <button type="button" class="hero-pause" id="hero-pause" aria-pressed="false">Pause animation</button>
+  </div>
+</section>
+
+{# Capabilities: six themed cards, two columns, no competitor comparison. Only claim what we can prove: tests/homepage_claim_truth_test.rs reads these rows. #}
+<section class="comparison" id="features-list">
+  <div class="comparison-inner">
+    <header class="section-head">
+      <h2>Check what sipnab supports</h2>
+      <p class="comparison-sub">sipnab runs as one process you start and stop. It needs no database and no service of its own to keep running, and its only web page is an optional console on the REST API (<code>--api-console</code>, off by default). That is on purpose. If you need dashboards and months of history, use <a href="https://github.com/sipcapture/homer" target="_blank" rel="noopener noreferrer">Homer</a>, and let sipnab feed it over HEP.</p>
+    </header>
+    <div class="cap-grid">
+      <article class="cap-card cap-card--amber">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-8 6 16 3-8h4"/></svg></span>Capture and inputs</h3>
+        <p class="cap-lede">Live interfaces, files, archives and HEP feeds, decrypted where you hold the keys.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#capture">Live capture</a> <span class="cap-text">One or several interfaces, with the <a href="{{ get_url(path='@/docs/keybindings.md') }}#capture-filter-editor">capture filter editable from the terminal UI</a>.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#archives">Files and archives</a> <span class="cap-text">pcap and pcapng files, folders and globs, tar, gzip, and password-protected ZIP and 7z.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/integrations.md') }}#forward-to-homer-over-hep">HEP v1/v2/v3</a> <span class="cap-text">Sends HEP v3 to Homer, and receives HEP v1, v2 and v3 from Kamailio, OpenSIPS or Asterisk, so one sipnab reads every proxy with nothing installed on them.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/encapsulations.md') }}">Tunnels and transports</a> <span class="cap-text">VLAN, MPLS, GRE, VXLAN, SIP over WebSocket, and IP fragment and TCP reassembly.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/tls-capture.md') }}">TLS/SRTP decryption</a> <span class="cap-text">Decrypts TLS 1.2 and 1.3 with an SSLKEYLOGFILE or an RSA server key, and SRTP with the SDES keys from the SDP or DTLS-SRTP key logs.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/uprobe-walkthrough.md') }}">TLS capture with uprobes <em>(root, same host)</em></a> <span class="cap-text"><strong>This does not break TLS.</strong> On a host where you already have root, kernel uprobes read the SIP plaintext inside OpenSSL or wolfSSL before it is encrypted. Every Linux build has it, and its default tracefs backend needs no BTF. The eBPF backend, which also recovers the peer addresses, is in the released Linux gnu tarballs, <code>.deb</code> and <code>.rpm</code>, not the static musl builds, and needs a kernel with BTF. <a href="{{ get_url(path='@/docs/uprobe-walkthrough.md') }}">Read the security implications first</a>.</span></li>
+        </ul>
+      </article>
+      <article class="cap-card cap-card--green">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 15l4-4 3 3 5-6"/></svg></span>Analysis and diagnosis</h3>
+        <p class="cap-lede">Why a call failed or sounded bad, with the evidence behind each finding.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/mos-and-codecs.md') }}">RTP quality analysis</a> <span class="cap-text">Jitter, packet loss and estimated MOS (ITU-T G.107 E-model) for every stream, plus RTCP XR (RFC 3611) reports.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/recipes-audio.md') }}#diagnose-a-one-way-audio-complaint">VoIP diagnosis</a> <span class="cap-text">Finds one-way audio and NAT mismatches, with the SDP offer and answer behind each, and <a href="{{ get_url(path='@/docs/cli-examples.md') }}#measure-post-dial-delay-across-calls">calls slow to ring</a>.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#dialog">Calls across legs</a> <span class="cap-text">Ties the legs of a call through a B2BUA or PBX together, in one ladder.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/output-formats.md') }}#capture-analysis-json-analyze">Ranked analysis</a> <span class="cap-text">Every problem in a capture in one list, worst first.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/sip-lint-rules.md') }}">Conformance linter</a> <span class="cap-text">Findings with rule IDs and RFC sections, and an exit code a CI job can fail on.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/recipes-collect.md') }}#ask-a-relay-whether-it-is-dropping-packets">Relay statistics</a> <span class="cap-text">Asks rtpengine for its own counters and keeps them apart from what sipnab measured.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/filter-dsl.md') }}">Filter DSL</a> <span class="cap-text">42 fields, 8 operators and boolean logic, with named aliases and operator-defined named filters.</span></li>
+        </ul>
+      </article>
+      <article class="cap-card cap-card--blue">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M8 13h8M8 17h5"/></svg></span>Call records (vCon)</h3>
+        <p class="cap-lede"><span class="cap-badge">vcon feature: gnu, macOS and Docker builds</span> IETF vCon containers of the calls sipnab observed.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon.md') }}">Export as vCon</a> <span class="cap-text">One call, or every call a filter or one of several export rules selects.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-rules.md') }}#calls-through-a-pbx-or-a-b2bua">Calls through a PBX</a> <span class="cap-text">One container per leg or one per call, each naming the other legs.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-rules.md') }}#enrich-a-call-before-it-is-written">Enrichment</a> <span class="cap-text">Your own transcriber or summarizer adds its analysis before the container is written.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-rules.md') }}#hear-a-call-while-it-is-in-progress">Live calls</a> <span class="cap-text">Audio of a call in progress over a WebSocket, and <a href="{{ get_url(path='@/docs/vcon-rules.md') }}#follow-a-call-while-it-is-in-progress">containers rewritten as the call changes</a>.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-sign-encrypt.md') }}#encrypt-what-a-rule-writes">Signed and encrypted</a> <span class="cap-text">Rules can encrypt: signed with JWS, then encrypted with JWE to your certificate.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-store.md') }}">Deliver to a store</a> <span class="cap-text"><code>sipnab --vcon-forward</code> delivers vCons to vcon.store, a vCon server or any HTTP store, and <code>sipnab --vcon-fetch</code> fetches stored ones back.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/vcon-analyze.md') }}#analyze-a-stored-vcon">Read stored vCons</a> <span class="cap-text"><code>-I</code> opens containers in the terminal UI, reports and analysis.</span></li>
+        </ul>
+      </article>
+      <article class="cap-card cap-card--amber">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6z"/></svg></span>Security</h3>
+        <p class="cap-lede">Attacks and fraud on the wire, and a process that keeps its own privileges low.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum TLS</a> <span class="cap-text"><code>X25519MLKEM768</code> on by default. The opt-in <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">CNSA 2.0 profile</a> uses ML-KEM-1024 alone.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#security">Attack detection</a> <span class="cap-text">Detects scanners, toll fraud, wangiri calls and registration floods.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/recipes-security.md') }}#detect-weak-digest-authentication-on-a-registrar">Digest and STIR/SHAKEN</a> <span class="cap-text">Flags weak digest authentication and <a href="{{ get_url(path='@/docs/recipes-security.md') }}#check-what-a-stir-shaken-identity-header-actually-claims">decodes STIR/SHAKEN PASSporT claims</a>.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/recipes-security.md') }}#detect-sip-scanners-and-auto-block-via-fail2ban">fail2ban and firewall rules</a> <span class="cap-text">Writes fail2ban output, and prints firewall rules without applying them.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/tfps-sipnab.md') }}">TFPS bans</a> <span class="cap-text">Off by default. Every ban it makes is journaled and can be reverted.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#output">Redacted vCons</a> <span class="cap-text"><code>--redact</code> replaces identities, addresses and hostnames in exported vCons with vCon core-05 references (keyed pseudonyms only under the deprecated 0.4.0 syntax), and <code>--redact-map</code> writes the reverse map to a file only the operator can read.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#privilege">Hardened process</a> <span class="cap-text">Drops root after opening the capture, and can confine itself with <a href="{{ get_url(path='@/docs/cli.md') }}#security">Landlock and seccomp</a>.</span></li>
+        </ul>
+      </article>
+      <article class="cap-card cap-card--green">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6-6-6M12 19h8"/></svg></span>Terminal UI</h3>
+        <p class="cap-lede">Browse calls interactively, or run headless for scripts and pipelines.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/tui.md') }}">Terminal UI and headless mode</a> <span class="cap-text">Call list, call flow, merged multi-leg flow and message diff, or the same analysis without a screen.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/keybindings.md') }}#quality-dashboard">Quality views</a> <span class="cap-text">Live MOS dashboard and loss map.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/keybindings.md') }}#carrier-metrics">Carrier views</a> <span class="cap-text">ASR, NER and ACD, <a href="{{ get_url(path='@/docs/keybindings.md') }}#top-talkers">top talkers</a> and a <a href="{{ get_url(path='@/docs/keybindings.md') }}#call-volume-histogram">call-volume histogram</a>.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/keybindings.md') }}#stream-detail">Audio, notes and names</a> <span class="cap-text">Plays a stream, <a href="{{ get_url(path='@/docs/keybindings.md') }}#operator-notes">saves notes as PCAP-NG packet comments</a>, and <a href="{{ get_url(path='@/docs/keybindings.md') }}#name-resolution">names hosts from hosts files and DNS</a>.</span></li>
+        </ul>
+      </article>
+      <article class="cap-card cap-card--blue">
+        <h3 class="cap-title"><span class="cap-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12h8M12 8v8M3 12a9 9 0 1018 0 9 9 0 00-18 0"/></svg></span>Integrations and output</h3>
+        <p class="cap-lede">For dashboards, scripts and AI agents.</p>
+        <ul class="cap-list">
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/api.md') }}">REST API</a> <span class="cap-text">Query dialogs, streams and stats over HTTPS, with scoped tokens and TLS.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/mcp.md') }}">MCP server</a> <span class="cap-text">Lets an AI agent such as Claude Code query captures over stdio or HTTP. 82 tools cover dialogs, RTP, diagnostics, and security findings. 68 are read-only. Of <a href="{{ get_url(path='@/docs/mcp.md') }}#tools-that-write-or-act">the fourteen that write files or act on the host</a>, each refuses to until you start the server with the flag that allows it.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/metrics.md') }}">Prometheus metrics</a> <span class="cap-text">Series for calls, SIP responses, MOS and jitter, and security alerts, and counters for what sipnab captured, lost and could not read.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/keybindings.md') }}#save-popup">Export formats</a> <span class="cap-text">PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, WAV audio, SIPp XML and RTP JSON from the terminal UI, and <a href="{{ get_url(path='@/docs/output-formats.md') }}#yang-export-yang-analyze">YANG (RFC 7951)</a> and <a href="{{ get_url(path='@/docs/vcon.md') }}">vCon</a> from the command line.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/plugins.md') }}">WASM plugins</a> <span class="cap-text">Loads your own dialog detections as sandboxed WebAssembly (<code>--plugin</code>). Off by default, and only in builds with the <code>plugins</code> feature: the gnu and macOS builds carry it, the static musl builds and the gnu no-audio packages do not.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/analyze/_index.md') }}">Browser analysis</a> <span class="cap-text">Opens a pcap in your browser with WebAssembly. Nothing is uploaded or installed.</span></li>
+        </ul>
+      </article>
+    </div>
+    <p class="cap-engineering"><a class="cap-eng-name" href="{{ get_url(path='@/docs/build.md') }}#rust-and-unsafe">Built in Rust</a> 58 <code>unsafe</code> blocks, most of them calls into the kernel or C libraries, and CI rejects any block that does not state its own soundness argument. {% if has_test_count %}{{ suite.automated_tests }} automated tests.{% else %}The full automated test suite runs on every pull request.{% endif %} Under {{ config.extra.binary_size_ceiling_mb }} MiB static binary. <a class="cap-all" href="{{ get_url(path='@/features.md') }}">Every capability</a></p>
+  </div>
+</section>
+
+<section class="demos" id="demos">
+  <div class="demos-inner">
+    <header class="section-head">
+      <h2>Ask an AI agent about a capture</h2>
+      <p class="demos-sub">Real answers from sipnab's MCP server, the interface an AI agent such as Claude Code talks to. Run these commands from a source checkout of the repository, where <code>demos/mcp-stdio.sh</code> and the sample captures live. &ldquo;More demos&rdquo; shows the terminal UI. <a href="{{ get_url(path='@/analyze/_index.md') }}">Or open your own capture in the browser &rarr;</a></p>
+    </header>
+    <div class="demo-tabs" role="tablist" aria-label="Examples">
+      <button class="demo-tab active" role="tab" aria-selected="true" id="demo-tab-0" aria-controls="demo-panel-0">Show me the whole call</button>
+      <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-1" aria-controls="demo-panel-1">Why did it fail?</button>
+      <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-2" aria-controls="demo-panel-2">Which RFC?</button>
+      <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-3" aria-controls="demo-panel-3">Show me the bytes</button>
+      <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-4" aria-controls="demo-panel-4">Same call?</button>
+      {# Everything past here is named after an INTERFACE, not an outcome, so it
+         answers a question only someone who already uses sipnab knows to ask.
+         Eleven tabs made the four a stranger can act on a quarter of a
+         wall; there are twelve now, and five of them lead. The rest are collapsed, not deleted: they are
+         still in the tablist, still reachable by arrow key once open, and
+         `every_referenced_demo_asset_exists_and_none_are_orphaned` fails on a
+         shipped-but-unreferenced .webp, so removing one is not an option.
+         role="presentation" keeps the tablist owning only tabs; the
+         stylesheet gives this wrapper `display: contents` so the extra tabs
+         still lay out as part of the one strip. #}
+      <div class="demo-tabs-more" id="demo-tabs-more" role="presentation" hidden>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-5" aria-controls="demo-panel-5">Interactive TUI</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-6" aria-controls="demo-panel-6">Detail pane</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-7" aria-controls="demo-panel-7">Mark and delta</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-8" aria-controls="demo-panel-8">Search</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-9" aria-controls="demo-panel-9">Multi-leg calls</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-10" aria-controls="demo-panel-10">RTP quality</button>
+        <button class="demo-tab" role="tab" aria-selected="false" id="demo-tab-11" aria-controls="demo-panel-11">Headless and JSON</button>
+      </div>
+    </div>
+    {# Outside the tablist: a tablist may own only tabs, and this is not one.
+       No onclick= -- the CSP grants neither 'unsafe-inline' nor
+       'unsafe-hashes', so an inline handler is dead on the live site while the
+       page still returns 200. Wired by addEventListener below, like the tabs.
+       The label carries no count: a hand-written "7 more" is a pinned value
+       that goes stale the first time a demo is added. #}
+    <div class="demo-more">
+      <button type="button" class="demo-more-btn" id="demo-more-btn" aria-expanded="false" aria-controls="demo-tabs-more">
+        <span class="demo-more-label">More demos</span><span class="demo-more-caret" aria-hidden="true">&#9662;</span>
+      </button>
+    </div>
+    <div class="demo-panels">
+      <!-- MCP first: the answers no local capture tool can give an agent.
+           Each block below is REAL output from the sipnab in this tree,
+           written by demos/gen-mcp-examples.sh. Do not hand-edit a block --
+           `demos/gen-mcp-examples.sh --check` re-runs every one of them
+           against the binary and fails on any difference, and a Rust test
+           compares these blocks against website/data/mcp-examples/. Edit the
+           tool, then regenerate. -->
+      <div class="demo-panel active" data-demo="0" role="tabpanel" id="demo-panel-0" aria-labelledby="demo-tab-0">
+        <p class="demo-desc"><strong>Ask what a capture holds, then ask about one call in it.</strong> The first command lists every dialog: a phone registering, the PBX probing it with an OPTIONS, two subscriptions, and one call placed, answered and hung up.</p>
+        <p class="demo-desc">The second command draws that call's ladder, with media beside signaling. So the <strong>64.3% packet loss on one direction of the audio</strong> sits next to the transactions it belongs to. That loss arrived in three bursts rather than spread evenly, which sounds far worse to the person on the call.</p>
+        <pre class="demo-cmd"><code>demos/mcp-stdio.sh tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap list_dialogs \
+  | jq -c '.dialogs[] | {method, state, msg_count, duration_sec}'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:lifecycle BEGIN -->
+{"method":"REGISTER","state":"Registered","msg_count":4,"duration_sec":0.01}
+{"method":"OPTIONS","state":"Completed","msg_count":2,"duration_sec":0.008}
+{"method":"SUBSCRIBE","state":"Terminated","msg_count":4,"duration_sec":0.018}
+{"method":"SUBSCRIBE","state":"Terminated","msg_count":4,"duration_sec":0.015}
+{"method":"INVITE","state":"Completed","msg_count":13,"duration_sec":23.712}
+<!-- mcp-example:lifecycle END --></code></pre>
+        <pre class="demo-cmd"><code>demos/mcp-stdio.sh tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap render_ladder \
+  '{"call_id":"ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.","format":"text"}' \
+  | sed -n '/^Result:/p; /^SIP Transactions:/,$p'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:ladder BEGIN -->
+Result:     Completed (BYE)
+SIP Transactions:
+  INVITE (SDP) -&gt; 401
+  ACK
+  INVITE (SDP) -&gt; 100 (7ms) -&gt; 180 (30ms) -&gt; 200 (SDP) (7650ms)
+  ACK
+  INVITE (SDP) -&gt; 200 (SDP) (23624ms)
+  ACK
+  BYE -&gt; 200 (23712ms)
+
+Media Streams:
+  RTP 192.168.10.40-&gt;192.168.10.41 PCMU SSRC=0xb72a7104 pkts=790 jitter=1ms loss=0.1% mos=4.33 R=89.6
+    Loss pattern: random (not bursty)
+  RTP 192.168.10.41-&gt;192.168.10.40 PCMU SSRC=0xbee0f2ed pkts=205 jitter=0ms loss=64.3% mos=1.02 R=8.6
+    Loss pattern: BURSTY (3 bursts, avg duration 2473ms) — perceptually worse than random loss
+  RTP 192.168.10.41-&gt;192.168.10.2 PCMU SSRC=0xbee0f2ed pkts=2 jitter=0ms loss=0.0% mos=4.36 R=90.8
+
+Issues Detected:
+  - Duration asymmetry: A leg lasted 15.8s, B leg 11.5s (Δ 4.4s) — one side may have hung up or dropped media early.
+<!-- mcp-example:ladder END --></code></pre>
+      </div>
+      <div class="demo-panel" data-demo="1" role="tabpanel" id="demo-panel-1" aria-labelledby="demo-tab-1">
+        <p class="demo-desc">An agent asks why a call failed and gets a <strong>verdict</strong>, not a packet list: signaling rather than media, the 486 that ended it, and media explicitly ruled out. Over MCP on stdio — no daemon, no port, no database.</p>
+        <pre class="demo-cmd"><code>demos/mcp-stdio.sh tests/pcap-samples/sip-problem-call.pcap \
+  triage_call '{"call_id":"busy-3a2b1c@192.0.2.30"}'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:triage BEGIN -->
+{
+  "call_id": "busy-3a2b1c@192.0.2.30",
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "305a6818f25fd49e1f53fb-2",
+    "node": "sbc-edge-1",
+    "stream_generation": 0
+  },
+  "final_status_code": 486,
+  "media": {
+    "hints": [],
+    "nat_mismatch": false,
+    "no_media": false,
+    "one_way_audio": false,
+    "problem": false,
+    "stream_count": 0
+  },
+  "schema_version": 1,
+  "signaling": {
+    "hints": [
+      "⟦untrusted-capture-data⟧Call failed: 486 Busy Here.⟦/untrusted-capture-data⟧"
+    ],
+    "problem": true
+  },
+  "source_exhausted": true,
+  "source_stopped_early": false,
+  "state": "Failed",
+  "verdict": "signaling"
+}
+<!-- mcp-example:triage END --></code></pre>
+      </div>
+      <div class="demo-panel" data-demo="2" role="tabpanel" id="demo-panel-2" aria-labelledby="demo-tab-2">
+        <p class="demo-desc">Every finding cites the RFC section it comes from, says what the message should have carried and what it actually carried, and explains the consequence — so an agent can act on it instead of guessing what a lint code meant.</p>
+        <pre class="demo-cmd"><code>demos/mcp-stdio.sh tests/pcap-samples/sip-lint-findings.pcap \
+  lint_dialog '{"call_id":"lint-maxfwd@192.0.2.10"}' \
+  | jq '.findings[] | select(.severity == "error")'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:lint BEGIN -->
+{
+  "basis": "must",
+  "expected": "Contact: &lt;sip:user@host&gt;",
+  "explanation": "§12.1.1 makes the UAS add a Contact to the response. It is the remote target for the dialog the 2xx creates, so without it the caller has nowhere to send the ACK and nowhere to send the BYE. The call answers and then cannot be hung up cleanly.",
+  "frame_ref": "tests/pcap-samples/sip-lint-findings.pcap#1@ad0e14efbbab6ffa",
+  "message_index": 1,
+  "observed": "⟦untrusted-capture-data⟧2xx to INVITE with no Contact header field⟦/untrusted-capture-data⟧",
+  "rfc": 3261,
+  "rule_id": "SIP-3261-12.1.1-CONTACT-MISSING-IN-2XX",
+  "section": "12.1.1",
+  "severity": "error"
+}
+<!-- mcp-example:lint END --></code></pre>
+      </div>
+      <div class="demo-panel" data-demo="3" role="tabpanel" id="demo-panel-3" aria-labelledby="demo-tab-3">
+        <p class="demo-desc">Any answer can be taken back to the bytes it came from. The pointer carries a digest, and <code>verified</code> means sipnab re-read that frame and it still hashes to what it hashed to when the answer was made. File access stays off until you name a root.</p>
+        <pre class="demo-cmd"><code>MCP_FILE_ROOT=tests/pcap-samples demos/mcp-stdio.sh \
+  tests/pcap-samples/sip-problem-call.pcap show_evidence \
+  '{"refs":["tests/pcap-samples/sip-problem-call.pcap#5@884d4525ec86f71b"],"max_bytes":64}'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:evidence BEGIN -->
+{
+  "frames": [
+    {
+      "frame_bytes": 540,
+      "hex": "02 00 00 00 00 01 02 00 00 00 00 02 08 00 45 00 02 0e 00 00 40 00 40 11 b4 98 c0 00 02 1e c0 00 02 28 13 c4 13 c4 01 fa 00 00 49 4e 56 49 54 45 20 73 69 70 3a 64 61 76 65 40 31 39 32 2e 30 2e",
+      "hex_bytes_shown": 64,
+      "ordinal": 5,
+      "pointer": "tests/pcap-samples/sip-problem-call.pcap#5@884d4525ec86f71b",
+      "source": "sip-problem-call.pcap",
+      "status": "verified",
+      "truncated": true
+    }
+  ],
+  "requested": 1,
+  "resolved": 1,
+  "schema_version": 1,
+  "summary": "1 of 1 pointer(s) resolved; 1 verified against a recorded digest",
+  "verified": 1
+}
+<!-- mcp-example:evidence END --></code></pre>
+      </div>
+      <div class="demo-panel" data-demo="4" role="tabpanel" id="demo-panel-4" aria-labelledby="demo-tab-4">
+        <p class="demo-desc">A B2BUA answers on one Call-ID and dials out on another, so the two halves of one conversation share no identifier. sipnab returns the matched leg <em>with the strategy that matched it</em> and flags <code>heuristic_only</code> when nothing but timing tied them together — an agent that is told how weak the match is can weigh it.</p>
+        <pre class="demo-cmd"><code>demos/mcp-stdio.sh tests/pcap-samples/b2bua-asterisk.pcapng \
+  find_correlated '{"call_id":"b2bua-caller-synth@203.0.113.1"}'</code></pre>
+        <pre class="demo-json"><code><!-- mcp-example:correlate BEGIN -->
+{
+  "capture_identity": {
+    "dialog_generation": 65,
+    "instance": "305bf518f25fd4c8684676-2",
+    "node": "sbc-edge-1",
+    "stream_generation": 2
+  },
+  "heuristic_only": true,
+  "legs": [
+    {
+      "call_id": "b2bua-leg-synth@203.0.113.101:5060",
+      "identifier_match": false,
+      "method": "timing",
+      "observed_gap_ms": 3,
+      "score": 50,
+      "strategy": "timing_heuristic",
+      "th_callid": null
+    }
+  ],
+  "schema_version": 1,
+  "source_call_id": "b2bua-caller-synth@203.0.113.1",
+  "source_exhausted": true,
+  "source_stopped_early": false,
+  "th_callid": null,
+  "timing_clock": {
+    "available": true,
+    "est_error_us": 0,
+    "max_error_us": 559000,
+    "synchronized": true
+  },
+  "total_matched": 1
+}
+<!-- mcp-example:correlate END --></code></pre>
+      </div>
+      <div class="demo-panel" data-demo="5" role="tabpanel" id="demo-panel-5" aria-labelledby="demo-tab-5">
+        <p class="demo-desc"><strong>The terminal UI</strong>, which is what <code>sipnab -I capture.pcap</code> opens. Browse SIP dialogs, select one, and drill into its call-flow ladder with the parsed message beside it. Open a different capture any time with <kbd>O</kbd> — no restart.</p>
+        <img src="{{ get_url(path='demos/01-intro.webp') }}?v=10" alt="sipnab TUI demo: browsing dialogs and the call-flow ladder" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="6" role="tabpanel" id="demo-panel-6" aria-labelledby="demo-tab-6">
+        <p class="demo-desc"><strong>The detail pane</strong> of the terminal UI reads the parsed message beside the ladder. Cycle how SDP is shown with <kbd>d</kbd>, and toggle wrapping with <kbd>w</kbd> when a header runs wider than the pane.</p>
+        <img src="{{ get_url(path='demos/09-detail.webp') }}?v=9" alt="sipnab detail pane demo: SDP display modes and wrap toggle" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="7" role="tabpanel" id="demo-panel-7" aria-labelledby="demo-tab-7">
+        <p class="demo-desc"><strong>Measuring a gap, in the terminal UI.</strong> Press <kbd>m</kbd> on any message to mark it, then move to another: the Δ badge shows the exact millisecond distance between the two, so “the 200 came back slowly” becomes a number.</p>
+        <img src="{{ get_url(path='demos/02-mark-delta.webp') }}?v=9" alt="sipnab mark and delta demo" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="8" role="tabpanel" id="demo-panel-8" aria-labelledby="demo-tab-8">
+        <p class="demo-desc"><strong>Finding one call among thousands, in the terminal UI.</strong> Press <kbd>/</kbd> and the dialog list narrows as you type, matching method, From, To and Call-ID at once.</p>
+        <img src="{{ get_url(path='demos/04-filter.webp') }}?v=10" alt="sipnab live search demo narrowing the dialog list" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="9" role="tabpanel" id="demo-panel-9" aria-labelledby="demo-tab-9">
+        <p class="demo-desc"><strong>One conversation, two Call-IDs.</strong> A back-to-back user agent answers on one and dials out on another, so the two halves look like unrelated calls. In the terminal UI, <kbd>x</kbd> stitches the correlated legs into a single ladder you can read end to end.</p>
+        <img src="{{ get_url(path='demos/10-multileg.webp') }}?v=10" alt="sipnab multi-leg B2BUA extended-flow demo" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="10" role="tabpanel" id="demo-panel-10" aria-labelledby="demo-tab-10">
+        <p class="demo-desc"><strong>The media side, in the terminal UI.</strong> <kbd>Tab</kbd> switches from dialogs to RTP streams. Selecting one opens its detail: SSRC, codec, jitter, loss and estimated MOS, with quality plotted over the life of the call.</p>
+        <img src="{{ get_url(path='demos/08-rtp-tui.webp') }}?v=9" alt="sipnab RTP streams and per-stream quality demo" loading="lazy">
+      </div>
+      <div class="demo-panel" data-demo="11" role="tabpanel" id="demo-panel-11" aria-labelledby="demo-tab-11">
+        <p class="demo-desc"><strong>No terminal UI at all.</strong> <kbd>-N</kbd> runs sipnab headless for a script or a pipeline: emit every dialog as JSON with <kbd>--json</kbd>, narrow to the calls that went wrong with <kbd>--problems</kbd>, or print a full call report with <kbd>--report</kbd>.</p>
+        <img src="{{ get_url(path='demos/07-rtp-cli.webp') }}?v=8" alt="sipnab CLI demo: JSON dialogs, --problems surfacing failed calls, and a call report" loading="lazy">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="features stack" id="voice-stack">
+  <div class="features-inner">
+    <header class="section-head">
+      <h2>Add it to your voice stack</h2>
+      <p class="section-sub">Step-by-step guides that install your SIP proxy, OpenSIPS or Kamailio, or your telephony platform, Asterisk or FreeSWITCH, and each piece beside it, then connect sipnab to it. Each page says what its commands ran on, with which sipnab release, and which steps, if any, did not run.</p>
+    </header>
+    <div class="features-grid">
+      <div class="feature-card feature-card--green fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="16" height="6" rx="1"/><rect x="4" y="14" width="16" height="6" rx="1"/><line x1="8" y1="7" x2="8" y2="7"/><line x1="8" y1="17" x2="8" y2="17"/></svg>
+        </div>
+        <h3>SIP proxy</h3>
+        <p>OpenSIPS and Kamailio carry your calls, and every other guide builds on them. Set up either one from its packages, OpenSIPS from source too, or both on one machine, with sipnab watching beside them.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/opensips.md') }}">Use OpenSIPS</a></li>
+          <li><a href="{{ get_url(path='@/docs/opensips-sipnab.md') }}">Run sipnab beside it</a></li>
+          <li><a href="{{ get_url(path='@/docs/kamailio.md') }}">Use Kamailio</a></li>
+          <li><a href="{{ get_url(path='@/docs/kamailio-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--blue fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a1 1 0 01-1 1A16 16 0 014 5a1 1 0 011-1"/></svg>
+        </div>
+        <h3>Telephony platform</h3>
+        <p>Asterisk and FreeSWITCH answer each call and connect it onward as a second call. Build either one from source and connect a test call with audio both ways, then see both of its calls in sipnab and receive the platform's own HEP.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/asterisk.md') }}">Use Asterisk</a></li>
+          <li><a href="{{ get_url(path='@/docs/asterisk-sipnab.md') }}">Run sipnab beside it</a></li>
+          <li><a href="{{ get_url(path='@/docs/freeswitch.md') }}">Use FreeSWITCH</a></li>
+          <li><a href="{{ get_url(path='@/docs/freeswitch-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--amber fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h16v12H7l-3 3z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12" x2="13" y2="12"/></svg>
+        </div>
+        <h3>Call records</h3>
+        <p>A vCon server keeps every call as a vCon. OpenSIPS records calls into it over SIPREC, and sipnab can send its own vCons, built from what it saw on the wire. No released Kamailio has a SIPREC module (one is on its development branch, after 6.1), so on a Kamailio stack sipnab's vCons are the ones the server gets. <code>sipnab --vcon-forward</code> delivers them, to a vCon server, to vcon-server or to vcon.store. It needs the <code>vcon</code> feature: the gnu and macOS builds carry it, the gnu no-audio packages among them, the static musl builds do not.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/vcon-server.md') }}">Use a vCon server</a></li>
+          <li><a href="{{ get_url(path='@/docs/vcon-sipnab.md') }}">Run sipnab beside it</a></li>
+          <li><a href="{{ get_url(path='@/docs/vcon-store.md') }}">Send to vcon.store</a></li>
+          <li><a href="{{ get_url(path='@/docs/vcon-server-store.md') }}">Store in vcon-server</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--blue fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/></svg>
+        </div>
+        <h3>Attack blocking</h3>
+        <p>TFPS stops SIP scanners and fraud in the kernel with XDP, before they reach your SIP proxy, and sipnab shows you what it has blocked. fail2ban bans scanners and password guessers with an nftables rule, from the lines OpenSIPS logs or the ones sipnab writes.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/tfps.md') }}">Use TFPS</a></li>
+          <li><a href="{{ get_url(path='@/docs/tfps-sipnab.md') }}">Run sipnab beside it</a></li>
+          <li><a href="{{ get_url(path='@/docs/fail2ban.md') }}">Use fail2ban</a></li>
+          <li><a href="{{ get_url(path='@/docs/fail2ban-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--green fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="4 7 10 7 14 17 20 17"/><polyline points="4 17 10 17 14 7 20 7"/></svg>
+        </div>
+        <h3>Media relay</h3>
+        <p>rtpengine or rtpproxy anchors every call's audio, and sipnab works beside either one to match the media on the relay with the call it belongs to.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/rtpengine-relay.md') }}">Use rtpengine</a></li>
+          <li><a href="{{ get_url(path='@/docs/rtpengine-sipnab.md') }}">Run sipnab beside it</a></li>
+          <li><a href="{{ get_url(path='@/docs/rtpproxy-relay.md') }}">Use rtpproxy</a></li>
+          <li><a href="{{ get_url(path='@/docs/rtpproxy-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--amber fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="6"/><line x1="15.5" y1="15.5" x2="20" y2="20"/></svg>
+        </div>
+        <h3>Call history</h3>
+        <p>Homer keeps a searchable history of every call your OpenSIPS or Kamailio sends it over HEP, and sipnab can join the same feed.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/homer.md') }}">Use Homer</a></li>
+          <li><a href="{{ get_url(path='@/docs/homer-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+      <div class="feature-card feature-card--blue fade-in-up">
+        <div class="feature-icon">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>
+        </div>
+        <h3>Metrics</h3>
+        <p>Prometheus and Grafana graph your SIP proxy's statistics, and sipnab adds its own call and media series beside them.</p>
+        <ul class="stack-links">
+          <li><a href="{{ get_url(path='@/docs/prometheus.md') }}">Use Prometheus and Grafana</a></li>
+          <li><a href="{{ get_url(path='@/docs/prometheus-sipnab.md') }}">Run sipnab beside it</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="arch-callout">
+  <div class="arch-inner">
+    <header class="section-head">
+      <h2>Built for production</h2>
+    </header>
+    <div class="arch-grid">
+      {# The whole tile is the link, not just the label. `.arch-item:hover`
+         lifts the card, shadows it and brightens its border -- an unmistakable
+         "this is clickable" affordance over the entire tile -- while the anchor
+         used to be an inline element inside `.arch-label`, so the click target
+         was one short line of text. Clicking the big number did nothing, and
+         which tiles appeared to work depended on where you happened to click.
+         `Automated tests` is the shortest label of the four and so the easiest
+         to miss entirely. #}
+      <a class="arch-item fade-in-up" href="{{ config.extra.github_url }}/releases/latest">
+        <span class="arch-stat" data-count="{{ config.extra.binary_size_ceiling_mb }}" data-suffix=" MiB">{{ config.extra.binary_size_ceiling_mb }} MiB</span>
+        <span class="arch-label">Stripped binary ceiling, enforced at release (musl, static)</span>
+      </a>
+      <a class="arch-item fade-in-up" href="{{ get_url(path='@/docs/mcp-tools.md') }}">
+        <span class="arch-stat" data-count="82" data-suffix=" MCP tools">82 MCP tools</span>
+        <span class="arch-label">Agent-callable analysis: triage, conformance lint, evidence, correlation</span>
+      </a>
+      {# The label argues REACH, not a benchmark win. Throughput is why one
+         listener can take the HEP feed from a whole estate instead of you
+         standing up a collector tier -- see docs/design/positioning.md. The
+         tile once carried "12.2x the terminal viewer" beside this one, which advertised a
+         competitor on the most-visited page and framed sipnab as a faster
+         local tool. "Headroom", not a fan-in ceiling: the tables measure
+         offline pcap reconstruction, and the benchmarks page says so. #}
+      <a class="arch-item fade-in-up" href="{{ get_url(path='@/docs/benchmarks.md') }}">
+        <span class="arch-stat" data-count="3.52" data-suffix="M pkts/s">3.52M pkts/s</span>
+        <span class="arch-label">Packets per second reading a capture file on four cores: room for the HEP feed of many proxies on one box (measured v0.5.211, on a build of main just past its tag, 2026-10-11)</span>
+      </a>
+      <a class="arch-item fade-in-up" href="{{ config.extra.github_url }}/actions/workflows/ci.yml">
+        {% if has_test_count %}
+        <span class="arch-stat" data-count="{{ suite.automated_tests }}" data-suffix="">{{ suite.automated_tests }}</span>
+        {% else %}
+        <span class="arch-stat">Every PR</span>
+        {% endif %}
+        <span class="arch-label">Automated tests</span>
+      </a>
+    </div>
+    <p class="arch-more"><a href="{{ get_url(path='@/standards.md') }}">See the standards behind every number &rarr;</a></p>
+  </div>
+</section>
+
+{# How-tos and walkthroughs: the newest three how-tos and feature notes together, by date, pulled from the section so the
+   list cannot go stale the way a hand-written one would.
+   Nothing here states a count: how many appear is however many exist, up to
+   the cap, and a number in prose has to be kept true by hand. #}
+{% set notes = get_section(path="notes/_index.md") %}
+{% set guides = notes.pages | filter(attribute="extra.kind", value="howto") | concat(with=notes.pages | filter(attribute="extra.kind", value="feature")) | sort(attribute="date") | reverse %}
+{% if guides | length > 0 %}
+<section class="notes-callout" id="notes">
+  <div class="notes-inner">
+    <header class="notes-head">
+      <h2>How-tos and walkthroughs</h2>
+      <p>Step-by-step guides to real jobs with sipnab, and what each new feature is for.</p>
+    </header>
+    <ul class="notes-grid">
+      {% for p in guides | slice(end=3) %}
+      <li class="notes-card">
+        <a href="{{ p.permalink }}">
+          {% if p.date %}<span class="notes-card-date"><time datetime="{{ p.date }}">{{ p.date | date(format="%-d %B %Y") }}</time></span>{% endif %}
+          <span class="notes-card-title">{{ p.title }}</span>
+          {% if p.description %}<span class="notes-card-desc">{{ p.description }}</span>{% endif %}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="notes-more"><a href="{{ get_url(path='@/notes/_index.md') }}">All notes &rarr;</a></p>
+  </div>
+</section>
+{% endif %}
+
+<script>
+// Demo tab switching
+function showDemo(idx, btn) {
+  document.querySelectorAll('.demo-tab').forEach(t => {
+    t.classList.remove('active');
+    t.setAttribute('aria-selected', 'false');
+  });
+  document.querySelectorAll('.demo-panel').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  btn.setAttribute('aria-selected', 'true');
+  document.querySelector('.demo-panel[data-demo="' + idx + '"]').classList.add('active');
+}
+
+// Wire tab + copy buttons here (not via inline onclick=, which the CSP blocks).
+//
+// The index comes from the tab's own id, NOT from its position in the
+// NodeList. Seven of the twelve tabs sit inside the `#demo-tabs-more`
+// disclosure, so "nth `.demo-tab` in the document" and "the panel this tab
+// controls" are one reordering away from disagreeing -- and the failure would
+// be a tab that opens somebody else's demo, which looks like a content bug.
+document.querySelectorAll('.demo-tab').forEach(function(tab) {
+  tab.addEventListener('click', function() {
+    showDemo(tab.id.replace('demo-tab-', ''), tab);
+  });
+});
+
+// The demo disclosure: tabs 0-4 are outcome-titled and always visible; the
+// interface-named rest are collapsed behind this button.
+(function () {
+  var more = document.getElementById('demo-tabs-more');
+  var btn = document.getElementById('demo-more-btn');
+  if (!more || !btn) return;
+  var label = btn.querySelector('.demo-more-label');
+  btn.addEventListener('click', function () {
+    var opening = more.hidden;
+    more.hidden = !opening;
+    btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    if (label) label.textContent = opening ? 'Fewer demos' : 'More demos';
+    btn.classList.toggle('open', opening);
+    if (!opening && more.querySelector('.demo-tab.active')) {
+      // Collapsing while a hidden tab is the selected one would leave the
+      // strip with no active tab and a panel nothing on screen points at.
+      var first = document.getElementById('demo-tab-0');
+      if (first) first.click();
+    }
+  });
+})();
+
+// Hero: static screenshot first, animation second.
+//
+// The screenshot sits below the hero and the system map, so it is not the
+// Largest Contentful Paint element (the hero heading is) and carries no
+// fetchpriority hint. The animated WebP is 360 KiB and must not
+// compete with the first viewport's resources, so nothing here runs until
+// `load`. Both files are 1200x700, so the swap cannot shift layout.
+//
+// Video was measured and rejected for this: 18 frames of terminal text over
+// 14.2s is a slideshow, and the encodes that beat 350 KiB (h264 crf 28, 265
+// KiB) do it at SSIM 0.985 on exactly the text the demo exists to show, while
+// the encode that holds fidelity costs 415 KiB. Lossless WebP already wins.
+(function () {
+  var hero = document.getElementById('hero-shot');
+  if (!hero) return;
+
+  // Resolved by Zola at build time, NOT read back out of the DOM.
+  //
+  // The template writes the URL into the script. No string goes from the DOM
+  // into an image `src`, so what an attribute holds after the next edit has
+  // no part in what the script loads.
+  var animated = {{ get_url(path='demos/01-intro.webp') | json_encode | safe }} + '?v=10';
+
+  // Honor the OS setting. The animation loops forever, which is precisely
+  // what someone who set this asked not to be given.
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduce && reduce.matches) return;
+
+  // The alt text follows the image: the still frame shows one ladder, the
+  // animation shows a walk through the dialog list into it.
+  var stillSrc = hero.getAttribute('src');
+  var stillAlt = hero.getAttribute('alt');
+  var movingAlt = 'sipnab interactive TUI, animated: browsing the dialog list of the sample capture and opening a call-flow ladder';
+  var pause = document.getElementById('hero-pause');
+
+  function play() {
+    hero.src = animated;
+    hero.alt = movingAlt;
+    if (pause) {
+      pause.textContent = 'Pause animation';
+      pause.setAttribute('aria-pressed', 'false');
+    }
+  }
+  function stop() {
+    hero.src = stillSrc;
+    hero.alt = stillAlt;
+    pause.textContent = 'Play animation';
+    pause.setAttribute('aria-pressed', 'true');
+  }
+
+  window.addEventListener('load', function () {
+    // Decode fully before swapping. Assigning src directly would blank the
+    // hero for as long as the fetch takes, trading a still image for a hole.
+    var pre = new Image();
+    pre.onload = function () {
+      play();
+      if (pause) {
+        pause.classList.add('is-live');
+        pause.addEventListener('click', function () {
+          if (pause.getAttribute('aria-pressed') === 'true') { play(); } else { stop(); }
+        });
+      }
+    };
+    pre.src = animated;
+  });
+})();
+
+// Arrow-key navigation on the demo tablist.
+//
+// Roving covers every tab the reader can actually see, which is all twelve
+// once the disclosure is open and the leading five while it is shut. Taking
+// the flat `.demo-tab` list unfiltered would step onto a collapsed tab:
+// `.focus()` on a display:none element silently does nothing, so focus would
+// stay put while the following `.click()` swapped the panel underneath it --
+// the arrow key appearing to skip a demo, or to open one with no tab lit.
+document.querySelector('.demo-tabs').addEventListener('keydown', function(e) {
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  var tabs = Array.from(document.querySelectorAll('.demo-tab')).filter(function(t) {
+    var box = t.closest('.demo-tabs-more');
+    return !box || !box.hidden;
+  });
+  var i = tabs.indexOf(document.activeElement);
+  if (i === -1) return;
+  var next = e.key === 'ArrowRight' ? (i + 1) % tabs.length : (i - 1 + tabs.length) % tabs.length;
+  tabs[next].focus();
+  tabs[next].click();
+});
+
+// Demo playback. Respects prefers-reduced-motion: those visitors get the
+// static first frame (poster) and opt into animation with a click; everyone
+// else gets the animated GIF with click-to-pause.
+document.addEventListener('DOMContentLoaded', function() {
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // Make an image behave like a play/pause button: focusable, activatable by
+  // mouse click AND Enter/Space, with a live-updating accessible name.
+  function makePlayPause(img, base, toggle, describe) {
+    img.style.cursor = 'pointer';
+    img.setAttribute('tabindex', '0');
+    img.setAttribute('role', 'button');
+    var sync = function(activeState) {
+      var d = describe(activeState);
+      img.title = d.title;
+      img.setAttribute('aria-label', base + ' — ' + d.label);
+      img.setAttribute('aria-pressed', activeState ? 'true' : 'false');
+    };
+    var run = function(e) {
+      if (e) { e.preventDefault(); }
+      sync(toggle());
+    };
+    img.addEventListener('click', run);
+    img.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') { run(e); }
+    });
+    sync(false);
+  }
+
+  document.querySelectorAll('.demo-panel img').forEach(function(img) {
+    var gifSrc = img.getAttribute('src');
+    var poster = gifSrc.replace(/\.(?:gif|webp)(\?.*)?$/, '-poster.png');
+    var base = img.getAttribute('alt') || 'Demo';
+
+    if (reduce) {
+      img.src = poster;
+      var playing = false;
+      makePlayPause(img, base,
+        function() {
+          playing = !playing;
+          img.src = playing ? gifSrc : poster;
+          img.style.outline = playing ? '2px solid #ffcc66' : 'none';
+          return playing;
+        },
+        function(state) {
+          return state
+            ? { title: 'Click to stop animation', label: 'playing, activate to stop' }
+            : { title: 'Click to play animation', label: 'paused, activate to play' };
+        });
+      return;
+    }
+
+    var frozen = '';
+    var canvas = null;
+    var paused = false;
+    makePlayPause(img, base,
+      function() {
+        if (!paused) {
+          if (!canvas) {
+            canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+          }
+          canvas.getContext('2d').drawImage(img, 0, 0);
+          frozen = img.src;
+          img.src = canvas.toDataURL();
+          paused = true;
+          img.style.outline = '2px solid #ffcc66';
+        } else {
+          img.src = frozen;
+          paused = false;
+          img.style.outline = 'none';
+        }
+        return paused;
+      },
+      function(state) {
+        return state
+          ? { title: 'Click to resume', label: 'paused, activate to resume' }
+          : { title: 'Click to pause', label: 'playing, activate to pause' };
+      });
+  });
+});
+
+// IntersectionObserver for fade-in-up + stat count-up
+(function() {
+  var fadeEls = document.querySelectorAll('.fade-in-up');
+  if (!('IntersectionObserver' in window)) {
+    // Fallback: show everything immediately
+    fadeEls.forEach(function(el) { el.classList.add('visible'); });
+    return;
+  }
+
+  var observer = new IntersectionObserver(function(entries) {
+    entries.forEach(function(entry) {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+        observer.unobserve(entry.target);
+
+        // Count-up animation for arch-stat elements
+        var stat = entry.target.querySelector('.arch-stat[data-count]');
+        if (stat && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          stat = null; // the markup already holds the final value — no spin-up
+        }
+        if (stat) {
+          var raw = stat.getAttribute('data-count');
+          var target = parseFloat(raw);
+          var prefix = stat.getAttribute('data-prefix') || '';
+          var suffix = stat.getAttribute('data-suffix') || '';
+          // Land on the value the markup was authored with, at the precision
+          // it was authored at. This used to end on `toFixed(1)`, so a tile
+          // authored 2.32 animated to 2.3 and stayed there: the measured
+          // figure was visible only to visitors with prefers-reduced-motion,
+          // who skip the animation and keep the markup. Reading the decimals
+          // off the attribute means the count-up cannot round a claim the
+          // page is gated on.
+          var dot = raw.indexOf('.');
+          var decimals = dot === -1 ? 0 : raw.length - dot - 1;
+          var duration = 1200;
+          var start = performance.now();
+
+          function animate(now) {
+            var elapsed = now - start;
+            var progress = Math.min(elapsed / duration, 1);
+            // Ease out cubic
+            var eased = 1 - Math.pow(1 - progress, 3);
+            var current = target * eased;
+            if (decimals > 0) {
+              stat.textContent = prefix + current.toFixed(decimals) + suffix;
+            } else {
+              stat.textContent = prefix + Math.round(current) + suffix;
+            }
+            if (progress < 1) requestAnimationFrame(animate);
+          }
+          requestAnimationFrame(animate);
+        }
+      }
+    });
+  }, { threshold: 0.15 });
+
+  fadeEls.forEach(function(el) { observer.observe(el); });
+})();
+</script>
+{% endblock content %}

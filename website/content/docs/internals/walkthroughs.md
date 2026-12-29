@@ -232,11 +232,12 @@ sequenceDiagram
 
 - Add the handler to [`src/output/api.rs`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), register it in `build_router`, and
   give it a `#[utoipa::path]` annotation.
-- Give the route a `### METHOD /path` heading in `docs/rest-api.md`, and
+- Give the route a `### METHOD /path` heading on the `docs/api-routes-*.md`
+  page of its subject, give it a row in the table of `docs/rest-api.md`, and
   document every query parameter the annotation declares.
   - **(Enforced by `openapi_contract_test`.)** It compares three lists: the
-    published document, the live router, and the headings in
-    `docs/rest-api.md`. It fails when any two disagree, and when the
+    published document, the live router, and the headings on
+    those pages. It fails when any two disagree, and when the
     reference never mentions a parameter the document declares.
 - Regenerate the published document (next section).
   - **(Enforced by `openapi_contract_test`, which fails on a stale
@@ -329,14 +330,11 @@ SIPNAB_BLESS_OPENAPI=1 cargo test --features full --test openapi_contract_test
   - **(unenforced — nothing requires a new detector to have a
     test.)**
 
-Verified: a new [`src/security/`](https://github.com/NormB/sipnab/blob/main/src/security) module held an uncapped `HashMap<IpAddr, u64>`.
-`mod.rs` exported it.
-It left `resource_bounds_test` at 3/3 and `security_test` at 38/38.
 Both steps above are real obligations with no gate behind them.
 That is exactly why this page writes them down.
 
 - If it can *transmit* anything, it must be opt-in.
-  - It must respect the HEP-origin restriction (SN-01).
+  - It must respect the HEP-origin restriction.
   - HEP-sourced packets are ineligible for active response without `--hep-allow-kill`.
 
 ## Add an output format

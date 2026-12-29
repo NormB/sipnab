@@ -586,7 +586,7 @@ fn status_names_the_saved_stream() -> Result<(), TestError> {
     let mut app = call_app(&[a, b])?;
     select_in_list(&mut app, &key_of(&b))?;
     let (msg, _) = save_file(&app)?;
-    // docs/examples.md "Export a WAV from the TUI" quotes this prefix.
+    // docs/recipes-audio.md "Export a WAV from the TUI" quotes this prefix.
     assert!(
         msg.starts_with(
             "Stream 0x0000B001 (198.51.100.200:50002 -> 198.51.100.11:40002): \

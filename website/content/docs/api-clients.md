@@ -51,7 +51,7 @@ client](@/docs/auth.md#trust-the-certificate-in-a-client).
 >
 > - the CLI `sipnab -N -I capture.pcap --json` mode.
 >   - It emits one JSON object per SIP message with `is_request`, `status_code`, `reason`, etc.
->   - Field reference: [Output Formats](@/docs/output-formats.md). See also [cookbook Recipe "Find every failed call, grouped by response code"](@/docs/cookbook.md#find-every-failed-call-grouped-by-response-code).
+>   - Field reference: [Output Formats](@/docs/output-formats.md). See also [cookbook Recipe "Find every failed call, grouped by response code"](@/docs/recipes-calls.md#find-every-failed-call-grouped-by-response-code).
 > - or the MCP `get_dialog` tool. It returns paginated `messages[]` (see [MCP](@/docs/mcp.md)).
 
 ### curl + jq one-liners

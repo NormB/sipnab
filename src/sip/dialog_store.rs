@@ -4862,9 +4862,9 @@ mod tests {
 
     /// `merge` must respect the store's capacity, in both disposal modes.
     ///
-    /// Each `--cores` worker enforces `--limit` on its own shard and the merge
-    /// target used to accept every survivor unconditionally, so `--cores N`
-    /// silently permitted up to N × the cap. The limit an operator sets to
+    /// Each `--cores` worker enforces `--limit` on its own shard, and the merge
+    /// target enforces it once more on what the shards hand over, so a run
+    /// with `--cores N` keeps to the same cap. The limit an operator sets to
     /// bound memory must not be multiplied by the core count.
     #[test]
     fn merge_enforces_capacity_in_both_disposal_modes() -> Result<(), TestError> {

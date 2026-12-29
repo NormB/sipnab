@@ -1200,12 +1200,12 @@ fn the_path_flags_are_read_from_the_cli_not_listed_by_hand() -> Result<(), TestE
 /// repository root, run through the same preparation the gate uses.
 #[test]
 fn a_documented_relative_output_lands_in_the_sandbox_not_the_repository() -> Result<(), TestError> {
-    let doc = std::fs::read_to_string(repo().join("docs/examples.md"))?;
+    let doc = std::fs::read_to_string(repo().join("docs/recipes-share.md"))?;
     let line = doc
         .lines()
         .map(str::trim)
         .find(|l| l.starts_with("sipnab ") && l.contains("--run-provenance-file runs.jsonl"))
-        .ok_or("docs/examples.md no longer carries the runs.jsonl example this pins")?;
+        .ok_or("docs/recipes-share.md no longer carries the runs.jsonl example this pins")?;
 
     let before = std::fs::metadata(repo().join("runs.jsonl"))
         .ok()
@@ -1779,7 +1779,7 @@ fn the_documented_commands_in_indented_fences_are_walked() -> Result<(), TestErr
             "--kill-scanner --recommend-block fail2ban",
         ),
         (
-            "examples.md",
+            "recipes-calls.md",
             "--call-report \"$CALL_ID\" --markdown > sbc.md",
         ),
     ] {

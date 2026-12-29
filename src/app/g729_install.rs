@@ -543,7 +543,7 @@ pub fn write_table_file(target: &Path, table: &[u8]) -> Result<(), String> {
 /// The command name the refusals and warnings of a root install give.
 const COMMAND: &str = "sipnab g729 install";
 
-/// Who downloads and unpacks the package (G729-INSTALL-DOWNLOADS-AS-ROOT).
+/// Who downloads and unpacks the package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fetcher<'a> {
     /// This process, as it is: not root, so it has nothing to shed.
@@ -1302,7 +1302,7 @@ mod tests {
         Ok(())
     }
 
-    /// URL-CREDS-IN-LOGS: a package URL carrying credentials is refused
+    /// A package URL carrying credentials is refused
     /// before any connection, and the refusal must not print them.
     #[test]
     fn t_negative_a_package_url_refusal_never_quotes_the_password() -> Result<(), TestError> {
@@ -1337,7 +1337,7 @@ mod tests {
     }
 
     /// An install started as root downloads and unpacks the package as
-    /// another user (G729-INSTALL-DOWNLOADS-AS-ROOT).
+    /// another user.
     ///
     /// These run as the test's own user, never as root: whether the process
     /// is root is a field of [`InstallEnv`], so the decision and every

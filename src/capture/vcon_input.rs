@@ -796,7 +796,7 @@ mod reader {
     /// the opener panic.
     ///
     /// A panic while opening or rebuilding the container refuses this file
-    /// instead of ending the process (PANIC-ABORT-HOSTILE-INPUT).
+    /// instead of ending the process.
     pub(super) fn rebuild_bytes_with(
         bytes: &[u8],
         source: &str,
@@ -1723,7 +1723,7 @@ mod reader {
                 .ok_or("a URL with credentials is refused")?)
         }
 
-        /// URL-CREDS-IN-LOGS: an `x5u` URL is read from the vCon, so a
+        /// An `x5u` URL is read from the vCon, so a
         /// password in it is the container author's to put there. The fetch
         /// refuses it, and the refusal must not print it.
         #[test]
@@ -1761,7 +1761,7 @@ mod tests {
 
     type TestError = Box<dyn std::error::Error>;
 
-    /// PANIC-ABORT-HOSTILE-INPUT: a container whose opener panics is refused
+    /// A container whose opener panics is refused
     /// as unreadable, with a skipped row naming the file, and the process
     /// goes on. The panic comes from the opener handed in, because no real
     /// container is known to make it panic.

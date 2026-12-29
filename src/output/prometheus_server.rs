@@ -30,7 +30,7 @@ use crate::timed_io::Socket;
 /// Default number of metrics connections handled concurrently. Beyond this,
 /// new connections are answered `503` and closed immediately, so a burst of
 /// slow clients cannot exhaust threads and make monitoring unavailable
-/// (SN-02, CWE-770). Prometheus scrapes are infrequent and cheap, so a small
+/// (CWE-770). Prometheus scrapes are infrequent and cheap, so a small
 /// ceiling is ample for legitimate use.
 ///
 /// Ample is not the same as universal, which is why this is now a default
@@ -150,7 +150,7 @@ const SURFACE: &str = "metrics TLS";
 /// # Errors
 ///
 /// Fails when the bind is non-loopback with no `basic_auth` configured
-/// (fail-closed policy, SN-02), or with neither `tls` nor
+/// (fail-closed policy), or with neither `tls` nor
 /// `access.plain_http` allowing it, when the TCP listener cannot be bound,
 /// or when the server thread cannot be spawned.
 ///
@@ -176,7 +176,7 @@ pub fn start_metrics_server(
         plain_http,
     } = access;
     // Fail closed on a non-loopback bind without authentication, matching
-    // the REST API and MCP HTTP transports (SN-02). An unauthenticated
+    // the REST API and MCP HTTP transports. An unauthenticated
     // metrics endpoint on a routable address publishes dialog/message/
     // stream counts and security-event counters to anyone who can reach it.
     if !bind_addr.ip().is_loopback() && basic_auth.is_none() {
@@ -365,8 +365,8 @@ fn host_allowlist(bind: SocketAddr, extra_allowed_hosts: &[String]) -> Arc<HostA
 
 /// How long a client has for its TLS handshake and its request head
 /// together: three round trips, for which five seconds is generous. All the
-/// reads end by it. A limit on each read alone let a client that sent one
-/// byte every few seconds hold its slot for days.
+/// reads end by it. It is one limit for all of them and not one for each
+/// read, so a slow client gives its slot back in time.
 const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How long a client has to take its whole answer. A scrape is some hundred
@@ -375,10 +375,10 @@ const REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The most bytes of a request head, request line and header lines
-/// together, the endpoint reads. A scrape sends a few hundred. Without a
-/// bound, one connection that never ended a header line grew the line in
-/// memory for as long as it kept sending: 2 GB in under five seconds, before
-/// the `Host` and credential checks.
+/// together, the endpoint reads. A scrape sends a few hundred. The head is
+/// read before the `Host` and credential checks, so its size has a bound
+/// of its own. A longer head gets `431`, and the answer
+/// has no metrics in it.
 const MAX_REQUEST_HEAD_BYTES: u64 = 16 * 1024;
 
 /// A connection the handler reads a request from and writes a response to:
@@ -1450,7 +1450,7 @@ mod tests {
 
     /// The connection gate caps concurrent handlers: acquisitions beyond the
     /// limit are refused (returning `None`) so a burst of slow clients cannot
-    /// exhaust threads, and a slot frees when its permit is dropped (SN-02).
+    /// exhaust threads, and a slot frees when its permit is dropped.
     #[test]
     fn conn_gate_caps_and_releases() -> Result<(), TestError> {
         let gate = ConnGate::new(2);
@@ -1467,7 +1467,7 @@ mod tests {
 
     /// The standalone metrics server must fail closed on a non-loopback
     /// bind when no Basic-auth credential is configured, matching the
-    /// REST API and MCP HTTP transports (SN-02). Otherwise operational
+    /// REST API and MCP HTTP transports. Otherwise operational
     /// telemetry is published to the network unauthenticated.
     #[test]
     fn refuses_non_loopback_bind_without_auth() -> Result<(), TestError> {

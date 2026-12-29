@@ -2817,7 +2817,7 @@ pub struct SecurityArgs {
     /// the HEP listener, and admit HEP-carried detections to the `--fail2ban`
     /// jail log. OFF by default: a HEP sender asserts the inner src/dst
     /// addresses, so absent `--hep-auth` an attacker could aim the kill
-    /// response at a victim of their choosing (SN-01), or have the jail ban
+    /// response at a victim of their choosing, or have the jail ban
     /// an address of their choosing. Only enable when HEP input is
     /// authenticated and trusted.
     #[arg(help_heading = "Security", long = "hep-allow-kill")]
@@ -3803,7 +3803,7 @@ pub struct ListenerArgs {
     /// (default 16). Config: `[limits] metrics_max_conn`.
     ///
     /// The gate exists so a burst of slow clients cannot exhaust threads and
-    /// take monitoring down (SN-02). Sixteen suits one Prometheus; an HA pair,
+    /// take monitoring down. Sixteen suits one Prometheus; an HA pair,
     /// a federating parent, a `remote_write` shard, an alertmanager sidecar and
     /// one engineer's `curl` reach it without anything unusual happening — and
     /// a refused scrape leaves a hole in the series that reads as a capture
@@ -7174,9 +7174,9 @@ impl Cli {
     /// captures, audio and evidence packages.
     ///
     /// Every one of them obeys the persistence gate, which reads its ceiling
-    /// from here. While this named the vCon writers alone, a run with only
-    /// `-O` reported `authorized: false` over REST while its pcap grew, and
-    /// closing the gate stopped containers and nothing else.
+    /// from here. The list names the writer of `-O` as well as the vCon
+    /// writers, so `authorized` over REST tells what the run does, and
+    /// closing the gate stops all of them.
     ///
     /// THE rule for "this run writes content". The REST gate's ceiling is read
     /// off it, and so is the `--redact` refusal, so the two cannot disagree
@@ -8474,8 +8474,8 @@ impl Cli {
     ///
     /// Returns the number itself rather than an `Option`, because the worker
     /// reads `None` as "apply your own default" and a resolver that can return
-    /// `None` is a resolver a caller can silently bypass — which is exactly
-    /// how this cap came to be unreachable in the first place.
+    /// `None` is a resolver a caller can silently bypass. With a number
+    /// the cap the operator set always reaches the worker.
     #[must_use]
     pub fn kill_rate_limit(&self, config: &crate::config::Config) -> u32 {
         self.security_args
@@ -10401,9 +10401,9 @@ pub fn resolve_named_secret(
         return Ok(Some(trimmed.to_string()));
     }
 
-    // The inline value gets the same treatment, and for the same reason. It
-    // used to pass through untouched, which made an empty one worse than no
-    // secret at all: `Some("")` satisfies the SN-01 bind policy, so a
+    // The inline value gets the same treatment, and for the same reason. An
+    // empty one must not pass through, because it would be worse than no
+    // secret at all: `Some("")` satisfies the bind policy, so a
     // non-loopback listener is permitted on the strength of "authentication is
     // configured" -- and then the constant-time comparison finds an empty
     // expected value equal to an empty presented one, so any peer sending an
@@ -12758,8 +12758,8 @@ mod tests {
 
     /// An empty inline secret is refused, exactly as an empty file is.
     ///
-    /// `--hep-auth ""` used to resolve to `Some("")`, and that is worse than
-    /// no secret at all. It satisfies the SN-01 bind policy, so a non-loopback
+    /// `--hep-auth ""` must not resolve to `Some("")`: that is worse than
+    /// no secret at all. It satisfies the bind policy, so a non-loopback
     /// listener is permitted on the strength of "authentication is
     /// configured" — and then `hep_auth_ok` compares the empty expected value
     /// against an empty presented one and returns true, so any peer that sends
@@ -12926,7 +12926,7 @@ mod tests {
         let cli = Cli::parse_from_args(["sipnab", "-L", "127.0.0.1:9060"]);
         assert!(
             !cli.security_args.hep_allow_kill,
-            "HEP-origin scanner-kill must be opt-in (SN-01)"
+            "HEP-origin scanner-kill must be opt-in"
         );
         assert_eq!(
             cli.hep_args.hep_rate_limit_per_peer,

@@ -185,7 +185,10 @@ fn prose_metric_counts_match_the_exposition() -> Result<(), TestError> {
         release_logic::unreleased_section(include_str!("../CHANGELOG.md")).unwrap_or_default();
     let surfaces: [(&str, &str); 6] = [
         ("CHANGELOG.md [Unreleased]", &unreleased),
-        ("docs/rest-api.md", include_str!("../docs/rest-api.md")),
+        (
+            "docs/api-routes-server.md",
+            include_str!("../docs/api-routes-server.md"),
+        ),
         // `runtime_stats` states the count; it is in the `server` bundle.
         (
             "docs/mcp-tools-server.md",

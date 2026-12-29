@@ -9,7 +9,7 @@
 //! environment, then the variables [`HookEnv`] kept from sipnab's own, then
 //! the `SIPNAB_*` variables of the event. sipnab's own environment can hold
 //! secrets (`SIPNAB_API_KEY`, `SIPNAB_MCP_TOKEN`, `SIPNAB_ARCHIVE_PASSWORD`,
-//! a cloud credential), and a hook used to inherit every one of them.
+//! a cloud credential), and a hook gets none of them unless named.
 //!
 //! A hook reads nothing from standard input, which can hold a capture, a key
 //! or an MCP client's requests. Where sipnab answers an MCP client on standard

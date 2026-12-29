@@ -35,7 +35,7 @@ installed with `apt` on Debian 13 with systemd 257, in a lab run of
 - **Nothing to change on any other system** for a capture of the host's own
   interfaces. A HEP listener needs one change on the other system, the SIP
   server: point its HEP tracing at the listener. See [Wire HEP from your SIP stack to a central
-  sipnab](@/docs/cookbook.md#wire-hep-from-your-sip-stack-to-a-central-sipnab).
+  sipnab](@/docs/recipes-collect.md#wire-hep-from-your-sip-stack-to-a-central-sipnab).
 - **A firewall rule** for any port you bind to a routable address. A unit that
   binds only `127.0.0.1` needs none.
 
@@ -459,11 +459,11 @@ INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00002.pcap' (seq
   first packet, because sipnab makes the first file only then.
 - A captured packet is in the open file within about a tenth of a second.
   `--packet-buffered` writes each one as it arrives.
-- [Record in a script](@/docs/cookbook.md#record-in-a-script) shows how to rotate
+- [Record in a script](@/docs/recipes-capture.md#record-in-a-script) shows how to rotate
   between the steps of a test.
 - To rotate by size or time instead, use `--split filesize:N` or
   `--split duration:N`, and `--split-keep N` to delete the oldest files. See
-  [Run a capture that stops on its own](@/docs/cookbook.md#run-a-capture-that-stops-on-its-own).
+  [Run a capture that stops on its own](@/docs/recipes-capture.md#run-a-capture-that-stops-on-its-own).
 
 ## Keep crash reports
 
@@ -513,7 +513,7 @@ To check this on your own unit, add `--panic-selftest` to a drop-in's
 `ExecStart=` and set `Restart=no` in it, restart, read the journal, and then
 remove the drop-in. `--help` does not list `--panic-selftest`: it panics as
 soon as sipnab starts. [Send us a crash
-report](@/docs/troubleshooting.md#send-us-a-crash-report) says what the report holds
+report](@/docs/troubleshoot-sipnab.md#send-us-a-crash-report) says what the report holds
 and where to send it.
 
 ### How many crash reports sipnab keeps
@@ -859,9 +859,9 @@ The standalone metrics server has no `/health` route: it answers `404` there.
 Use `/metrics` as its check.
 
 A capture that runs but sees nothing is not a failed service. See [A live
-capture that sees nothing](@/docs/troubleshooting.md#a-live-capture-that-sees-nothing)
+capture that sees nothing](@/docs/troubleshoot-sipnab.md#a-live-capture-that-sees-nothing)
 and [A HEP collector that receives
-nothing](@/docs/troubleshooting.md#a-hep-collector-that-receives-nothing).
+nothing](@/docs/troubleshoot-sipnab.md#a-hep-collector-that-receives-nothing).
 
 ## Related
 
@@ -869,6 +869,6 @@ nothing](@/docs/troubleshooting.md#a-hep-collector-that-receives-nothing).
 - [Bearer-token authentication](@/docs/auth.md#use-a-token): tokens for the REST API and MCP.
 - [Connect an AI agent to sipnab](@/docs/mcp-deploy.md): an MCP server as a service.
 - [Run a live capture without giving sipnab
-  root](@/docs/cookbook.md#run-a-live-capture-without-giving-sipnab-root).
+  root](@/docs/recipes-capture.md#run-a-live-capture-without-giving-sipnab-root).
 - [Config reference](@/docs/config.md): `[crash]`, `[privilege]` and every
   other key.

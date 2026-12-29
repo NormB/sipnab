@@ -74,8 +74,8 @@ pub enum G729Command {
         /// table file runs as root.
         #[arg(long, value_name = "USER")]
         user: Option<String>,
-        /// Started as root, download and unpack the package as root, as
-        /// before 0.5.261; one warning line says so.
+        /// Started as root, download and unpack the package as root.
+        /// One warning line says so.
         #[arg(long = "no-priv-drop")]
         no_priv_drop: bool,
     },

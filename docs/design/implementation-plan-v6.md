@@ -160,13 +160,13 @@ sipnab captures network traffic, decrypts TLS/SRTP, injects packets (scanner kil
 
 **T3 — Privilege escalation.** sipnab runs as root (or CAP_NET_RAW) for capture. Privilege drop after device open (D15). Scanner kill requires privileged capture fd — isolated in a child process (D16). API and metrics run unprivileged.
 
-> **Correction (2026-08-03), because this is a security claim rather than a
-> planning note:** the child process in D16 was never built. Scanner kill holds
-> its raw socket in a **thread** of the main process, so the capture fd and the
-> parsing pipeline share one address space. D15's privilege drop is real and
-> does happen; the process-boundary half of this mitigation does not exist. See
-> the D16 annotation. Applies equally to **T6** below, whose rate limit is real
-> but is enforced in that thread, not in a separate process.
+> **What is built.** D15's privilege drop is in the program. Scanner kill runs
+> in a worker process of its own, which holds the raw socket and enforces the
+> rate limit that **T6** below names. It is this binary started again with the
+> descriptors it needs, and not the `fork` that D16 planned. The REST API is a
+> thread of the main process. For the design as it was planned and for the
+> decision about it, see the annotation at D16 and
+> [the page on process isolation](process-isolation-and-hot-path-cost.md).
 
 **T4 — Information disclosure.** Key material leakage (addressed by D11). API exposes dialog content which may contain PII (phone numbers, caller names, SIP credentials in malformed traffic). Prometheus metrics reveal traffic patterns. Mitigation: API key auth, localhost-default bind for all listeners, key material never crosses IPC boundaries, no key material in logs/metrics/API responses.
 
@@ -657,10 +657,10 @@ The drop-to user is configurable via `--user <name>` (default: `sipnab` if it ex
 > by a seccomp allowlist after the privilege drop (`G5`), which is cheaper and
 > covers libpcap, the C code that touches every untrusted byte first.
 >
-> One consequence has already been fixed elsewhere: `architecture.md` had
-> repeated this section's claim that active responses "run in an isolated
-> child", which was a factual error in a *security* claim rather than a
-> planning artifact. Corrected on the branch (PI1).
+> Since this note was written, scanner-kill has become a worker process: this
+> binary started again, with the descriptors it needs and nothing else. R3 of
+> [the page on process isolation](process-isolation-and-hot-path-cost.md)
+> describes it. The REST API stays a thread.
 
 Scanner kill (packet injection) and the REST API (network-facing service) run in isolated child processes, not in the main packet processing loop. This limits blast radius: a vulnerability in the API handler or an exploit via crafted scanner-kill responses cannot compromise the capture/parse pipeline.
 

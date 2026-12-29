@@ -6,7 +6,7 @@
 #
 #   scripts/smoke-clients.sh [path/to/sipnab]
 #
-# docs/rest-api.md, docs/prometheus-metrics.md and docs/mcp-deploy.md show
+# The docs/api-routes-*.md pages, docs/prometheus-metrics.md and docs/mcp-deploy.md show
 # regions of the programs under clients/ (tests/client_snippets_test.rs holds
 # each fence to its region). Compiling a program proves it is a program. This
 # proves it does what the page says: each one runs against a sipnab replaying

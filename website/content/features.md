@@ -70,9 +70,10 @@ Terms used on this page:
 - **IP fragment and TCP segment reassembly**, on by default. `--no-reassembly` turns it off. [Look up a command-line flag](/docs/cli/#capture)
 - **Write the capture to a file.**
   - `-O <file>` writes pcap. `--pcapng` writes pcapng.
+  - The file holds every packet, also with `--filter` or `--problems`. A capture filter (BPF) narrows it. [Save only some of the packets](/docs/output-formats/#save-only-some-of-the-packets)
   - `--split filesize:N` rotates files. `--split-keep N` keeps only the newest N.
   - `-n`, `--duration` and `--autostop` end the run.
-  - [Look up a command-line flag](/docs/cli/#bound-split-and-multi-interface-captures)
+  - [Look up a command-line flag](/docs/cli-examples/#bound-split-and-multi-interface-captures)
 - **Capture sizing.**
   - `-B` sets the kernel capture buffer.
   - `--capture-profile signaling` keeps every SIP header while dropping most of each RTP payload.
@@ -258,7 +259,8 @@ Terms used on this page:
   - `--yang-analyze` writes the `--analyze` result encoded per [RFC 7951](https://www.rfc-editor.org/rfc/rfc7951.html).
   - It validates against the `sipnab-diagnosis` YANG module.
   - [Choose an output format](/docs/output-formats/#yang-export-yang-analyze)
-- **Save from the terminal UI in several formats.** PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, Mermaid/HTML, Markdown, WAV, SIPp XML and RTP JSON. Use the save dialog (`F2`). [Look up a key binding](/docs/keybindings/)
+- **Save from the terminal UI in several formats.** PCAP, PCAP-NG, PCAP+RTP (with the audio), TXT, JSON, NDJSON, CSV, Mermaid/HTML, Markdown, WAV, SIPp XML and RTP JSON. Use the save dialog (`F2`). [Look up a key binding](/docs/keybindings/)
+- **Save only the calls you choose.** `--save-calls` writes the packets of the calls that a filter chose, signaling and audio, and no other packet. [Export one customer's calls](/docs/recipes-share/#export-one-customer-s-calls-as-a-smaller-capture)
 - **Mermaid sequence diagrams.** In a call's ladder, `E` copies the call as a Mermaid diagram. [Look up a key binding](/docs/keybindings/)
 - **Group output.** `--group-by` groups messages by `call-id`, `from`, `to`, `method`, `src` or `dst`. [Look up a command-line flag](/docs/cli/#output)
 - **vCon export.**

@@ -18,9 +18,9 @@
 //!   `EPERM`), the path is opened with `O_NOFOLLOW` and checked after the
 //!   open: it must still be its own canonical form and name the file the
 //!   descriptor holds (same device and inode). A read that fails the check
-//!   is refused. A file created that fails it has already been created
-//!   wherever the swapped link led, so on those systems a narrow window
-//!   remains for writes.
+//!   is refused, and a write that fails the check is an error. Give sipnab
+//!   an output directory that only its own user can write, on every system
+//!   and on these above all.
 
 use std::path::Path;
 

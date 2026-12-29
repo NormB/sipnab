@@ -139,7 +139,7 @@ sipnab -I tls-capture.pcap --keylog /tmp/sip-keys.log
 ```
 
 The full recipes are cookbook recipes "Live decryption (UA produces keys, sipnab follows)" to "Decrypt without writing the keys to disk", under
-[recipe "Decrypt SIP over TLS with a key log file"](examples.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile).
+[recipe "Decrypt SIP over TLS with a key log file"](recipes-tls.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile).
 They include:
 
 - exporting a decrypted pcap for Wireshark,
@@ -292,8 +292,8 @@ either way:
 - Bounce the connection, or the far end, while capturing.
 - So the capture catches the stream from its handshake and its first record.
 
-Cookbook [recipe "Decrypt traffic from a daemon you cannot restart"](examples.md#decrypt-traffic-from-a-daemon-you-cannot-restart) has the full
-sequence. [Recipe "Decrypt without writing the keys to disk"](examples.md#decrypt-without-writing-the-keys-to-disk) shows
+Cookbook [recipe "Decrypt traffic from a daemon you cannot restart"](recipes-tls.md#decrypt-traffic-from-a-daemon-you-cannot-restart) has the full
+sequence. [Recipe "Decrypt without writing the keys to disk"](recipes-tls.md#decrypt-without-writing-the-keys-to-disk) shows
 feeding keys through a pipe, so they never reach disk.
 
 ## The old RSA case
@@ -337,7 +337,7 @@ SRTP keys arrive two ways, and sipnab reads both:
 - **DTLS-SRTP** — a DTLS handshake carries the keys.
   - Point `--dtls-keylog` at an NSS-format key log.
   - sipnab runs the [RFC 5764](https://www.rfc-editor.org/rfc/rfc5764.html) exporter over it to reach the SRTP keys.
-  - See cookbook [recipe "Decrypt SRTP from a DTLS keylog"](examples.md#decrypt-srtp-from-a-dtls-keylog).
+  - See cookbook [recipe "Decrypt SRTP from a DTLS keylog"](recipes-tls.md#decrypt-srtp-from-a-dtls-keylog).
 
 `--dtls-keylog` is a separate flag from `--keylog`. The two name different
 handshakes. If you already hold SRTP master keys rather than a handshake,
@@ -465,10 +465,9 @@ sipnab: decrypted export: 7 SIP from TLS, 0 SIP from WSS, 0 RTP from SRTP; 0 TLS
 
 An `encrypted+dsb` run logs `Wrote DSB (992 bytes of key material)` instead.
 Treat a `decrypted` or `encrypted+dsb` file like the call itself.
-From 0.5.304, sipnab creates an `encrypted+dsb` file with mode `0600`, readable
-by its owner only. Up to 0.5.303 the file gets the mode your `umask` gives, so
-run `chmod 600` on it.
-[Export encrypted packets for Wireshark](examples.md#export-encrypted-packets-for-wireshark)
+sipnab creates an `encrypted+dsb` file with mode `0600`, readable by its owner
+only. Run `chmod 600` on one you made with an older release.
+[Export encrypted packets for Wireshark](recipes-tls.md#export-encrypted-packets-for-wireshark)
 has the three commands side by side.
 
 ## When the keys arrive after the call starts
@@ -648,7 +647,7 @@ probe run labels each dialog `uprobe:<process>/<pid>`.
 | Up to 0.5.303: advice to restart the connection, although the capture holds the whole handshake | The suite is ChaCha20-Poly1305 or CBC, or the run used `--tls-key` on a connection with the extended master secret. Those releases give the wrong advice. Look at the cipher suite in the ServerHello, for example in Wireshark. For the extended master secret, use a key log |
 | Keys load, sessions listed, nothing decrypts | The capture joined TLS 1.3 connections already running, past the record numbers sipnab searches. Restart the connection while capturing, or raise `--tls-lockon-window` |
 | Keys load, no sessions listed | TLS 1.2 without the handshake — the ServerHello never got captured, and the master secret alone cannot make record keys. Restart the connection while capturing |
-| TLS 1.2, right keys, still nothing | A CBC suite. sipnab does not check the MAC of such records, so it puts out none of their plaintext: a forged capture could inject SIP. Configure an AES-GCM suite |
+| TLS 1.2, right keys, still nothing | A CBC suite. sipnab puts out no plaintext of such records. Configure an AES-GCM suite |
 | Addresses show `0.0.0.0:0` | Expected on the tracefs backend; use [Plaintext and the peer address](#plaintext-and-the-peer-address) for peers |
 
 More in [Troubleshooting](troubleshooting.md) and the

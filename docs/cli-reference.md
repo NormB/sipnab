@@ -6,325 +6,94 @@
 > before you start: [Recording law by jurisdiction](recording-law.md).
 > It is not legal advice.
 
-> **Quick start:** `sipnab -I capture.pcap` to analyze a file, or `sudo sipnab` for live capture on the default interface. Add `-N` for non-interactive output.
+Look up what an option does, what value it takes and what it does without one.
+Type a word or an option in the field at the top of the web page, or use the table
+below.
 
-Complete flag reference for sipnab. This page groups flags by function.
+To read a capture file, run `sipnab -I capture.pcap`. To capture live, run
+`sudo sipnab`: on Linux it reads every network interface, on macOS and BSD one.
+Both open a full-screen view. Add `-N` to print text instead.
 
 ## Start here
 
-A first run needs only a handful of these flags:
-
-- [`-I`, `--input`](#capture) reads packets from a capture file, a directory of them, an archive of them, or a glob, instead of live capture. It reads stored vCon containers too.
-- [`-d`, `--device`](#capture) names the network interface to capture on.
-- [`-N`, `--no-tui`](#mode) turns on non-interactive mode, with no TUI. The batch and output flags require it.
-- [`--report`](#output) generates a summary report after capture completes. Requires `-N`.
-- [`--json`](#output) prints output as NDJSON, one JSON object per line. Requires `-N`.
-- [`--filter`](#matching) takes a Filter DSL expression or a diagnostic alias name, such as `codec-asym` or `late-media`, and a [named filter](filter-dsl.md#named-filters) as `@name`.
-
-The **Since** column names the first sipnab release whose command line accepted the flag, under its current name or one of its aliases. `Unreleased` means no published release has the flag yet. Check what your own binary accepts with `sipnab --help`.
-
-CLI flags always override config file values (see [config-reference.md](config-reference.md)).
-
-- Boolean flags default to `off` (false) unless otherwise noted.
-- For task-oriented recipes rather than a flag catalog, start with [examples.md](examples.md).
-
-## Common recipes
-
-A few flag combinations to get productive fast.
-
-- For the full task-oriented collection, see the [Cookbook](examples.md). It covers triage, filtering, recording, security and HEP.
-- For symptom-driven diagnostics, see [Troubleshooting](troubleshooting.md).
-- This page is otherwise a flag reference (grouped below).
-
-### Debug a failed call
-
-Start by listing every failed call in the pcap. The Call-IDs worth chasing come from this list.
-
-```bash
-sipnab -N -I capture.pcap --filter "state == 'Failed'"
-```
-
-With one of those Call-IDs in hand, print just that dialog's call flow.
-
-```bash
-sipnab -N -I capture.pcap --call-report "abc123@host"
-```
-
-- sipnab prints the report alone. Before 0.6.4 every message of the capture came first, unless the command had `--no-cli-print`.
-- A Call-ID that is not in the capture ends the run with status `1`. sipnab names up to three similar ones.
-
-When the finding belongs in a ticket, write the same report as Markdown to a file. Do not read it on the terminal.
-
-
-```bash
-sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print > report.md
-```
-
-### Monitor live SIP quality
-
-Watch live traffic for calls that are already degraded:
-
-- MOS below 3.0, or
-- audio flowing in only one direction.
-
-```bash
-sudo sipnab -N -d eth0 --filter "rtp.mos < 3.0 OR one_way == true"
-```
-
-Feed the same set of problem calls into a monitoring pipeline as NDJSON. Keep a copy on disk at the same time.
-
-```bash
-sudo sipnab -N -d eth0 --problems --json | tee /var/log/sipnab/problems.ndjson
-```
-
-Hand each quality drop to an external alerting script rather than reading it yourself.
-
-- `--exec-rate-limit` bounds the invocations per second.
-- So one bad trunk cannot fork a process per stream.
-
-```bash
-sudo sipnab -d eth0 --on-quality-exec "/usr/local/bin/pagerduty-alert.sh" \
-  --quality-threshold 3.0 --exec-rate-limit 5
-```
-
-### Measure post-dial delay across calls
-
-Find the calls whose setup took longer than three seconds. The output is NDJSON for whatever consumes it next.
-
-```bash
-sipnab -N -I capture.pcap --filter "pdd > 3.0" --json
-```
-
-The `--slow-setup` alias asks the same question against the run's own post-dial delay threshold.
-
-- The threshold is 11 seconds, unless `--pdd-threshold` or `[diagnosis] post_dial_delay_secs` moves it.
-- So a quick check needs no filter expression at all.
-
-```bash
-sipnab -N -I capture.pcap --slow-setup --report
-```
-
-### Security monitoring
-
-Detect SIP scanning and append it in fail2ban's format to the log its jail reads.
-
-- `--kill-scanner` is what detects.
-- `--fail2ban` only chooses the format, so leaving it out leaves the log empty.
-
-Every example below passes `-N`:
-
-- `-N` runs the detectors and writes `--fail2ban` lines. The fail2ban output
-  needs `-N`.
-- The interactive TUI (the default when you leave `-N` off) runs the same
-  detectors and shows their findings, but never sends a response to a
-  scanner.
-- `--cores N` refuses the detection flags with exit 2: the parallel reader
-  runs no detectors. sipnab refuses `--stir-shaken` with them. Drop `--cores` to detect.
-
-```bash
-sudo sipnab -N -d eth0 --kill-scanner --fail2ban >> /var/log/sipnab/scanners.log
-```
-
-Before that log reaches a jail, run the same detectors over a capture of an ordinary hour. Read the list of addresses they would ban.
-
-- On a carrier trunk it routinely names your own SBCs.
-- The reason: the enumeration signature and a busy hunt group look alike.
-
-```bash
-sipnab -N -I capture.pcap --kill-scanner --fail2ban \
-  | grep -oE 'src=[^ ]+' | sort | uniq -c | sort -rn
-```
-
-Audit a capture for digest credentials that went out where anyone could read them.
-
-```bash
-sipnab -N -I capture.pcap --digest-leak
-```
-
-Run the whole sweep at once: scanners, fraud heuristics, and registration floods. Alerts go to both syslog and structured JSON.
-
-```bash
-sudo sipnab -N -d eth0 --kill-scanner --fraud-detect --reg-flood \
-  --alert syslog --alert json --syslog
-```
-
-### Export for Wireshark analysis
-
-Print a display filter to paste into Wireshark after opening the capture.
-
-```bash
-sipnab -N -I capture.pcap --wireshark
-```
-
-Or print a `tshark` command that applies a display filter to the capture. Use this when the next step is a shell pipeline rather than the Wireshark GUI.
-
-```bash
-sipnab -N -I capture.pcap --tshark-filter 'sip.from.user == "1001"'
-```
-
-After the per-message lines it prints the command to run:
-
-```text
-tshark -r 'capture.pcap' -Y 'sip.from.user == "1001"' -V
-```
-
-### Export call audio as WAV
-
-Audio export is a TUI workflow. See [Keybindings](keybindings.md#rtp-streams).
-
-The law regulates capturing or recording calls: see
-[Laws on capturing and recording calls](recording-law.md). A run that uses
-the terminal UI on a capture that holds audio prints [the recording-law notice](#the-recording-law-notice).
-
-### Pipe through jq for custom analysis
-
-Count failures by response code. The dominant one is then obvious.
-
-```bash
-sipnab -N -I capture.pcap --filter "state == 'Failed'" --json \
-  | jq -r 'select(.is_request == false) | .status_code' \
-  | sort | uniq -c | sort -rn
-```
-
-List every distinct User-Agent the capture saw. This finds the odd endpoint out.
-
-```bash
-sipnab -N -I capture.pcap --json \
-  | jq -r '.ua // empty' | sort -u
-```
-
-### Bound, split, and multi-interface captures
-
-Stop after a fixed packet count and summarize the capture.
-
-```bash
-sipnab -N -d eth0 -n 1000 --report
-```
-
-Roll to a new pcapng every 50 MiB. Then a long capture does not become one file too large to open.
-
-```bash
-sipnab -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50
-```
-
-Keep only the newest four of those files. Then a long capture fits a fixed amount of disk.
-
-- `--split-keep` **deletes** the older files as rotation creates new ones.
-- It deletes only the files this run wrote.
-- It needs `--split`. Without it nothing rotates, and sipnab refuses the run with exit 2.
-
-```bash
-sipnab -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --split-keep 4
-```
-
-Stop the capture after 200 MiB of output in all. `--autostop filesize` counts every split file together, the files `--split-keep` deleted included, so this run writes four 50 MiB files and stops:
-
-```bash
-sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --autostop filesize:200
-```
-
-- Verify: the run ends by itself, and `ls -l /var/captures` shows `sip.pcapng` and `sip_00001.pcapng` to `sip_00003.pcapng`, about 200 MiB together.
-- Troubleshoot: before 0.5.264, `--autostop filesize` read only the size of the open file, which each rotation starts again, so with a `--split` smaller than the limit the run never stopped. Upgrade, or stop that run with `--duration` or Ctrl-C.
-- In the TUI (no `-N`), the limit stops the capture and closes `-O` the same way. The status line shows `Autostop: filesize limit reached (200 MiB)`, and the session stays open on the calls captured so far. Releases up to 0.5.285 ignored `--autostop` in the TUI and wrote on past the limit.
-- `--autostop duration:N` ends the run N seconds after it started, also when no packet arrives: sipnab checks the limit at least every 100 ms. Releases up to 0.5.285 checked it only when a packet arrived, so on an idle link the run went on past N until the next packet.
-
-Stop the capture while 2 GiB are still free under `/var/captures`. The run closes its files and exits `4`:
-
-```bash
-sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --min-free-disk 2G
-```
-
-Follow a capture with another program as it grows. `--packet-buffered` puts each packet in the file as it arrives:
-
-```bash
-sipnab -N -d eth0 -O /var/captures/sip.pcap --packet-buffered
-```
-
-Pipe the packets to another program as they arrive:
-
-```bash
-sipnab -N -d eth0 -O /dev/stdout --packet-buffered --no-cli-print | tcpdump -n -r -
-```
-
-Turn the free-disk check off, the 1 GiB warning included, for a run on a disk that always has less than 1 GiB free:
-
-```bash
-sipnab -N -d eth0 -O /var/captures/sip.pcapng --min-free-disk 0
-```
-
-**The drop user creates the output files.** Run as root, sipnab does this:
-
-- It opens the capture device.
-- It drops privileges to `nobody` (or the `--user` you name) before it creates the `-O` file.
-- It creates every `--split` file later still.
-- Right after the drop, before it reads the first packet, it checks that the drop user can create these:
-  - the `-O` file,
-  - `--export-vcon-dir`,
-  - `--vcon-out`,
-  - `--redact-map`.
-
-So a directory only root may write ends the run at startup with exit code `1`. One example is a directory made with a plain `sudo mkdir`:
-
-```text
-Failed to create output file '/var/captures/sip.pcapng': Permission denied (os error 13). sipnab dropped privileges to user 'nobody' before opening output; make the directory writable by that user (e.g. install -d -o nobody <dir>), pass --user <name> for a user that can write there, or --no-priv-drop.
-```
-
-There are three fixes:
-
-- Give the directory to the drop user with `sudo install -d -o nobody /var/captures`.
-- Pass `--user` naming an account that can already write it.
-- Keep root for the whole run with `--no-priv-drop`.
-
-> **`--split-keep` deletes capture files.** sipnab deletes nothing unless you
-> pass the flag. It deletes nothing at `--split-keep 0`. The reason: a capture
-> is very often the only copy of the evidence.
->
-> - sipnab deletes only the files the running process created and named.
-> - It never lists the directory. So a file left beside them stays where it is:
->   - a file from an earlier run, from another tool, or from you,
->   - however closely its name resembles a rotation.
->
-> A run that dies mid-capture leaves behind whatever it had not yet deleted.
->
-> - The next run starts its own list and never adopts those files.
-> - sipnab names each file it deletes in the log.
-> - It counts them in the closing summary.
-
-Capture across every interface at once. Timestamp each message relative to the one before it.
-
-- On Linux the `any` pseudo-device is what makes this every interface.
-- `--multi-device` is for naming a specific list, as below.
-
-```bash
-sipnab -d any --delta-time
-```
-
-Capture on two named interfaces instead, one libpcap handle each.
-
-```bash
-sipnab -d eth0,eth1 --multi-device --delta-time
-```
-
-> **Tip:** Every output flag (`--json`, `--report`, `--fail2ban`, etc.) needs `-N`, unless `--call-report` or `--export-vcon` is also given. Think of `-N` as "non-interactive mode". It disables the TUI and writes to stdout instead.
-
----
+Find an option by what you want to do. Each link leads to the row or the section
+that describes it.
+
+| I want to | Option |
+|---|---|
+| Read a capture file, a directory or an archive | [`-I, --input`](#capture) |
+| Capture live from a network interface | [`-d, --device`](#capture) |
+| Capture without root | [`--setup-caps`](#privilege) |
+| Print text, and not open the full-screen view | [`-N, --no-tui`](#mode) |
+| Leave out progress messages | [`-q, --quiet`](#mode) |
+| Leave out the SIP messages, and print only the report | [`--no-cli-print`](#output) |
+| List all calls, one line for each | [`--report`](#output) |
+| See why one call failed | [`--call-report`](#output) |
+| See only failed calls and calls with bad audio | [`--problems`](#diagnostic-aliases) |
+| See only calls with audio in one direction | [`--one-way`](#diagnostic-aliases) |
+| See only calls that were slow to ring | [`--slow-setup`](#diagnostic-aliases) |
+| Choose calls by user, code, time or quality | [`--filter`](#matching) |
+| Search for a text in the SIP messages | [`-e, --match`](#matching) |
+| Leave out OPTIONS and REGISTER | [`-c, --calls-only`](#mode) |
+| See only calls between two times | [`--since`](#matching) |
+| Get a summary of what is wrong in a capture | [`--analyze`](#output) |
+| Check SIP against the standards | [`--lint`](#output) |
+| Save packets to a file | [`-O, --output`](#capture) |
+| Save only the calls you choose, with their audio | [`--save-calls`](#capture) |
+| Save packets for Wireshark, with comments and names | [`--pcapng`](#capture) |
+| Start a new file when one is full | [`--split`](#capture) |
+| Keep only the newest files | [`--split-keep`](#capture) |
+| Stop after a number of packets | [`-n, --count`](#capture) |
+| Stop after some seconds, minutes or hours | [`--duration`](#capture) |
+| Print JSON, one line for each message | [`--json`](#output) |
+| Print JSON, one line for each call | [`--json-dialogs`](#output) |
+| Export a call as a vCon | [`--export-vcon`](#output) |
+| Export each finished call as a vCon | [`--export-vcon-when`](#output) |
+| Send vCons to a server | [`--vcon-forward`](#vcon-forwarder) |
+| Remove names and phone numbers from a vCon | [`--redact`](#output) |
+| Decrypt SIP over TLS with a key log | [`--keylog`](#tls--decryption) |
+| Read SIP over TLS on this server without a key | [`--uprobe-tls`](#tls--decryption) |
+| Use other SIP ports than 5060 and 5061 | [`--portrange`](#capture) |
+| Receive copies of calls from a SIP server (HEP) | [`-L, --hep-listen`](#network-listeners) |
+| Send copies of calls to Homer (HEP) | [`-H, --hep-send`](#network-listeners) |
+| Start the REST API | [`--api`](#network-listeners) |
+| Offer numbers to Prometheus | [`--metrics`](#network-listeners) |
+| Answer an AI tool (MCP) | [`--mcp`](#mcp-server) |
+| Write lines for fail2ban | [`--fail2ban`](#output) |
+| Run a command when a call changes | [`--on-dialog-exec`](#event-execution) |
+| Use a configuration file | [`--config`](#config) |
+
+Options that print text need `-N`. To try some of them with a sample, see
+[What do you want to do?](tasks.md). For commands to copy, see
+[Command-line examples](cli-examples.md).
+
+How to read the tables:
+
+- **Default** is what sipnab does without the option. A dash means that there is no
+  default, and `off` that the option does nothing until you give it.
+- **Since** is the first release that takes the option, under this name or an
+  earlier one. `Unreleased` means that no release has it yet. `sipnab --help` shows
+  what your own version takes.
+- **Config** in a description names the key for the
+  [configuration file](config-reference.md). An option on the command line always
+  wins over the file.
 
 ## Capture
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `-d`, `--device` | `<IFACE>` | platform default | 0.3.0 | Network interface to capture on. With no `-d`, no `-I` file and no `-L` HEP listener, sipnab picks a default that differs by platform — see the note below. Config: `[capture] device` |
-| `-I`, `--input` | `<FILE\|DIR\|GLOB>` | -- | 0.3.0 | Read packets from a capture file, a directory of them, an archive of them, or a glob, instead of live capture. **Repeatable.** sipnab reads the files in capture order, never in filename order — see the note below. A `.tar`, `.tgz` or `.tar.gz` reads like a directory: see [Archives read like directories](#archives-read-like-directories). A stored vCon container (`*.vcon.json`, or any file whose first character other than whitespace is `{`) reads as the SIP messages it stores, marked `origin=vcon`, with no media. sipnab reports a schema finding and reads the container anyway, and skips one with no SIP it can read, naming the reason: see [Analyze a stored vCon](vcon.md#analyze-a-stored-vcon) |
+| `-I`, `--input` | `<FILE\|DIR\|GLOB>` | -- | 0.3.0 | Read packets from a capture file, a directory of them, an archive of them, or a glob, instead of live capture. **Repeatable.** sipnab reads the files in capture order, never in filename order — see the note below. A `.tar`, `.tgz` or `.tar.gz` reads like a directory: see [Archives read like directories](#archives-read-like-directories). A stored vCon container (`*.vcon.json`, or any file whose first character other than whitespace is `{`) reads as the SIP messages it stores, marked `origin=vcon`, with no media. sipnab reports a schema finding and reads the container anyway, and skips one with no SIP it can read, naming the reason: see [Analyze a stored vCon](vcon-analyze.md#analyze-a-stored-vcon) |
 | `--recursive` | -- | off | 0.5.70 | Descend into subdirectories when `-I` names a directory |
 | `--input-name` | `<GLOB>` | -- | 0.5.70 | Read only files whose *name* matches this pattern when `-I` names a directory or an archive. Applies at every depth under `--recursive`, and to an archive's members at every depth |
-| `--vcon-key` | `<FILE>` | -- | 0.5.219 | Decrypt an encrypted vCon container (draft-ietf-vcon-vcon-core-05 section 6.3) with the RSA private key in this PEM file, then verify the signed form inside. Applies to every vCon reader: `-I`, the MCP `analyze_vcon` and `validate_vcon` tools, and `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`. The file must be readable by its owner only. Without it sipnab refuses an encrypted container and names this flag. A signed container needs no key: sipnab verifies its signature. sipnab reads a gzip format container (section 6.2) with or without it. See [A signed, encrypted or compressed container](vcon.md#a-signed-encrypted-or-compressed-container). Config: `[vcon_input] key` |
+| `--vcon-key` | `<FILE>` | -- | 0.5.219 | Decrypt an encrypted vCon container (draft-ietf-vcon-vcon-core-05 section 6.3) with the RSA private key in this PEM file, then verify the signed form inside. Applies to every vCon reader: `-I`, the MCP `analyze_vcon` and `validate_vcon` tools, and `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`. The file must be readable by its owner only. Without it sipnab refuses an encrypted container and names this flag. A signed container needs no key: sipnab verifies its signature. sipnab reads a gzip format container (section 6.2) with or without it. See [A signed, encrypted or compressed container](vcon-analyze.md#a-signed-encrypted-or-compressed-container). Config: `[vcon_input] key` |
 | `--vcon-signer-ca` | `<FILE\|system>` | -- | 0.5.219 | Read a signed or encrypted vCon container only when its signing certificate chains, through the intermediates in its `x5c`, to a CA certificate in this PEM file, with every certificate in the chain within its validity period. `system` uses the host's CA bundle; write `./system` for a file of that name. While this flag is in force, sipnab refuses an unsigned container: it has no signer to check. Config: `[vcon_input] signer_ca` |
 | `--vcon-signer-sha256` | `<HEX>` | -- | 0.5.219 | Read a signed or encrypted vCon container only when its signing certificate has this SHA-256 fingerprint: 64 hex digits, plain or in colon-separated pairs, either case, as `openssl x509 -noout -fingerprint -sha256` prints it. While this flag is in force, sipnab refuses an unsigned container. Config: `[vcon_input] signer_sha256` |
-| `--signature-algorithms` | `<ALGS>` | every one | 0.6.0 | From 0.6.0 on: the signature algorithms that count, as a comma-separated list, for the vCons sipnab reads and signs and the SCITT statements it signs: `RS256`, `ES256`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. The ML-DSA ones are post-quantum (FIPS 204). sipnab refuses a signed vCon whose signature uses another one, and a signing key of another one. See [Which signature algorithms count](vcon.md#which-signature-algorithms-count). Config: `[signatures] algorithms` |
+| `--signature-algorithms` | `<ALGS>` | every one | 0.6.0 | From 0.6.0 on: the signature algorithms that count, as a comma-separated list, for the vCons sipnab reads and signs and the SCITT statements it signs: `RS256`, `ES256`, `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`. The ML-DSA ones are post-quantum (FIPS 204). sipnab refuses a signed vCon whose signature uses another one, and a signing key of another one. See [Which signature algorithms count](vcon-sign-encrypt.md#which-signature-algorithms-count). Config: `[signatures] algorithms` |
 | `--vcon-x5u-ca` | `<FILE\|system>` | -- | 0.5.219 | Fetch the certificate chain of a signed vCon container that names it only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over HTTPS, trusting the server only when it chains to a CA certificate in this PEM file; `system` uses the host's CA bundle. sipnab reads at most 256 KiB of the answer, waits at most 10 seconds, fetches each URL once per run, and refuses an `x5u` that is not `https://`. Without this flag sipnab fetches nothing, and refuses such a container naming this flag. sipnab verifies a signature that carries `x5c` with it, and does not fetch its `x5u`. Config: `[vcon_input] x5u_ca` |
-| `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter` chooses what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Beside a choice of calls sipnab says so on stderr, and [`--save-calls`](examples.md#export-one-customers-calls-as-a-smaller-capture) writes the chosen calls alone. Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [the note above](#bound-split-and-multi-interface-captures) |
+| `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter`, `--problems` and the other options that choose calls set what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Beside a choice of calls sipnab says so on stderr, and [`--save-calls`](recipes-share.md#export-one-customers-calls-as-a-smaller-capture) writes the chosen calls alone. See [Save only some of the packets](output-formats.md#save-only-some-of-the-packets). Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [Bound, split, and multi-interface captures](cli-examples.md#bound-split-and-multi-interface-captures) |
 | `--save-calls` | `<FILE>` | -- | 0.6.4 | Write the packets of the chosen calls to a pcapng file, signaling and audio, and no other packet. Needs `-I`: sipnab reads the capture to its end, then once more to copy from it. `--filter`, `--problems` and the other diagnostic flags, `--since` and `--until` choose the calls. Without them the file holds every call. A message that did not travel alone in one UDP packet (TCP, TLS, WebSocket, fragments) becomes one rebuilt UDP packet, a decrypted one in clear. sipnab prints on stderr how many packets of each kind it wrote, and which RTP it could not place. Exits `1` when no call matches, `2` without `-I` or beside `--from`, `--to`, `--contact`, `--ua` or `--match`, which choose messages. Implies `-N` |
-| `-U`, `--packet-buffered` | -- | off | 0.5.302 | Write each packet to the `-O` file as it arrives. Without it, a packet is in the file within about a tenth of a second. See [Record in a script](examples.md#record-in-a-script) |
+| `-U`, `--packet-buffered` | -- | off | 0.5.302 | Write each packet to the `-O` file as it arrives. Without it, a packet is in the file within about a tenth of a second. See [Record in a script](recipes-capture.md#record-in-a-script) |
 | `-B`, `--buffer` | `<MIB>` | `64` | 0.3.0 | Kernel capture buffer size in MiB (per device). See [Tuning capture](tuning-capture.md). sipnab refuses `0` (no ring at all) with exit `2`, and `[capture] buffer = 0` with exit `1`. Config: `[capture] buffer` |
 | `--buffer-budget` | `<MIB>` | `64` | 0.4.4 | Sets the size of the in-flight capture→processing queue. sipnab converts the budget to a packet count at an assumed 2048 bytes per packet, so `64` holds 32768 packets, and keeps the count between 10000 and 5000000: `0` and any value up to `19` give the 10000-packet floor. The limit counts packets, not bytes. A queued packet can be as large as the snapshot length, so with full 65535-byte packets the 64 MiB default can hold about 2 GiB; overrides `[capture] buffer_budget_mb`. Config: `[capture] buffer_budget_mb` |
 | `--snaplen` | `<BYTES>` | `65535` | 0.3.0 | Snapshot length for packet capture (bytes). sipnab refuses `0` (no byte of any packet) with exit `2`, and `[capture] snaplen = 0` with exit `1`. Config: `[capture] snaplen` |
@@ -346,7 +115,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 | `--duration` | `<DURATION>` | -- | 0.3.0 | Stop after duration (e.g., `30s`, `5m`, `1h`). A bare number is seconds. Must be greater than zero: sipnab refuses `0`, `0s`, `0m` and `0h` with exit `2`. At the deadline sipnab stops capturing and still reports what had already arrived: a TCP or TLS `--hep-listen` reads what its open connections hold, for up to 1 second, and accepts the connections still waiting in its backlog, completing a TLS handshake under way, for up to 1 second more, and the run reads on for up to 3 seconds for the capture to deliver it. 0.5.233 and earlier dropped it, and 0.5.240 and earlier also lost every packet on a connection not yet accepted at the deadline |
 | `--autostop` | `<CONDITION>` | -- | 0.3.0 | Autostop condition: `filesize:N` stops after N MiB of output, `duration:N` after N seconds, also when no packet arrives. `filesize` counts MiB, the unit `--split filesize` and `-B/--buffer` also use. With `--split` it counts all split files together. In the TUI the limit stops the capture, closes `-O` and says so on the status line |
 | `--split` | `<CONDITION>` | -- | 0.3.0 | Split output files (e.g., `filesize:50` for 50 MiB chunks) |
-| `--split-keep` | `<N>` | -- | 0.5.100 | Keep only the newest N split files: sipnab **deletes** the older ones as `--split` rotates, turning `-O` into a ring buffer. Off unless you pass it, and off at `0`. Needs `--split`: sipnab refuses a value above 0 without it (exit 2). sipnab deletes only the files the running process created and named, so a file left by an earlier run, another tool, or you survives however closely its name resembles a rotation. See [the warning above](#bound-split-and-multi-interface-captures) |
+| `--split-keep` | `<N>` | -- | 0.5.100 | Keep only the newest N split files: sipnab **deletes** the older ones as `--split` rotates, turning `-O` into a ring buffer. Off unless you pass it, and off at `0`. Needs `--split`: sipnab refuses a value above 0 without it (exit 2). sipnab deletes only the files the running process created and named, so a file left by an earlier run, another tool, or you survives however closely its name resembles a rotation. See [Bound, split, and multi-interface captures](cli-examples.md#bound-split-and-multi-interface-captures) |
 | `--min-free-disk` | `<SIZE>` | warn under 1 GiB | 0.5.275 | Stop the capture when the free disk space under an output falls below SIZE, such as `2G` or `500M` (binary units: `1G` is 1024 MiB; sipnab refuses a bare number other than `0`, and `MB`/`GB`). sipnab reads the free space of the directory of `-O` (every `--split` file sits beside it), `--mcp-audit-file`, `--tui-audit-file`, `--evidence-out` and each vCon rule before the capture opens and every 5 seconds. Below SIZE before the capture opens, the run does not start; below it later, the run stops as `SIGTERM` stops it. Either way it exits `4`. Without the flag a directory under 1 GiB free gets one warning and the run goes on; `0` turns the check and the warning off. See [Stop a capture before the disk fills](run-as-a-service.md#stop-a-capture-before-the-disk-fills) |
 | `--replay` | -- | off | 0.3.0 | Replay packets from a pcap file at original timing |
 | `--pcapng` | -- | off | 0.3.0 | Use pcapng format for output files. [pcapng Metadata](#pcapng-metadata) covers the metadata sipnab writes into pcapng output |
@@ -885,7 +654,7 @@ DEBUG sipnab::app::batch: DTMF cleartext digit='6' duration=120ms SSRC 0x5711bf8
 keeps a count. No report, JSON field or MCP tool carries the digits. One output
 does: a vCon written by a `[[vcon.rule]]` with `dtmf_events = true` records each
 key press as `keydown` and `keyup` events whose `button` is the digit (see
-[What the Dialog Object says about the call](vcon.md#what-the-dialog-object-says-about-the-call)). `--redact` removes them.
+[What the Dialog Object says about the call](vcon-read.md#what-the-dialog-object-says-about-the-call)). `--redact` removes them.
 
 To see the log lines:
 
@@ -910,7 +679,7 @@ To see the log lines:
 | `--contact` | `<PATTERN>` | -- | 0.3.0 | Filter by SIP Contact header (regex pattern) |
 | `--ua` | `<PATTERN>` | -- | 0.3.0 | Filter by User-Agent header (regex pattern) |
 | `--filter` | `<EXPR>` | -- | 0.3.0 | Filter DSL expression OR a diagnostic alias name (`codec-asym`, `late-media`, etc.) — see [filter-dsl.md](filter-dsl.md). A value may be bare or quoted: `method == INVITE` and `method == 'INVITE'` are the same filter. The expression may use a [named filter](filter-dsl.md#named-filters) from `[filters]` as `@name`. The TUI opens with it in the `F7` dialog's Expression field, applied. Config: `[filter] expression` |
-| `--since` | `<RFC3339>` | -- | 0.5.214 | Keep only dialogs whose first message is at or after this instant (`2026-10-09T10:00:00Z`). The window is half-open, `[--since, --until)`: see [Scope a run to a time window](#scope-a-run-to-a-time-window), and the recipe [Narrow a capture to when the problem happened](examples.md#narrow-a-capture-to-when-the-problem-happened). ANDed with `--filter`. Needs `-N` |
+| `--since` | `<RFC3339>` | -- | 0.5.214 | Keep only dialogs whose first message is at or after this instant (`2026-10-09T10:00:00Z`). The window is half-open, `[--since, --until)`: see [Scope a run to a time window](#scope-a-run-to-a-time-window), and the recipe [Narrow a capture to when the problem happened](recipes-calls.md#narrow-a-capture-to-when-the-problem-happened). ANDed with `--filter`. Needs `-N` |
 | `--until` | `<RFC3339>` | -- | 0.5.214 | Keep only dialogs whose first message is before this instant; a dialog at exactly `--until` belongs to the next window. Must be after `--since`. ANDed with `--filter`. Needs `-N` |
 
 **Examples**
@@ -957,7 +726,8 @@ these all see the same dialogs:
 - `--export-vcon-when`.
 
 `--call-report` and `--export-vcon` name one call by Call-ID and are not
-narrowed.
+narrowed. `-O` is not narrowed either: the file holds every packet, from
+outside the window too.
 
 A window may hold none of the capture's dialogs. The run then exits 0 with
 empty listings, and says so on stderr, naming the window and the span the
@@ -1068,6 +838,8 @@ Shortcut flags that expand to predefined filter DSL expressions. See [filter-dsl
 
 With `-N` they narrow the reports and the messages. From 0.6.4 on they also narrow the terminal UI: it opens with the flag in its filter window, as `@problems`, where you can change it.
 
+A file that `-O` writes still holds every packet: see [Save only some of the packets](output-formats.md#save-only-some-of-the-packets).
+
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `--problems` | -- | off | 0.3.0 | Show calls matching any diagnostic signal: failed state, one-way audio, RTP loss past `--loss-bad-pct` (5% by default), jitter past `--jitter-bad-ms` (50 ms by default), NAT mismatch, more than 3 retransmits, post-dial delay past `--pdd-threshold` (11 s by default), codec/ptime/payload/duration asymmetry, or late media. Every one of those thresholds tracks the run's own setting, so a network that tuned `[diagnosis]` or `[quality]` to its own SLA gets an alias that agrees with the rest of the run — see [Named Aliases](filter-dsl.md#named-aliases) for the exact expansion. Orphaned RTP is **not** among them: an orphaned stream belongs to no dialog, so it cannot select one. Find it in the "Orphaned Streams" section of `--report`, or `/v1/streams?orphaned=true` |
@@ -1097,7 +869,7 @@ Multiple diagnostic flags combine with OR.
 | `--json-pretty` | -- | off | 0.3.0 | Output each message as pretty-printed multi-line JSON (use `--json` for line-oriented NDJSON). Requires `-N` |
 | `--json-dialogs` | -- | off | 0.5.68 | NDJSON, one object per **dialog**, emitted after capture (needs `-N`; prints only the objects, as `--no-cli-print` does, unless `--json`, `--json-pretty`, `-T` or `--fail2ban` is also given). `--json` is per message: a dialog filter such as `state == 'Failed'` selects dialogs and then emits every message of them, provisional responses included. This is the per-call shape, carrying `final_status_code` and `final_status_reason` so a failed call says which code failed it — those two are the final answer to the dialog's INVITE, or to the `REGISTER`/`OPTIONS`/`SUBSCRIBE`/`PUBLISH` that opened a dialog without one, and are `null` while it has none. |
 | `--plugin` | `<PATH>` | -- | 0.5.69 | Load a WASM plugin that contributes its own dialog detections; repeatable. Findings appear under `plugin_findings`. Requires the `plugins` Cargo feature (**not** in the default set). A plugin runs with no imports — no filesystem, network or clock — but still sees each message's headers, so loading one is a trust decision. See [wasm-plugin-api.md](design/wasm-plugin-api.md) |
-| `--report` | -- | off | 0.3.0 | Generate summary report after capture completes. Requires `-N`. When the inputs include stored vCon containers, the report adds one row per container, read or skipped with the reason, and their totals; with `--json` or `--json-pretty`, as one JSON object under the key `sipnab_vcon_containers`. See [Read many containers at once](vcon.md#read-many-containers-at-once) |
+| `--report` | -- | off | 0.3.0 | Generate summary report after capture completes. Requires `-N`. When the inputs include stored vCon containers, the report adds one row per container, read or skipped with the reason, and their totals; with `--json` or `--json-pretty`, as one JSON object under the key `sipnab_vcon_containers`. See [Read many containers at once](vcon-analyze.md#read-many-containers-at-once) |
 | `--call-report` | `<CALL-ID>` | -- | 0.3.0 | Generate a detailed report for a specific Call-ID. Implies non-interactive |
 | `--export-vcon` | `<CALL-ID>` | -- | 0.5.125 | Export one dialog as an observer vCon container ([`draft-ietf-vcon-vcon-core`](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/), syntax `0.5.0` unless [`[vcon] syntax`](config-reference.md#vcon) says `0.4.0`): unsigned, with each party's `name` taken only from a `From` or `To` display name and marked `validation: "none"`, with the audio this run retained inline up to `--vcon-max-inline-media`, and with what the capture missed attached. Goes to stdout unless `--vcon-out` names a file, and then silences the per-message stream so the container stays parseable. Implies non-interactive. On a live capture (`-d` or `--hep-listen`), sipnab writes the container when that call ends, about ten seconds after its last message, while the capture runs. A stopped live run writes nothing, so stopping sipnab leaves no call data behind. With `-I`, sipnab writes it at the end of the run. A live run refuses `--redact` and `--redact-map`, which only write at the end of a run; use them with `-I`. Needs the `vcon` Cargo feature, which `full` has and the default set does not. More: [Export a call as a vCon](vcon.md) |
 | `--export-vcon-when` | `<EXPR>` | -- | 0.5.127 | Emit a vCon for every dialog matching this filter expression, one container per dialog, into `--export-vcon-dir`. `EXPR` is the language `--filter` already speaks ([`docs/filter-dsl.md`](https://github.com/NormB/sipnab/blob/main/docs/filter-dsl.md)), so `state == 'Failed'` and `response_code >= 400 and rtp.codec == 'PCMU'` work without new syntax. sipnab parses the expression before the capture opens, so a malformed one fails the run rather than leaving an empty directory. Conflicts with `--export-vcon`, which answers the same question for one named call. Implies non-interactive, and unlike `--export-vcon` it leaves stdout alone, because the containers go to a directory. On a live capture (`-d` or `--hep-listen`), sipnab writes each matching call's container while the capture runs, about ten seconds after the call ends. A stopped live run writes nothing more, so stopping sipnab leaves no call data behind. With `-I`, sipnab writes every container at the end of the run. A live run refuses `--redact`, `--redact-map` and `--content-deny-tombstone`, which only write at the end of a run; use them with `-I`. Needs the `vcon` Cargo feature |
@@ -1140,7 +912,7 @@ Multiple diagnostic flags combine with OR.
 | `--group-by` | `<FIELD>` | -- | 0.3.0 | Group output by field (e.g., `call-id`, `from`, `method`) |
 | `--max-groups` | `<N>` | `100000` | 0.5.97 | Distinct `--group-by` keys one run retains. Past it sipnab refuses new keys and warns that the output is incomplete. `-l`/`--limit` bounds tracked dialogs, not this buffer. Requires `--group-by`. Config: `[limits] max_groups` |
 | `--max-grouped-messages` | `<N>` | `200000` | 0.5.97 | Messages `--group-by` buffers across every group. sipnab holds them in memory until the capture ends, because the last packet may belong to the first group. Requires `--group-by`. Config: `[limits] max_grouped_messages` |
-| `--node-name` | `<NAME>` | hostname | 0.5.81 | Name this box reports as, in `capture_identity.node` on every MCP and REST answer about the loaded capture. The exceptions are MCP `capture_health`, the `hep_senders` tool and its REST route, a `yang-json` report body, and a vCon container served as the body of `GET /v1/dialogs/{call_id}/vcon`; [MCP across an estate](mcp-estate.md#check-what-federation-cannot-prove) and [the REST reference](rest-api.md#which-capture-these-counts-came-from) list each answer. Lets an agent querying several servers at once tell which one saw a given fact. Distinct from the capture instance, which changes when a different capture loads; the node name stays the same. **The default puts your hostname on the wire.** Clipped to 64 characters. sipnab refuses an empty value (exit 2). Config: `[capture] node_name` |
+| `--node-name` | `<NAME>` | hostname | 0.5.81 | Name this box reports as, in `capture_identity.node` on every MCP and REST answer about the loaded capture. The exceptions are MCP `capture_health`, the `hep_senders` tool and its REST route, a `yang-json` report body, and a vCon container served as the body of `GET /v1/dialogs/{call_id}/vcon`; [MCP across an estate](mcp-estate.md#check-what-federation-cannot-prove) and [the REST reference](api-routes-counts.md#which-capture-these-counts-came-from) list each answer. Lets an agent querying several servers at once tell which one saw a given fact. Distinct from the capture instance, which changes when a different capture loads; the node name stays the same. **The default puts your hostname on the wire.** Clipped to 64 characters. sipnab refuses an empty value (exit 2). Config: `[capture] node_name` |
 
 **Examples**
 - `sipnab -N -I capture.pcap --no-delta-time` — print absolute times when your config file sets `[display] delta_time = true`
@@ -1244,973 +1016,32 @@ out the end-of-run summary on stderr.
 | `--compare-dimensions` | `<DIMENSIONS>` | `state,response_code` | 0.5.231 | The dimensions `--compare-captures` diffs, comma-separated, from the `--count-by` set. Any other exits 2. Needs `--compare-captures` |
 | `--find-in-files` | `<PATH>...` | | 0.5.231 | Find which capture files hold the dialogs the run's filter selects (`--filter`, a diagnostic alias, `--since`/`--until`). A directory stands for the capture files directly in it. Exits 0 when it read every file and 1 when it could not; with no filter it exits 2. `--json` prints the `sweep` the MCP tool `find_in_captures` reports |
 | `--expect` | `<FILE>` | | 0.5.231 | Judge the capture against the rules of an expectation suite (`sipnab.expect.toml`), print each rule's verdict, and exit with the suite's: `0` every rule that ran passed, `3` a rule failed, `2` no rule ran. A suite sipnab cannot read, or one holding a rule the evaluator refuses, exits 2 before sipnab reads the capture. `--json` prints the report the MCP tool `evaluate_expectations` returns. See [Fail a build on what a capture shows](expectations.md) |
-| `--relay-holdings` | -- | | 0.5.231 | Ask the relay named by `--rtpengine-control` which calls it holds right now, print their Call-IDs, and exit. Asking transmits one `list` request, so it needs a live source (`-d` or `-L`): on `-I` it asks nothing and exits 2. It runs before the capture opens and answers nothing else. Exits 0 with the list, and 1 when the relay did not answer (`unreachable`), declined (`refused`) or sent a reply sipnab cannot trust (`suspect`). `--json` prints the body of `GET /v1/relay/holdings`, those classifications included. See [Ask the relay which calls it holds](#ask-the-relay-which-calls-it-holds). Feature: `native`. How-to: [Ask a media relay about itself](relay-statistics.md#list-the-calls-the-relay-holds) |
+| `--relay-holdings` | -- | | 0.5.231 | Ask the relay named by `--rtpengine-control` which calls it holds right now, print their Call-IDs, and exit. Asking transmits one `list` request, so it needs a live source (`-d` or `-L`): on `-I` it asks nothing and exits 2. It runs before the capture opens and answers nothing else. Exits 0 with the list, and 1 when the relay did not answer (`unreachable`), declined (`refused`) or sent a reply sipnab cannot trust (`suspect`). `--json` prints the body of `GET /v1/relay/holdings`, those classifications included. See [Ask the relay which calls it holds](cli-examples.md#ask-the-relay-which-calls-it-holds). Feature: `native`. How-to: [Ask a media relay about itself](relay-statistics.md#list-the-calls-the-relay-holds) |
 | `--relay-holdings-max` | `<CALLS>` | `32` | 0.5.231 | The most held calls one relay ask covers: the Call-IDs `--relay-holdings` asks for, the held calls `--relay-sessions` and the TUI sessions view query, and the default of REST and MCP asks that name no `max_calls`. When the relay returns that many it may hold more, and the answer says so (`truncated` under `--json`). Above 1024 every surface asks for 1024 instead, and the answer says so (`cap_clamped`). A `list` above 32 travels over TCP and needs rtpengine's `listen-tcp-ng`. Needs `--rtpengine-control`; `0` exits 2. How-to: [Choose how many held calls one ask covers](relay-statistics.md#choose-how-many-held-calls-one-ask-covers) |
-| `--relay-sessions` | -- | | 0.5.234 | Ask the relay named by `--rtpengine-control` which calls it holds and, for each, whether media reaches it each way; print the answer and exit. Sends one `list`, then one `query` per held call up to `--relay-holdings-max`. Each party's RTP socket gets a verdict from the relay's own counters and clock: `never_received`, `stalled` (no packet for more than 2 s while another socket of the call received one), `flowing` or `not_reported`. A call with an early media branch shows its counters with no verdict. Every value is `relay_reported`. Needs a live source (`-d` or `-L`): on `-I` it asks nothing and exits 2. Exits 0 with the answer and 1 when the relay did not answer its `list`. `--json` prints the body of `GET /v1/relay/sessions?scan=true`. With `--relay-stats-interval N` it asks twice, `N` seconds apart, and prints the second answer with each RTP socket's rate in packets per second and kbit/s (UDP payload, RTP header included) and the `changes` since the first; how-to: [Read the rate media arrives at](relay-statistics.md#read-the-rate-media-arrives-at). See [Ask the relay whether media reaches it](#ask-the-relay-whether-media-reaches-it). Feature: `native`. How-to: [See whether media reaches the relay](relay-statistics.md#see-whether-media-reaches-the-relay) |
+| `--relay-sessions` | -- | | 0.5.234 | Ask the relay named by `--rtpengine-control` which calls it holds and, for each, whether media reaches it each way; print the answer and exit. Sends one `list`, then one `query` per held call up to `--relay-holdings-max`. Each party's RTP socket gets a verdict from the relay's own counters and clock: `never_received`, `stalled` (no packet for more than 2 s while another socket of the call received one), `flowing` or `not_reported`. A call with an early media branch shows its counters with no verdict. Every value is `relay_reported`. Needs a live source (`-d` or `-L`): on `-I` it asks nothing and exits 2. Exits 0 with the answer and 1 when the relay did not answer its `list`. `--json` prints the body of `GET /v1/relay/sessions?scan=true`. With `--relay-stats-interval N` it asks twice, `N` seconds apart, and prints the second answer with each RTP socket's rate in packets per second and kbit/s (UDP payload, RTP header included) and the `changes` since the first; how-to: [Read the rate media arrives at](relay-statistics.md#read-the-rate-media-arrives-at). See [Ask the relay whether media reaches it](cli-examples.md#ask-the-relay-whether-media-reaches-it). Feature: `native`. How-to: [See whether media reaches the relay](relay-statistics.md#see-whether-media-reaches-the-relay) |
 | `--relay-sessions-call` | `<CALL-ID>` | | 0.5.234 | With `--relay-sessions`, ask about this Call-ID only: one `list` and one `query`, without querying the other held calls. REST's `call_id`. Needs `--relay-sessions` |
 | `--relay-sessions-problems-only` | -- | | 0.5.299 | With `--relay-sessions`, keep only the directions `never_received` or `stalled` and the calls that have one; `filter` counts the other answered calls and the calls not queried, and names none of them. It asks the relay the same requests. REST's `problems_only=true`. Needs `--relay-sessions`. How-to: [Ask only for the calls with a problem](relay-statistics.md#ask-only-for-the-calls-with-a-problem) |
 | `--relay-sessions-verdict` | `<VERDICT>` | | 0.5.299 | With `--relay-sessions`, keep only directions with these verdicts, comma-separated: `never_received`, `stalled`, `flowing`, `not_reported`. With `--relay-sessions-problems-only`, both apply, and a pair that keeps nothing exits 2. REST's `verdict`. Needs `--relay-sessions` |
 | `--top` | `<N>` | `50` | 0.5.230 | How many rows `--count-by`, `--rates-by` or `--talkers` keeps, or `--compare-captures` keeps per dimension, or how many recent dialogs `--endpoint-ip` or `--endpoint-user` lists. One line sums or counts the rest, as `other_count` or `truncated` does under `--json`. Needs one of those flags; `0` exits 2 |
 
-### Call volume over time
-
-Count the calls that opened in each five-second interval:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --timeline=5 --no-cli-print --quiet
-```
-
-```text
-Call volume: 3 buckets of 5 s, 5 dialogs
-Start                      Dialogs
-----------------------------------
-2023-11-14T22:13:20+00:00  2
-2023-11-14T22:13:25+00:00  2
-2023-11-14T22:13:30+00:00  1
-```
-
-Give the width after `=`. A bare `--timeline` uses 60-second intervals. An
-interval with no call in it shows a count of zero, so a gap in traffic shows
-as a row of zeros.
-
-One histogram holds at most 100,000 intervals. When the calls span more
-intervals of the width than that, sipnab prints no histogram, writes on stderr
-how many intervals the span needs and a width that fits, and exits 1. Run it
-again with that width or a wider one.
-
-Count only the failed calls:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --timeline=5 --no-cli-print --quiet --filter 'state == Failed'
-```
-
-```text
-Call volume: 3 buckets of 5 s, 4 dialogs
-Start                      Dialogs
-----------------------------------
-2023-11-14T22:13:20+00:00  1
-2023-11-14T22:13:25+00:00  2
-2023-11-14T22:13:30+00:00  1
-```
-
-Read the answer as JSON. `capture_identity` names the run that produced it,
-so it differs from run to run. `jq` drops it here:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --timeline --json --no-cli-print --quiet | jq -c 'del(.capture_identity)'
-```
-
-```json
-{"schema_version":1,"buckets":[{"start":"2023-11-14T22:13:00+00:00","bucket_seconds":60,"dialogs":5}],"returned":1,"bucket_seconds":60}
-```
-
-The REST route `GET /v1/timeline?bucket_seconds=60` and the MCP tool
-`timeline` answer the same question about a loaded capture.
-
-### Dialogs by one dimension
-
-Count the calls in a capture by their state:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --count-by state --no-cli-print --quiet
-```
-
-```text
-Dialogs by state: 2 values, 5 dialogs
-Value      Dialogs
-------------------
-Failed     4
-Completed  1
-```
-
-The values are largest first, and values with the same count are in
-alphabetical order. A dialog with no value for the dimension counts under
-`(none)`.
-
-Keep only the first values with `--top`. The last line sums the rest:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --count-by response_code --top 2 --no-cli-print --quiet
-```
-
-```text
-Dialogs by response_code: 5 values, 5 dialogs
-Value  Dialogs
---------------
-200    1
-404    1
-Other: 3 dialogs in 3 values past --top 2
-```
-
-Count one dimension at a time. To count a subset of the calls, narrow the run
-with `--filter` instead of adding a second dimension. Count who the failed calls
-were for, keeping three:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --count-by to.user --filter 'state == Failed' --top 3 --no-cli-print --quiet
-```
-
-```text
-Dialogs by to.user: 4 values, 4 dialogs
-Value  Dialogs
---------------
-dave   1
-frank  1
-heidi  1
-Other: 1 dialog in 1 value past --top 3
-```
-
-Read the answer as JSON. `jq` drops `capture_identity`, which names the run:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --count-by state --json --no-cli-print --quiet | jq -c 'del(.capture_identity)'
-```
-
-```json
-{"schema_version":1,"group_by":"state","buckets":[{"value":"Failed","count":4},{"value":"Completed","count":1}],"other_count":0,"distinct_values":2,"total_matched":5}
-```
-
-The REST route `GET /v1/aggregate?by=state` and the MCP tool
-`aggregate_dialogs` answer the same question about a loaded capture.
-
-### Carrier metrics by one dimension
-
-Print the answer-seizure ratio (ASR), network effectiveness ratio (NER),
-average call duration (ACD), post-dial delay (PDD), the tenth-percentile MOS and
-the retransmit rate for each call state:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --rates-by state --no-cli-print --quiet
-```
-
-```text
-Carrier metrics by state: 2 values, 5 dialogs
-Value      Dialogs  asr  ner  acd   pdd_p50  pdd_p95  mos_p10  retransmit_rate
-------------------------------------------------------------------------------
-Failed     4        0    50   -     -        -        -        0
-Completed  1        100  100  17.9  850      850      -        0
-Units: asr percent, ner percent, acd seconds, pdd_p50 milliseconds, pdd_p95 milliseconds, mos_p10 mos, retransmit_rate retransmissions per dialog
--: the group's population could not support the figure; --json names why in not_grounded
-```
-
-- `asr` and `ner` are percentages of the INVITEs that reached a final
-  response. NER also credits the outcomes the far end decided, such as busy
-  and decline, so it can be higher than ASR.
-- `acd` is the mean conversation time of the calls answered and torn down
-  inside the capture.
-- `-` means the group holds no call to compute the figure from. Here the far
-  end answered none of the failed calls, so that group has no ACD.
-
-`--rates-by` takes every `--count-by` dimension, plus `to_domain`, `hour` and
-`next_hop`. `--top` keeps the largest groups and sums the rest:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --rates-by response_code --top 2 --no-cli-print --quiet
-```
-
-```text
-Carrier metrics by response_code: 5 values, 5 dialogs
-Value  Dialogs  asr  ner  acd   pdd_p50  pdd_p95  mos_p10  retransmit_rate
---------------------------------------------------------------------------
-200    1        100  100  17.9  850      850      -        0
-404    1        0    0    -     -        -        -        0
-Other: 3 dialogs in 3 values past --top 2
-Units: asr percent, ner percent, acd seconds, pdd_p50 milliseconds, pdd_p95 milliseconds, mos_p10 mos, retransmit_rate retransmissions per dialog
--: the group's population could not support the figure; --json names why in not_grounded
-```
-
-Under `--json`, each group carries its population, and `not_grounded` says why
-each `null` figure is missing:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --rates-by state --json --no-cli-print --quiet | jq -c '.groups[] | {value, asr: .metrics.asr, ner: .metrics.ner, acd_why: .not_grounded.acd}'
-```
-
-```json
-{"value":"Failed","asr":0.0,"ner":50.0,"acd_why":"no call in this group was both answered and torn down inside the capture, so no conversation was timed"}
-{"value":"Completed","asr":100.0,"ner":100.0,"acd_why":null}
-```
-
-The REST route `GET /v1/dialogs/rates?by=state` and the MCP tool
-`group_dialogs` answer the same question about a loaded capture.
-
-### The busiest talkers
-
-Rank the addresses that sent the most dialogs, keeping three:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --talkers ip --top 3 --no-cli-print --quiet
-```
-
-```text
-Talkers by ip: 10 talkers, 5 dialogs
-Talker      Dialogs  Messages  INVITEs  Answered  Failed  Share%
-----------------------------------------------------------------
-192.0.2.20  1        4         1        1         0       20
-192.0.2.10  1        3         1        1         0       20
-192.0.2.30  1        2         1        0         1       20
-Other: 7 talkers past --top 3
-```
-
-Among talkers with the same number of dialogs, the one with more messages comes
-first, then the lower key.
-`Share%` is the share of the counted dialogs each talker took part in. A
-dialog counts for every participant, so the shares can add up to more than
-100.
-
-Rank the dialed numbers by their first five digits:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --talkers prefix --prefix-digits 5 --no-cli-print --quiet
-```
-
-```text
-Talkers by prefix: 2 talkers, 5 dialogs
-Talker  Dialogs  Messages  INVITEs  Answered  Failed  Share%
-------------------------------------------------------------
-10009   3        10        0        0         0       60
-10008   2        17        1        1         0       40
-```
-
-`prefix` uses four digits when `--prefix-digits` is not given. Four digits put
-both numbers under one prefix:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --talkers prefix --prefix-digits 4 --no-cli-print --quiet
-```
-
-```text
-Talkers by prefix: 1 talker, 5 dialogs
-Talker  Dialogs  Messages  INVITEs  Answered  Failed  Share%
-------------------------------------------------------------
-1000    5        27        1        1         0       100
-```
-
-Rank the software by its `User-Agent` or `Server` banner:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --talkers ua --no-cli-print --quiet
-```
-
-```text
-Talkers by ua: 2 talkers, 5 dialogs
-Talker                            Dialogs  Messages  INVITEs  Answered  Failed  Share%
---------------------------------------------------------------------------------------
-X-Lite 4 release 4.0 stamp 58832  4        9         1        1         0       80
-Asterisk PBX 1.6.0.6              2        4         1        1         0       40
-```
-
-The REST route `GET /v1/talkers?by=ip` and the MCP tool `top_talkers` answer
-the same question about a loaded capture.
-
-### Every leg of one call
-
-A call through a B2BUA, an SBC or a PBX is several dialogs, one per hop. Name
-one of them to see the others as a tree:
-
-```sh
-sipnab -I tests/pcap-samples/b2bua-asterisk.pcapng --call-tree b2bua-caller-synth@203.0.113.1 --no-cli-print --quiet
-```
-
-```text
-Call tree from b2bua-caller-synth@203.0.113.1: 2 legs, depth 1, 28 messages, 1 timing guess
-Leg                                   Strategy          Method  Score  Match  Followed  TH
-------------------------------------------------------------------------------------------
-b2bua-caller-synth@203.0.113.1        root              -       -      -      yes       -
-  b2bua-leg-synth@203.0.113.101:5060  timing_heuristic  timing  50     guess  no        -
-```
-
-- Each hop indents the leg two more spaces.
-- `Match` is `identifier` when the legs share an identifier (a header named
-  in `[sip] xcid_headers`, `Session-ID`, the SDP origin, P-Charging-Vector or
-  a Via branch, or a topology-hidden Call-ID that decodes to the other leg's
-  or that OpenSIPS named in an `E_SIPNAB_TH_MAP` event), and `guess` when
-  only their timing ties them. [Follow one call across its legs](follow-a-call.md)
-  shows how to get an identifier match.
-- `Method` says how sipnab made the link: `decoded` (an OpenSIPS
-  topology-hiding Call-ID, decoded with the configured secret; see
-  [Calls through topology hiding](opensips-sipnab.md#calls-through-topology-hiding)),
-  `mapping` (an OpenSIPS `E_SIPNAB_TH_MAP` event named both legs),
-  `header` (a SIP header both legs carry: one named in `[sip] xcid_headers`,
-  `Session-ID`, `P-Charging-Vector` or a Via branch), `sdp` (the SDP
-  origin) or `timing` (the guess).
-- `Followed` is `no` on a guess: sipnab lists the leg but does not look for
-  that leg's own matches, so one wrong guess does not pull in unrelated calls.
-- `TH` is the leg's own OpenSIPS topology-hiding status, `-` for a leg that
-  is not hidden: `decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped`
-  or `conflict`. To see the mappings behind `mapped` and `conflict`, use
-  `--th-mappings`.
-
-The Call-ID must match exactly, and `--report` lists the ones the run holds. Under
-`--json`, each leg names its parent and depth:
-
-```sh
-sipnab -I tests/pcap-samples/b2bua-asterisk.pcapng --call-tree b2bua-caller-synth@203.0.113.1 --json --no-cli-print --quiet | jq -c '.legs[] | {call_id, depth, strategy, followed}'
-```
-
-```json
-{"call_id":"b2bua-caller-synth@203.0.113.1","depth":0,"strategy":null,"followed":true}
-{"call_id":"b2bua-leg-synth@203.0.113.101:5060","depth":1,"strategy":"timing_heuristic","followed":false}
-```
-
-The REST route `GET /v1/dialogs/{call_id}/tree` and the MCP tool
-`get_call_tree` walk the same tree.
-
-### The other legs of one call
-
-List the calls sipnab ties to one call, and how:
-
-```sh
-sipnab -I tests/fixtures/th-callid/opensips-4.0-default.pcap --correlate 1-th-call@example.com --no-cli-print --quiet
-```
-
-```text
-Legs correlated with 1-th-call@example.com: 5 legs
-Leg                                 Strategy          Method  Score  Match       Gap ms  TH
---------------------------------------------------------------------------------------------------
-DLGCH_fl0RBn4qMT8jMAAWMiQgPypeBgE+  sdp_origin        sdp     90     identifier  -       no_secret
-2-th-call@example.com               timing_heuristic  timing  50     guess       999     -
-DLGCH_fV0RBn4qMT8jMAAWMiQgPypeBgE+  timing_heuristic  timing  50     guess       1000    no_secret
-3-th-call@example.com               timing_heuristic  timing  50     guess       1999    -
-DLGCH_fF0RBn4qMT8jMAAWMiQgPypeBgE+  timing_heuristic  timing  50     guess       2000    no_secret
-```
-
-OpenSIPS passed the call's SDP through to the callee leg, so the two legs carry
-one SDP origin, an identifier, and the score is high. An SDP origin counts only
-while both legs were open, and only when no two calls in the capture used it on
-one hop at once, because SIPp and some endpoints reuse one origin across calls
-([When an SDP origin counts](follow-a-call.md#when-an-sdp-origin-counts)). The
-other rows are the capture's two later calls, tied by timing alone.
-
-When no identifier ties two legs and only their timing does, the match is a
-guess, `Gap ms` shows how far apart the two calls began, and the answer says
-so:
-
-```sh
-sipnab -I tests/pcap-samples/b2bua-asterisk.pcapng --correlate b2bua-caller-synth@203.0.113.1 --no-cli-print --quiet
-```
-
-```text
-Legs correlated with b2bua-caller-synth@203.0.113.1: 1 leg
-Leg                                 Strategy          Method  Score  Match  Gap ms  TH
---------------------------------------------------------------------------------------
-b2bua-leg-synth@203.0.113.101:5060  timing_heuristic  timing  50     guess  3       -
-Every leg here is a timing guess: no identifier ties it to this call.
-```
-
-A call that no other leg ties to prints no rows and exits 0. A Call-ID the run
-did not track exits 1. `--call-tree` follows these matches leg by leg. The
-REST route `GET /v1/dialogs/{call_id}/correlated` and the MCP tool
-`find_correlated` answer for one leg as this flag does.
-
-### Two calls side by side
-
-Compare a call that failed with another, to see what they have in common:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --compare-dialogs busy-3a2b1c@192.0.2.30 unavail-4e5f60@192.0.2.50 --no-cli-print --quiet
-```
-
-```text
-Comparing busy-3a2b1c@192.0.2.30 (A) with unavail-4e5f60@192.0.2.50 (B): 1 field differs
-Field              A           B           Differs
---------------------------------------------------
-state              Failed      Failed      
-final_status_code  486         503         differs
-msg_count          4           4           
-methods            ACK,INVITE  ACK,INVITE  
-Hints for A: Call failed: 486 Busy Here.
-Hints for B: Call failed: 503 Service Unavailable.
-```
-
-Give the two Call-IDs after the flag, each matched exactly. sipnab compares the
-four fields in the table, and `differs` marks the ones that are not the same.
-It lists the hints for each call without comparing them.
-
-Under `--json`, `differences` names the fields that differ:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --compare-dialogs completed-9f8e7d@192.0.2.10 busy-3a2b1c@192.0.2.30 --json --no-cli-print --quiet | jq -c '{differences, a: .a.final_status_code, b: .b.final_status_code}'
-```
-
-```json
-{"differences":["state","final_status_code","msg_count","methods"],"a":200,"b":486}
-```
-
-The REST route `GET /v1/dialogs/compare`, given the two Call-IDs as `a` and `b`,
-and the MCP tool `compare_dialogs` compare the same fields.
-
-### Everything one endpoint did
-
-Name an address to see what it did in the capture, keeping its three most
-recent dialogs:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-ip 192.168.10.2 --top 3 --no-cli-print --quiet
-```
-
-```text
-Endpoint ip 192.168.10.2: 5 dialogs
-Dialogs by method: INVITE 1, OPTIONS 1, REGISTER 1, SUBSCRIBE 2
-Dialogs by state: Completed 2, Registered 1, Terminated 2
-Messages: 14 sent, 13 received
-Calls: 1 INVITE, 1 with a final response, 0 failed (0%); final responses: 200 x1
-Registration: 1 dialog, 1 succeeded, 0 failed, 0 authentication loops
-Banners: User-Agent Asterisk PBX 1.6.0.6 (4)
-Signaling stack: chan_sip, 2 of 3 observations agree, from 4 requests
-Media: 1 stream (0 orphaned), 2 packets, 0 lost, max jitter 0.03 ms, codecs PCMU
-Most recent dialogs (3 of 5):
-Call-ID                                       Method     State       Final  Started
-------------------------------------------------------------------------------------------------------------
-ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.  INVITE     Completed   200    2010-09-27T07:12:58.755873+00:00
-MDA3MzcwMWQxNmNhNTBmMTZiNGNkY2JjYjZkNzViZTM.  SUBSCRIBE  Terminated  404    2010-09-27T07:12:50.010873+00:00
-OGY5ZTk4MzFkYzZhM2FlYjNjNTA3ZTM2ZWY0YzI1ODA.  SUBSCRIBE  Terminated  404    2010-09-27T07:12:50.003249+00:00
-```
-
-- `Messages` counts what the address sent and what other hosts sent to it.
-- `Banners` are the `User-Agent` and `Server` values it sent.
-- `Signaling stack` names the SIP library its requests look built by, and how
-  many of three observations (the Via branch, the From tag and the Call-ID)
-  agree.
-- The counts cover every dialog the address took part in. `--filter` does not
-  narrow them, and `--top` bounds only the list of recent dialogs.
-
-Name a SIP user instead, matched against the user part of each dialog's From
-and To:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-user 10009 --top 2 --no-cli-print --quiet
-```
-
-```text
-Endpoint user 10009: 5 dialogs
-Dialogs by method: INVITE 1, OPTIONS 1, REGISTER 1, SUBSCRIBE 2
-Dialogs by state: Completed 2, Registered 1, Terminated 2
-Calls: 1 INVITE, 1 with a final response, 0 failed (0%); final responses: 200 x1
-Registration: 1 dialog, 1 succeeded, 0 failed, 0 authentication loops
-Banners: none
-Signaling stack: not inferred
-Media: 3 streams (0 orphaned), 997 packets, 370 lost, max jitter 0.56 ms, codecs PCMU
-Most recent dialogs (2 of 5):
-Call-ID                                       Method     State       Final  Started
-------------------------------------------------------------------------------------------------------------
-ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.  INVITE     Completed   200    2010-09-27T07:12:58.755873+00:00
-MDA3MzcwMWQxNmNhNTBmMTZiNGNkY2JjYjZkNzViZTM.  SUBSCRIBE  Terminated  404    2010-09-27T07:12:50.010873+00:00
-```
-
-A user has no message counts, because messages belong to an address. Under
-`--json`, the answer has the fields `GET /v1/endpoints` returns:
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-ip 192.168.10.2 --json --no-cli-print --quiet | jq -c '{dialogs, messages_sent, messages_received, calls: .calls.invites}'
-```
-
-```json
-{"dialogs":5,"messages_sent":14,"messages_received":13,"calls":1}
-```
-
-```sh
-sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-user 10009 --json --no-cli-print --quiet | jq -c '{dialogs, by_method, codecs: .streams.codecs}'
-```
-
-```json
-{"dialogs":5,"by_method":{"INVITE":1,"OPTIONS":1,"REGISTER":1,"SUBSCRIBE":2},"codecs":["PCMU"]}
-```
-
-The REST route `GET /v1/endpoints`, given `ip` or `user`, and the MCP tool
-`describe_endpoint` describe the same endpoint.
-
-### One call's audio as a WAV file
-
-Write the decoded audio of one call to a file:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --no-cli-print --quiet
-```
-
-```text
-Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to 1-1966_10.0.2.20.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.
-```
-
-- The file is in the current directory, named after the Call-ID with every
-  character other than a letter, a digit, `-`, `_` or `.` replaced by `_`.
-- One stream makes a mono file and two make a stereo one.
-- The summary says when the file holds less than the call. Here the capture
-  saw the audio in one direction only, so the summary says `PARTIAL`. The
-  file carries the same note inside it.
-- sipnab does not keep audio unless asked. `--export-audio` asks, for this run,
-  as `--retain-audio` does.
-- The law regulates recording call audio: see
-  [Laws on capturing and recording calls](recording-law.md). A run with
-  `--export-audio` prints
-  [the recording-law notice](#the-recording-law-notice).
-
-Name the file with `--export-audio-out`:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-out call.wav --no-cli-print --quiet
-```
-
-```text
-Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to call.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.
-```
-
-sipnab never replaces an existing file: if the file is there, the run exits 1
-and leaves it as it was. Under `--json`, the answer names the file and what it
-holds:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-out call.wav --json --no-cli-print --quiet
-```
-
-```json
-{"schema_version":1,"path":"call.wav","summary":"Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to call.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.","partial":true,"dialog_seen":true,"duration_secs":8.5,"sample_rate":8000,"channels":1,"bytes":136516}
-```
-
-`partial` and `dialog_seen` are the two facts the REST route
-`GET /v1/dialogs/{call_id}/audio` sends as headers beside the same WAV bytes.
-The MCP tool `export_audio` writes the same file into its file root.
-
-### One stream of a call as a WAV file
-
-`--export-audio-ssrc` writes one RTP stream of the call alone, in mono.
-`--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick
-among streams that share the SSRC. The how-to is
-[Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call).
-
-The law regulates capturing or recording calls: see
-[Laws on capturing and recording calls](recording-law.md). A run that uses
-`--export-audio` prints [the recording-law notice](#the-recording-law-notice).
-
-**Examples**
-
-The stream by its SSRC and sender's socket:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-src 10.0.2.15:27942 --export-audio-out stream.wav --no-cli-print --quiet
-```
-
-```text
-Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to stream.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.
-```
-
-The stream by its SSRC, receiver's socket and session, as JSON:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-dst 10.0.2.20:6000 --export-audio-session 0 --export-audio-out stream2.wav --json --no-cli-print --quiet
-```
-
-```json
-{"schema_version":1,"path":"stream2.wav","summary":"Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to stream2.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.","partial":true,"dialog_seen":true,"duration_secs":8.5,"sample_rate":8000,"channels":1,"bytes":136516}
-```
-
-A sender's socket no stream of the call has exits 1 and lists the call's
-streams:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-src 10.0.2.15:9 --no-cli-print --quiet
-```
-
-```text
---export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x343DA99B, src 10.0.2.15:9; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
-```
-
-A session no stream has exits 1 the same way:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-session 1 --no-cli-print --quiet
-```
-
-```text
---export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x343DA99B, session 1; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
-```
-
-`--export-audio-dst` without `--export-audio-ssrc` exits 1:
-
-```sh
-sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-dst 10.0.2.20:6000 --no-cli-print --quiet
-```
-
-```text
---export-audio: --export-audio-ssrc: dst only narrows the stream an ssrc names: give the ssrc too
-```
-
-The capture holds one direction of this call, so its one stream is still
-marked `PARTIAL`. In a call captured both ways, one stream's file carries no
-such note.
-
-### Check a vCon file against the schema
-
-Check a vCon container by the rules of the version its `vcon` member names:
-`0.4.0` by the draft-ietf-vcon-vcon-core-04 schema sipnab ships, `0.5.0` by
-the draft-ietf-vcon-vcon-core-05 one.
-[Which draft checks a container](vcon.md#which-draft-checks-a-container)
-has the rule for a container that names neither.
-
-```sh
-sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json
-```
-
-```text
-tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)
-```
-
-`--vcon-validate` reads the file and exits. It needs no capture, so give no
-`-I`. For a signed or encrypted container, sipnab checks the unsigned vCon
-inside.
-
-The exit status is the verdict, so a CI step can stop on a container that does
-not conform:
-
-- `0`: the container is valid.
-- `3`: the container is invalid. sipnab prints one row per finding: the JSON
-  Pointer to the value, the schema keyword that refused it, and why.
-- `1`: sipnab could not check it: the file is missing, it is not JSON, it is
-  JSON but not an object, or a `critical` extension forbids reading it.
-
-Under `--json`, the answer is the one `POST /v1/vcon/validate` returns:
-
-```sh
-sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json --json
-```
-
-```json
-{"schema_version":3,"verdict":"valid","syntax":"0.4.0","draft":"draft-ietf-vcon-vcon-core-04","schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","errors":[],"notes":[]}
-```
-
-The MCP tool `validate_vcon` runs the same check on a container an agent
-passes it.
-
-### Compare two captures
-
-Hold one capture against another, such as today's against yesterday's, and see
-what moved:
-
-```sh
-sipnab --compare-captures tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap
-```
-
-```text
-A: tests/pcap-samples/sip-problem-call.pcap, 23 packets, 5 dialogs, 0 streams
-B: tests/pcap-samples/sip-rtp-g711.pcap, 852 packets, 2 dialogs, 2 streams
-
-By state:
-Value      A  B  Change
------------------------
-Failed     4  0  -4
-InCall     0  1  +1
-Completed  1  1  0
-
-By response_code:
-Value  A  B  Change
--------------------
-200    1  2  +1
-404    1  0  -1
-486    1  0  -1
-503    1  0  -1
-603    1  0  -1
-
-'tests/pcap-samples/sip-problem-call.pcap' (5 dialogs) is the baseline; 'tests/pcap-samples/sip-rtp-g711.pcap' (2 dialogs) is held against it, so delta is b minus a.
-```
-
-- The first file, A, is the baseline. `Change` is B minus A, so a negative
-  change means the value became rarer.
-- Each dimension lists the values that moved most first.
-- sipnab reads both files and exits. It needs no capture, so give no `-I`.
-
-Choose the dimensions with `--compare-dimensions`, and keep fewer values with
-`--top`. An `(other)` row sums the values past the cut:
-
-```sh
-sipnab --compare-captures tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap --compare-dimensions method,ua --top 1
-```
-
-```text
-A: tests/pcap-samples/sip-problem-call.pcap, 23 packets, 5 dialogs, 0 streams
-B: tests/pcap-samples/sip-rtp-g711.pcap, 852 packets, 2 dialogs, 2 streams
-
-By method:
-Value   A  B  Change
---------------------
-INVITE  5  2  -3
-
-By ua:
-Value    A  B  Change
----------------------
-(none)   5  0  -5
-(other)  0  2  +2
-
-'tests/pcap-samples/sip-problem-call.pcap' (5 dialogs) is the baseline; 'tests/pcap-samples/sip-rtp-g711.pcap' (2 dialogs) is held against it, so delta is b minus a.
-```
-
-`(none)` counts the dialogs with no value for the dimension. Here no call in A
-carried a `User-Agent`. Compare the codecs the two captures carried:
-
-```sh
-sipnab --compare-captures tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap --compare-dimensions rtp.codec
-```
-
-```text
-A: tests/pcap-samples/sip-problem-call.pcap, 23 packets, 5 dialogs, 0 streams
-B: tests/pcap-samples/sip-rtp-g711.pcap, 852 packets, 2 dialogs, 2 streams
-
-By rtp.codec:
-Value   A  B  Change
---------------------
-(none)  5  0  -5
-PCMA    0  1  +1
-PCMU    0  1  +1
-
-'tests/pcap-samples/sip-problem-call.pcap' (5 dialogs) is the baseline; 'tests/pcap-samples/sip-rtp-g711.pcap' (2 dialogs) is held against it, so delta is b minus a.
-```
-
-Under `--json`, the answer is the one `GET /v1/captures/compare` returns. List
-the values that moved in each dimension:
-
-```sh
-sipnab --compare-captures tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap --json | jq -c '[.dimensions[] | {dimension, moved: [.buckets[] | select(.delta != 0) | .value]}]'
-```
-
-```json
-[{"dimension":"state","moved":["Failed","InCall"]},{"dimension":"response_code","moved":["200","404","486","503","603"]}]
-```
-
-The REST route reads its two files from `--api-file-root`, and its summary adds
-that neither file is the capture the server holds. The MCP tool
-`compare_captures` runs the same comparison.
-
-### Find the files that hold a call
-
-Find which of several captures hold failed calls:
-
-```sh
-sipnab --find-in-files tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap tests/pcap-samples/sip-auth-failure.pcapng --problems
-```
-
-```text
-Found in 3 of 3 files; every file was read.
-File                     Dialogs  First Call-ID
-----------------------------------------------------------------------
-sip-problem-call.pcap    4        busy-3a2b1c@192.0.2.30
-sip-rtp-g711.pcap        2        1-1966@10.0.2.20
-sip-auth-failure.pcapng  1        auth-fail-register-synth@203.0.113.1
-```
-
-- The filter is the one a run with the same flags applies: `--filter`, a
-  diagnostic alias such as `--problems`, and `--since`/`--until`.
-- Each row is a file with a match, how many of its dialogs matched, and the
-  first matching Call-ID.
-- sipnab reads the files and exits. It needs no capture, so give no `-I`.
-
-Name a directory to search the capture files directly in it. Here the search is
-for one Call-ID:
-
-```sh
-sipnab --find-in-files tests/pcap-samples --filter 'call_id == "busy-3a2b1c@192.0.2.30"'
-```
-
-```text
-Found in 1 of 36 files; not complete: 34 of 36 read, so a file not read may hold a match.
-File                   Dialogs  First Call-ID
-------------------------------------------------------
-sip-problem-call.pcap  1        busy-3a2b1c@192.0.2.30
-Not read: c07-sip-r2.cap: Failed to open pcap file 'tests/pcap-samples/c07-sip-r2.cap': libpcap error: unknown file format
-Not read: rtsp-packets.cap: Failed to open pcap file 'tests/pcap-samples/rtsp-packets.cap': libpcap error: unknown file format
-```
-
-The two `.cap` files are in a format sipnab does not read, so the answer says
-it could not read every file, and the run exits 1. When a search is not
-complete, a call it did not find may still be in a file it did not read.
-
-Under `--json`, `complete` says whether sipnab read every file:
-
-```sh
-sipnab --find-in-files tests/pcap-samples/sip-problem-call.pcap tests/pcap-samples/sip-rtp-g711.pcap --filter 'state == Failed' --json | jq -c '{complete, files: [.matches[] | {filename, dialogs_matched}]}'
-```
-
-```json
-{"complete":true,"files":[{"filename":"sip-problem-call.pcap","dialogs_matched":4}]}
-```
-
-The MCP tool `find_in_captures` runs the same search over its file root.
-
-### Fail a build on what a capture shows
-
-[Fail a build on what a capture shows](expectations.md) walks through writing a
-suite, running it in a pipeline and reading its failures.
-
-Write the thresholds the traffic must meet in a suite file, and let the exit
-status fail the CI step that runs it. Each rule names a metric (`count`,
-`asr`, `lint_errors`, or a MOS percentile such as `mos_p10`), a comparison,
-and a threshold, and may narrow itself with a `filter:` scope:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --expect tests/fixtures/expect/sip-problem-call.expect.toml --no-cli-print --quiet
-```
-
-```text
-Expectations: fail, 1 of 3 rules passed, 2 failed
-Rule                  Metric  Op  Threshold  Observed  Sample  Verdict
-----------------------------------------------------------------------
-calls captured        count   >=  5          5         5       pass
-answer-seizure ratio  asr     >=  50         20        5       fail
-no busy answers       count   ==  0          1         5       fail
-answer-seizure ratio: 20 is NOT >= 50 over 5 seizure(s)
-no busy answers: 1 is NOT == 0 over 5 dialog(s)
-```
-
-The run exits with the suite's verdict:
-
-- `0`: every rule that ran passed.
-- `3`: at least one rule failed, as here. `3` is the code every sipnab check
-  exits with when the input fails it, so a pipeline can tell a failed rule
-  from a run that failed (`1`).
-- `2`: no rule ran, because every rule's population was below the
-  `min_sample` it declared. A suite that checked nothing does not pass.
-
-sipnab reads and checks the suite before it reads the capture, so a misspelled
-metric or a filter that does not parse stops the run at once with exit `2`. The
-rules judge every dialog of the capture: each rule's `scope` narrows it, and
-`--filter` does not. For `lint_errors` rules, `--lint-suppress-file` applies.
-
-Under `--json`, the answer is the report the MCP tool `evaluate_expectations`
-returns, and `exit_code` is the run's exit status:
-
-```sh
-sipnab -I tests/pcap-samples/sip-problem-call.pcap --expect tests/fixtures/expect/sip-problem-call.expect.toml --json --no-cli-print --quiet | jq -c '{verdict, exit_code, failed: [.results[] | select(.verdict == "fail") | .name]}'
-```
-
-```json
-{"verdict":"fail","exit_code":3,"failed":["answer-seizure ratio","no busy answers"]}
-```
-
-### Ask the relay which calls it holds
-
-During an incident, ask the media relay which calls it is carrying right now,
-without starting a capture. sipnab sends the relay named by
-`--rtpengine-control` one `list` request, prints the Call-IDs it answers with,
-and exits:
-
-```sh
-sudo sipnab -d eth0 --rtpengine-control 127.0.0.1:22222 --relay-holdings
-```
-
-```text
-Holdings of relay (rtpengine at 127.0.0.1:22222), asked 2026-10-25T08:10:20.740734142+00:00
-3 calls held.
-Call-ID
---------------------------------
-a84b4c76e66710@192.0.2.10
-3848276298220188511@198.51.100.7
-1-4242@192.0.2.10
-```
-
-Asking transmits, so sipnab asks only from a live source: an interface
-(`-d`) or a HEP listener (`-L`). On a run that reads a file it asks nothing,
-says why, and exits `2`. sipnab answers before it opens the capture, so the
-run reads no packet and answers no other query flag.
-
-The relay returns at most 32 Call-IDs unless you ask for a different number.
-When it returns as many as you asked for, it may hold more, and the answer
-says so:
-
-```sh
-sudo sipnab -d eth0 --rtpengine-control 127.0.0.1:22222 --relay-holdings --relay-holdings-max 2
-```
-
-```text
-Holdings of relay (rtpengine at 127.0.0.1:22222), asked 2026-10-25T08:12:28.613317624+00:00
-2 calls returned, as many as asked for, so the relay may hold more.
-Call-ID
---------------------------------
-a84b4c76e66710@192.0.2.10
-3848276298220188511@198.51.100.7
-```
-
-On a busy relay, raise the limit. A HEP listener is a live source too, so a
-host that only receives HEP can ask:
-
-```sh
-sipnab -L 0.0.0.0:9060 --rtpengine-control 127.0.0.1:22222 --relay-holdings --relay-holdings-max 500
-```
-
-rtpengine answers over UDP, and a large list may not fit in one datagram.
-
-Under `--json`, the answer is the body `GET /v1/relay/holdings` returns:
-
-```sh
-sudo sipnab -d eth0 --rtpengine-control 127.0.0.1:22222 --relay-holdings --json
-```
-
-```json
-{"call_ids":["a84b4c76e66710@192.0.2.10","3848276298220188511@198.51.100.7","1-4242@192.0.2.10"],"kind":"calls","obtained_at":"2026-10-25T08:10:20.788134229+00:00","origin":"asked","outcome":"ok","relay":"relay (rtpengine at 127.0.0.1:22222)","truncated":false}
-```
-
-A relay that sends no answer is not a relay that holds no calls. sipnab
-prints the reason on stderr and exits `1`. Under `--json` the answer names the
-classification instead of a list:
-
-```text
---relay-holdings: unreachable: relay (rtpengine at 127.0.0.1:22222) did not answer (no reply from 127.0.0.1:22222 within 2s); asked, nothing came back
-```
-
-```json
-{"detail":"relay (rtpengine at 127.0.0.1:22222) did not answer (no reply from 127.0.0.1:22222 within 2s); asked, nothing came back","outcome":"unreachable","responsibility":"relay_or_network"}
-```
-
-### Ask the relay whether media reaches it
-
-`--relay-sessions` goes one step past `--relay-holdings`: for each held call
-it asks the relay what it counted on each of the call's sockets, and says per
-direction whether media reaches the relay. It needs the same live source and
-exits the same way. [See whether media reaches the relay](relay-statistics.md#see-whether-media-reaches-the-relay)
-shows it against a live relay and explains each verdict. With
-`--relay-sessions-call <CALL-ID>` it asks about that call alone, listed or
-not. A Call-ID the relay does not hold comes back in the relay's own words,
-and the run still exits `0`, because the relay answered its `list`:
-
-```sh
-sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-call gone-1@192.0.2.21 2>/dev/null
-```
-
-```text
-Sessions of relay (rtpengine at 192.0.2.11:22222), asked 2026-11-04T17:20:52.730910958+00:00 (relay_reported)
-reachable; 0 calls listed; queried 0 of 0; also asked about 1 call the relay did not list
-Note: a relay keeps a call it was told to delete for its delete delay (30 s by default) and its answer does not mark it; a call sipnab did not see end in SIP may have ended up to about 30 s ago.
-Note: stalled means no packet for more than 2 s while another socket of the same call received one; silence suppression, comfort noise, hold and loss bursts were not measured and can also produce it.
-
-gone-1@192.0.2.21  refused: relay (rtpengine at 192.0.2.11:22222) for call gone-1@192.0.2.21: Unknown call-id
-
-Call gone-1@192.0.2.21 (relay_reported)
-refused: relay (rtpengine at 192.0.2.11:22222) for call gone-1@192.0.2.21: Unknown call-id
-```
-
-This example writes the harness relay's address as `192.0.2.11` and its
-clients' as `192.0.2.21`.
-
-To print only the calls with a silent direction, add
-`--relay-sessions-problems-only`. The run still asks about every held call
-up to the cap:
-
-```bash
-sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --json 2>/dev/null
-```
-
-To keep the verdicts you name, use `--relay-sessions-verdict`:
-
-```bash
-sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-verdict stalled 2>/dev/null
-```
-
-Both apply when you give both. This keeps only the directions that never
-received media:
-
-```bash
-sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --relay-sessions-verdict never_received 2>/dev/null
-```
-
-[Ask only for the calls with a problem](relay-statistics.md#ask-only-for-the-calls-with-a-problem)
-explains the answer.
+Each one with its output, and as JSON:
+
+- <a id="call-volume-over-time"></a>[Call volume over time](cli-examples.md#call-volume-over-time)
+- <a id="dialogs-by-one-dimension"></a>[Dialogs by one dimension](cli-examples.md#dialogs-by-one-dimension)
+- <a id="carrier-metrics-by-one-dimension"></a>[Carrier metrics by one dimension](cli-examples.md#carrier-metrics-by-one-dimension)
+- <a id="the-busiest-talkers"></a>[The busiest talkers](cli-examples.md#the-busiest-talkers)
+- <a id="every-leg-of-one-call"></a>[Every leg of one call](cli-examples.md#every-leg-of-one-call)
+- <a id="the-other-legs-of-one-call"></a>[The other legs of one call](cli-examples.md#the-other-legs-of-one-call)
+- <a id="two-calls-side-by-side"></a>[Two calls side by side](cli-examples.md#two-calls-side-by-side)
+- <a id="everything-one-endpoint-did"></a>[Everything one endpoint did](cli-examples.md#everything-one-endpoint-did)
+- <a id="one-calls-audio-as-a-wav-file"></a><a id="one-call-s-audio-as-a-wav-file"></a>[One call's audio as a WAV file](cli-examples.md#one-calls-audio-as-a-wav-file)
+- <a id="one-stream-of-a-call-as-a-wav-file"></a>[One stream of a call as a WAV file](cli-examples.md#one-stream-of-a-call-as-a-wav-file)
+- <a id="check-a-vcon-file-against-the-schema"></a>[Check a vCon file against the schema](cli-examples.md#check-a-vcon-file-against-the-schema)
+- <a id="compare-two-captures"></a>[Compare two captures](cli-examples.md#compare-two-captures)
+- <a id="find-the-files-that-hold-a-call"></a>[Find the files that hold a call](cli-examples.md#find-the-files-that-hold-a-call)
+- <a id="fail-a-build-on-what-a-capture-shows"></a>[Fail a build on what a capture shows](cli-examples.md#fail-a-build-on-what-a-capture-shows)
+- <a id="ask-the-relay-which-calls-it-holds"></a>[Ask the relay which calls it holds](cli-examples.md#ask-the-relay-which-calls-it-holds)
+- <a id="ask-the-relay-whether-media-reaches-it"></a>[Ask the relay whether media reaches it](cli-examples.md#ask-the-relay-whether-media-reaches-it)
 
 ## Dialog
 
@@ -2635,7 +1466,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--api-insecure-plain-http-on-network` | `[=BOOL]` | off | 0.6.0 | Serve the REST API over plain HTTP on an address that is not loopback, without `--api-tls-cert`: only for a TLS proxy in front, as in a container. Tokens and call data then cross that network in clear text, and sipnab logs a warning at each start. Refused without `--api`. See [Terminating TLS in a reverse proxy instead](rest-api.md#terminating-tls-in-a-reverse-proxy-instead). Feature: `api`. Config: `[api] insecure_plain_http_on_network` |
 | `--api-max-conn` | `<N>` | `100` | 0.3.0 | Maximum API requests handled at once; sipnab answers 503 to a request past it. `0` means no limit. Feature: `api` |
 | `--api-allowed-host` | `<HOST>` | -- | 0.5.198 | Additional `Host` header values the REST API accepts (repeatable), against DNS rebinding: a web page that points its own name at `127.0.0.1` and reads a loopback API with no key from your browser. Accepted by default: `localhost`, `127.0.0.1`, `::1` and the address `--api` binds, on any port, and any IP address when `--api` binds `0.0.0.0` or `::`. Add the name clients use, such as a reverse proxy's public name; `name:port` accepts that port only. Any other `Host` gets `403`, and a request with no `Host` gets `400`. `*` disables the check (not recommended). See [Which `Host` names the API answers](rest-api.md#which-host-names-the-api-answers). Config: `[api] allowed_hosts`, which the flag replaces Feature: `api` |
-| `--api-console` | `[=BOOL]` | off | 0.5.243 | Serve the web console at `/console/` on the REST API listener. Needs `--api`: sipnab refuses `--api-console` on a run with no `--api`, before it reads anything, with exit code 2. The console is static files compiled into the binary: a read-only page that calls `/v1/` with the bearer token you paste into it. It adds no listener and no access of its own, and the `Host` allowlist, TLS and the rate limit apply to it as to the API. `--api-console=false` turns it off over a config file that turns it on. Config: `[api] console`. Feature: `api`. How-to: [Web console](rest-api.md#web-console) |
+| `--api-console` | `[=BOOL]` | off | 0.5.243 | Serve the web console at `/console/` on the REST API listener. Needs `--api`: sipnab refuses `--api-console` on a run with no `--api`, before it reads anything, with exit code 2. The console is static files compiled into the binary: a read-only page that calls `/v1/` with the bearer token you paste into it. It adds no listener and no access of its own, and the `Host` allowlist, TLS and the rate limit apply to it as to the API. `--api-console=false` turns it off over a config file that turns it on. Config: `[api] console`. Feature: `api`. How-to: [Web console](web-console.md) |
 | `--api-signing-key` | `<KEY>` | -- | 0.4.3 | HMAC signing key for self-describing bearer tokens, taken as raw bytes (any string — not hex-decoded). Repeatable: the first mints, verification accepts every one, so keys can rotate with overlap. Also reads `$SIPNAB_API_SIGNING_KEY`; `--help` names the variable and never shows its value. See [`auth.md`](./auth.md). Feature: `api` |
 | `--api-signing-key-file` | `<FILE>` | -- | 0.4.3 | Read an API signing key from a file (contents trimmed); it becomes the minting key. Feature: `api` |
 | `--api-token-ttl` | `<SECS>` | `3600` | 0.4.3 | TTL (seconds) when minting API tokens with `--mint-token`. A `--token-scope fleet-report` token needs it given: sipnab refuses to mint one without it. Feature: `api` |
@@ -2643,11 +1474,11 @@ This applies to root runs and to unprivileged runs set up with
 | `--api-max-rows` | `<N>` | `1000` | 0.5.100 | Rows one list-style REST response returns. The REST counterpart of `--mcp-max-rows`. Raise it for a batch consumer that reads every row of `/v1/dialogs`; lower it for a dashboard. A caller may always ask for less with `?limit=`, and nothing it sends asks for more than this. Config: `[limits] api_max_rows` Feature: `api` |
 | `--api-rate-limit-per-peer` | `<N>` | `100` | 0.5.100 | REST requests one client IP may make per second; `0` disables the cap, the reading `--mcp-rate-limit-per-peer` and `--hep-rate-limit` also give it. The limiter counts by source address, so a dashboard polling `/v1/streams` on a short timer, or several collectors behind one NAT, share a single allowance. A refused request gets `503`, not `429`: the limiter runs before authentication and says nothing about the credential. Config: `[limits] api_rate_limit_per_peer` Feature: `api` |
 | `--api-allow-relay-query` | -- | -- | 0.5.170 | Let REST clients query the relay named by `--rtpengine-control` through the seven `GET /v1/relay/` routes that transmit (`stats`, `stats/names`, `stats/call/{call_id}`, `compare/{call_id}`, `holdings`, `holdings/{call_id}` and `sessions`). The REST counterpart of `--mcp-allow-relay-query`, off for the same reason: every other REST answer comes from bytes sipnab already holds, and these put a packet on the network — at the address that flag names, never one a client chooses. Without a relay address (no `--rtpengine-control`), those routes answer `not_configured`. With one, they answer `not_permitted` when this flag is absent, and on a file-backed run even with the flag. Each response is HTTP 200 carrying an `outcome`, so a refusal is content, not a 4xx. Starting a poll is not offered over REST. `GET /v1/relay/stats/polled` reads what this run's `--relay-stats-interval` poll obtained; it sends nothing and needs no flag. Feature: `api`. How-to: [Ask a media relay about itself](relay-statistics.md#ask-over-rest) |
-| `--api-allow-vcon-fetch` | -- | off | 0.5.221 | Let REST clients read one vCon by uuid from the store the `[vcon_fetch]` keys configure, through [`GET /v1/vcon/fetch/:uuid`](rest-api.md#get-v1vconfetchuuid), which connects to that store. The REST counterpart of `--mcp-allow-vcon-fetch`, off for the same reason. The store, its kind, the credential and the decryption key come from `[vcon_fetch]` only, never from the request, and the answer holds no key. Without this flag the route answers `503` naming it; with it and no `[vcon_fetch] url`, `503` naming the keys. sipnab stops at startup when it cannot read the store's credential or key file. The container comes back in the answer, and sipnab writes no file. Feature: `api` and `vcon` |
+| `--api-allow-vcon-fetch` | -- | off | 0.5.221 | Let REST clients read one vCon by uuid from the store the `[vcon_fetch]` keys configure, through [`GET /v1/vcon/fetch/:uuid`](api-routes-server.md#get-v1vconfetchuuid), which connects to that store. The REST counterpart of `--mcp-allow-vcon-fetch`, off for the same reason. The store, its kind, the credential and the decryption key come from `[vcon_fetch]` only, never from the request, and the answer holds no key. Without this flag the route answers `503` naming it; with it and no `[vcon_fetch] url`, `503` naming the keys. sipnab stops at startup when it cannot read the store's credential or key file. The container comes back in the answer, and sipnab writes no file. Feature: `api` and `vcon` |
 | `--api-accept-archive-passwords` | -- | off | 0.5.187 | Accept the `Sipnab-Archive-Password` header on `GET /v1/captures/compare` from a client that is not on this host. With `--api-insecure-plain-http-on-network` the password crosses the network in the clear unless TLS terminates in front: making sure it does is your job when you pass both. Without this flag, only a loopback client may send one, and a remote one gets `403`, also when `--api-tls-cert` serves HTTPS. Feature: `api` |
 | `--api-file-root` | `<DIR>` | -- | 0.5.177 | Directory of capture files `GET /v1/captures/compare` may diff. The REST counterpart of `--mcp-file-root`, off for the same reason: every other REST answer comes from bytes sipnab already holds, while this reads FILES a client names. It takes a bare FILENAME, never a path: sipnab rejects a separator, a `..`, an absolute prefix or a control character before touching the filesystem, and refuses a symlink that resolves out of the root at open, by the same check `-O` uses. Without this flag the compare route answers `503`. Naming one directory means the worst a client can do is name files inside it. Feature: `api` |
 | `--metrics-max-conn` | `<N>` | `16` | 0.5.100 | Metrics scrapes served at once before further ones get `503`. Sixteen suits one Prometheus server; raise it when an HA pair, a federating parent, `remote_write` shards or sidecars scrape the same endpoint. A refused scrape leaves a gap in the series. Config: `[limits] metrics_max_conn` Feature: `metrics` |
-| `-L`, `--hep-listen` | `<ADDR>` | -- | 0.3.0 | Listen for HEP (Homer Encapsulation Protocol) packets. `ADDR` is a literal address and a port, `IP:PORT`, for example `127.0.0.1:9060` or `[::1]:9060`. Port `0` takes a free port, which the start line of the log names. A literal loopback address needs nothing else. A routable address, and a host name with a port such as `localhost:9060`, need `--hep-allow` or `--hep-auth`/`--hep-auth-file`: sipnab does not resolve a name to decide whether it is loopback. sipnab refuses a value that is not an address (no port, no address, a port above 65535) with exit `2` and `--hep-listen "<value>" is not an address`, with or without an allowlist or a secret. **Combines with `-d <iface>`**: HEP then supplies signaling while the interface supplies the RTP a HEP feed cannot carry, and streams bind to dialogs by SDP media endpoint. With no BPF expression of your own, the interface gets a media-only default, since the mirror carries the signaling; an explicit expression such as `sipnab -N -d eth0 -L 127.0.0.1:9060 "udp portrange 10000-20000"` narrows it to your media ports. One interface and one listener only: `--multi-device` with `-L`, `-I` with `-L`, and `-O` alongside the pair are each refused with the reason. See [cookbook recipe "Take signaling from HEP and media off the wire, in one process"](examples.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process). The decrypted TLS and WebSocket legs OpenSIPS and Kamailio trace arrive with IP protocol 22, 50 or 6 and decode as TLS, WS or WSS, see [How `--hep-listen` reads the transport](#how---hep-listen-reads-the-transport). A UDP listener also takes the OpenSIPS `E_SIPNAB_TH_MAP` event, a change to the OpenSIPS script only, from a sender `--hep-allow` lists ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)). `--portrange` does not apply to HEP messages, so a proxy tracing SIP on 7060 needs no `--portrange 1-65535`. Each message takes the time its HEP packet carries; a HEP v3 packet without a `TS_SEC` chunk, and a HEP v1 packet, take the time sipnab received them. sipnab reads HEP v1 and v2 packets in the layout the `captagent` capture agent writes and Kamailio's `sipcapture` module reads: IPv4 or IPv6 addresses by the family byte, the transport by the IP protocol byte, and for v2 the time and capture ID in its time header. Steps for each SIP server, a shared secret, TCP and TLS: [Collect and forward HEP](hep.md). Feature: `hep`. Config: `[hep] listen` |
+| `-L`, `--hep-listen` | `<ADDR>` | -- | 0.3.0 | Listen for HEP (Homer Encapsulation Protocol) packets. `ADDR` is a literal address and a port, `IP:PORT`, for example `127.0.0.1:9060` or `[::1]:9060`. Port `0` takes a free port, which the start line of the log names. A literal loopback address needs nothing else. A routable address, and a host name with a port such as `localhost:9060`, need `--hep-allow` or `--hep-auth`/`--hep-auth-file`: sipnab does not resolve a name to decide whether it is loopback. sipnab refuses a value that is not an address (no port, no address, a port above 65535) with exit `2` and `--hep-listen "<value>" is not an address`, with or without an allowlist or a secret. **Combines with `-d <iface>`**: HEP then supplies signaling while the interface supplies the RTP a HEP feed cannot carry, and streams bind to dialogs by SDP media endpoint. With no BPF expression of your own, the interface gets a media-only default, since the mirror carries the signaling; an explicit expression such as `sipnab -N -d eth0 -L 127.0.0.1:9060 "udp portrange 10000-20000"` narrows it to your media ports. One interface and one listener only: `--multi-device` with `-L`, `-I` with `-L`, and `-O` alongside the pair are each refused with the reason. See [cookbook recipe "Take signaling from HEP and media off the wire, in one process"](recipes-collect.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process). The decrypted TLS and WebSocket legs OpenSIPS and Kamailio trace arrive with IP protocol 22, 50 or 6 and decode as TLS, WS or WSS, see [How `--hep-listen` reads the transport](#how---hep-listen-reads-the-transport). A UDP listener also takes the OpenSIPS `E_SIPNAB_TH_MAP` event, a change to the OpenSIPS script only, from a sender `--hep-allow` lists ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)). `--portrange` does not apply to HEP messages, so a proxy tracing SIP on 7060 needs no `--portrange 1-65535`. Each message takes the time its HEP packet carries; a HEP v3 packet without a `TS_SEC` chunk, and a HEP v1 packet, take the time sipnab received them. sipnab reads HEP v1 and v2 packets in the layout the `captagent` capture agent writes and Kamailio's `sipcapture` module reads: IPv4 or IPv6 addresses by the family byte, the transport by the IP protocol byte, and for v2 the time and capture ID in its time header. Steps for each SIP server, a shared secret, TCP and TLS: [Collect and forward HEP](hep.md). Feature: `hep`. Config: `[hep] listen` |
 | `-H`, `--hep-send` | `<ADDR>` | -- | 0.3.0 | Send captured packets via HEP to a remote collector: SIP as protocol type 1, and RTCP as type 5 in the JSON form heplify sends, carrying the Call-ID of the call whose SDP set up that media. RTCP for a call whose SDP sipnab never saw is not sent, since Homer stores none of it. RTP is never forwarded. **On `-I <file>` this forwards the file's contents**: every SIP message sipnab reads out of the capture goes to `<ADDR>` as recorded, and every RTCP report of a call in it as JSON, redacted in no way. sipnab announces that at startup, naming the flag, the destination and the capture files, before it reads the first packet. See [What `--hep-send` sends](#what---hep-send-sends). **A headless run ends with one line saying what it exported**: packets sent, queued, replayed after an outage, dropped by reason (`queue_full`, `stopped`, `unsent_at_exit`), still queued, failed attempts by kind (`connect`, `tls_handshake`, `write`) and reconnects, at `warn` when anything failed or sipnab dropped a packet. Over UDP "sent" means handed to the kernel, and a collector that is down produces no failure; the line says so. `runtime_stats`, `GET /v1/runtime` (`hep_export`) and the Prometheus `sipnab_hep_export_*` series carry the same counts while it runs. Steps for each SIP server, a shared secret, TCP and TLS: [Collect and forward HEP](hep.md). Feature: `hep` |
 | `--hep-send-transport` | `<udp\|tcp\|tls>` | `udp` | 0.5.150 | Transport `--hep-send` uses to reach the collector. Homer's collectors accept all three. HEP v3 carries its own total length, so a `tcp` or `tls` feed is packets laid end to end with no extra framing, and sipnab sets `TCP_NODELAY` because these are small packets whose value is timeliness. sipnab opens the first connection at startup: when the collector refuses it, or it does not complete within `--hep-send-timeout` (default 3 seconds), sipnab stops with exit `2` and names the error, such as `Failed to connect HEP sender to '127.0.0.1:9061' over TCP: Connection refused (os error 111)`. After that, a write that fails keeps its packet queued and drops the connection, and the sending thread dials again with backoff, never in a tight loop. Each dial gives up after `--hep-send-timeout` and counts as a `connect` failure, as a refused one does. See [When the `--hep-send` collector goes away](#when-the---hep-send-collector-goes-away). Refused without `--hep-send`, which is the side it governs. Feature: `hep` |
 | `--hep-send-queue` | `<MIB>` | `64` | 0.5.226 | How many MiB of HEP packets `--hep-send` holds while the collector is unreachable, 1 to 4096. Sending runs on its own thread behind this queue, so a slow or dead collector never slows the capture, and sipnab replays the queue in capture order when the collector answers. At the bound sipnab drops the **oldest** packet and counts it as `queue_full`. A stop (SIGINT/SIGTERM) discards the queue and counts it as `stopped`: sipnab flushes nothing at shutdown. Refused without `--hep-send`; `[hep] send_queue_mib` on a run without `--hep-send` gets a startup warning naming it instead. Config: `[hep] send_queue_mib`. Feature: `hep` |
@@ -2664,7 +1495,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--hep-hmac-window` | `<SECS>` | `30` | 0.5.100 | Seconds either side of now within which sipnab still honors a `--hep-auth-mode hmac` token's timestamp. When the agent's and the collector's clocks differ by more than this, sipnab refuses every packet as out of window and the listener admits nothing; `--hep-silence-warn` then names `hmac_timestamp_out_of_window`. A wider window keeps a packet captured on the path replayable for longer. Range 1-300. Refused without `--hep-listen`, the side that checks the window, exit `2`; a `[security] hep_hmac_window_secs` on a run without `--hep-listen` gets a startup warning naming it instead. Config: `[security] hep_hmac_window_secs`. Feature: `hep` |
 | `--hep-silence-warn` | `<SECS>` | `30` | 0.5.185 | Seconds a `--hep-listen` listener may go without **admitting** a packet before it logs a warning; `0` turns the warning off. Only an admitted packet counts as traffic. When packets keep arriving and sipnab refuses every one, the warning says `no packets admitted` and names the refusal most of them met (`auth_mismatch`, `allowlist`, `hmac_timestamp_out_of_window` and so on) and a peer that sent them: the sender is reaching the port and sipnab is turning it away, which is a key, mode or allowlist problem rather than a network one. When nothing arrives at all the warning keeps its `no packets for` wording. Refused without `--hep-listen`, which is the side it governs. Feature: `hep` |
 | `--hep-senders` | -- | off | 0.5.185 | At the end of a headless (`-N`) run, print who fed the `--hep-listen` listener: each sender, keyed by the capture id it claims and the address it sent from, with its packet count, when sipnab last heard from it, how long it has been idle and whether it went silent past `--hep-silence-warn`; then every address the listener refused, with counts by reason, and the refusal totals. The capture id is the sender's claim, never proven. With `--json`, the same as one JSON object on the last line of stdout, the shape `GET /v1/hep/senders` and the MCP `hep_senders` tool return. The roster covers this run only and nothing persists it. Refused without `--hep-listen`, which is the side it describes. Feature: `hep` |
-| `--th-mappings` | -- | off | 0.5.233 | At the end of a headless (`-N`) run, print the OpenSIPS topology-hiding mappings the `--hep-listen` listener received in `E_SIPNAB_TH_MAP` events: a line with the event counts, a line with the hidden legs by status (`decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped`, `conflict`), then one row per mapping with its caller-side and callee-side Call-IDs, its state (`conflict`, `pending` or `joined`) and whether sipnab captured each leg, conflicts first. A `pending` row names the leg whose SIP did not arrive. With `--json`, the same as one JSON object on the last line of stdout, the shape `GET /v1/th-mappings` and the MCP `th_mappings` tool return. Refused without `--hep-listen`, where the events arrive. How-to: [Find why a call through topology hiding did not join](rest-api.md#find-why-a-call-through-topology-hiding-did-not-join). Feature: `hep` |
+| `--th-mappings` | -- | off | 0.5.233 | At the end of a headless (`-N`) run, print the OpenSIPS topology-hiding mappings the `--hep-listen` listener received in `E_SIPNAB_TH_MAP` events: a line with the event counts, a line with the hidden legs by status (`decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped`, `conflict`), then one row per mapping with its caller-side and callee-side Call-IDs, its state (`conflict`, `pending` or `joined`) and whether sipnab captured each leg, conflicts first. A `pending` row names the leg whose SIP did not arrive. With `--json`, the same as one JSON object on the last line of stdout, the shape `GET /v1/th-mappings` and the MCP `th_mappings` tool return. Refused without `--hep-listen`, where the events arrive. How-to: [Find why a call through topology hiding did not join](api-routes-counts.md#find-why-a-call-through-topology-hiding-did-not-join). Feature: `hep` |
 | `-E`, `--hep-parse` | -- | off | 0.3.0 | Parse incoming HEP packets (enable HEP decoding): sipnab unwraps a HEP datagram on the wire or in a capture file and reads its message with the addresses the HEP chunks carry and the time the HEP packet carries, as `-L` does, not the time sipnab sniffed the wrapper. A HEP packet that carries no time (a HEP v3 packet without a `TS_SEC` chunk, or a HEP v1 packet) keeps the time sipnab sniffed the wrapper; a HEP v2 packet carries its time in its time header. Sniffing a HEP port that no process listens on loses messages from some senders: see the note under [`[capture]` in the configuration reference](config-reference.md#capture). The transport comes from the IP protocol chunk by the same rule `--hep-listen` uses, so a TLS, WS or WSS leg an OpenSIPS or Kamailio tracer sends reads the same from a file as from a socket, see [How `--hep-listen` reads the transport](#how---hep-listen-reads-the-transport). `--portrange` does not apply to the HEP messages it unwraps. It still gates SIP that sipnab captures directly. It applies wherever sipnab reads packets: a headless run, `--cores N`, the TUI's own capture, and a capture opened or re-scanned inside the TUI. `--no-hep-parse` turns it off again when the config file sets `[capture] hep_parse = true`. Config: `[capture] hep_parse`. Feature: `hep` |
 | `--no-hep-parse` | -- | off | 0.5.204 | Do not unwrap HEP found in the capture, even when `[capture] hep_parse = true`. The last of `-E` / `--no-hep-parse` typed wins. Config: `[capture] hep_parse`. Feature: `hep` |
 | `--hep-allow` | `<ADDR>` | -- | 0.3.0 | Allowed source addresses for HEP input (repeatable). Takes CIDR (`192.0.2.0/24`, `2001:db8::/32`) or a **bare address** (`192.0.2.40`), which means that host alone — `/32` for IPv4, `/128` for IPv6. A missing prefix always narrows, never widens: `192.0.2.0` is one host, not `192.0.2.0/24`. sipnab **refuses** a non-loopback `--hep-listen` bind unless you pass either this or `--hep-auth`/`--hep-auth-file`. It is also the only check on an OpenSIPS `E_SIPNAB_TH_MAP` event, which carries no HEP authentication: the listener accepts an event only from an address listed here, and with no list it refuses every event, counted as `event_sender_not_listed`. List the address OpenSIPS sends the event from: `127.0.0.1` when OpenSIPS and sipnab share a machine ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)). Refused without `--hep-listen`, the side it governs, exit `2`; `-E` reads no allowlist. Feature: `hep`. Config: `[hep] allow` |
@@ -2674,8 +1505,8 @@ This applies to root runs and to unprivileged runs set up with
 | `--syslog` | -- | off | 0.3.0 | Send alerts to syslog. Config: `[security] alert` |
 | `--mint-token` | -- | off | 0.4.3 | Mint a signed bearer token from the first configured signing key (API or MCP), print it to stdout, and exit (no capture/servers). See [`auth.md`](./auth.md). |
 | `--token-id` | `<ID>` | -- | 0.4.3 | Token id for `--mint-token`, used for revocation. Defaults to a generated id. Each token also carries its mint time (`iat`) and a `jti` of its own, which a revocation entry `jti:<jti>` names. |
-| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin\|fleet-drill>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. The `fleet-drill` scope is from 0.5.303. |
-| `--token-members` | `<PATTERNS>` | every member | 0.5.303 | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet.md#scope-a-reader-to-some-members). |
+| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin\|fleet-drill>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet-center.md)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. The `fleet-drill` scope is from 0.5.303. |
+| `--token-members` | `<PATTERNS>` | every member | 0.5.303 | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet-members.md#scope-a-reader-to-some-members). |
 | `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory`, `full` or, from 0.5.303, `admin` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
@@ -3224,12 +2055,12 @@ The law regulates capturing or recording calls: see
   flag overrides the key.
 - Needs the `vcon` Cargo feature. The glibc and macOS release builds and the
   `-noaudio` packages carry it. The static musl tarballs do not.
-- More: [Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store).
+- More: [Deliver the spool to a store](vcon-deliver.md#deliver-the-spool-to-a-store).
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `--vcon-forward` | `<SPOOL_DIR>` | -- | 0.5.205 | Deliver each container in this spool to `--vcon-forward-url`, byte for byte, and move it out of the spool by the store's answer: `2xx` to `--vcon-forward-done`, another `4xx` to `--vcon-forward-failed` beside a `<name>.error.json` record, `5xx`, a timeout or no connection left in place and retried after `--vcon-forward-backoff-first` (2 s), doubling to at most `--vcon-forward-backoff-cap` (5 minutes). A `401` or `403` refuses the credentials or the client for every container, so the forwarder stops instead: it sends nothing more, moves no file, logs the status and the first 200 bytes of the answer, and exits `3`, in either mode. Skips dot-prefixed names and names that do not end in `.json`. A container sipnab rewrites under the same name goes again. A `2xx` means the store accepted the container, not that it stored it. Needs a URL and a credential, each from its flag or its `[vcon_forward]` key; without one sipnab refuses the run with exit `2`, naming both |
-| `--vcon-forward-kind` | `<KIND>` | `generic` | 0.5.206 | The kind of store: `generic`, `vcon-store` or `conserver`. A kind supplies the ingest path when the URL names no path and the header when the credential is a bare key; an explicit setting overrides each. No kind changes the container sent. `generic` supplies nothing. The table: [Choose the store kind](vcon.md#choose-the-store-kind). Config: `[vcon_forward] kind` |
+| `--vcon-forward-kind` | `<KIND>` | `generic` | 0.5.206 | The kind of store: `generic`, `vcon-store` or `conserver`. A kind supplies the ingest path when the URL names no path and the header when the credential is a bare key; an explicit setting overrides each. No kind changes the container sent. `generic` supplies nothing. The table: [Choose the store kind](vcon-deliver.md#choose-the-store-kind). Config: `[vcon_forward] kind` |
 | `--vcon-forward-url` | `<URL>` | -- | 0.5.205 | Where the forwarder POSTs each container, `https://`, with its path and query. With a `--vcon-forward-kind` other than `generic`, a URL with no path is the store's base URL and the kind adds its ingest path. sipnab refuses credentials in the URL: they belong in the auth file. Plain `http://` to a host other than loopback logs a warning. Config: `[vcon_forward] url` |
 | `--vcon-forward-auth` | `<HEADER>` | -- | 0.5.206 | The credential itself, also read from `SIPNAB_VCON_FORWARD_AUTH`, as the auth file would hold it: one `Header-Name: value` line, or the bare key with a `--vcon-forward-kind` other than `generic`. A flag's value is visible in the process list to other users of the host: prefer the environment variable or `--vcon-forward-auth-file`. Refused when empty, beside `--vcon-forward-auth-file`, and beside `[vcon_forward] auth_file`. `--help` names the variable and never shows its value. The value never appears in a log line, an error or a failure record. A capture run ignores the variable |
 | `--vcon-forward-auth-file` | `<FILE>` | -- | 0.5.205 | File holding one line, `Header-Name: value`, sent with every request: `Authorization: Bearer <token>`, or `x-conserver-api-token: <key>`. With a `--vcon-forward-kind` other than `generic` it may hold the bare key instead. Refused when other users can read it (`chmod 600` it), by the rule sipnab applies to its other secret files. A file sipnab cannot read, or one that holds no credential, stops the forwarder with exit 2. The same file named by `[vcon_forward] auth_file` exits 1. The value never appears in a log line, an error or a failure record. Config: `[vcon_forward] auth_file` |
@@ -3247,13 +2078,13 @@ The law regulates capturing or recording calls: see
 | `--vcon-forward-backoff-cap` | `<SECS>` | `300` | 0.5.206 | The longest a container waits between tries, 1 to 4294967295, and no shorter than `--vcon-forward-backoff-first`. Config: `[vcon_forward] backoff_cap` |
 | `--vcon-forward-max-response-head` | `<BYTES>` | `65536` | 0.5.206 | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer, and the container waits for a retry. Config: `[vcon_forward] max_response_head` |
 | `--vcon-forward-max-error-body` | `<BYTES>` | `8192` | 0.5.206 | The most bytes of a store's answer to a refused container that its `<name>.error.json` record keeps, 1 to 4294967295. Config: `[vcon_forward] max_error_body` |
-| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url` |
+| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url` |
 | `--vcon-forward-scitt-auth-file` | `<FILE>` | -- | 0.5.219 | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it (`chmod 600` it). The store's credential never goes to the transparency service, and this one never goes to the store. Config: `[vcon_forward] scitt_auth_file` |
 | `--vcon-forward-scitt-ca` | `<FILE>` | host bundle | 0.5.219 | Trust only the CA certificates in this PEM file for an `https://` transparency service. Config: `[vcon_forward] scitt_ca` |
 | `--vcon-forward-scitt-sign-key` | `<FILE>` | -- | 0.5.219 | The PEM private key that signs the statements: an ML-DSA key, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87 (COSE `alg` -48, -49, -50), which are post-quantum (FIPS 204); an RSA key signs RS256 (`alg` -257), an EC P-256 key ES256 (`alg` -7). The same kinds of key an encrypting `[[vcon.rule]]` names in `sign_key`. Refused when other users can read it (`chmod 600` it), with exit `2`; the same file named by `[vcon_forward] scitt_sign_key` exits `1`. Config: `[vcon_forward] scitt_sign_key` |
 | `--vcon-forward-scitt-sign-cert` | `<FILE>` | -- | 0.5.219 | The PEM certificate chain of the signing key, leaf first, carried in each statement's `x5chain`. From 0.6.0 on you can leave it out: each statement then names the key by its [RFC 9679](https://www.rfc-editor.org/rfc/rfc9679.html) thumbprint in `kid`. sipnab refuses a chain whose first certificate is not the key's before it sends anything, naming both flags, with exit `2` (`1` when `[vcon_forward] scitt_sign_key` named the key). Config: `[vcon_forward] scitt_sign_cert` |
 | `--vcon-forward-scitt-issuer` | `<URI>` | -- | 0.5.219 | The issuer each statement names in its CWT Claims (`iss`): a URI of 1 to 8192 characters, such as `https://pbx.example.com/sipnab`. Config: `[vcon_forward] scitt_issuer` |
-| `--vcon-forward-content-type` | `<TYPE>` | `application/json` | 0.5.219 | The `Content-Type` of a JSON container: `application/json`, `application/vcon+json` or `application/vcon`. A gzip format container always goes as `application/vcon+gzip`, the type draft-ietf-vcon-vcon-core-05 section 6.4 names, whatever this says. Choose `application/vcon` only for a store you know accepts it. See [What it does with each container](vcon.md#what-it-does-with-each-container). Config: `[vcon_forward] content_type` |
+| `--vcon-forward-content-type` | `<TYPE>` | `application/json` | 0.5.219 | The `Content-Type` of a JSON container: `application/json`, `application/vcon+json` or `application/vcon`. A gzip format container always goes as `application/vcon+gzip`, the type draft-ietf-vcon-vcon-core-05 section 6.4 names, whatever this says. Choose `application/vcon` only for a store you know accepts it. See [What it does with each container](vcon-deliver.md#what-it-does-with-each-container). Config: `[vcon_forward] content_type` |
 | `--vcon-spool-status` | `<SPOOL_DIR>` | -- | 0.5.212 | Print the state of an `--export-vcon-dir` spool as JSON and exit: containers pending, delivered and failed, and the `<name>.error.json` record beside each failed container. Reads the forwarder's default `delivered/` and `failed/` directories beside the spool. A snapshot of the files: it sends, moves, creates and deletes nothing. The MCP tool `vcon_spool_status` and `GET /v1/vcon/spool` give the same answer. Exit `0` after printing, also for a spool directory that does not exist yet, `1` when sipnab cannot read a directory that exists. Refused beside any capture flag, `--vcon-forward` and `--vcon-fetch` |
 
 **Examples**
@@ -3302,12 +2133,12 @@ The law regulates capturing or recording calls: see
 - Each flag but `--vcon-fetch`, `--vcon-fetch-out` and `--vcon-fetch-overwrite`
   has a `[vcon_fetch]` key in the config file. The flag overrides the key.
 - Needs the `vcon` Cargo feature.
-- More: [Fetch a stored vCon](vcon.md#fetch-a-stored-vcon).
+- More: [Fetch a stored vCon](vcon-deliver.md#fetch-a-stored-vcon).
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `--vcon-fetch` | `<UUID>...` | -- | 0.5.209 | Read the container with each uuid from the store and write it to `<uuid>.vcon.json` in `--vcon-fetch-out`. `-` reads more uuids from standard input, one per line, and passes over blank lines and lines starting with `#`. The fetcher asks once for a uuid given twice. A uuid is 1 to 64 characters, each a letter, a digit or `-`. Exit `0` when the fetcher wrote every container and the schema accepts each, `1` when it wrote none for some uuid (`404`, another status, a size or shape refusal, a file that exists) or the schema refuses one, `2` when sipnab refuses the settings, `3` when the store answered `401` or `403`: the fetcher then asks for nothing more. A stop signal (`SIGTERM`, `SIGINT`, `SIGHUP`) ends the wait for standard input, and the run then fetches nothing; during the fetches it asks for no more uuids. Such a run exits `0`, or `129` after `SIGHUP`, unless a uuid fetched before the stop failed. Needs a URL and a credential, each from its flag or its `[vcon_fetch]` key; without one sipnab refuses the run with exit `2`, naming both |
-| `--vcon-fetch-kind` | `<KIND>` | `generic` | 0.5.209 | The kind of store: `generic`, `vcon-store`, `conserver` or `vcon-mcp`. A kind supplies the read path after the path the URL names, the header when the credential is a bare key, and the removal of what the store wraps around the container. `generic` supplies nothing. The table: [Fetch a stored vCon](vcon.md#fetch-a-stored-vcon). Config: `[vcon_fetch] kind` |
+| `--vcon-fetch-kind` | `<KIND>` | `generic` | 0.5.209 | The kind of store: `generic`, `vcon-store`, `conserver` or `vcon-mcp`. A kind supplies the read path after the path the URL names, the header when the credential is a bare key, and the removal of what the store wraps around the container. `generic` supplies nothing. The table: [Fetch a stored vCon](vcon-deliver.md#fetch-a-stored-vcon). Config: `[vcon_fetch] kind` |
 | `--vcon-fetch-url` | `<URL>` | -- | 0.5.209 | The store, `https://`. With a `--vcon-fetch-kind` other than `generic`, the store's base URL: the kind adds its read path after the path the URL names. The fetcher takes a URL holding `{uuid}` as written, the uuid filled in, for any kind, and the `generic` kind needs one. sipnab refuses credentials in the URL. Plain `http://` to a host other than loopback logs a warning. Config: `[vcon_fetch] url` |
 | `--vcon-fetch-auth-file` | `<FILE>` | -- | 0.5.209 | File holding the credential, as the forwarder's auth file does: one `Header-Name: value` line, or, with a `--vcon-fetch-kind` other than `generic`, the bare key, which the kind sends in its header. Refused when other users can read it (`chmod 600` it). A file sipnab cannot read, or one that holds no credential, stops the fetcher with exit 2; the same file named by `[vcon_fetch] auth_file` exits 1. The value never appears in a log line or an error. Config: `[vcon_fetch] auth_file` |
 | `--vcon-fetch-out` | `<DIR>` | current directory | 0.5.209 | Where the fetcher writes each container, as `<uuid>.vcon.json`, mode `0600`. The fetcher creates it, mode `0700`, if missing |
@@ -3319,8 +2150,8 @@ The law regulates capturing or recording calls: see
 | `--vcon-fetch-extra-ca` | `<FILE>` | -- | 0.5.219 | Trust the CA certificates in this PEM file for an `https://` store **in addition to** the host's CA bundle: the fetcher accepts the store's certificate when the host's bundle or this file issued it. Use `--vcon-fetch-ca` instead to trust only the named file; the fetcher refuses the two together. Either flag replaces both `[vcon_fetch] ca` and `[vcon_fetch] extra_ca`. Config: `[vcon_fetch] extra_ca` |
 | `--vcon-fetch-client-cert` | `<FILE>` | -- | 0.6.0 | The client certificate the fetcher presents to an `https://` store that asks for one: a PEM chain, the fetcher's own certificate first. Needs `--vcon-fetch-client-key`. See [Give sipnab's own clients a certificate](mtls.md#give-sipnabs-own-clients-a-certificate). Config: `[vcon_fetch] client_cert` |
 | `--vcon-fetch-client-key` | `<FILE>` | -- | 0.6.0 | The PEM private key of `--vcon-fetch-client-cert`: ECDSA, Ed25519, RSA or ML-DSA; ML-DSA-87 only under `--tls-profile cnsa2`. Refused when every user can read or write it, or when it is not the certificate's. Config: `[vcon_fetch] client_key` |
-| `--vcon-fetch-decrypt-key` | `<FILE>` | -- | 0.5.218 | Decrypt each encrypted container with the RSA private key in this PEM file, verify its signature, and write the unsigned vCon inside. The file must be readable by its owner only. Without it the fetcher writes an encrypted container as the store holds it. See [Fetch an encrypted vCon](vcon.md#fetch-an-encrypted-vcon). Config: `[vcon_fetch] decrypt_key` |
-| `--vcon-fetch-signer-ca` | `<FILE\|system>` | -- | 0.5.219 | Write a decrypted or signed container only when its signing certificate chains, through the intermediates in its `x5c`, to a CA certificate in this PEM file, with every certificate in the chain within its validity period. `system` uses the host's CA bundle; write `./system` for a file of that name. A container that is not signed has no signer to check and the fetcher writes nothing for it. Needs no key for a signed container; an encrypted one needs `--vcon-fetch-decrypt-key`, and without it the fetcher writes nothing for an encrypted container. See [Check who signed it](vcon.md#check-who-signed-it). Config: `[vcon_fetch] signer_ca` |
+| `--vcon-fetch-decrypt-key` | `<FILE>` | -- | 0.5.218 | Decrypt each encrypted container with the RSA private key in this PEM file, verify its signature, and write the unsigned vCon inside. The file must be readable by its owner only. Without it the fetcher writes an encrypted container as the store holds it. See [Fetch an encrypted vCon](vcon-deliver.md#fetch-an-encrypted-vcon). Config: `[vcon_fetch] decrypt_key` |
+| `--vcon-fetch-signer-ca` | `<FILE\|system>` | -- | 0.5.219 | Write a decrypted or signed container only when its signing certificate chains, through the intermediates in its `x5c`, to a CA certificate in this PEM file, with every certificate in the chain within its validity period. `system` uses the host's CA bundle; write `./system` for a file of that name. A container that is not signed has no signer to check and the fetcher writes nothing for it. Needs no key for a signed container; an encrypted one needs `--vcon-fetch-decrypt-key`, and without it the fetcher writes nothing for an encrypted container. See [Check who signed it](vcon-deliver.md#check-who-signed-it). Config: `[vcon_fetch] signer_ca` |
 | `--vcon-fetch-signer-sha256` | `<HEX>` | -- | 0.5.219 | Write a decrypted or signed container only when its signing certificate has this SHA-256 fingerprint: 64 hex digits, plain or in colon-separated pairs, either case, as `openssl x509 -noout -fingerprint -sha256` prints it. A container that is not signed has no signer to check and the fetcher writes nothing for it. Needs no key for a signed container; an encrypted one needs `--vcon-fetch-decrypt-key`, and without it the fetcher writes nothing for an encrypted container. Config: `[vcon_fetch] signer_sha256` |
 
 Examples:
@@ -3356,8 +2187,8 @@ describes. It reads one file and writes one, and captures nothing.
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
-| `--vcon-resign` | `<FILE>` | -- | 0.5.219 | Re-sign the signed vCon in this file. sipnab verifies every signed layer, requires the outermost signing certificate to be within its validity period now, and signs the file whole, byte for byte, as the payload of a new JWS with the new signer's `x5c` and the vCon's uuid. `--vcon-signer-ca` and `--vcon-signer-sha256` check the input's signer too. Exit `0` when written, `1` when sipnab refuses the input or the output exists, `2` when a key, certificate or signer check does not load. Needs `--vcon-resign-key`, `--vcon-resign-cert` and `--vcon-resign-out`. See [Re-sign for a long-term archive](vcon.md#re-sign-for-a-long-term-archive) |
-| `--vcon-resign-key` | `<FILE>` | -- | 0.5.219 | The new signer's PEM private key: RSA, which signs `RS256`, EC P-256, which signs `ES256`, or, from 0.6.0 on, ML-DSA, which signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` ([Use a post-quantum signature](vcon.md#use-a-post-quantum-signature)). Readable by its owner only |
+| `--vcon-resign` | `<FILE>` | -- | 0.5.219 | Re-sign the signed vCon in this file. sipnab verifies every signed layer, requires the outermost signing certificate to be within its validity period now, and signs the file whole, byte for byte, as the payload of a new JWS with the new signer's `x5c` and the vCon's uuid. `--vcon-signer-ca` and `--vcon-signer-sha256` check the input's signer too. Exit `0` when written, `1` when sipnab refuses the input or the output exists, `2` when a key, certificate or signer check does not load. Needs `--vcon-resign-key`, `--vcon-resign-cert` and `--vcon-resign-out`. See [Re-sign for a long-term archive](vcon-sign-encrypt.md#re-sign-for-a-long-term-archive) |
+| `--vcon-resign-key` | `<FILE>` | -- | 0.5.219 | The new signer's PEM private key: RSA, which signs `RS256`, EC P-256, which signs `ES256`, or, from 0.6.0 on, ML-DSA, which signs `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87` ([Use a post-quantum signature](vcon-sign-encrypt.md#use-a-post-quantum-signature)). Readable by its owner only |
 | `--vcon-resign-cert` | `<FILE>` | -- | 0.5.219 | The PEM certificate chain of `--vcon-resign-key`, leaf first, carried in the new signature's `x5c` |
 | `--vcon-resign-out` | `<FILE>` | -- | 0.5.219 | Where sipnab writes the re-signed vCon, mode `0600`. sipnab never replaces a file that exists, and exits `1` instead |
 
@@ -3381,7 +2212,7 @@ The law regulates capturing or recording calls: see
 - sipnab refuses it beside any capture source, listener or export flag, and beside the forwarder, the fetcher, `--vcon-spool-status` and `--vcon-resign`.
 - The other flags in this section need it. None has a config key.
 - Needs the `vcon` Cargo feature.
-- More: [Fetch the audio a vCon names](vcon.md#fetch-the-audio-a-vcon-names).
+- More: [Fetch the audio a vCon names](vcon-deliver.md#fetch-the-audio-a-vcon-names).
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
@@ -3402,7 +2233,7 @@ The law regulates capturing or recording calls: see
 
 ## Fleet
 
-A capture run with `--fleet-report-url` is a fleet member: it reports a heartbeat, its inventory, to a fleet center (`sipnab fleet serve`). [Make an instance a fleet member](fleet.md#make-an-instance-a-fleet-member) is the how-to.
+A capture run with `--fleet-report-url` is a fleet member: it reports a heartbeat, its inventory, to a fleet center (`sipnab fleet serve`). [Make an instance a fleet member](fleet-center.md#step-3-make-an-instance-a-fleet-member) is the how-to.
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
@@ -3419,172 +2250,13 @@ A capture run with `--fleet-report-url` is a fleet member: it reports a heartbea
 - `sudo sipnab -N -d eth0 --fleet-report-url https://center.example.net:8444 --fleet-report-token-file /etc/sipnab/fleet/edge-a.report.token --fleet-report-client-cert-file /etc/sipnab/fleet/edge-a.pem --fleet-report-client-key-file /etc/sipnab/fleet/edge-a.key --fleet-spool-dir /var/lib/sipnab/fleet-spool` — report to a center that requires a client certificate
 - `sudo sipnab -N -d eth0 --config /etc/sipnab/sipnab.toml --fleet-report-client-cert-file edge-a-new.pem --fleet-report-client-key-file edge-a-new.key` — try a new certificate for one run in place of the config file's
 
-## Fleet inventory (`sipnab fleet`)
+## Other commands
 
-`sipnab fleet inventory` asks every sipnab instance in a hosts file for its inventory (`GET /v1/inventory`) and prints one row per instance and the findings across them. It opens no capture. [Manage many sipnab instances](fleet.md) is the full how-to.
-
-- `--hosts <FILE>`: the hosts file, one `[[host]]` table per instance with `name`, `url`, `token_file`, an optional `ca_file`, and an optional `client_cert_file` with its `client_key_file` for an instance that asks for a client certificate.
-- `--json`: print the report as JSON instead of a table.
-- `--timeout <SECS>`: seconds to wait for each instance to connect and answer, 1 to 300. Default `10`.
-- `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the connections to the instances. Default `hybrid`. `approved`, from 0.6.0 on, leaves out X25519 alone and ChaCha20-Poly1305. `cnsa2` offers only TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, and refuses an instance that does not agree them. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Since 0.5.284.
-- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
-- `--user <USER>`: started as root, read the hosts file and the token files, then ask the instances as this user. Default `nobody`. Since 0.5.256.
-- `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
-
-It exits `0` when every instance answered and there is no finding, `1` when an instance did not answer or there is a finding, and `2` when it cannot use the hosts file.
-
-`sipnab fleet keygen --out <FILE>` creates the key a fleet center encrypts its store under: a new file with mode 0600 that holds 32 random bytes in base64. It prints the key's id, which is not secret, and exits `2` without writing when the file exists.
-
-`sipnab fleet serve` runs a fleet center: fleet members push heartbeats to its `POST /v1/fleet/ingest`, and it serves every member, with the ones gone silent, on `GET /v1/fleet/members`. It opens no capture, and runs until SIGINT or SIGTERM. [Run a fleet center](fleet.md#run-a-fleet-center) is the how-to.
-
-- `--listen <ADDR>`: the address to serve on, `HOST:PORT`. It needs `--tls-cert` and `--tls-key` ([`sipnab cert create`](auth.md#make-a-certificate) makes both): the center refuses plain HTTP.
-- `--plain-http`: serve plain HTTP on a loopback address, without `--tls-cert`, as for a TLS proxy on this machine. The center logs a warning at each start. Off by default.
-- `--allow-http`: pull a member's calls at an `http://` URL, to this machine only: every address its host has must be loopback. For `--drill-allow-loopback`. Off by default.
-- `--insecure-plain-http-on-network`: serve plain HTTP on an address that is not loopback, without `--tls-cert`: only for a TLS proxy in front, as in a container. Members' tokens and call data then cross that network in clear text, and the center logs a warning at each start. Off by default.
-- `--store <FILE>`: the store file, the newest heartbeat of each member, encrypted. The center creates it with mode 0600, and refuses a store other users can read.
-- `--store-key-file <FILE>`: the key the center encrypts the store under, readable by this user only. Required: the center stores nothing in clear, and does not start without it. `sipnab fleet keygen --out <FILE>` creates one. Back the file up: without it nobody can read the store. How-to: [Encrypt the center's store](fleet.md#encrypt-the-centers-store).
-- `--store-old-key-file <FILE>`: an earlier `--store-key-file` the store may still be under (repeatable). The center rewrites the store under the current key when it starts, so it needs the old key for one start.
-- `--store-encryption <sealed>`: how the center encrypts the store. Default `sealed`: the center seals the file as one object with AES-256-GCM. No value turns encryption off. The help lists no other value: the center refuses `modular` and `both` at start, as no build reads or writes them yet.
-- `--signing-key-file <FILE>`: the key that signs member and reader tokens, readable by this user only. Mint tokens with it: `--token-scope fleet-report --token-id <member>` for a member, `--token-scope inventory --token-audience fleet` for a reader. The center takes tokens of the audience `fleet`; it still takes an `api` token minted by an earlier release, with a warning once per token id.
-- `--revoked-file <FILE>`: tokens no longer accepted, one entry per line: a token id, `jti:<jti>`, or `<id> not-before=<RFC 3339 time>`, which refuses the id's tokens minted before that time. sipnab re-reads the file when it changes. When it cannot read the file, it keeps the last list; until it has read one, it refuses every token.
-- `--tls-bind-token-to-cert <san-uri|san-dns|cn>`: take a member's report only when its verified client certificate names its token's id: the last `/` part of a URI SAN, a DNS SAN, or the subject's CN. Needs `--tls-client-ca` with `--tls-client-auth required`. A member on another member's certificate gets `403`. A `fleet-admin` token needs it always. Off by default; a later release turns it on with `--tls-client-auth required`.
-- `--tls-cert <FILE>` and `--tls-key <FILE>`: serve HTTPS with this certificate chain and key. sipnab refuses a key that every user on the host can read (`chmod 600` it, or `640` with the service account's group).
-- `--tls-client-ca <FILE>`: require each member to present a TLS client certificate from a CA in this PEM file, as well as its token (mutual TLS). Needs `--tls-cert` and `--tls-key`. Alone it means `--tls-client-auth required`. The rules are those of `--api-tls-client-ca`. How-to: [Require client certificates](mtls.md#require-member-certificates-on-a-fleet-center).
-- `--tls-client-auth <off|optional|required>`: when the center asks for a client certificate. Default `required` with `--tls-client-ca`, else `off`. sipnab refuses `optional` or `required` without `--tls-client-ca`. `off` wins over `--tls-client-ca`.
-- `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the listener. Default `hybrid`. `approved`, from 0.6.0 on, leaves out X25519 alone and ChaCha20-Poly1305. Under `cnsa2` the certificate and key must be ML-DSA-87, or the center does not start, and the center refuses a member that does not offer TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Since 0.5.284.
-- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
-- `--retention-hours <HOURS>`: hours call records wait in the intake for a filing, 1 to 87600. Default `72`. A build with the history store keeps heartbeats that long too, by whole UTC days.
-- `--forget-after-days <DAYS>`: days a member stays listed after its last heartbeat, silent, with `member_silent` firing, 1 to 3650. Default `30`. Then the center forgets it, logs its id, and `member_expired` fires for 15 minutes.
-- `--silent-after-missed <N>`: a member is silent once more than this many of its heartbeat intervals pass without one, 1 to 1000. Default `3`. A center counts that time from its own start, and from the end of a time it could not write its store, when those are later than the member's last heartbeat.
-- `--alert-exec <CMD>`: run `sh -c CMD` each time an alert starts or ends, with `SIPNAB_FLEET_ALERT_STATE` (`firing` or `resolved`), `SIPNAB_FLEET_ALERT_RULE`, `SIPNAB_FLEET_ALERT_MEMBER`, `SIPNAB_FLEET_ALERT_DETAIL` and `SIPNAB_FLEET_ALERT_SINCE`. The center evaluates its alert rules every minute. At most 100 commands run at once. How-to: [Watch the center](fleet.md#watch-the-center).
-- `--allowed-host <HOST>`: a `Host` value to serve beyond the loopback names and the bound address, such as the name members use for the center (repeatable). `*` turns the check off.
-- `--rate-limit-per-peer <N>`: requests per second one network (an IPv4 address, or an IPv6 `/64`) and one token id may each make before they get `503`. `0` turns the limit off. Default `100`. The count holds 4096 networks and forgets the one heard from longest ago, so it never refuses a new one for room.
-- `--calls-retention-days <DAYS>`: days of call records the history store keeps, 1 to 548. Default `90`. The center removes the days past it at start and every minute. A build without the history store does not use it.
-- `--rollups-retention-days <DAYS>`: days of rollups the history store keeps, 1 to 400. Default `15`. The center removes the days past it at start and every minute, apart from the call records' `--calls-retention-days`. A build without the history store does not use it.
-- `--calls-flush-secs <SECS>`: seconds between two filings of the acknowledged call records and heartbeats into the history store, 1 to 3600. Default `60`. Each filing writes one file for each class and day, whatever the number of members, so `60` is at most 1,440 files a day in each class. One question opens at most 4,096 files: about 2.8 days at `60`, 28 days at `600`. A build without the history store does not use it.
-- `--sandbox <off|best-effort|required>`: bound the files the center can reach with Landlock, after it drops privileges: the directory of `--store` (the store, its intake and its history) and the directory of `--revoked-file`. Default `best-effort`: install what the kernel supports and serve either way, with a warning when nothing is in force. `required` refuses to start without the sandbox; `off` installs none. With `--alert-exec` the center installs none, because its command would run inside it: `best-effort` warns and `required` refuses to start. Every `sipnab fleet` command also sets no-new-privs. Since 0.5.303.
-- `--history-max-gib <GIB>`: the most GiB the history store holds, 0 to 1048576. Default `0`, no bound. Past it the center removes the oldest day of call records, rollups and heartbeats, then the next, logging each; it never removes today's files, and when they alone are over the bound it files nothing more until they are within it, so members wait. A build without the history store does not use it.
-- `--intake-high-water-mib <MIB>`: the most MiB of acknowledged call records and rollups the intake holds while they wait for a filing, 1 to 65536. Default `64`. Past it the center answers a batch that holds any with `503` and `Retry-After` and keeps taking heartbeats; one member holds at most a quarter of it. The center removes no record it acknowledged for room. Since 0.5.301.
-- `--drill-token-dir <DIR>`: the members' drill tokens, `<member>.token`, each the `fleet-drill` token that member's own key minted, readable by this user only. The center pulls a drill-down only from a member with a file here. Default: none, and the center pulls no member. From 0.5.303.
-- `--drill-ca-file <FILE>`: a PEM CA file to trust for the members' REST API certificates instead of the host's bundle. The center refuses to start when it does not load. From 0.5.303.
-- `--drill-timeout-secs <SECS>`: seconds one drill-down waits for each member to connect and answer, 1 to 120. Default `20`. From 0.5.303.
-- `--drill-max-members <N>`: the most members one drill-down asks, 1 to 1000. Default `50`. The center refuses a question that would ask more with `400`. From 0.5.303.
-- `--drill-allow-loopback`: pull members whose `<member>.url` resolves to loopback, as when the center and its members share one host. Link-local, unspecified and multicast addresses stay refused. From 0.5.303.
-- `--ask-ttl-secs <SECS>`: seconds a relayed ask waits for its member's answer, 10 to 600. Default `120`. A member not answered by then is `timed_out`. From 0.5.303.
-- `--audit-retention-days <DAYS>`: days of drill-down audit records the center keeps in `<store>.audit`, sealed under the store key, 1 to 3650. Default `365`. From 0.5.303.
-- `--user <USER>`: started as root, read the key files and bind the listener, then serve as this user. Default `nobody`. The store, its directory and the history beside it must be this user's, or the center refuses to start ([Run the center as a service](fleet.md#run-the-center-as-a-service)). Since 0.5.256.
-- `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
-
-A build whose `--version` lists `fleet-store` has the history store: it keeps the call records members push and every heartbeat in sealed Parquet files under `<store>.parquet`, answers `GET /v1/fleet/calls` to a `full` token and `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts` to an `inventory` token, and rebuilds its member list from the heartbeats when it starts without its store file. A build without it logs `this build has no history store` at start, and those routes answer `501`. [Keep call history at the center](fleet.md#keep-call-history-at-the-center) and [Keep heartbeat history at the center](fleet.md#keep-heartbeat-history-at-the-center) are the how-tos.
-
-It exits `0` once stopped, and `2` when it refuses an argument, the signing key, the store or the listener.
-
-`sipnab fleet verify` reads every row of every file of a center's history store and reports each file it refuses: one `refused:` line for a file, with the first reason, then one line for each class. It creates and changes nothing, so it runs beside a running center and on a backup copy. [Verify the history store](fleet.md#verify-the-history-store) is the how-to.
-
-- `--store <FILE>`: the center's store file. The command reads the history directory beside it, `<store>.parquet`, and does not read the store file.
-- `--store-key-file <FILE>`: the key the center encrypts the store under, readable by this user only. Required.
-- `--store-old-key-file <FILE>`: an earlier `--store-key-file` that some history files are still under (repeatable).
-- `--class <calls|members|rollups>`: read one class only: call records, heartbeats or rollups. Default: all three.
-- `--from <DATE>` and `--to <DATE>`: the first and the last UTC day to read, `YYYY-MM-DD`. Both days belong to the window. Default: every day.
-- `--json`: print the report as one JSON document, with `started_at`, `version`, `result`, the counts of each class and the refused files.
-- `--user <USER>`: started as root, read the key files, then list and read the history files as this user. Default `nobody`. This user must read `<store>.parquet` and everything in it, or the command refuses before it reads a history file.
-- `--no-priv-drop`: started as root, stay root. One warning line says so.
-
-It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` when the pass cannot run: it refuses an argument or a key file, it cannot read a directory of the store, the user a run started as root drops to cannot read the store, there is no `<store>.parquet` directory beside `--store`, or the build has no history store.
-
-`sipnab fleet traffic` asks a fleet center for its members' traffic over a window, summed from the rollups they send (`GET /v1/fleet/traffic`): calls, ASR, NER, ACD, setup time, MOS and loss, in one total or grouped. It opens no capture. [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) is the how-to.
-
-- `--center <FILE>`: the center file, a hosts file with one `[[host]]`, the center, whose `token_file` holds a token of scope `inventory`. Required.
-- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339; a rollup is in it by the start of its interval. Default: the hour before now. At most 31 days.
-- `--member <ID>`: one member's rollups only.
-- `--group-by <DIMS>`: group by these, comma-separated: `member`, `time`, `next_hop`, `to_domain`, `response_class`, `codec`. Default: one total.
-- `--step-secs <SECS>`: the width of a `time` group, 60 to 86400. Default `3600`.
-- `--limit <N>`: the most groups shown, the most calls first, 1 to 1000; one `(other)` line sums the rest. Default `100`.
-- `--json`: print the center's answer as it came instead of a table.
-- `--timeout <SECS>`: seconds to wait for the center to connect and answer, 1 to 300. Default `30`.
-- `--tls-profile <hybrid|approved|cnsa2>`: the TLS profile of the connection to the center, as for `sipnab fleet inventory`. Default `hybrid`.
-- `--no-classical-tls`: refuse a peer without a post-quantum key exchange (ML-KEM, FIPS 203): only TLS 1.3 with X25519MLKEM768 or SecP256r1MLKEM768. From 0.6.0 on. See [Refuse a classical key exchange](post-quantum-tls.md#refuse-a-classical-key-exchange).
-- `--user <USER>`: started as root, read the center file and its token file, then ask the center as this user. Default `nobody`.
-- `--no-priv-drop`: started as root, stay root. One warning line says so.
-
-It exits `0` when the center answered whole, `1` when it left a file of rollups unread, refused the question or did not answer, and `2` when it cannot use the center file.
-
-`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `identity_conflict`, `clock_skew`, `token_expiring`, `asr_drop`, `mos_drop`, `drops_rising`, `member_expired`, `version_split` and `center_degraded`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
-
-- `--recent-mins <MINS>`: the recent window, ending now, 1 to 1440 minutes. Default `15`.
-- `--baseline-hours <HOURS>`: the baseline window before it, 1 to 168 hours. Default `6`.
-
-It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
-
-`sipnab fleet members`, `sipnab fleet history` and `sipnab fleet calls` ask a fleet center for its members (`GET /v1/fleet/members`), one member's heartbeats (`GET /v1/fleet/members/{id}/history`) and its call records (`GET /v1/fleet/calls`). They take `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and `calls` needs a center file whose token is of scope `full`. Each prints one page, and, when more rows follow, a line naming the cursor of the next one (`next` in `--json`):
-
-- `--limit <N>`: the most rows of the page, 1 to 1000. Default: every member for `members`, 100 for `history` and `calls`.
-- `--cursor <CURSOR>`: start after this cursor, the `next` of the page before.
-- `members`: `--member <ID>` for one member, `--silent` for the silent members only, `--reporting` for those that report.
-- `history`: `--member <ID>` (required), `--from <TIME>` and `--to <TIME>`, RFC 3339 receive times.
-- `calls`: `--member <ID>`, `--call-id <CALL_ID>`, `--from <TIME>` and `--to <TIME>`. From 0.5.303 on, a center answers each member's call once, with its newest record; a 0.5.302 center prints every record it holds of the call.
-
-They exit `0` when the center answered whole, `1` when it left a file unread, refused the question or did not answer, and `2` when they cannot use the center file.
-
-`sipnab fleet correlated` asks a fleet center for the other legs of one call (`GET /v1/fleet/correlated`): the call records it holds, of any member, that the `keys` they carry tie to the call, each with the strategy that joined it. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
-
-- `--member <ID>`: the member that pushed the call. Required.
-- `--call-id <CALL_ID>`: the call's Call-ID on that member. Required.
-- `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late. From 0.5.302 on: a 0.5.301 center reads it as the receive time searched on each side of the call's record, 60 to 86400 seconds, default `3600`.
-
-It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
-
-`sipnab fleet dialogs` asks a fleet center to drill into its members for the calls of a window (`GET /v1/fleet/dialogs`): each member answers from its memory and, with `[fleet] drill_history`, from its capture files, and the answer lists every member asked as `answered`, `aged_out`, `unreachable`, `pending` or `timed_out`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
-
-- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339, of at most a day. Required without `--drill-id`.
-- `--call-id <CALL_ID>`: the Call-ID asked for.
-- `--filter <EXPR>`: a filter expression the dialogs must match. `--call-id`, `--filter` or both.
-- `--member <MEMBER>`: ask this member only (repeatable). Default: every member, at most the center's `--drill-max-members`.
-- `--limit <N>`: the most dialogs each member lists, 1 to 100. Default `20`.
-- `--drill-id <ID>`: collect the answers of a drill-down asked before, by the `drill_id` its answer printed, in place of the window and the question. Only the token that asked collects.
-- `--wait-secs <SECS>`: seconds the center waits for the members it asks through the relay, 0 to its `--ask-ttl-secs`. Default: its `--drill-timeout-secs`.
-
-It exits `0` when every member asked answered whole or aged out, `1` when the answer is `partial` (a member unreachable, pending or timed out, or its answer incomplete), the center refused the question or did not answer, and `2` when it cannot use the center file. From 0.5.303. [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) is the how-to.
-
-## Certificates (`sipnab cert`)
-
-`sipnab cert create` makes a certificate and its key for sipnab's HTTPS listeners, for a first try or a private network. [Make a certificate](auth.md#make-a-certificate) is the how-to.
-
-- `--dir <DIR>`: the directory for `cert.pem`, `key.pem` (mode 0600) and `ca.pem`, the file clients trust, created when absent. Required. The command overwrites nothing: it exits `2` when one of the files exists.
-- `--name <NAME>`: a host name or IP address that clients connect to (repeatable). Default: `localhost`, `127.0.0.1` and `::1`.
-- `--days <N>`: days until the certificate expires, 1 to 3650. Default `365`. The command prints the date.
-- `--algorithm <both|ml-dsa-65|es256>`: which certificates to make. Default `both`: a post-quantum one with ML-DSA-65 (FIPS 204), and a classical one with ECDSA and P-256 for clients that have no ML-DSA in TLS. `cert.pem` and `key.pem` then hold both, and a listener gives each client the one it can check ([A post-quantum certificate](post-quantum-tls.md#a-post-quantum-certificate)).
-
-It exits `0` when it made the three files, and `2` when it made none. Since 0.6.0.
-
-**Examples**
-- `sipnab cert create --dir tls` — a certificate for clients on this machine
-- `sipnab cert create --name capture01.example.net --name 192.0.2.10 --days 90 --dir tls` — one for clients that connect by that name or address
-- `sipnab cert create --algorithm ml-dsa-65 --dir tls-pq` — a post-quantum certificate alone, for clients that all have ML-DSA
-
-## G.729 tables (`sipnab g729`)
-
-`sipnab g729` installs and checks the G.729 codebook tables that `--g729-tables` reads. A codebook table is the set of numeric values the G.729 decoder needs. sipnab does not ship them. [G.729 audio](g729.md) is the full how-to.
-
-- `sipnab g729 install` downloads the ITU-T G.729 software package, checks its sha256, builds the table file from it and writes the file. It asks before it installs.
-- `sipnab g729 status` prints whether the table file holds the tables, the path it read and the hash of the values. It exits `0` when the file holds the tables and `1` when it does not.
-
-Both commands take these options:
-
-- `--g729-tables <PATH>`: the table file, as for a capture run. Without it, `[g729] tables`, else `g729-tables.bin` in the directory of the user config file.
-- `-f, --config <FILE>`: the config file to read `[g729] tables` from, as `-f` for a run.
-- `-F, --no-config`: read no config file.
-
-`sipnab g729 install` also takes:
-
-- `--yes`: answer yes to the question before installing, for scripts and Dockerfiles.
-- `--from <PATH>`: install from the package zip, a directory extracted from it, or the table file of another host, without opening a connection.
-- `--user <USER>`: started as root, download and unpack the package as this user; without it, `[privilege] user`, else `nobody`. Root only checks the table file and installs it ([Install as root](g729.md#install-as-root)).
-- `--no-priv-drop`: started as root, download and unpack the package as root, as before 0.5.261; one warning line says so.
-
-**Examples**
-- `sipnab g729 status --g729-tables ./g729-tables.bin` — check one table file. With no tables there it prints `G.729 tables: not installed` and `Table file: ./g729-tables.bin`, and exits `1`
-- `sipnab g729 status --no-config` — check the default path, `g729-tables.bin` in the directory of the user config file, whatever the config file sets
+| Command | What it does |
+|---|---|
+| <a id="fleet-inventory-sipnab-fleet"></a>[`sipnab fleet`](cli-commands.md#fleet-inventory-sipnab-fleet) | Works with many sipnab instances |
+| <a id="certificates-sipnab-cert"></a>[`sipnab cert`](cli-commands.md#certificates-sipnab-cert) | Makes a certificate and its key |
+| <a id="g729-tables-sipnab-g729"></a><a id="g-729-tables-sipnab-g729"></a>[`sipnab g729`](cli-commands.md#g729-tables-sipnab-g729) | Installs and checks the G.729 tables |
 
 ## Config
 
@@ -3699,17 +2371,18 @@ sipnab: Check the law before you capture calls.
 
 ## Examples
 
-- `sipnab -d eth0` — capture on eth0
-- `sipnab -I capture.pcap` — read from pcap file
-- `sipnab -N --json -I capture.pcap` — non-interactive JSON output
-- `sipnab --problems` — show problematic calls
-- `sipnab --kill-scanner -d eth0` — detect SIP scanners
-- `sipnab --from alice --to bob` — filter by From/To headers
-- `sipnab 'host 192.0.2.1 and port 5060'` — capture filter (BPF): frames that do not match are never read
-- `sipnab --filter "method == 'INVITE' AND rtp.mos < 3.0"` — advanced filter DSL
-- `sipnab -N -I capture.pcap --call-report "abc123@host" --markdown --no-cli-print` — generate detailed report for a call
-- `sipnab -d eth0 -H 192.0.2.50:9060` — capture with HEP mirror
-- `sipnab -d eth0 --keylog /tmp/sslkeys.log --keylog-watch` — live TLS decryption
+Many tables on this page have examples under them. More are on a page of their
+own, by job:
+
+- <a id="common-recipes"></a>[All common recipes](cli-examples.md#common-recipes)
+- <a id="debug-a-failed-call"></a>[Debug a failed call](cli-examples.md#debug-a-failed-call)
+- <a id="monitor-live-sip-quality"></a>[Monitor live SIP quality](cli-examples.md#monitor-live-sip-quality)
+- <a id="measure-post-dial-delay-across-calls"></a>[Measure post-dial delay across calls](cli-examples.md#measure-post-dial-delay-across-calls)
+- <a id="security-monitoring"></a>[Security monitoring](cli-examples.md#security-monitoring)
+- <a id="export-for-wireshark-analysis"></a>[Export for Wireshark analysis](cli-examples.md#export-for-wireshark-analysis)
+- <a id="export-call-audio-as-wav"></a>[Export call audio as WAV](cli-examples.md#export-call-audio-as-wav)
+- <a id="pipe-through-jq-for-custom-analysis"></a>[Pipe through jq for custom analysis](cli-examples.md#pipe-through-jq-for-custom-analysis)
+- <a id="bound-split-and-multi-interface-captures"></a>[Bound, split, and multi-interface captures](cli-examples.md#bound-split-and-multi-interface-captures)
 
 ## Exit codes
 

@@ -140,7 +140,7 @@ The REST API and MCP report the same pair on the capture-quality object:
 - They sit beside the `invalid_timestamps`, `undecodable_frames`,
   `undecrypted_tls_records` (from 0.5.304) and snapped-frame counts. Those make
   up the rest of a capture's quality.
-- See [`GET /v1/stats`](@/docs/api.md#get-v1-stats).
+- See [`GET /v1/stats`](@/docs/api-routes-counts.md#get-v1-stats).
 
 > **What a drop does to the analysis.**
 >

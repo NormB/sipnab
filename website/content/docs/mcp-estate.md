@@ -244,7 +244,7 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
    All three counters are in the `hep_senders` answer above. This page
    measured no packet rate a listener sustains: watch the counters on your
    own traffic, and see [Keep a long-running capture inside a memory
-   budget](@/docs/cookbook.md#keep-a-long-running-capture-inside-a-memory-budget)
+   budget](@/docs/recipes-capture.md#keep-a-long-running-capture-inside-a-memory-budget)
    for what the run holds in memory.
 
 - **[laptop]** Wire up exactly as the open-the-tunnel and

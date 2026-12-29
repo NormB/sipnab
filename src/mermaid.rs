@@ -9,10 +9,10 @@
 //! exporter under `feature = "tui"`, and the browser analyzer in
 //! `crate::wasm`, which compiles only for `target_arch = "wasm32"` where
 //! `native` is off. `crate::output` is gated on `native`, so it cannot hold a
-//! rule the wasm build needs. That gap is not academic — it is why the escaping
-//! fix reached one generator and not the other, and why `msg.reason`, the
-//! reason phrase written by whoever sent the packet, was interpolated raw into
-//! diagram source the website hands to the reader as a `.mmd` download.
+//! rule the wasm build needs. The escaping rule lives here so that both
+//! generators use the same one. It applies to `msg.reason`, the reason phrase
+//! written by whoever sent the packet, and to every other label that comes
+//! from the capture and goes into diagram source.
 //!
 //! One rule, one module, reachable from every target.
 
@@ -558,9 +558,9 @@ mod tests {
 
     /// A reason phrase cannot end the statement it sits in.
     ///
-    /// The defect this module exists for: `SIP/2.0 500 x\nNote over a,b: owned`
-    /// as a reason phrase put an attacker-chosen Mermaid statement into the
-    /// diagram.
+    /// A reason phrase with a line break and Mermaid syntax in it stays the
+    /// text of one label. What a sender writes never becomes a statement of
+    /// the diagram.
     #[test]
     fn a_newline_cannot_split_a_label_into_a_second_statement() -> Result<(), TestError> {
         let out = escape_mermaid_label("Busy\nNote over p0,p1: injected");

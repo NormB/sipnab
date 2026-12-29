@@ -114,9 +114,9 @@ fn write_capable_tool_names() -> Result<BTreeSet<String>, TestError> {
         .collect())
 }
 
-/// The homepage template.
+/// The homepage template and the tour's, which holds its longer sections.
 fn homepage() -> Result<String, TestError> {
-    read("website/templates/index.html")
+    Ok(read("website/templates/index.html")? + &read("website/templates/tour.html")?)
 }
 
 /// The table row or card a marker sits in, not merely its line.
@@ -763,8 +763,8 @@ fn readme_and_troubleshooting_filter_counts_match_the_parser() -> Result<(), Tes
         "README.md",
         "docs/troubleshooting.md",
         "website/content/docs/troubleshooting.md",
-        "docs/examples.md",
-        "website/content/docs/cookbook.md",
+        "docs/recipes-calls.md",
+        "website/content/docs/recipes-calls.md",
     ] {
         let text = std::fs::read_to_string(page)?.replace('\n', " ");
         for cap in claims.captures_iter(&text) {
@@ -1444,8 +1444,9 @@ fn the_anchor_check_reports_a_missing_heading_and_a_missing_page() -> Result<(),
 
 /// The "Check what sipnab supports" section, from its id to its end.
 fn capabilities_section(page: &str) -> Result<String, TestError> {
+    // The front page has a link with the same id, for old addresses.
     let start = page
-        .find(r#"id="features-list""#)
+        .find(r#"<section class="comparison" id="features-list""#)
         .ok_or("the homepage has no id=\"features-list\" section")?;
     let len = page[start..]
         .find("</section>")

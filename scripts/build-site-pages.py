@@ -62,9 +62,85 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "Recipes for common tasks",
         "Recipes for common tasks",
         2,
-        "Worked examples with real output: triage, filtering, HEP, TLS "
-        "decryption, MCP, observability, security and audio export, each one "
-        "a command you can paste and the result it produces.",
+        "Find the recipe for your question about calls: failed calls, audio, "
+        "live capture, encrypted traffic, HEP, fraud, reports and AI agents.",
+    ),
+    (
+        "docs/recipes-calls.md",
+        "recipes-calls.md",
+        "Recipes for calls that went wrong",
+        "Recipes for calls that went wrong",
+        104,
+        "Find failed calls and their reasons, filter a capture, search it "
+        "for a string, read the gaps between messages, and compare one call "
+        "at two nodes.",
+    ),
+    (
+        "docs/recipes-audio.md",
+        "recipes-audio.md",
+        "Recipes for audio and quality",
+        "Recipes for audio and quality",
+        105,
+        "Diagnose one-way audio, loss, jitter, codec mismatches, NAT and "
+        "DTMF, set your own quality thresholds, and export or play the "
+        "audio of a call.",
+    ),
+    (
+        "docs/recipes-capture.md",
+        "recipes-capture.md",
+        "Recipes for live and large captures",
+        "Recipes for live and large captures",
+        106,
+        "Start a live capture, run it without root or as a service, limit "
+        "its memory and disk use, and read large, rotated or tunneled "
+        "captures.",
+    ),
+    (
+        "docs/recipes-tls.md",
+        "recipes-tls.md",
+        "Recipes for encrypted traffic",
+        "Recipes for encrypted traffic",
+        107,
+        "Decrypt SIP over TLS and SRTP with a key log file or a private "
+        "key, or read it on the SIP host without any key.",
+    ),
+    (
+        "docs/recipes-collect.md",
+        "recipes-collect.md",
+        "Recipes for HEP, relays and metrics",
+        "Recipes for HEP, relays and metrics",
+        108,
+        "Collect HEP from SIP servers, forward it, ask a media relay about "
+        "loss and open sessions, and graph call rates with Prometheus.",
+    ),
+    (
+        "docs/recipes-security.md",
+        "recipes-security.md",
+        "Recipes for abuse and fraud",
+        "Recipes for abuse and fraud",
+        109,
+        "Detect SIP scanners, REGISTER floods, toll fraud and weak "
+        "passwords, check STIR/SHAKEN tokens, and block a source with "
+        "fail2ban.",
+    ),
+    (
+        "docs/recipes-share.md",
+        "recipes-share.md",
+        "Recipes for sharing evidence",
+        "Recipes for sharing evidence",
+        110,
+        "Write call reports, check a capture against the RFCs, cut out one "
+        "customer's calls, open them in Wireshark, and export calls as "
+        "vCons.",
+    ),
+    (
+        "docs/recipes-agents.md",
+        "recipes-agents.md",
+        "Recipes for AI agents",
+        "Recipes for AI agents",
+        111,
+        "Connect an AI agent to sipnab over MCP, on this machine or "
+        "another, and get counts, MOS facts and vCons from it.",
     ),
     (
         "docs/prometheus-metrics.md",
@@ -86,7 +162,7 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
     (
         "docs/rest-api.md",
         "api.md",
-        "REST API & metrics",
+        "REST API",
         # Title and weight are the site's originals: they set the sidebar
         # label and its position, so changing them here silently reorders the
         # docs nav. The description is deliberately not the original — the
@@ -101,9 +177,46 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         # what the metric NAMES mean lives on the metrics page.
         "Query the REST API",
         11,
-        "sipnab's REST API: authentication, every endpoint with its response "
-        "shape, status codes, curl recipes, and the security model. Metric "
-        "names and their meaning are on the Prometheus metrics page.",
+        "Read calls, audio quality and counts from a script: start the "
+        "API, send a first request, and find the route that answers "
+        "your question.",
+    ),
+    (
+        "docs/api-routes-calls.md",
+        "api-routes-calls.md",
+        "API routes for calls and streams",
+        "Look up the API routes for calls",
+        114,
+        "Every REST API route that returns calls, audio streams or "
+        "audio: what it takes, what it answers, and a command to try.",
+    ),
+    (
+        "docs/api-routes-counts.md",
+        "api-routes-counts.md",
+        "API routes for counts and findings",
+        "Look up the API routes for counts",
+        115,
+        "Every REST API route that returns totals, rates, rankings or "
+        "findings: what it takes, what it answers, and a command to "
+        "try.",
+    ),
+    (
+        "docs/api-routes-server.md",
+        "api-routes-server.md",
+        "API routes for the server, vCons and other systems",
+        "Look up the API routes for the server",
+        116,
+        "Every REST API route about sipnab itself, stored vCons, the "
+        "media relay and blocked addresses, with a command to try.",
+    ),
+    (
+        "docs/web-console.md",
+        "web-console.md",
+        "Open the web console",
+        "Open the web console",
+        117,
+        "See the calls that sipnab holds in a browser: start the "
+        "console, open it, and what to do when it does not work.",
     ),
     (
         "docs/mcp.md",
@@ -156,6 +269,15 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "the commands it gives, in order.",
     ),
     (
+        "docs/troubleshoot-sipnab.md",
+        "troubleshoot-sipnab.md",
+        "Fix a problem with sipnab",
+        "Fix a problem with sipnab",
+        124,
+        "When sipnab itself is the problem: it shows no calls, does not start, "
+        "refuses a client or a file, or stops. Find what you see, and what to do.",
+    ),
+    (
         "docs/call-quality.md",
         "call-quality.md",
         "Measure call quality",
@@ -197,8 +319,26 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "CLI reference",
         "Look up a command-line flag",
         7,
-        "Every flag sipnab takes, grouped by job: capture, matching, output, "
-        "analysis, security, the listeners and MCP.",
+        "Look up what an option does, what value it takes and what it does "
+        "without one.",
+    ),
+    (
+        "docs/cli-examples.md",
+        "cli-examples.md",
+        "Command-line examples",
+        "Copy a command-line example",
+        112,
+        "Commands to copy for common jobs, and each option that answers a "
+        "question about a capture, with the output it prints.",
+    ),
+    (
+        "docs/cli-commands.md",
+        "cli-commands.md",
+        "Commands: fleet, cert and g729",
+        "Look up the fleet, cert and g729 commands",
+        113,
+        "What sipnab fleet, sipnab cert and sipnab g729 do, the options each "
+        "one takes, and what its exit code means.",
     ),
     (
         "docs/errors.md",
@@ -366,9 +506,63 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         # 66: the first weight free on the SITE side, which
         # `docs_page_weights_are_unique_and_descriptions_present` reads.
         66,
-        "One table of every sipnab instance's build, binary and "
-        "configuration digests, privilege and uptime, the instances that "
-        "did not answer, and HEP senders nobody listed.",
+        "See which version and which settings each of your sipnab "
+        "instances runs, and which ones are down, with one command.",
+    ),
+    (
+        "docs/fleet-center.md",
+        "fleet-center.md",
+        "Run a fleet center",
+        "Run a fleet center",
+        118,
+        "Let many sipnab instances report to one center: try it on one "
+        "machine, set it up for real, run it as a service, and watch "
+        "it.",
+    ),
+    (
+        "docs/fleet-members.md",
+        "fleet-members.md",
+        "Manage the members of a fleet",
+        "Manage the members of a fleet",
+        119,
+        "Renew or revoke the token of a fleet member, limit what a "
+        "reader sees, and check that a member's reports arrive.",
+    ),
+    (
+        "docs/fleet-calls.md",
+        "fleet-calls.md",
+        "Find a call across a fleet",
+        "Find a call across a fleet",
+        120,
+        "Send failed calls to a fleet center, find the other half of a "
+        "call on another member, and ask the members for any call.",
+    ),
+    (
+        "docs/fleet-traffic.md",
+        "fleet-traffic.md",
+        "Watch the traffic of a fleet",
+        "Watch the traffic of a fleet",
+        121,
+        "Answer rate, setup time and audio quality of all your sipnab "
+        "instances in one table, and an alert when one gets worse.",
+    ),
+    (
+        "docs/fleet-history.md",
+        "fleet-history.md",
+        "Keep the history of a fleet",
+        "Keep the history of a fleet",
+        122,
+        "What a fleet center keeps, for how long, how to ask for last "
+        "week's calls and heartbeats, and what is on its disk.",
+    ),
+    (
+        "docs/fleet-store.md",
+        "fleet-store.md",
+        "Encrypt, check and upgrade a fleet center",
+        "Encrypt, check and upgrade a fleet center",
+        123,
+        "Back up and replace the key of a fleet center, check its files "
+        "after a restore, upgrade it, and go back.",
     ),
     (
         "docs/mcp-tools.md",
@@ -613,9 +807,57 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         # uniqueness; sidebar order comes from the nav_group path lists, not
         # from this number.
         37,
-        "Export one observed dialog as a vCon container: what the format is, "
-        "how to produce one, and what an observer's record does and does not "
-        "let a consumer conclude.",
+        "Write one call as a vCon, a JSON file with who took part, when, and "
+        "the audio, and check the file before another system reads it.",
+    ),
+    (
+        "docs/vcon-read.md",
+        "vcon-read.md",
+        "Read a vCon that sipnab wrote",
+        "Read a vCon that sipnab wrote",
+        99,
+        "What each part of a sipnab vCon means, shown on one example, what "
+        "you may conclude from a container, and what sipnab never writes "
+        "into one.",
+    ),
+    (
+        "docs/vcon-rules.md",
+        "vcon-rules.md",
+        "Write vCons by rule",
+        "Write vCons by rule",
+        100,
+        "Write a vCon for every call that matches a filter: the rule and "
+        "its keys, Ogg Opus audio, calls through a PBX, transcripts, and "
+        "calls in progress.",
+    ),
+    (
+        "docs/vcon-sign-encrypt.md",
+        "vcon-sign-encrypt.md",
+        "Sign and encrypt vCons",
+        "Sign and encrypt vCons",
+        101,
+        "Sign the vCons a rule writes, or encrypt them: which keys to "
+        "choose, which signature algorithms count, and how to sign again "
+        "for an archive.",
+    ),
+    (
+        "docs/vcon-deliver.md",
+        "vcon-deliver.md",
+        "Deliver and fetch vCons",
+        "Deliver and fetch vCons",
+        102,
+        "The rules of the vCon spool, sending it to one or two stores, "
+        "registering lifecycle statements, and fetching containers and "
+        "their audio back.",
+    ),
+    (
+        "docs/vcon-analyze.md",
+        "vcon-analyze.md",
+        "Analyze stored vCons",
+        "Analyze stored vCons",
+        103,
+        "Open a stored vCon as you open a capture: one container, a "
+        "directory of them, and signed, encrypted or compressed ones.",
     ),
     (
         "docs/g729.md",
@@ -656,6 +898,24 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "command, the output and what an operator does next: the retransmit "
         "storms, false-positive detections and misleading aggregates that a "
         "curated fixture cannot show.",
+    ),
+    (
+        "docs/get-started.md",
+        "get-started.md",
+        "Getting started",
+        "Getting started",
+        91,
+        "From the download to the reason why a call failed, with a small "
+        "sample capture and what each command prints.",
+    ),
+    (
+        "docs/tasks.md",
+        "tasks.md",
+        "What do you want to do?",
+        "What do you want to do?",
+        92,
+        "Ten common jobs, each with its first command, what it prints, and "
+        "the page that has the rest.",
     ),
     (
         "docs/first-cli-triage.md",
@@ -1314,6 +1574,50 @@ def split_law_callout(src: str, body: str) -> tuple[bool, str]:
     return False, body
 
 
+# A row of an option table whose first cell is an option with a long name.
+OPTION_ROW_RE = re.compile(r"^\| (?:`-\w`, )?(`--[a-z0-9][a-z0-9-]*`) \|.* \| ")
+# Where a sentence ends: not inside a code span, brackets or an abbreviation.
+SENTENCE_END_RE = re.compile(r"(?<!e\.g)(?<!i\.e)(?<!vs)\. (?=[A-Z`*\[]|sipnab )")
+FOLD_OVER_WORDS = 50
+
+
+def first_sentences(text: str) -> int:
+    """Where the opening of a description ends: one sentence, or as many as
+    make eight words. 0 when no such place leaves whole Markdown behind it."""
+    for end in SENTENCE_END_RE.finditer(text):
+        head = text[: end.start() + 1]
+        whole = head.count("`") % 2 == 0 and head.count("**") % 2 == 0 \
+            and head.count("[") == head.count("]") and head.count("(") == head.count(")")
+        if whole and len(head.split()) >= 8:
+            return end.start() + 1
+    return 0
+
+
+def fold_option_rows(body: str) -> str:
+    """Show the first sentence of a long option row, and the rest on demand.
+
+    A row of 200 words hides the next option from a reader who scans the
+    table. The text stays in the page, so the search of a browser and
+    `js/page-finder.js` find it. The source keeps the row as one cell.
+    """
+    lines = body.split("\n")
+    for i, line in enumerate(lines):
+        row = OPTION_ROW_RE.match(line)
+        if row is None or not line.endswith(" |"):
+            continue
+        about = line[row.end():-2]
+        cut = first_sentences(about)
+        if len(about.split()) <= FOLD_OVER_WORDS or not cut:
+            continue
+        # In backticks, because Zola draws `--` in HTML text as one dash.
+        name = row.group(1)
+        lines[i] = (
+            f"{line[: row.end()]}{about[:cut]} <details><summary>More about "
+            f"{name}</summary>{about[cut:].strip()}</details> |"
+        )
+    return "\n".join(lines)
+
+
 def render(src: str, text: str, want_h1: str, title: str, weight: int,
            description: str) -> str:
     h1, body = _INT.strip_leading_h1(text)
@@ -1334,6 +1638,9 @@ def render(src: str, text: str, want_h1: str, title: str, weight: int,
     body = sub_outside_code(IMAGE_RE, lambda m: rewrite_image(src_dir, m), body)
     body = sub_outside_code(CODE_LINK_RE, lambda m: rewrite_code_link(src_dir, m), body)
     body = sub_outside_code(OTHER_LINK_RE, lambda m: rewrite_other_link(src_dir, m), body)
+
+    if src == "docs/cli-reference.md":
+        body = fold_option_rows(body)
 
     # Mermaid, converted with the SAME function the internals generator uses.
     #

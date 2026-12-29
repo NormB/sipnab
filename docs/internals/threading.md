@@ -90,7 +90,7 @@ Each accepted scrape runs on a short-lived `metrics-conn` thread.
 
 - A `ConnGate` bounds those to `--metrics-max-conn` in flight (16 by default).
 - Beyond that, new connections get an immediate `503` rather
-  than a thread (SN-02, CWE-770).
+  than a thread.
 - [`start_metrics_server()`](../../src/output/prometheus_server.rs) spawns the
   thread itself.
 - `start_servers` calls it for both run modes.

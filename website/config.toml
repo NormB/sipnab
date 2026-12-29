@@ -484,15 +484,39 @@ github_sponsors_url = "https://github.com/sponsors/NormB"
 id = "start"
 title = "Start here"
 pages = [
+  { path = "docs/get-started.md", menu = true },
+  { path = "docs/tasks.md", menu = true },
   { path = "docs/install.md", menu = true },
-  { path = "docs/run-as-a-service.md", menu = false },
   { path = "docs/first-cli-triage.md", menu = true },
-  { path = "docs/cookbook.md", menu = true },
+  { path = "docs/run-as-a-service.md", menu = false },
+  { path = "docs/glossary.md", menu = true },
+  { path = "docs/recording-law.md", menu = true },
+]
+
+[[extra.docs_nav]]
+id = "solve"
+title = "Solve a problem"
+pages = [
   { path = "docs/troubleshooting.md", menu = true },
   { path = "docs/call-quality.md", menu = true },
   { path = "docs/real-world-captures.md", menu = true },
-  { path = "docs/glossary.md", menu = true },
-  { path = "docs/recording-law.md", menu = true },
+  { path = "docs/troubleshoot-sipnab.md", menu = true },
+  { path = "docs/errors.md", menu = false },
+]
+
+[[extra.docs_nav]]
+id = "recipes"
+title = "Recipes"
+pages = [
+  { path = "docs/cookbook.md", menu = true },
+  { path = "docs/recipes-calls.md", menu = false },
+  { path = "docs/recipes-audio.md", menu = false },
+  { path = "docs/recipes-capture.md", menu = false },
+  { path = "docs/recipes-tls.md", menu = false },
+  { path = "docs/recipes-collect.md", menu = false },
+  { path = "docs/recipes-security.md", menu = false },
+  { path = "docs/recipes-share.md", menu = false },
+  { path = "docs/recipes-agents.md", menu = false },
 ]
 
 [[extra.docs_nav]]
@@ -526,6 +550,8 @@ id = "cli"
 title = "Script and automate"
 pages = [
   { path = "docs/cli.md", menu = true },
+  { path = "docs/cli-examples.md", menu = false },
+  { path = "docs/cli-commands.md", menu = false },
   { path = "docs/capture-queries.md", menu = true },
   { path = "docs/filter-dsl.md", menu = true },
   { path = "docs/follow-a-call.md", menu = true },
@@ -533,13 +559,18 @@ pages = [
   { path = "docs/output-formats.md", menu = true },
   { path = "docs/stability.md", menu = false },
   { path = "docs/config.md", menu = true },
-  { path = "docs/errors.md", menu = false },
-  { path = "docs/sip-lint-rules.md", menu = false },
-  { path = "docs/mos-and-codecs.md", menu = false },
-  { path = "docs/sip-response-codes.md", menu = false },
+]
+
+[[extra.docs_nav]]
+id = "sip"
+title = "Look up SIP and audio facts"
+pages = [
+  { path = "docs/sip-response-codes.md", menu = true },
   { path = "docs/sip-methods.md", menu = false },
   { path = "docs/sip-header-fields.md", menu = false },
   { path = "docs/sip-parameters.md", menu = false },
+  { path = "docs/sip-lint-rules.md", menu = false },
+  { path = "docs/mos-and-codecs.md", menu = false },
 ]
 
 [[extra.docs_nav]]
@@ -547,17 +578,33 @@ id = "api"
 title = "Connect other tools"
 pages = [
   { path = "docs/api.md", menu = true },
-  { path = "docs/mcp.md", menu = true },
-  { path = "docs/integrations.md", menu = true },
-  { path = "docs/metrics.md", menu = true },
-  { path = "docs/vcon.md", menu = true },
-  { path = "docs/contrib.md", menu = true },
+  { path = "docs/api-routes-calls.md", menu = false },
+  { path = "docs/api-routes-counts.md", menu = false },
+  { path = "docs/api-routes-server.md", menu = false },
+  { path = "docs/web-console.md", menu = false },
   { path = "api-reference.md", menu = false },
   { path = "docs/api-clients.md", menu = false },
+  { path = "docs/integrations.md", menu = true },
+  { path = "docs/metrics.md", menu = true },
   { path = "docs/auth.md", menu = false },
   { path = "docs/mtls.md", menu = false },
   { path = "docs/post-quantum-tls.md", menu = false },
   { path = "docs/tls-cnsa2.md", menu = false },
+  { path = "docs/contrib.md", menu = true },
+  { path = "docs/g729.md", menu = false },
+  { path = "docs/plugins.md", menu = false },
+  { path = "docs/library.md", menu = false },
+  { path = "docs/examples.md", menu = false },
+]
+
+[[extra.docs_nav]]
+id = "mcp"
+title = "Let an AI agent ask"
+pages = [
+  { path = "docs/mcp.md", menu = true },
+  { path = "docs/mcp-deploy.md", menu = false },
+  { path = "docs/mcp-estate.md", menu = false },
+  { path = "docs/mcp-protocol.md", menu = false },
   { path = "docs/mcp-tools.md", menu = false },
   { path = "docs/mcp-tools-core.md", menu = false },
   { path = "docs/mcp-tools-signaling.md", menu = false },
@@ -569,15 +616,32 @@ pages = [
   { path = "docs/mcp-tools-server.md", menu = false },
   { path = "docs/mcp-tools-vcon.md", menu = false },
   { path = "docs/mcp-tools-tls.md", menu = false },
-  { path = "docs/mcp-deploy.md", menu = false },
-  { path = "docs/mcp-estate.md", menu = false },
-  { path = "docs/fleet.md", menu = false },
-  { path = "docs/mcp-protocol.md", menu = false },
+]
+
+[[extra.docs_nav]]
+id = "vcon"
+title = "Save calls as vCons"
+pages = [
+  { path = "docs/vcon.md", menu = true },
+  { path = "docs/vcon-read.md", menu = false },
+  { path = "docs/vcon-rules.md", menu = false },
+  { path = "docs/vcon-sign-encrypt.md", menu = false },
+  { path = "docs/vcon-deliver.md", menu = false },
+  { path = "docs/vcon-analyze.md", menu = false },
   { path = "docs/vcon-harness.md", menu = false },
-  { path = "docs/g729.md", menu = false },
-  { path = "docs/plugins.md", menu = false },
-  { path = "docs/library.md", menu = false },
-  { path = "docs/examples.md", menu = false },
+]
+
+[[extra.docs_nav]]
+id = "fleet"
+title = "Run many instances"
+pages = [
+  { path = "docs/fleet.md", menu = true },
+  { path = "docs/fleet-center.md", menu = false },
+  { path = "docs/fleet-members.md", menu = false },
+  { path = "docs/fleet-calls.md", menu = false },
+  { path = "docs/fleet-traffic.md", menu = false },
+  { path = "docs/fleet-history.md", menu = false },
+  { path = "docs/fleet-store.md", menu = false },
 ]
 
 [[extra.docs_nav]]

@@ -4,9 +4,9 @@
 //! REST actions go through the journal, the rules and the rate limits
 //! (JOURNAL, ACTIONS-HARDEN; approved 2026-09-28).
 //!
-//! Written before the behavior exists. Until it did, an enabled
-//! `POST /v1/tfps/ban` ran `tfps_ctl` straight away: no record of it outlived
-//! the process, nothing limited how often, and an unban could lift any ban.
+//! Written before the behavior. An enabled `POST /v1/tfps/ban` writes a
+//! record that outlives the process before it runs `tfps_ctl`, a limit holds
+//! how often it may run, and an unban lifts only a ban sipnab made.
 //! The requirement (Norm, 2026-09-28): security tests, rate limiting with its
 //! own tests, and recovery tests that back out a bad or stale update.
 //!

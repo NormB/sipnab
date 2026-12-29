@@ -49,8 +49,15 @@ const MCP_ESTATE: &str = include_str!("../docs/mcp-estate.md");
 const INTEGRATIONS: &str = include_str!("../docs/integrations.md");
 // Read by the tests of a center, which need the REST API.
 #[cfg(feature = "api")]
-const FLEET: &str = include_str!("../docs/fleet.md");
+const FLEET_HISTORY: &str = include_str!("../docs/fleet-history.md");
+#[cfg(feature = "api")]
+const FLEET_STORE: &str = include_str!("../docs/fleet-store.md");
 const VCON: &str = include_str!("../docs/vcon.md");
+const VCON_READ: &str = include_str!("../docs/vcon-read.md");
+const VCON_RULES: &str = include_str!("../docs/vcon-rules.md");
+const VCON_SIGN_ENCRYPT: &str = include_str!("../docs/vcon-sign-encrypt.md");
+const VCON_DELIVER: &str = include_str!("../docs/vcon-deliver.md");
+const VCON_ANALYZE: &str = include_str!("../docs/vcon-analyze.md");
 const VCON_STORE: &str = include_str!("../docs/vcon-store.md");
 const VCON_SIPNAB: &str = include_str!("../docs/vcon-sipnab.md");
 const VCON_SERVER: &str = include_str!("../docs/vcon-server.md");
@@ -693,7 +700,7 @@ fn the_install_page_quotes_the_permission_message_of_the_code() -> Result<(), Te
     // the section that lists the rest.
     page_says(
         troubleshoot,
-        "(troubleshooting.md#live-capture-says-permission-denied)",
+        "(troubleshoot-sipnab.md#live-capture-says-permission-denied)",
         "install",
     );
     page_says(
@@ -1035,7 +1042,8 @@ fn the_uprobe_prerequisites_say_which_system_changes() -> Result<(), TestError> 
 fn the_uprobe_capture_without_root_gives_the_message_the_page_quotes() -> Result<(), TestError> {
     // Run only when the test is not root: as root this would attach probes
     // to the processes of the machine the suite runs on.
-    let uid = std::fs::read_to_string("/proc/self/status")?
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let uid = status
         .lines()
         .find_map(|line| line.strip_prefix("Uid:"))
         .and_then(|rest| rest.split_whitespace().next().map(str::to_owned))
@@ -1069,7 +1077,16 @@ fn the_uprobe_capture_without_root_gives_the_message_the_page_quotes() -> Result
     let run = sipnab(&["-N", "--uprobe-tls", "--duration", "1"])?;
     exited(&run, 1);
     printed(&stderr(&run), message);
-    printed(&stderr(&run), "sudo sipnab -N --uprobe-tls");
+    // Under NoNewPrivs `sudo` has no effect, and sipnab says so instead.
+    let no_new_privs = status
+        .lines()
+        .any(|line| line.split_whitespace().eq(["NoNewPrivs:", "1"]));
+    let advice = if no_new_privs {
+        "Start the process as root."
+    } else {
+        "sudo sipnab -N --uprobe-tls"
+    };
+    printed(&stderr(&run), advice);
     assert!(
         !stderr(&run).contains("|   sipnab --setup-caps"),
         "--setup-caps grants interface capture rights and cannot attach a probe: {}",
@@ -3477,6 +3494,11 @@ fn the_vcon_prerequisites_name_the_feature_the_packages_and_the_other_system()
 fn no_vcon_page_says_every_release_package_carries_the_feature() {
     for (page, text) in [
         ("vcon", VCON),
+        ("vcon-read", VCON_READ),
+        ("vcon-rules", VCON_RULES),
+        ("vcon-sign-encrypt", VCON_SIGN_ENCRYPT),
+        ("vcon-deliver", VCON_DELIVER),
+        ("vcon-analyze", VCON_ANALYZE),
         ("vcon-store", VCON_STORE),
         ("vcon-sipnab", VCON_SIPNAB),
     ] {
@@ -3494,7 +3516,7 @@ fn no_vcon_page_says_every_release_package_carries_the_feature() {
 }
 
 /// The vCon page says what an export from a `-noaudio` package holds and
-/// what to do with an older one: the Opus section names the WAV recordings
+/// what to do with an older one: the Opus section of the rules page names the WAV recordings
 /// and the refused `audio_format`, and the troubleshooting row for the
 /// missing feature names the release from which a `-noaudio` package has it.
 #[test]
@@ -3510,7 +3532,7 @@ fn the_vcon_page_says_what_a_noaudio_package_exports() -> Result<(), TestError> 
          their recordings are WAV, and they refuse `audio_format = \"opus\"`.",
         "- The static musl tarballs carry neither. They have no vCon export.",
     ] {
-        page_says(VCON, said, "vcon");
+        page_says(VCON_RULES, said, "vcon-rules");
     }
     let rows = table_rows(
         VCON,
@@ -3542,6 +3564,11 @@ fn the_vcon_page_says_what_a_noaudio_package_exports() -> Result<(), TestError> 
 fn no_page_says_the_noaudio_packages_lack_the_vcon_export() {
     for (page, text) in [
         ("docs/vcon.md", VCON),
+        ("docs/vcon-read.md", VCON_READ),
+        ("docs/vcon-rules.md", VCON_RULES),
+        ("docs/vcon-sign-encrypt.md", VCON_SIGN_ENCRYPT),
+        ("docs/vcon-deliver.md", VCON_DELIVER),
+        ("docs/vcon-analyze.md", VCON_ANALYZE),
         ("docs/vcon-store.md", VCON_STORE),
         ("docs/vcon-sipnab.md", VCON_SIPNAB),
         ("docs/install.md", INSTALL),
@@ -3557,6 +3584,10 @@ fn no_page_says_the_noaudio_packages_lack_the_vcon_export() {
         (
             "website/templates/index.html",
             include_str!("../website/templates/index.html"),
+        ),
+        (
+            "website/templates/tour.html",
+            include_str!("../website/templates/tour.html"),
         ),
         ("Cargo.toml", MANIFEST),
     ] {
@@ -3766,8 +3797,8 @@ fn no_page_says_a_reduced_build_differs_by_audio_alone() -> Result<(), TestError
             "carry and the static musl builds do not",
         ),
         (
-            "website/templates/index.html",
-            include_str!("../website/templates/index.html"),
+            "website/templates/tour.html",
+            include_str!("../website/templates/tour.html"),
             "which carry the <code>vcon</code> feature).",
         ),
         (
@@ -5193,13 +5224,15 @@ fn the_harness_check_reads_a_member_the_rest_api_answers_with() -> Result<(), Te
 /// store, with the level and the target in front as the page has it.
 #[cfg(feature = "api")]
 fn fleet_page_no_store_line() -> Result<&'static str, TestError> {
-    FLEET
+    FLEET_HISTORY
         .lines()
         .map(str::trim)
         .find(|line| {
             line.starts_with("WARN sipnab::app::fleet_center: fleet center: this build has no")
         })
-        .ok_or_else(|| "docs/fleet.md no longer shows the line of a build without the store".into())
+        .ok_or_else(|| {
+            "docs/fleet-history.md no longer shows the line of a build without the store".into()
+        })
 }
 
 /// The text of that line after `fleet center: `, which is also the `detail`
@@ -5220,9 +5253,9 @@ fn the_fleet_page_quotes_the_no_store_text_of_the_code() -> Result<(), TestError
     assert_eq!(
         fleet_page_no_store_text()?,
         sipnab::app::fleet_center::NO_HISTORY_STORE,
-        "docs/fleet.md and NO_HISTORY_STORE in src/app/fleet_center.rs differ"
+        "docs/fleet-history.md and NO_HISTORY_STORE in src/app/fleet_center.rs differ"
     );
-    let rows = from_heading(FLEET, "### Keep call history at the center")?;
+    let rows = from_heading(FLEET_HISTORY, "## Keep call history at the center")?;
     for stated in [
         "**`501` and `this build has no history store`.**",
         "the route\n  answers `501`",
@@ -5309,7 +5342,7 @@ fn private_text(dir: &Path, name: &str, text: &str) -> Result<(), TestError> {
 // ── install: WAV export in a build with and without the audio feature ────
 
 /// `--export-audio` writes the WAV file of the sample call and prints the
-/// summary the CLI reference quotes. The test runs in every feature set: in
+/// summary the command-line examples quote. The test runs in every feature set: in
 /// a build without the `audio` feature, as the `-noaudio` packages and the
 /// static musl build are, it is the check of what the install page says
 /// about WAV export there.
@@ -5317,9 +5350,9 @@ fn private_text(dir: &Path, name: &str, text: &str) -> Result<(), TestError> {
 fn wav_export_writes_the_file_in_this_build() -> Result<(), TestError> {
     let summary = "Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to call.wav";
     page_says(
-        include_str!("../docs/cli-reference.md"),
+        include_str!("../docs/cli-examples.md"),
         summary,
-        "cli-reference",
+        "cli-examples",
     );
     // What the install page and the README say of WAV export and the
     // `audio` feature. A run of this test in a build without `audio` is what
@@ -7027,7 +7060,7 @@ fn fail2ban_output_without_a_detector_warns_as_the_page_says_and_writes_nothing(
 #[test]
 fn the_key_rotation_step_keeps_the_old_key_while_history_files_are_under_it()
 -> Result<(), TestError> {
-    let page = one_line(section(FLEET, "### Encrypt the center's store")?);
+    let page = one_line(section(FLEET_STORE, "## Encrypt the center's store")?);
     assert!(
         !page.contains(
             "From the next start on, leave `--store-old-key-file` out, back up the new key \
@@ -7046,7 +7079,7 @@ fn the_key_rotation_step_keeps_the_old_key_while_history_files_are_under_it()
         "That takes until retention has removed every history file written under the old key",
         "Only then destroy the old key",
         "`was written under key id <id>, which is not loaded`",
-        "(#keep-call-history-at-the-center)",
+        "(fleet-history.md#keep-call-history-at-the-center)",
     ] {
         page_says(&page, said, "fleet");
     }

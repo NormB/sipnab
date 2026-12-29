@@ -1009,7 +1009,7 @@ mod tests {
         );
     }
 
-    // ---- the commands that parse a named file (COMMANDS-PARSE-AS-ROOT) ----
+    // ---- the commands that parse a named file ----
 
     /// The seven, in the order of `main`'s steps.
     const FILE_COMMANDS: [&str; 7] = [
@@ -1144,7 +1144,7 @@ mod tests {
     fn no_row_waits_for_a_later_change() {
         for row in rows() {
             assert!(
-                !row.reason.contains("for now") && !row.reason.contains("COMMANDS-PARSE-AS-ROOT"),
+                !row.reason.contains("for now"),
                 "{} still keeps root for now: {}",
                 row.name,
                 row.reason

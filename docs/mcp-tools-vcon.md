@@ -1062,7 +1062,7 @@ it is absent from `tools/list`.
 ### `analyze_vcon`
 
 Analyzes a stored vCon container you hand over: one sipnab exported, or one
-another producer wrote. [`POST /v1/vcon/analyze`](rest-api.md#post-v1vconanalyze)
+another producer wrote. [`POST /v1/vcon/analyze`](api-routes-server.md#post-v1vconanalyze)
 gives the same answer for the same container.
 
 sipnab rebuilds the container's SIP messages and analyzes them in stores of
@@ -1072,10 +1072,10 @@ and the trace form of draft-howe-vcon-sip-signaling-00) and `message/sip`
 attachments, one whole message each. It opens a signed, encrypted or gzip
 format container first, with the server's `--vcon-key`, `--vcon-signer-ca` and
 `--vcon-signer-sha256`: see
-[A signed, encrypted or compressed container](vcon.md#a-signed-encrypted-or-compressed-container).
+[A signed, encrypted or compressed container](vcon-analyze.md#a-signed-encrypted-or-compressed-container).
 To analyze a container on the command
 line, give it to `-I` instead: see
-[Analyze a stored vCon](vcon.md#analyze-a-stored-vcon).
+[Analyze a stored vCon](vcon-analyze.md#analyze-a-stored-vcon).
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
@@ -1305,8 +1305,8 @@ each with its `reason` in the [error data](mcp-tools.md#error-data):
 Reads one container from the operator's vCon store by uuid and returns it in
 the answer. It writes no file. The request, the credential, the CA, the size
 limit, the decryption and the signer checks are the same as for
-`sipnab --vcon-fetch` ([Fetch a stored vCon](vcon.md#fetch-a-stored-vcon)).
-[`GET /v1/vcon/fetch/{uuid}`](rest-api.md#get-v1vconfetchuuid) gives the same
+`sipnab --vcon-fetch` ([Fetch a stored vCon](vcon-deliver.md#fetch-a-stored-vcon)).
+[`GET /v1/vcon/fetch/{uuid}`](api-routes-server.md#get-v1vconfetchuuid) gives the same
 answer.
 
 **It connects to the store, so it is off by default.** It needs
@@ -1333,7 +1333,7 @@ Returns:
 | `stored_form` | string | The form the store held the container in: `unsigned`, `signed` or `encrypted` |
 | `decrypted` | boolean | `true` when sipnab decrypted an encrypted container with `[vcon_fetch] decrypt_key` |
 | `signature_verified` | boolean | `true` when the container's signature verified, and passed `[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets them: the signed form inside a decrypted container, or a signed container that is not encrypted, which needs no key. sipnab refuses a signature that does not verify, as the readers do. `false` for an unsigned container and for one left encrypted |
-| `signature_algorithm` | string or null | From 0.6.0 on: the algorithm of the signature that verified, such as `RS256` or `ML-DSA-65`, which is post-quantum (FIPS 204). See [Which signature algorithms count](vcon.md#which-signature-algorithms-count) |
+| `signature_algorithm` | string or null | From 0.6.0 on: the algorithm of the signature that verified, such as `RS256` or `ML-DSA-65`, which is post-quantum (FIPS 204). See [Which signature algorithms count](vcon-sign-encrypt.md#which-signature-algorithms-count) |
 | `signer_sha256` | string or null | The SHA-256 fingerprint of the certificate the signature verified against, as `openssl x509 -noout -fingerprint -sha256` prints it |
 | `schema_findings` | array | Where the container fails the rules of the vCon version its `vcon` member names, one line each: the draft-ietf-vcon-vcon-core-04 schema for `0.4.0`, and what [`validate_vcon`](#validate_vcon) applies for any other. Empty for a valid container and for one left encrypted |
 | `container` | object | The vCon: the unsigned container when sipnab decrypted it, else as the store holds it, a signed container with its signature, without the store kind's envelope |
@@ -1391,7 +1391,7 @@ Reports every stored vCon container in one directory of `--mcp-file-root`:
 which ones sipnab read, what each one held, which ones it skipped and why, and
 the totals. It is the report `sipnab -N -I <dir> --report` prints after the
 dialog table: see
-[Read many containers at once](vcon.md#read-many-containers-at-once).
+[Read many containers at once](vcon-analyze.md#read-many-containers-at-once).
 
 sipnab reads each container with the reader `-I` uses, and rebuilds the calls
 into stores of their own. The tool leaves the loaded capture untouched,
@@ -1522,12 +1522,12 @@ A build without the `vcon` Cargo feature does not register this tool.
 
 Counts the vCon export spool: the directory `--export-vcon-dir` names, which
 the capture's `--export-vcon-when` writes containers into and which
-[`sipnab --vcon-forward`](vcon.md#deliver-the-spool-to-a-store) delivers to a
+[`sipnab --vcon-forward`](vcon-deliver.md#deliver-the-spool-to-a-store) delivers to a
 store. For each container the store refused, it returns the record the
 forwarder wrote beside it, and it counts files by the forwarder's rules.
 
 The same answer comes from
-[`GET /v1/vcon/spool`](rest-api.md#get-v1vconspool) and from
+[`GET /v1/vcon/spool`](api-routes-server.md#get-v1vconspool) and from
 `sipnab --vcon-spool-status <SPOOL_DIR>`
 ([CLI reference](cli-reference.md#vcon-forwarder)). This tool also fences each
 store answer as untrusted text and cuts it to `--mcp-max-body-bytes`.
@@ -1549,7 +1549,7 @@ and does not count.
 |---|---|---|---|
 | `limit?` | integer | 1 to `--mcp-max-rows` (1000 by default). Bounds the list of failed records; the three counts are never bounded. | 50. |
 | `cursor?` | string | The previous response's `next_cursor`, passed back verbatim. | The first page. |
-| `rule?` | string | The [export rule](vcon.md#write-calls-by-rule) whose spool to read: a `[[vcon.rule]]` name, or `--export-vcon-when` for the flags' rule. Several spools and no `rule`, or a `rule` the run does not have, fail with `invalid_params` (-32602) listing the run's rule names. | The run's only spool. |
+| `rule?` | string | The [export rule](vcon-rules.md#write-calls-by-rule) whose spool to read: a `[[vcon.rule]]` name, or `--export-vcon-when` for the flags' rule. Several spools and no `rule`, or a `rule` the run does not have, fail with `invalid_params` (-32602) listing the run's rule names. | The run's only spool. |
 
 Returns:
 

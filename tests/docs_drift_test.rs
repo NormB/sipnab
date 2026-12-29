@@ -54,7 +54,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // "Revoke a member" decodes a token's payload with coreutils' `basenc`.
     (
         "base64url",
-        &["docs/fleet.md", "website/content/docs/fleet.md"],
+        &[
+            "docs/fleet-members.md",
+            "website/content/docs/fleet-members.md",
+        ],
     ),
     // scripts/contract-diff.py compares a work tree with a release tag.
     (
@@ -760,23 +763,41 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // `curl --cacert <FILE>`, named by the REST API page's "API TLS" section,
     // the MCP page's "MCP TLS" and the metrics page's "Metrics TLS": how a
     // client trusts the CA behind `--api-tls-cert`, `--mcp-tls-cert` and
-    // `--metrics-tls-cert`, and by the vCon page's "Name the chain by URL",
+    // `--metrics-tls-cert`, and by the vCon signing page's "Name the chain by URL",
     // which fetches a published certificate chain back the way a reader
     // does. curl's flag, not sipnab's.
     (
         "cacert",
         &[
             // The fleet center how-to's `curl` heartbeat and members read.
-            "docs/fleet.md",
-            "website/content/docs/fleet.md",
-            "docs/vcon.md",
-            "website/content/docs/vcon.md",
+            "docs/fleet-center.md",
+            "docs/fleet-members.md",
+            "docs/fleet-history.md",
+            "docs/fleet-store.md",
+            "website/content/docs/fleet-center.md",
+            "website/content/docs/fleet-members.md",
+            "website/content/docs/fleet-history.md",
+            "website/content/docs/fleet-store.md",
+            "docs/vcon-rules.md",
+            "website/content/docs/vcon-rules.md",
+            "docs/vcon-sign-encrypt.md",
+            "website/content/docs/vcon-sign-encrypt.md",
+            "docs/vcon-deliver.md",
+            "website/content/docs/vcon-deliver.md",
             "docs/auth.md",
             "website/content/docs/auth.md",
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
             "docs/rest-api.md",
+            "docs/api-routes-calls.md",
+            "docs/api-routes-counts.md",
+            "docs/api-routes-server.md",
+            "docs/web-console.md",
             "website/content/docs/api.md",
+            "website/content/docs/api-routes-calls.md",
+            "website/content/docs/api-routes-counts.md",
+            "website/content/docs/api-routes-server.md",
+            "website/content/docs/web-console.md",
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
             "docs/prometheus-metrics.md",
@@ -786,7 +807,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "docs/asterisk-sipnab.md",
             "docs/call-quality.md",
             "docs/capture-queries.md",
-            "docs/examples.md",
+            "docs/recipes-audio.md",
+            "docs/recipes-collect.md",
+            "docs/recipes-security.md",
+            "docs/recipes-agents.md",
             "docs/freeswitch-sipnab.md",
             "docs/mcp-estate.md",
             "docs/mcp-protocol.md",
@@ -802,7 +826,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "docs/tfps-sipnab.md",
             "docs/tuning-capture.md",
             "docs/vcon-harness.md",
-            "website/content/docs/cookbook.md",
+            "website/content/docs/recipes-audio.md",
+            "website/content/docs/recipes-collect.md",
+            "website/content/docs/recipes-security.md",
+            "website/content/docs/recipes-agents.md",
             "website/content/docs/rtpengine.md",
             "website/content/docs/run-as-a-service.md",
             "website/content/docs/archives.md",
@@ -830,8 +857,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "obj",
         &[
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
         ],
     ),
     // Also named by the release page's "Symbol files" section, for what the
@@ -839,8 +866,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "uuid",
         &[
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
         ],
@@ -944,10 +971,12 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         "data-binary",
         &[
             "docs/rest-api.md",
+            "docs/api-routes-server.md",
             "website/content/docs/api.md",
+            "website/content/docs/api-routes-server.md",
             // The fleet center how-to POSTs a heartbeat file with curl.
-            "docs/fleet.md",
-            "website/content/docs/fleet.md",
+            "docs/fleet-members.md",
+            "website/content/docs/fleet-members.md",
         ],
     ),
     // `cargo llvm-cov`'s, named by the coverage note that documents the CI
@@ -1427,14 +1456,17 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/vcon-harness.md",
             "website/content/docs/vcon-harness.md",
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-share.md",
+            "website/content/docs/recipes-share.md",
         ],
     ),
     // `--example` is cargo's. The vCon page points at the committed
     // `export_vcon` example because a program that compiles with the tree
     // cannot drift from the API the way a fragment on a page can.
-    ("example", &["docs/vcon.md", "website/content/docs/vcon.md"]),
+    (
+        "example",
+        &["docs/vcon-read.md", "website/content/docs/vcon-read.md"],
+    ),
     // `--keylogfile` is eCapture's, not sipnab's, and BOTH pages that name it
     // are legitimate: the cookbook's §7e tells the reader to run
     // `ecapture tls -m keylog --keylogfile=...` on the SIP host to lift secrets
@@ -1463,8 +1495,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             // The troubleshooting page answers "sipnab refuses --export-vcon"
             // with the cargo line that produces a binary carrying it. A remedy
             // a reader cannot run is not a remedy.
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
             // The TLS chooser names `--features bpf` because the method
             // "Plaintext and the peer address" needs a build that carries it,
             // exactly as the CLI reference does.
@@ -1482,6 +1514,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             // flag is the first thing that would stop them.
             "docs/vcon.md",
             "website/content/docs/vcon.md",
+            "docs/vcon-read.md",
+            "website/content/docs/vcon-read.md",
         ],
     ),
     // `--homer` and `--homer-enable-ng` are RTPENGINE's, named on the pages
@@ -1546,8 +1580,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "now",
         &[
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/tasks.md",
+            "website/content/docs/tasks.md",
+            "docs/recipes-capture.md",
+            "website/content/docs/recipes-capture.md",
             "docs/run-as-a-service.md",
             "website/content/docs/run-as-a-service.md",
         ],
@@ -1560,8 +1596,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "data-urlencode",
         &[
-            "docs/rest-api.md",
-            "website/content/docs/api.md",
+            "docs/api-routes-calls.md",
+            "website/content/docs/api-routes-calls.md",
             "docs/auth.md",
             "website/content/docs/auth.md",
         ],
@@ -1632,8 +1668,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/vcon.md",
             // The troubleshooting page answers "sipnab refuses --export-vcon"
             // with the same cargo line, for the same reason.
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
         ],
     ),
     (
@@ -1650,16 +1686,16 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/uprobe-walkthrough.md",
             "website/content/docs/uprobe-walkthrough.md",
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-tls.md",
+            "website/content/docs/recipes-tls.md",
             "website/content/notes/read-tls-without-a-key-or-a-restart.md",
         ],
     ),
     (
         "keylogfile",
         &[
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-tls.md",
+            "website/content/docs/recipes-tls.md",
             "docs/cli-reference.md",
             "website/content/docs/cli.md",
         ],
@@ -1755,10 +1791,12 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/install.md",
             "docs/mcp.md",
             "docs/rest-api.md",
-            "website/content/docs/cookbook.md",
+            "website/content/docs/recipes-tls.md",
+            "website/content/docs/recipes-collect.md",
             "website/content/docs/api.md",
             "website/content/docs/build.md",
-            "docs/examples.md",
+            "docs/recipes-tls.md",
+            "docs/recipes-collect.md",
             "website/content/docs/mcp.md",
         ],
     ),
@@ -1818,8 +1856,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             // signature note and its how-to.
             "docs/fleet.md",
             "website/content/docs/fleet.md",
-            "docs/rest-api.md",
-            "website/content/docs/api.md",
+            "docs/api-routes-server.md",
+            "website/content/docs/api-routes-server.md",
             "docs/mcp-tools-server.md",
             "website/content/docs/mcp-tools-server.md",
         ],
@@ -1917,12 +1955,18 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "docs/install.md",
             "docs/mcp.md",
             "docs/rest-api.md",
-            "website/content/docs/cookbook.md",
+            "docs/api-routes-calls.md",
+            "website/content/docs/recipes-tls.md",
+            "website/content/docs/recipes-collect.md",
+            "website/content/docs/recipes-security.md",
             "website/content/docs/install.md",
             "website/content/docs/api.md",
+            "website/content/docs/api-routes-calls.md",
             "website/content/docs/build.md",
             "website/content/docs/_index.md",
-            "docs/examples.md",
+            "docs/recipes-tls.md",
+            "docs/recipes-collect.md",
+            "docs/recipes-security.md",
             "website/content/docs/mcp.md",
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
@@ -1937,9 +1981,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "docs/install.md",
             "website/content/docs/install.md",
             "docs/mcp.md",
-            "website/content/docs/cookbook.md",
+            "website/content/docs/recipes-collect.md",
             "website/content/docs/build.md",
-            "docs/examples.md",
+            "docs/recipes-collect.md",
             "website/content/docs/mcp.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
@@ -1954,8 +1998,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-capture.md",
+            "website/content/docs/recipes-capture.md",
             "docs/run-as-a-service.md",
             "website/content/docs/run-as-a-service.md",
             "docs/auth.md",
@@ -1967,8 +2011,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-capture.md",
+            "website/content/docs/recipes-capture.md",
             "docs/run-as-a-service.md",
             "website/content/docs/run-as-a-service.md",
             "docs/auth.md",
@@ -1980,8 +2024,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
-            "docs/examples.md",
-            "website/content/docs/cookbook.md",
+            "docs/recipes-capture.md",
+            "website/content/docs/recipes-capture.md",
             "docs/run-as-a-service.md",
             "website/content/docs/run-as-a-service.md",
             "docs/auth.md",
@@ -1991,6 +2035,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "no-pager",
         &[
+            "docs/tasks.md",
+            "website/content/docs/tasks.md",
             "docs/mcp-deploy.md",
             "website/content/docs/mcp-deploy.md",
             "docs/run-as-a-service.md",
@@ -2005,8 +2051,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/install.md",
             "website/content/docs/install.md",
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
             "docs/least-privilege.md",
             "website/content/docs/least-privilege.md",
             "docs/errors.md",
@@ -2021,8 +2067,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/install.md",
             "website/content/docs/install.md",
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
         ],
     ),
     (
@@ -2030,8 +2076,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/install.md",
             "website/content/docs/install.md",
-            "docs/troubleshooting.md",
-            "website/content/docs/troubleshooting.md",
+            "docs/troubleshoot-sipnab.md",
+            "website/content/docs/troubleshoot-sipnab.md",
             "docs/errors.md",
             "website/content/docs/errors.md",
         ],
@@ -2845,6 +2891,9 @@ fn extract_long_flags(text: &str) -> Result<BTreeSet<String>, TestError> {
         .as_ref()
         .map_err(Clone::clone)?;
     let text = link.replace_all(text, "]");
+    // The same anchors, kept on an old page for a section that moved.
+    let kept = regex::Regex::new(r#"<a id="[^"]*">"#)?;
+    let text = kept.replace_all(&text, "");
 
     let re = regex::Regex::new(r"--([A-Za-z][A-Za-z0-9-]*)")?;
     Ok(re.captures_iter(&text).map(|c| c[1].to_string()).collect())
@@ -3840,7 +3889,10 @@ fn documented_dialog_states_cover_the_enum() -> Result<(), TestError> {
     ];
     let pages: [(&str, &str); 2] = [
         ("docs/filter-dsl.md", include_str!("../docs/filter-dsl.md")),
-        ("docs/rest-api.md", include_str!("../docs/rest-api.md")),
+        (
+            "docs/api-routes-calls.md",
+            include_str!("../docs/api-routes-calls.md"),
+        ),
     ];
     for (path, text) in pages {
         for state in STATES {
@@ -5986,7 +6038,14 @@ fn how_to_headings_stay_task_first() -> Result<(), TestError> {
     const PAGES: &[(&str, usize)] = &[
         ("docs/tui-walkthrough.md", 90),
         ("docs/mcp-deploy.md", 64),
-        ("docs/examples.md", 93),
+        ("docs/recipes-calls.md", 92),
+        ("docs/recipes-audio.md", 94),
+        ("docs/recipes-capture.md", 93),
+        ("docs/recipes-tls.md", 83),
+        ("docs/recipes-collect.md", 78),
+        ("docs/recipes-security.md", 92),
+        ("docs/recipes-share.md", 92),
+        ("docs/recipes-agents.md", 90),
     ];
 
     let strip = regex::Regex::new(
@@ -6003,8 +6062,9 @@ fn how_to_headings_stay_task_first() -> Result<(), TestError> {
             .map(|c| c[1].to_string())
             // "Before you start", "Check that it worked" and "When something
             // does not work" are the fixed parts `howto_sections_test.rs`
-            // requires of a task page. They are not counted either way.
-            .filter(|head| !howto_parts::is_part(head))
+            // requires of a task page. They are not counted either way, and
+            // neither is "Next", the list of links that ends a page.
+            .filter(|head| !howto_parts::is_part(head) && head != "Next")
             .collect();
         assert!(
             !heads.is_empty(),
@@ -6344,8 +6404,8 @@ fn the_published_amr_wb_tables_match_the_model() -> Result<(), TestError> {
 /// Every alias the documentation spells out in full must expand to exactly what
 /// `expand_alias` returns.
 ///
-/// `problems` is the one alias documented verbatim, in `docs/examples.md` and
-/// its site mirror `website/content/docs/cookbook.md`. That makes the quoted
+/// `problems` is the one alias documented verbatim, in `docs/recipes-calls.md` and
+/// its site mirror `website/content/docs/recipes-calls.md`. That makes the quoted
 /// expansion load-bearing, and it had drifted: both files
 /// listed `OR rtp.orphaned == true`, a field withdrawn from the DSL, so the
 /// docs promised a broader sweep than the code performs AND named a field that
@@ -6363,7 +6423,10 @@ fn a_documented_alias_expands_to_what_the_code_expands_it_to() -> Result<(), Tes
     let want = normalize(&want);
 
     let mut checked = 0;
-    for rel in ["docs/examples.md", "website/content/docs/cookbook.md"] {
+    for rel in [
+        "docs/recipes-calls.md",
+        "website/content/docs/recipes-calls.md",
+    ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel);
         let text = std::fs::read_to_string(&path).map_err(|e| format!("read {rel}: {e}"))?;
 
@@ -6560,6 +6623,7 @@ fn prose_mcp_tool_counts_match_the_server() -> Result<(), TestError> {
         "docs/mcp-deploy.md",
         "website/content/docs/mcp-deploy.md",
         "website/templates/index.html",
+        "website/templates/tour.html",
         "website/static/llms-full.txt",
     ] {
         assert!(
@@ -6637,12 +6701,12 @@ fn prose_mcp_tool_counts_match_the_server() -> Result<(), TestError> {
     // thirteen. It is also the FIRST number a visitor sees, which makes it the
     // worst one to leave unchecked.
     {
-        let home = include_str!("../website/templates/index.html");
+        let home = include_str!("../website/templates/tour.html");
         let card =
             regex::Regex::new(r#"data-count="(\d+)" data-suffix=" MCP tools">(\d+) MCP tools"#)?
                 .captures(home)
                 .ok_or(
-                    "website/templates/index.html has no MCP tool stat card; if the \
+                    "website/templates/tour.html has no MCP tool stat card; if the \
                  card was renamed this gate stopped checking the number a \
                  visitor reads first",
                 )?;
@@ -6716,10 +6780,29 @@ fn no_parameter_doc_states_a_row_ceiling_as_a_fixed_number() -> Result<(), TestE
         // The REST surface has the same shape and the same knob
         // (`--api-max-rows`), and it had the same defect: two rows said
         // "capped at 1000" where the ceiling is the operator's.
-        ("docs/rest-api.md", include_str!("../docs/rest-api.md")),
         (
-            "website/content/docs/api.md",
-            include_str!("../website/content/docs/api.md"),
+            "docs/api-routes-calls.md",
+            include_str!("../docs/api-routes-calls.md"),
+        ),
+        (
+            "website/content/docs/api-routes-calls.md",
+            include_str!("../website/content/docs/api-routes-calls.md"),
+        ),
+        (
+            "docs/api-routes-counts.md",
+            include_str!("../docs/api-routes-counts.md"),
+        ),
+        (
+            "website/content/docs/api-routes-counts.md",
+            include_str!("../website/content/docs/api-routes-counts.md"),
+        ),
+        (
+            "docs/api-routes-server.md",
+            include_str!("../docs/api-routes-server.md"),
+        ),
+        (
+            "website/content/docs/api-routes-server.md",
+            include_str!("../website/content/docs/api-routes-server.md"),
         ),
     ] {
         for phrase in banned {

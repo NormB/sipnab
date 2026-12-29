@@ -271,5 +271,5 @@ call from one box to the next, either by hand or through an AI agent.
 - [Check what federation cannot prove](@/docs/mcp-estate.md#check-what-federation-cannot-prove)
 - [`find_correlated` reference](@/docs/mcp-tools-signaling.md#find-correlated) and [`get_call_tree`](@/docs/mcp-tools-signaling.md#get-call-tree)
 - [`capture_health`, which reports the clock without a correlation](@/docs/mcp-tools-server.md#capture-health)
-- [REST: GET /v1/dialogs/:call_id/correlated](@/docs/api.md#get-v1-dialogs-call-id-correlated)
+- [REST: GET /v1/dialogs/:call_id/correlated](@/docs/api-routes-calls.md#get-v1-dialogs-call-id-correlated)
 - [Keep a capture running between agent sessions](@/docs/mcp-deploy.md#keep-a-capture-running-between-agent-sessions)

@@ -440,7 +440,7 @@ any call.
 - It does not know where a party is, so it cannot pick the rule that applies.
 - It applies no retention period to the vCon containers and audio files it
   writes. They stay until you delete them
-  ([What it guarantees, and what it does not](vcon.md#what-it-guarantees-and-what-it-does-not)).
+  ([What it guarantees, and what it does not](vcon-deliver.md#what-it-guarantees-and-what-it-does-not)).
 
 **What it gives you to work with:**
 
@@ -459,10 +459,10 @@ any call.
   [What redaction keeps](vcon.md#what-redaction-keeps)). The times of the call stay.
 - **Stopping on request.** A running capture can stop writing call content and
   start again without a restart
-  ([Stop writing call content partway through a run](vcon.md#stop-writing-call-content-partway-through-a-run)).
+  ([Stop writing call content partway through a run](vcon-deliver.md#stop-writing-call-content-partway-through-a-run)).
 - **Encryption at rest.** A vCon rule can encrypt each container to a
   recipient's certificate
-  ([Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes)).
+  ([Encrypt what a rule writes](vcon-sign-encrypt.md#encrypt-what-a-rule-writes)).
 - **Access control.** The REST API and the MCP server take bearer tokens with
   scopes ([Use a token](auth.md#use-a-token)) and client certificates
   ([Require client certificates](mtls.md)).

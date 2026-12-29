@@ -2924,10 +2924,10 @@ fn leaked_identities(text: &str) -> Vec<&'static str> {
 /// A `--redact` export names its spool files after the PSEUDONYMIZED Call-ID,
 /// and the forwarder carries that name everywhere it goes.
 ///
-/// The container hid the Call-ID, the host addresses and the user part, and
-/// the file name it was written under carried the raw Call-ID — host address
-/// and all — into the spool, the `--vcon-digest` line, `delivered/`,
-/// `failed/`, the `error.json` record and every forwarder log line. Whoever
+/// The container hides the Call-ID, the host addresses and the user part, and
+/// the file name it is written under hides the Call-ID as well: in the spool,
+/// in the `--vcon-digest` line, in `delivered/` and `failed/`, in the
+/// `error.json` record and in every forwarder log line. Whoever
 /// receives a redacted spool reads the names before any container.
 ///
 /// A 0.5.0 container holds references, which every container numbers from

@@ -273,7 +273,7 @@ Short version:
       on a panic on any thread ([`src/crash.rs`](https://github.com/NormB/sipnab/blob/main/src/crash.rs)).
       So threads buy no fault containment either.
   - [`docs/design/process-isolation-and-hot-path-cost.md`](https://github.com/NormB/sipnab/blob/main/docs/design/process-isolation-and-hot-path-cost.md)
-    analyzes whether to close the rest of this gap, and why most of it should stay open.
+    analyzes which other parts could run as processes, and why most of them stay threads.
 - **D17 — Warn and continue.**
   - Malformed input must never crash the process.
   - Parsers set `parse_error` and keep going ([the fault model](https://github.com/NormB/sipnab/blob/main/docs/fault-model.md)).

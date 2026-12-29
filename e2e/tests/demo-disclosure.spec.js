@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-// The homepage's two entry points, exercised in a real browser.
+// The homepage's link to the analyzer and the demo tabs of its tour,
+// exercised in a real browser.
 //
 // Both are guarded statically in tests/site_journey_test.rs
 // (`homepage_offers_a_zero_install_path`,
@@ -25,7 +26,7 @@ test('the hero offers the zero-install analyzer above the fold', async ({ page }
 });
 
 test('the disclosure hides the collapsed tabs and roving respects it', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/tour/');
   const tabs = page.locator('.demo-tab');
 
   // WHICH tabs lead and which collapse is the template's decision, pinned by

@@ -65,13 +65,13 @@ use rmcp::ServiceExt;
 /// `mcp_stdio_done`. Process exit is the batch loop's job, because the MCP
 /// server shares the process with a capture that also has to be stopped.
 ///
-/// That split is worth stating because it hid a leak. This function returning
-/// was treated as "the process will now exit", and for a file capture it did:
+/// That split is worth stating, because two loops have to see the flag. With
+/// a file capture
 /// the source drains, the packet loop ends, and the keep-alive loop sees the
-/// flag. Under a LIVE capture the packet loop never ends on its own, so the
-/// flag was set and nothing ever read it — every disconnected client left a
-/// process behind, still capturing. The packet loop now checks the same flag
-/// and requests shutdown; see `app::batch::run`.
+/// flag. Under a LIVE capture the packet loop never ends on its own, so it
+/// checks the same flag itself and requests shutdown when the client is gone:
+/// no process stays behind with its capture running.
+/// See `app::batch::run`.
 pub async fn serve_stdio(server: SipnabMcp) -> anyhow::Result<()> {
     // Standard output is the protocol wire. When it cannot be written,
     // tokio's stdout (std's underneath) reports every reply as written, and

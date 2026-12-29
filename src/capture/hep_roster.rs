@@ -850,13 +850,13 @@ impl IdleWatch {
 ///
 /// # Why it is fed admitted packets only
 ///
-/// It used to be reset by every datagram that arrived, before the allowlist,
-/// the rate limiter, the parser or authentication had looked at it. A sender
-/// whose every packet failed authentication therefore kept the "no packets"
-/// warning quiet for as long as it kept sending, and the operator it existed
-/// for saw a collector that said nothing and received nothing. The watch now
-/// hears only what was admitted, and the refusals are counted beside it so
-/// the warning can say WHY nothing got through.
+/// The "no packets" warning tells an operator that the collector receives
+/// nothing it can use. A datagram counts as received once the allowlist, the
+/// rate limiter, the parser and authentication have admitted it. Refused
+/// packets are not a sign of a working collector, however many arrive, so
+/// they leave the watch as it is.
+/// They are counted beside it, by reason,
+/// so the warning can say WHY nothing got through.
 pub struct ListenerSilence {
     /// Measures the gap since the last admitted packet.
     watch: IdleWatch,

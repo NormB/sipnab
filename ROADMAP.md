@@ -18,11 +18,10 @@ tell us. [How to influence it](#how-to-influence-it) says where.
 
 ## What we intend to do
 
-### Close the known security gaps
+### Make safe settings easier
 
-[Threat model: residual risks and known gaps](docs/threat-model.md#residual-risks-and-known-gaps)
-lists what sipnab does not protect against today. We intend to work down that
-list. We start with the network-facing ones:
+[Threat model: what an operator has to do](docs/threat-model.md#what-an-operator-has-to-do)
+lists the settings the defenses depend on. We intend to make that list shorter:
 
 - **Safer sandbox defaults.**
   - The Landlock sandbox and the seccomp system-call filter exist. But they are

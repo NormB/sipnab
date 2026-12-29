@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! What a fleet center says about itself (docs/fleet.md, "Watch the
-//! center"): whether it can write its store, the requests it answered and
+//! What a fleet center says about itself (docs/fleet-center.md,
+//! "Watch the center"): whether it can write its store, the requests it answered and
 //! refused, the alerts that fire, and the command it runs when one starts
 //! or ends.
 //!

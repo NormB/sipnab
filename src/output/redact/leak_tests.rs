@@ -284,7 +284,9 @@ fn a_telephone_number_in_groups_is_no_list_of_numbers() {
             redacted.starts_with("m=audio 40000 RTP/AVP 0 "),
             "{redacted}"
         );
-        assert!(!redacted.contains("55 "), "{redacted}");
+        // Whole words: a token of hexadecimal digits may end in 55.
+        let mut words = redacted.split(|c: char| !c.is_alphanumeric());
+        assert!(!words.any(|word| word == "55"), "{redacted}");
         let declared = "a=group:BUNDLE 0 1\r\nm=audio 40000 RTP/AVP 0 96\r\n\
                         a=rtpmap:96 opus/48000\r\na=mid:0\r\na=mid:1\r\n";
         assert_eq!(r.sdp(declared), declared, "declared numbers stay");

@@ -361,7 +361,7 @@ Limits:
 
 sipnab counts a datagram whose first fragment arrived and whose later
 fragments did not as `incomplete_ip_datagrams`. See
-[Requests missing, replies present](@/docs/troubleshooting.md#requests-missing-replies-present).
+[Requests missing, replies present](@/docs/troubleshoot-sipnab.md#requests-missing-replies-present).
 
 ## SIP over WebSocket, IP fragments and TCP segments
 

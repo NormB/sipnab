@@ -12,8 +12,8 @@
 //! capture and for the withheld, audio, grouping, key event, signed and
 //! encrypted paths.
 //!
-//! A `--redact` export is not compared: what 0.5.295 wrote there still held
-//! identities. `redaction_leak_test` holds that export to its own promise in
+//! A `--redact` export is not compared, because redaction has changed since.
+//! `redaction_leak_test` holds that export to its own promise in
 //! both syntaxes.
 //!
 //! What is compared is every byte except the ones that cannot repeat:

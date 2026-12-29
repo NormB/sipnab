@@ -813,9 +813,9 @@ pub(crate) fn extract_uri_user(header_value: &str) -> Option<String> {
 /// hosts (`sip:user@[2001:db8::1]:5060`). Returns `None` for non-SIP URIs (e.g.
 /// `tel:`) or when no host is present ([RFC 3261 section 19.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-19.1)).
 fn extract_uri_host_port(header_value: &str) -> Option<String> {
-    // The SAME isolation extract_uri_user uses. This function used to scan the
-    // raw header for a scheme anywhere -- `find("<sip:")`, then three fallbacks
-    // ending in a bare `find("sip:")` -- which reads a quoted display name.
+    // The SAME isolation extract_uri_user uses. A scan of the raw header for a
+    // scheme anywhere would read a quoted display name, so the quoted part is
+    // set aside first.
     let uri = addr_spec(header_value);
 
     // The URI must itself be a sip/sips addr-spec (not tel:, etc.).
@@ -900,10 +900,10 @@ fn extract_display_name(header_value: &str) -> Option<String> {
 fn extract_tag(header_value: &str) -> Option<&str> {
     // Step over a quoted display name FIRST. RFC 3261 §25.1 puts `>` (%x3E)
     // and `;` (%x3B) inside `qdtext`, so both are legal inside one and neither
-    // ends it. Anchoring on the first `>` in the raw value let a sender put
-    // `"A>;tag=decoy"` in the display name and choose the tag — and the From
-    // tag is half the dialog identifier (§12.1.1), so that is a correlation
-    // spoofing primitive rather than a cosmetic miss.
+    // ends it. The tag is the header parameter after the address, and never
+    // text from inside the quotes: the From
+    // tag is half the dialog identifier (§12.1.1), so it decides which call a
+    // message belongs to.
     let after_display = skip_quoted_display_name(header_value);
     // Header parameters begin after the addr-spec. Everything between `<` and
     // `>` is URI parameters (§25.1 `SIP-URI = ... uri-parameters [headers]`),
@@ -1133,10 +1133,10 @@ mod tests {
     ///
     /// [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) puts `>` (%x3E) and `;` (%x3B) inside `qdtext`, so both
     /// are legal within a display name and neither ends it. `extract_tag`
-    /// anchored on the first `>` anywhere in the value, including one the
-    /// sender wrote inside the quotes — so the caller chose the From tag, and
-    /// the From tag is half the dialog identifier. That is a correlation
-    /// spoofing primitive, not a cosmetic parse miss.
+    /// steps over the quoted name first and takes the parameter after the
+    /// address. The From tag is half the dialog identifier, so it decides
+    /// which call a message belongs to, and text inside the quotes must
+    /// not change it.
     ///
     /// `skip_quoted_display_name` already existed for exactly this attack and
     /// was used by `addr_spec`; this function never got it.

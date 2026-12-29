@@ -405,9 +405,9 @@ fn log_server_end<E: std::fmt::Display>(name: &str, result: Result<(), E>) {
 ///
 /// Extracted so the WIRING can be driven. Testing `RateLimiter` proves the
 /// limiter works and says nothing about whether the configured numbers reach
-/// it — which is the half that was broken: `max_tracked_peers` reached the MCP
-/// door and stopped at this one, so the REST bucket map had no configured
-/// bound against a spoofed-source flood.
+/// it. `max_tracked_peers` has to reach this door as it reaches the MCP one,
+/// so that the REST bucket map has the bound the operator configured,
+/// whatever number of source addresses arrives.
 ///
 /// # Arguments
 /// * `selection` — the resolved per-run limits.
@@ -585,8 +585,8 @@ pub fn start_servers(
         let bind_addr = crate::output::prometheus_server::parse_metrics_addr(addr_str)?;
         // Propagated for the reason the resolver refuses at all: an unreadable
         // or empty credential must fail loudly rather than silently disable
-        // authentication. Logging it and passing `None` on started a loopback
-        // endpoint with no credential and exited 0.
+        // authentication. An endpoint whose credential cannot be read does not
+        // start, on a loopback address either.
         let auth = cli
             .resolve_metrics_auth()
             .map_err(|e| anyhow::anyhow!("metrics auth: {e}"))?;

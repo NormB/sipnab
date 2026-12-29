@@ -3,9 +3,9 @@
 # SPDX-FileCopyrightText: The sipnab contributors
 """Prove every sipnab command in the cookbook still works.
 
-`docs/examples.md` is the one page that promises the reader a command they can
-paste. Everything else describes; the cookbook instructs. That makes it the
-page a renamed flag breaks silently -- prose about a flag reads fine forever,
+`docs/examples.md` and the `docs/recipes-*.md` pages promise the reader a command
+they can paste. Everything else describes; the cookbook instructs. That makes them
+the pages a renamed flag breaks silently -- prose about a flag reads fine forever,
 while `--json-dialogs` typed at a shell that no longer has it just fails, in
 front of someone who trusted the page.
 
@@ -63,7 +63,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lib_markdown import fences  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
-COOKBOOK = REPO / "docs" / "examples.md"
+# The index with its one-liners, and the pages of recipes.
+COOKBOOK = [REPO / "docs" / "examples.md", *sorted((REPO / "docs").glob("recipes-*.md"))]
 FIXTURES = REPO / "tests" / "pcap-samples"
 
 # A capture with SIP and RTP on default ports, so a recipe that filters or
@@ -672,7 +673,7 @@ def main() -> int:
         )
         return 2
 
-    commands = extract_commands(COOKBOOK.read_text())
+    commands = [found for page in COOKBOOK for found in extract_commands(page.read_text())]
     ran = flagged = failed = uncovered = exempt = 0
     failures: list[str] = []
     executed: list[Executed] = []

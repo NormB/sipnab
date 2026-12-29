@@ -1035,9 +1035,9 @@ fn codeql_analyze_does_not_bundle_a_database_nobody_reads() -> Result<(), TestEr
 /// OpenSSF Baseline AC-04.02: a job gets only the permissions it needs.
 ///
 /// A workflow-level `permissions:` block applies to EVERY job in the file, so
-/// a write scope there reaches jobs that never use it: `pages.yml` granted
-/// `pages: write` and `id-token: write` to its build and csp jobs as well as
-/// to deploy, and `cert-expiry.yml` granted `issues: write` the same way.
+/// a write scope there reaches jobs that never use it. In `pages.yml` the
+/// deploy job alone needs `pages: write` and `id-token: write`, and in
+/// `cert-expiry.yml` one job needs `issues: write`.
 /// Write scopes belong on the job that needs them; the workflow level may
 /// only read.
 #[test]

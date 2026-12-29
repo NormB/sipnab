@@ -402,6 +402,10 @@ fn website_terminal_mockups_are_aligned() -> Result<(), TestError> {
             "website/templates/index.html",
             include_str!("../website/templates/index.html"),
         ),
+        (
+            "website/templates/tour.html",
+            include_str!("../website/templates/tour.html"),
+        ),
     ];
     let mut violations = Vec::new();
     let mut blocks_seen = 0;

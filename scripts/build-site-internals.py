@@ -253,14 +253,25 @@ DOCS_TO_SITE = {
     "install.md": "install.md",
     "prometheus-metrics.md": "metrics.md",
     "examples.md": "cookbook.md",
+    "recipes-calls.md": "recipes-calls.md",
+    "recipes-audio.md": "recipes-audio.md",
+    "recipes-capture.md": "recipes-capture.md",
+    "recipes-tls.md": "recipes-tls.md",
+    "recipes-collect.md": "recipes-collect.md",
+    "recipes-security.md": "recipes-security.md",
+    "recipes-share.md": "recipes-share.md",
+    "recipes-agents.md": "recipes-agents.md",
     "real-world-captures.md": "real-world-captures.md",
     "troubleshooting.md": "troubleshooting.md",
+    "troubleshoot-sipnab.md": "troubleshoot-sipnab.md",
     "call-quality.md": "call-quality.md",
     "rtpengine.md": "rtpengine.md",
     "tui-walkthrough.md": "tui.md",
     "keybindings.md": "keybindings.md",
     "theme-guide.md": "theme.md",
     "cli-reference.md": "cli.md",
+    "cli-examples.md": "cli-examples.md",
+    "cli-commands.md": "cli-commands.md",
     "errors.md": "errors.md",
     "sip-response-codes.md": "sip-response-codes.md",
     "sip-parameters.md": "sip-parameters.md",
@@ -275,10 +286,20 @@ DOCS_TO_SITE = {
     "stability.md": "stability.md",
     "config-reference.md": "config.md",
     "rest-api.md": "api.md",
+    "api-routes-calls.md": "api-routes-calls.md",
+    "api-routes-counts.md": "api-routes-counts.md",
+    "api-routes-server.md": "api-routes-server.md",
+    "web-console.md": "web-console.md",
     "mcp.md": "mcp.md",
     "mcp-deploy.md": "mcp-deploy.md",
     "mcp-estate.md": "mcp-estate.md",
     "fleet.md": "fleet.md",
+    "fleet-center.md": "fleet-center.md",
+    "fleet-members.md": "fleet-members.md",
+    "fleet-calls.md": "fleet-calls.md",
+    "fleet-traffic.md": "fleet-traffic.md",
+    "fleet-history.md": "fleet-history.md",
+    "fleet-store.md": "fleet-store.md",
     "mcp-tools.md": "mcp-tools.md",
     "mcp-tools-core.md": "mcp-tools-core.md",
     "mcp-tools-signaling.md": "mcp-tools-signaling.md",
@@ -321,6 +342,11 @@ DOCS_TO_SITE = {
     # LINK to it rather than send the reader out to a GitHub blob URL, and both
     # the internals vCon page and docs/README.md point at it.
     "vcon.md": "vcon.md",
+    "vcon-read.md": "vcon-read.md",
+    "vcon-rules.md": "vcon-rules.md",
+    "vcon-sign-encrypt.md": "vcon-sign-encrypt.md",
+    "vcon-deliver.md": "vcon-deliver.md",
+    "vcon-analyze.md": "vcon-analyze.md",
     "vcon-harness.md": "vcon-harness.md",
     "g729.md": "g729.md",
     "vcon-server.md": "vcon-server.md",
@@ -351,6 +377,8 @@ DOCS_TO_SITE = {
     "freeswitch-sipnab.md": "freeswitch-sipnab.md",
     "fail2ban.md": "fail2ban.md",
     "fail2ban-sipnab.md": "fail2ban-sipnab.md",
+    "get-started.md": "get-started.md",
+    "tasks.md": "tasks.md",
     "first-cli-triage.md": "first-cli-triage.md",
     "glossary.md": "glossary.md",
     # Two site pages whose sources sit outside docs/ (SITE-CONTRIB). The keys
@@ -449,7 +477,11 @@ def rewrite_code_link(m: re.Match) -> str:
 # only because `zola build` checks internal anchors. Nothing in the Rust link
 # tests catches it: they resolve anchors with their own slug rule, so they
 # agree with the source and disagree with the renderer.
-_MD_INLINE_RE = re.compile(r"`([^`]*)`|\[([^\]]*)\]\([^)]*\)|[*_]{1,2}")
+# An underscore between two word characters is a letter of the text, as in
+# `GET /v1/dialogs/:call_id`, and not emphasis.
+_MD_INLINE_RE = re.compile(
+    r"`([^`]*)`|\[([^\]]*)\]\([^)]*\)|\*{1,2}|(?<!\w)_{1,2}|_{1,2}(?!\w)"
+)
 
 
 def _heading_text(line: str) -> str:

@@ -114,7 +114,6 @@ The codemap is [`code-map.md`](@/docs/internals/code-map.md), on this level.
 | [`../design/maintainability-perf-spec.md`](https://github.com/NormB/sipnab/blob/main/docs/design/maintainability-perf-spec.md) | The rationale behind the current shape of the code — why one pipeline replaced four, why `main.rs` broke up into [`src/app/`](https://github.com/NormB/sipnab/blob/main/src/app). Sections 0–9 are the 2026-07-03 review of v0.4.18 and read as history; the unnumbered section at the end, ["WS8 — 0.5.16 benchmark re-validation follow-ups"](https://github.com/NormB/sipnab/blob/main/docs/design/maintainability-perf-spec.md#ws8--0516-benchmark-re-validation-follow-ups-2026-07-20-aarch64), is the only live section — read it before any performance work. |
 | [`docs/design/backlog.md`](https://github.com/NormB/sipnab/blob/main/docs/design/backlog.md) | How the backlog works, and the four states an item can be in. The working list itself is local and uncommitted (`docs/design/backlog.local.md`), so this page carries the convention rather than the items. |
 | [`../design/lessons.md`](https://github.com/NormB/sipnab/blob/main/docs/design/lessons.md) | Four defects that reached a release, each with the rule derived from it: TUI state no renderer read, feature flags gating nothing, config parsed and never used, and the 2026-05-05 audit that found four blocking and ~17 major doc drifts accumulated since 0.3.1. Its cheap-regression greps still hold. The field-count one says to read the count from `FIELD_NAMES` in [`../../src/sip/dsl.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs), which lists 43 and every one of which `parse_field` accepts, rather than from a comment. Count the constant, not the comment. |
-| [`../research/codex-analysis.md`](https://github.com/NormB/sipnab/blob/main/docs/research/codex-analysis.md) | Adversarial security review of `698585e` (2026-07-22). Findings SN-01/02/03, all fixed; the analysis of *why* each was reachable is still the best description of the HEP trust boundary. |
 | [`../research/capture-performance.md`](https://github.com/NormB/sipnab/blob/main/docs/research/capture-performance.md) | The packet-capture throughput roadmap: four phases ordered cheapest-first, each after the first carrying an explicit trigger condition so the complexity is only paid once the previous phase proves insufficient. Research, not committed work — one item carries a done mark, the auto-grow capture channel. Its baseline section names symbols rather than line numbers, and says why: the ranges it cited had all rotted by the time the work below it landed. |
 
 **Archaeological** — kept for the determination record, superseded in places:
@@ -187,15 +186,6 @@ identifiers in commit messages:
 
 A "P1" in a commit message means the commit fixed something that produced a
 wrong answer. It does not mean that it was merely important.
-
-**SN-01/02/03 — security findings** from
-[`../research/codex-analysis.md`](https://github.com/NormB/sipnab/blob/main/docs/research/codex-analysis.md), all fixed:
-
-- SN-01: unauthenticated HEP metadata driving active network responses.
-  - This is the reason [`parse_packet()`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs) tracks HEP origin per packet.
-  - It is the reason scanner-kill refuses HEP-origin packets without `--hep-allow-kill`.
-- SN-02: an unauthenticated non-loopback metrics bind.
-- SN-03: crash-report creation that followed symlinks.
 
 **The gate suite** — the self-enforcing checks that run without anyone asking.
 

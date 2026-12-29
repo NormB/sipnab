@@ -148,9 +148,9 @@ pub fn drop_to(target: &DropTarget) -> Result<()> {
     // refused, so their order relative to this one is not a preference.
     set_uid(uid)?;
 
-    // PR_SET_NO_NEW_PRIVS used to be set here, which meant it was set only on
-    // the branch that got this far. See `block_privilege_escalation` for why it
-    // is no longer part of the drop.
+    // PR_SET_NO_NEW_PRIVS is not set here, because not every run gets this
+    // far. See `block_privilege_escalation` for why it is no part of the
+    // drop.
 
     tracing::info!(
         "Dropped privileges to user '{}' (uid={}, gid={})",
@@ -695,11 +695,11 @@ fn memory_lock_outcome(result: std::io::Result<()>) -> MemoryLock {
 ///
 /// # Why a failure here is fatal
 ///
-/// It used to warn and return `Ok(())`, and then log "Core dumps disabled
-/// (decryption active)" whether or not the syscall had done anything — so a
-/// refused `PR_SET_DUMPABLE` produced a warning AND a confident success line,
-/// and the caller's `exit(1)` could never be reached. An operator reading that
-/// log could not tell hardening from its absence.
+/// The line "Core dumps disabled (decryption active)" is a claim an operator
+/// relies on, so it is logged only after the kernel accepted the setting. A
+/// refused `PR_SET_DUMPABLE` is an error, and the caller ends the run with
+/// `exit(1)`: a run that holds keys does not go on without this
+/// protection.
 ///
 /// The caller already treats an error as fatal, and that is the right reading:
 /// this runs only when TLS/SRTP/DTLS key material has been loaded into this
@@ -1019,12 +1019,12 @@ fn set_uid(uid: u32) -> Result<()> {
 ///
 /// It has no precondition. `drop_privileges` has two, and both are early
 /// returns: `--no-priv-drop`, and "this process is not root, so there is
-/// nothing to shed". Setting the flag from inside that function meant it was
-/// set only on the branch that reached the bottom — so `sipnab --setup-caps`,
-/// the install the documentation recommends, ran a whole capture without it.
+/// nothing to shed". So the flag is set here, in a function of its own that
+/// every start runs through, `sipnab --setup-caps` included, the install the
+/// documentation recommends.
 /// That install grants `cap_net_raw,cap_net_admin+ep` on the binary and runs
-/// as an ordinary user, so there is no uid to drop and this flag is the ONLY
-/// thing between a bug in the parser and a setuid binary on the filesystem.
+/// as an ordinary user, so there is no uid to drop, and this flag is what
+/// keeps a child process from gaining more rights than sipnab has.
 ///
 /// So it is called once, unconditionally, from the top of the run, and the
 /// function that drops uids is left doing only that.

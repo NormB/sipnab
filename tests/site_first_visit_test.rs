@@ -29,8 +29,13 @@ type TestError = Box<dyn std::error::Error>;
 
 const README: &str = include_str!("../README.md");
 const HOMEPAGE: &str = include_str!("../website/templates/index.html");
+const TOUR: &str = include_str!("../website/templates/tour.html");
 const INSTALLER: &str = include_str!("../website/static/install.sh");
 const INSTALL_DOC: &str = include_str!("../docs/install.md");
+
+/// The step that downloads the sample, a file of this repository.
+const SAMPLE_DOWNLOAD: &str =
+    "curl -fsSLO https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap";
 
 #[path = "support/repo.rs"]
 mod repo;
@@ -74,17 +79,50 @@ fn quick_start_commands(html: &str) -> Result<Vec<String>, TestError> {
 }
 
 /// Run one quick start command that needs no terminal and no network: a
-/// `sipnab -N ...` line, in the directory that holds the sample capture.
+/// `sipnab -N ...` line, in the directory that holds the sample capture. A
+/// shell runs it, because the page quotes a Call-ID and pipes to `tail`.
 fn run_headless(command: &str) -> Result<std::process::Output, TestError> {
-    let args: Vec<&str> = command.split_whitespace().collect();
-    if args.first() != Some(&"sipnab") || !args.contains(&"-N") {
+    let mut words = command.split_whitespace();
+    if words.next() != Some("sipnab") || !words.any(|w| w == "-N") {
         return Err(format!("not a headless sipnab command: {command}").into());
     }
-    Ok(Command::new(env!("CARGO_BIN_EXE_sipnab"))
-        .args(&args[1..])
-        .current_dir(repo().join("website/static/demos"))
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_sipnab"));
+    let dir = built.parent().ok_or("the built binary has no directory")?;
+    let path = std::env::var("PATH")?;
+    Ok(Command::new("sh")
+        .args(["-c", command])
+        .current_dir(repo().join("tests/pcap-samples"))
+        .env("PATH", format!("{}:{path}", dir.display()))
         .env("NO_COLOR", "1")
         .output()?)
+}
+
+/// The outputs the quick start shows, in page order: the text of each
+/// `<pre class="demo-json qs-output" ...>`.
+fn quick_start_outputs(html: &str) -> Result<Vec<String>, TestError> {
+    let mut out = Vec::new();
+    for block in section(html, "quickstart")?
+        .split("<pre class=\"demo-json qs-output\"")
+        .skip(1)
+    {
+        let from = block
+            .find('>')
+            .ok_or("an output block's tag never closes")?
+            + 1;
+        let to = block.find("</pre>").ok_or("an output block never closes")?;
+        out.push(unescape(&block[from..to]));
+    }
+    Ok(out)
+}
+
+/// `text` without the spaces that pad each line and without blank ends.
+fn trimmed(text: &str) -> String {
+    text.lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_matches('\n')
+        .to_string()
 }
 
 // ------------------------------------------------------------ quick start
@@ -102,17 +140,15 @@ fn the_quick_start_has_an_install_a_download_and_a_first_result() -> Result<(), 
         "the first command installs sipnab with the published installer"
     );
     assert!(
-        commands
-            .iter()
-            .any(|c| c == "curl -fsSLO https://sipnab.com/demos/sample-call.pcap"),
+        commands.iter().any(|c| c == SAMPLE_DOWNLOAD),
         "no step downloads the sample capture: {commands:?}"
     );
     assert!(
         repo()
-            .join("website/static/demos/sample-call.pcap")
+            .join("tests/pcap-samples/sip-problem-call.pcap")
             .is_file(),
-        "the quick start downloads /demos/sample-call.pcap, and the site no \
-         longer ships that file"
+        "the quick start downloads sip-problem-call.pcap from the repository, \
+         which no longer has that file"
     );
     Ok(())
 }
@@ -133,7 +169,7 @@ fn every_headless_quick_start_command_runs_on_the_sample() -> Result<(), TestErr
         let out = run_headless(command)?;
         assert!(
             out.status.success(),
-            "`{command}` exited {:?} in website/static/demos:\n{}",
+            "`{command}` exited {:?} in tests/pcap-samples:\n{}",
             out.status.code(),
             String::from_utf8_lossy(&out.stderr)
         );
@@ -155,8 +191,8 @@ fn the_quick_start_report_step_prints_the_report_and_not_every_message() -> Resu
         "`{report}` printed no report table:\n{stdout}"
     );
     assert!(
-        stdout.contains("call-2c9d47@192.0.2.10") && stdout.contains("RTP Streams:"),
-        "`{report}` does not show the sample's call and its media:\n{stdout}"
+        stdout.contains("unavail-4e5f60@192.0.2.50") && stdout.contains("503"),
+        "`{report}` does not show the sample's failed calls:\n{stdout}"
     );
     let message_lines = stdout
         .lines()
@@ -170,9 +206,35 @@ fn the_quick_start_report_step_prints_the_report_and_not_every_message() -> Resu
     );
     assert!(
         stdout.lines().count() < 30,
-        "`{report}` printed {} lines; the report of the sample is 15",
+        "`{report}` printed {} lines; the report of the sample is 6",
         stdout.lines().count()
     );
+    Ok(())
+}
+
+/// The page shows what each headless command prints. A reader compares the two,
+/// so the text on the page is the text of the program.
+#[test]
+fn the_quick_start_shows_what_its_commands_print() -> Result<(), TestError> {
+    let commands = quick_start_commands(HOMEPAGE)?;
+    let shown = quick_start_outputs(HOMEPAGE)?;
+    let headless: Vec<&String> = commands
+        .iter()
+        .filter(|c| c.starts_with("sipnab ") && c.contains(" -N "))
+        .collect();
+    assert_eq!(
+        headless.len(),
+        shown.len(),
+        "each headless command has one output block"
+    );
+    for (command, want) in headless.into_iter().zip(shown) {
+        let out = run_headless(command)?;
+        assert_eq!(
+            trimmed(&String::from_utf8_lossy(&out.stdout)),
+            trimmed(&want),
+            "the front page shows another output for `{command}`"
+        );
+    }
     Ok(())
 }
 
@@ -195,7 +257,9 @@ fn every_quick_start_flag_is_one_the_cli_defines() -> Result<(), TestError> {
         else {
             continue;
         };
-        for word in rest.split_whitespace().filter(|w| w.starts_with('-')) {
+        // What follows a pipe is another program with options of its own.
+        let own = rest.split(" | ").next().unwrap_or(rest);
+        for word in own.split_whitespace().filter(|w| w.starts_with('-')) {
             assert!(
                 longs.contains(word) || shorts.contains(word),
                 "the quick start command `{command}` uses `{word}`, which \
@@ -374,7 +438,7 @@ fn readme_roles(readme: &str) -> Result<BTreeSet<String>, TestError> {
 
 #[test]
 fn the_readme_and_the_home_page_name_the_same_voice_stack_roles() -> Result<(), TestError> {
-    let tiles = tile_titles(HOMEPAGE)?;
+    let tiles = tile_titles(TOUR)?;
     let roles = readme_roles(README)?;
     assert!(tiles.len() >= 7, "read {} tiles: {tiles:?}", tiles.len());
     assert_eq!(
@@ -387,14 +451,14 @@ fn the_readme_and_the_home_page_name_the_same_voice_stack_roles() -> Result<(), 
 
 #[test]
 fn asterisk_and_freeswitch_sit_under_telephony_platform() -> Result<(), TestError> {
-    let tiles = tile_titles(HOMEPAGE)?;
+    let tiles = tile_titles(TOUR)?;
     assert!(
         tiles.contains("Telephony platform"),
         "the owner chose \"Telephony platform\" for the Asterisk and \
          FreeSWITCH tile, because both do more than a PBX does: {tiles:?}"
     );
     assert!(!tiles.contains("PBX"), "a tile is still titled PBX");
-    let block = section(HOMEPAGE, "voice-stack")?;
+    let block = section(TOUR, "voice-stack")?;
     let tile = block
         .split("<h3>")
         .find(|s| s.starts_with("Telephony platform"))

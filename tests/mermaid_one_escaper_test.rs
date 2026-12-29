@@ -3,17 +3,17 @@
 
 //! Every Mermaid label goes through one escaper.
 //!
-//! # The defect
+//! # Why one
 //!
-//! sipnab had two independent Mermaid generators. `src/tui/call_flow/export.rs`
-//! escapes its labels; `src/wasm.rs` did not, and interpolated `msg.reason` —
-//! the reason phrase written by whoever sent the packet — straight into the
-//! diagram source. The website's analyze page downloads that as a `.mmd`, so a
-//! crafted reason phrase becomes diagram syntax in whatever the reader pastes
-//! it into.
+//! sipnab has two Mermaid generators, `src/tui/call_flow/export.rs` and
+//! `src/wasm.rs`, and one rule for the labels of both. A label such as
+//! `msg.reason` — the reason phrase — is written by whoever sent the packet,
+//! and it stays the text of a label in the diagram source. The website's
+//! analyze page offers that source as a `.mmd`, which the reader pastes into
+//! other programs.
 //!
-//! It is the same rule written twice, and only one copy was ever fixed. The
-//! structural cause is that the two could not share code: `src/output/` is
+//! A rule written twice is two rules as soon as one copy changes. The two
+//! generators cannot share code in the usual place: `src/output/` is
 //! gated on `feature = "native"` and `src/wasm.rs` compiles only for
 //! `target_arch = "wasm32"`, where `native` is off. So the shared escaper has
 //! to live in an ungated module, and this gate is what keeps a third copy from

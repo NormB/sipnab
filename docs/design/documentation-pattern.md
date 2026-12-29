@@ -37,7 +37,7 @@ splitting *without* giving one page ownership, which rule 3 below forbids.
 "two prior decisions" and the lesson says to read `docs/design/` first. Both
 were written without doing so completely, and the audit found three more:
 
-- **`codebase-improvement-review-2026-08-16.md` DOC-01 through DOC-07**, all
+- **The backlog items DOC-01 through DOC-07**, all
   triaged `accepted` in the backlog's section "CR — codebase improvement review
   intake" (lines 1945-1963 of `backlog.md` when this was written; the backlog is
   now the local file that [`backlog.md`](https://github.com/NormB/sipnab/blob/main/docs/design/backlog.md)
@@ -45,7 +45,7 @@ were written without doing so completely, and the audit found three more:
   DOC-04, *"Split and refresh the MCP learning path"*, IS the work this record
   describes — with a numeric acceptance criterion (beginner path under ~200
   lines) that `mcp.md` at 111 happens to meet. This record was written two days
-  after that review and does not cite it. Anyone extending this pattern should
+  after them and does not cite them. Anyone extending this pattern should
   reconcile against that CR section first, so the pattern and the accepted backlog are one
   plan and not two.
 - **DOC-02** names the corpus's worst reader problem, and it is not structural:

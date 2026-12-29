@@ -3,7 +3,7 @@
 
 // Command list-streams calls GET /v1/streams?mos_below=3.0: the RTP streams that sound bad.
 //
-// docs/rest-api.md shows the body of run, between the snippet markers; this
+// docs/api-routes-calls.md shows the body of run, between the snippet markers; this
 // file adds where the inputs come from and what a failure prints.
 //
 // SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080) and

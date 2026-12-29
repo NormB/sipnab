@@ -23,9 +23,9 @@ use super::parser::{RtpHeader, parse_rtp_header};
 const CONSECUTIVE_THRESHOLD: u32 = 3;
 
 /// Cap on tracked candidate flows, to bound memory against a spoofed-source
-/// flood. Every other store in this crate (STUN transactions, TURN
-/// allocations, the DNS cache, per-channel SSRCs) is bounded; this was the odd
-/// one out. Well above any realistic count of concurrent unsignaled RTP flows.
+/// flood. Every store in this crate (STUN transactions, TURN
+/// allocations, the DNS cache, per-channel SSRCs, this one) is bounded.
+/// Well above any realistic count of concurrent unsignaled RTP flows.
 const MAX_CANDIDATES: usize = 8192;
 
 /// Heuristic RTP stream detector for traffic without SDP signaling.

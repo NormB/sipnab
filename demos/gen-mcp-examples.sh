@@ -187,10 +187,10 @@ gen correlate json 'jq .' env MCP_NODE_NAME=sbc-edge-1 \
 # step that could read these files at render time and shipping unverifiable
 # template logic is worse than shipping duplicated text. Duplication is only
 # safe when one side generates the other, so this does: the files in OUTDIR are
-# the source, index.html is written from them, and --check compares. The chain
+# the source, tour.html is written from them, and --check compares. The chain
 # is
 #
-#     live binary  ->  website/data/mcp-examples/*  ->  index.html
+#     live binary  ->  website/data/mcp-examples/*  ->  tour.html
 #
 # and both links are checked -- the first by the diff above, the second here.
 #
@@ -199,7 +199,7 @@ gen correlate json 'jq .' env MCP_NODE_NAME=sbc-edge-1 \
 # forgetting it is an example that generates, never reaches the page, and
 # reports "ok" while the page shows whatever it showed before.
 sync_html() { # <write|check>
-python3 - "$ROOT/website/templates/index.html" "$OUTDIR" "$1" <<'PY'
+python3 - "$ROOT/website/templates/tour.html" "$OUTDIR" "$1" <<'PY'
 import html, re, sys, pathlib
 
 page_path, outdir, mode = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
@@ -226,13 +226,13 @@ for path in examples:
     pattern = re.compile(re.escape(begin) + r".*?" + re.escape(end), re.S)
     found = pattern.search(page)
     if not found:
-        print(f"index.html has no marker pair for {name}", file=sys.stderr)
+        print(f"tour.html has no marker pair for {name}", file=sys.stderr)
         bad = 1
         continue
     want = f"{begin}\n{escaped}\n{end}"
     if mode == "check":
         if found.group(0) != want:
-            print(f"HTML DRIFTED: the {name} block in index.html is not {name}.json",
+            print(f"HTML DRIFTED: the {name} block in tour.html is not {name}.json",
                   file=sys.stderr)
             bad = 1
     else:
@@ -249,7 +249,7 @@ PY
 if [ "$CHECK" = 1 ]; then
     sync_html check || rc=1
 else
-    sync_html write && echo "synced: index.html" || rc=1
+    sync_html write && echo "synced: tour.html" || rc=1
 fi
 
 exit $rc

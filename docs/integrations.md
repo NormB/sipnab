@@ -50,7 +50,7 @@ over HEP.
   forwards to Homer.
 - [Receive Asterisk's HEP](asterisk-sipnab.md#receive-asterisks-hep) sets it
   up for Asterisk.
-- [Run sipnab as a HEP relay](examples.md#run-sipnab-as-a-hep-relay) carries
+- [Run sipnab as a HEP relay](recipes-collect.md#run-sipnab-as-a-hep-relay) carries
   the feed over TCP or TLS.
 
 ## Run a command on an event
@@ -258,7 +258,7 @@ Every address in that list is one the jail would ban.
 
 To read the evidence for each address before you ban it, and get a rule to
 apply yourself, use `--recommend-block fail2ban`:
-[Block a scanner with a rule sipnab wrote, after reading the evidence](examples.md#block-a-scanner-with-a-rule-sipnab-wrote-after-reading-the-evidence).
+[Block a scanner with a rule sipnab wrote, after reading the evidence](recipes-security.md#block-a-scanner-with-a-rule-sipnab-wrote-after-reading-the-evidence).
 The MCP tool [`generate_fail2ban_rule`](mcp-tools-security.md#generate_fail2ban_rule)
 gives an agent the same.
 

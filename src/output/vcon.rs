@@ -4806,11 +4806,11 @@ fn strip_credentials(value: &mut serde_json::Value) {
         }
         serde_json::Value::Array(items) => {
             // A string entry shaped like a header LINE is filtered on the
-            // name before the colon. Keying only on object keys was the whole
-            // hole: `--json` gained `extension_headers`, a list of
-            // `"Authorization: Digest ..."` strings, and every credential in
-            // it walked straight through a filter that was looking for a key
-            // named `Authorization`. This boundary must hold for the shape a
+            // name before the colon. Object keys alone are not enough:
+            // `--json` has `extension_headers`, a list of
+            // `"Authorization: Digest ..."` strings, where the name of the
+            // header is inside the value. A credential is removed in either
+            // shape. This boundary must hold for the shape a
             // field arrives in, not for the shape it had when the filter was
             // written.
             items.retain(|item| match item.as_str() {
@@ -7519,7 +7519,7 @@ mod tests {
                 row(&read("docs/internals/build-ci-release.md")?, "| `vcon` |")?,
             ),
             ("docs/mcp-tools-vcon.md export_vcon section", mcp_section),
-            ("docs/vcon.md", read("docs/vcon.md")?),
+            ("docs/vcon-read.md", read("docs/vcon-read.md")?),
         ];
         let denials = [
             "no party names",
@@ -8899,12 +8899,12 @@ mod tests {
 
     /// The container publishes no `extension_headers` list.
     ///
-    /// **First of four tests owed** for the two gates 0.5.159 turned red.
-    /// `--json` gained `extension_headers` — every header outside the closed
-    /// field list, as `"Name: value"` strings — and the vCon trace inherited
-    /// it from the shared projection, carrying `Authorization` values in a
-    /// shape `strip_credentials` could not filter and `Via` hostnames the
-    /// redactor did not reach. Two gates written years apart caught it.
+    /// **First of four tests** for what the vCon trace takes from the shared
+    /// projection. `--json` has `extension_headers` — every header outside the
+    /// closed field list, as `"Name: value"` strings. The trace does not carry
+    /// that list: a container goes to other people, and each header in it is
+    /// one that the credential filter and the redactor know
+    /// by name.
     ///
     /// The list does not belong here at all: the container already publishes
     /// a `headers` OBJECT, which is strictly more useful and is the shape
@@ -8991,10 +8991,10 @@ mod tests {
 
     /// A credential written as a wire LINE is filtered too.
     ///
-    /// **Third of four**, and the defense that would have made the removal
-    /// unnecessary. `strip_credentials` keyed only on object keys, so a list
-    /// of `"Authorization: Digest ..."` strings walked straight through a
-    /// filter looking for a key named `Authorization`. The boundary must hold
+    /// **Third of four**, and a second defense beside the removal.
+    /// `strip_credentials` looks at object keys and at the name inside a
+    /// `"Name: value"` string, so a list of header lines is filtered like an
+    /// object that has the headers as keys. The boundary must hold
     /// for the shape a field arrives in, not for the shape it had when the
     /// filter was written — the next field to arrive will not ask first.
     #[test]
@@ -9218,9 +9218,9 @@ mod tests {
     /// **Second of two.** The rule and the list it reads cannot drift apart.
     ///
     /// `header_line_is_a_credential` and the object-key filter beside it both
-    /// read `CREDENTIAL_HEADERS`. A second list would be the same defect this
-    /// release paid for twice — one boundary policing one shape while another
-    /// shape walked through.
+    /// read `CREDENTIAL_HEADERS`. There is no second list, so the two always
+    /// agree about what a credential is, whatever shape a header
+    /// arrives in.
     #[test]
     fn every_credential_header_is_recognized_in_both_shapes() -> Result<(), TestError> {
         assert_eq!(
@@ -9251,14 +9251,14 @@ mod tests {
 
     /// `Via` does not publish the operator's proxy chain.
     ///
-    /// **Fourth of four**, and it found a defect older than the change that
-    /// prompted it. `Path`, `Route`, `Record-Route` and `Service-Route` were
-    /// all on the redactor's host-bearing list and `Via` — the one header
-    /// every SIP message carries — was not, because it is not a name-addr and
-    /// so did not fit beside them. It fell through to the free-text sweep,
-    /// which finds addresses and numbers and walks straight past a hostname.
+    /// **Fourth of four.** `Path`, `Route`, `Record-Route`, `Service-Route`
+    /// and `Via` are all on the redactor's host-bearing list. `Via` is not a
+    /// name-addr like the others, so it has a parser of its own, and it is the
+    /// one header every SIP message carries. The free-text sweep finds
+    /// addresses and numbers and no hostnames, so a header that names a host
+    /// has to be on the list.
     ///
-    /// The existing leak test could not have caught it: its fixture carries
+    /// It has a test of its own because the fixture of the general test carries
     /// eleven identifying headers and no `Via`.
     ///
     /// **What this deliberately does not assert.** A bare hostname in a header
@@ -10205,11 +10205,11 @@ mod tests {
     /// The capturing host's own name does not survive redaction.
     ///
     /// It reaches the container twice: as a field, and inside the completeness
-    /// caveat's prose — "Produced by sipnab X on node Y". The field was
-    /// redacted from the first day and the prose was not, which is exactly the
-    /// free-text leak a structured-field-only design ships with: every
-    /// identifier dutifully tokenized, and the operator's capture host named in
-    /// a sentence beside them.
+    /// caveat's prose — "Produced by sipnab X on node Y". Both are redacted.
+    /// A rule for structured fields alone does not see a name in a sentence,
+    /// so this test looks for the operator's capture host in the whole
+    /// container, the sentences included, and not only in
+    /// the field.
     #[test]
     fn the_capture_host_does_not_survive_in_prose() -> Result<(), TestError> {
         let node = crate::provenance::node_name();

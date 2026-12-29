@@ -162,7 +162,7 @@ impl CidrRange {
     /// `--hep-allow 198.51.100.0/24` named a host, not a socket family, and before
     /// this every legitimate agent reaching a dual-stack listener was refused.
     /// That is the strict direction, but it does not end safely: an allowlist
-    /// that refuses everyone gets widened or switched off, and SN-01 pushes
+    /// that refuses everyone gets widened or switched off, and the bind policy pushes
     /// operators toward exactly this pairing by requiring an allowlist for any
     /// non-loopback bind.
     ///

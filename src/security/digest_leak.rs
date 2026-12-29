@@ -256,8 +256,8 @@ impl Default for DigestLeakDetector {
 ///
 /// The scheme is the first whitespace-delimited token, compared without regard
 /// to case: [RFC 7235 section 2.1](https://www.rfc-editor.org/rfc/rfc7235.html#section-2.1) makes the auth-scheme case-insensitive, so
-/// `Digest`, `digest` and `DIGEST` are one scheme. Matching only `Digest` and
-/// `digest` let an uppercase spelling slip past every check below.
+/// `Digest`, `digest` and `DIGEST` are one scheme, and every check below
+/// applies to all of them.
 fn is_digest_scheme(header: &str) -> bool {
     header
         .trim_start()
@@ -777,10 +777,10 @@ mod tests {
     }
 
     /// The auth-scheme is case-insensitive ([RFC 7235 section 2.1](https://www.rfc-editor.org/rfc/rfc7235.html#section-2.1)), so an
-    /// uppercase `DIGEST` challenge must still be analyzed. The scheme guard
-    /// only matched `Digest`/`digest`, so a challenge that spelled the scheme
-    /// any other way slipped past every check -- a one-character evasion of the
-    /// whole digest-leak detector.
+    /// uppercase `DIGEST` challenge is analyzed like any other. The scheme
+    /// guard compares without regard to case, so the way a sender spells the
+    /// scheme does not change what the digest-leak
+    /// detector finds.
     #[test]
     fn an_uppercase_digest_scheme_is_still_analyzed() -> Result<(), TestError> {
         let mut detector = DigestLeakDetector::new();
@@ -798,9 +798,9 @@ mod tests {
         Ok(())
     }
 
-    /// `MD5-sess` is MD5-based and just as weak as `MD5`, but the weak-algorithm
-    /// check compared only against the literal `MD5`, so `algorithm=MD5-sess`
-    /// passed as if it were strong.
+    /// `MD5-sess` is MD5-based and just as weak as `MD5`, so the weak-algorithm
+    /// check reports `algorithm=MD5-sess` as it reports the literal
+    /// `MD5`.
     #[test]
     fn md5_sess_is_flagged_as_a_weak_algorithm() -> Result<(), TestError> {
         let mut detector = DigestLeakDetector::new();

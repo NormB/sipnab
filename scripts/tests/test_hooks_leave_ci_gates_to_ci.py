@@ -180,7 +180,7 @@ def test_pre_commit_fails_on_a_failing_source_gate(pc):
 
 
 def test_pre_commit_rejects_a_literal_homepage_count(pc):
-    tpl = pc.tree / "website/templates/index.html"
+    tpl = pc.tree / "website/templates/tour.html"
     tpl.write_text(tpl.read_text().replace("{{ suite.automated_tests }} automated tests", "9999 automated tests"))
     commit_all(pc.tree, "literal")
     rc, out = pc.run()
@@ -188,7 +188,7 @@ def test_pre_commit_rejects_a_literal_homepage_count(pc):
 
 
 def test_pre_commit_rejects_a_template_that_stopped_loading_the_count(pc):
-    tpl = pc.tree / "website/templates/index.html"
+    tpl = pc.tree / "website/templates/tour.html"
     tpl.write_text(tpl.read_text().replace('load_data(path="data/test-count.toml", required=false)', "false"))
     commit_all(pc.tree, "no load")
     rc, out = pc.run()

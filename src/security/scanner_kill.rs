@@ -135,7 +135,7 @@ fn reason_phrase(code: u16) -> &'static str {
 /// where its addressing came from and whether the operator opted in with
 /// `--hep-allow-kill`.
 ///
-/// HEP-origin packets are ineligible by default (SN-01): a HEP sender
+/// HEP-origin packets are ineligible by default: a HEP sender
 /// asserts the inner src/dst addresses, so absent receiver-side
 /// authentication an attacker could steer the kill response at a chosen
 /// victim (SSRF-style). Live/pcap traffic, whose addressing comes from an

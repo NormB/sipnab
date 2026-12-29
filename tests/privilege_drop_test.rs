@@ -517,8 +517,8 @@ fn drop_privileges_touches_no_credential_when_the_process_is_not_root() -> Resul
 /// This is the gate for the install the documentation recommends. `sipnab
 /// --setup-caps` writes `cap_net_raw,cap_net_admin+ep` onto the binary so
 /// capture runs WITHOUT root, and on that path there is no uid to shed — but
-/// no-new-privs has no uid precondition either, and skipping it with the drop
-/// left the recommended deployment able to exec its way back to privilege.
+/// no-new-privs has no uid precondition, so it is set on that path as on every
+/// other.
 ///
 /// Run in a child because the flag is one-way: a process that sets it cannot
 /// clear it, so setting it here would silently alter every test that follows
@@ -871,9 +871,9 @@ fn child_drops_to_nobody_and_cannot_climb_back() -> Result<(), TestError> {
     );
 
     // PR_SET_NO_NEW_PRIVS is deliberately NOT asserted here any more. It is no
-    // longer part of the drop: it has no uid precondition, and setting it from
-    // inside a function with two early returns is what left the `--setup-caps`
-    // install unhardened. `no_new_privs_is_set_even_when_there_is_nothing_to_drop`
+    // longer part of the drop: it has no uid precondition, so it has a function
+    // of its own that every start runs through, the `--setup-caps`
+    // install included. `no_new_privs_is_set_even_when_there_is_nothing_to_drop`
     // and `the_shipped_binary_blocks_privilege_escalation_on_a_capture_run` own
     // that property now, and the second of them covers this root path too.
     println!("{CHILD_COMPLETE}");
@@ -2026,8 +2026,8 @@ impl Drop for RootRemoves {
 ///
 /// Made under `/tmp`, not under this process's own temporary directory: on
 /// macOS that one is a per-user folder under `/var/folders` (mode 0700),
-/// which the user a root run drops to cannot reach, and since
-/// CAPTURE-RESOLVE-AS-ROOT that user unpacks the run's archives.
+/// which the user a root run drops to cannot reach, and that user
+/// unpacks the run's archives.
 fn scratch_tmpdir() -> Result<(tempfile::TempDir, RootRemoves), TestError> {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::Builder::new()
@@ -2380,13 +2380,13 @@ fn a_root_run_reads_a_root_only_compressed_member_after_the_drop() -> Result<(),
 }
 
 /// A root run whose `TMPDIR` sits inside a directory the drop user cannot
-/// enter stops with exit 1 and leaves nothing there. Since
-/// CAPTURE-RESOLVE-AS-ROOT the archive is unwrapped after the drop, by the
-/// drop user, which cannot reach that directory. macOS gives root such a
-/// `TMPDIR` (its per-user directory under `/var/folders`, mode 0700); before,
-/// the run unwrapped there as root and removed the extraction before the
-/// drop, and the macOS runner's tests found the extraction left there when
-/// it did not.
+/// enter stops with exit 1 and leaves nothing there.
+///
+/// The archive is unwrapped after the drop, by the drop user, which cannot
+/// reach that directory. macOS gives root such a `TMPDIR` (its per-user
+/// directory under `/var/folders`, mode 0700). The test reads the exit code
+/// and the message, and it looks into the directory: no extraction may be
+/// left in it.
 #[test]
 fn a_root_run_whose_tmpdir_the_drop_user_cannot_reach_leaves_nothing() -> Result<(), TestError> {
     if root_unavailable("a_root_run_whose_tmpdir_the_drop_user_cannot_reach_leaves_nothing") {
@@ -2517,7 +2517,7 @@ fn a_root_run_refuses_a_truncated_root_only_archive_and_leaves_nothing() -> Resu
 /// A root run whose later root-only member is not a capture is refused at
 /// startup, naming that member and its format, not a permission the drop
 /// took away: the set is opened as root, and judged through those
-/// descriptors after the drop (CAPTURE-RESOLVE-AS-ROOT), before any packet
+/// descriptors after the drop, before any packet
 /// is read.
 #[test]
 fn a_root_run_refuses_a_later_root_only_member_that_is_not_a_capture() -> Result<(), TestError> {
@@ -2580,7 +2580,7 @@ fn a_chrooted_root_run_reads_an_archive_and_removes_its_extraction() -> Result<(
     let dir = tempfile::tempdir()?;
     let archive = root_only_archive(dir.path())?;
     let jail = dir_nobody_can_write()?;
-    // Since CAPTURE-RESOLVE-AS-ROOT the archive unpacks inside the new root,
+    // The archive unpacks inside the new root,
     // as the drop user, so the jail holds a temporary directory it can write.
     let jail_tmp = jail_tmp(jail.path())?;
     let out = root_sipnab(
@@ -2645,7 +2645,7 @@ fn a_cores_root_run_leaves_no_extracted_member_behind() -> Result<(), TestError>
     Ok(())
 }
 
-// ── EMBEDDED-SECRETS-AFTER-DROP: TLS secrets embedded in the input ─────────
+// ── TLS secrets embedded in the input ──────────────────────────────────────
 
 /// The bytes of a pcapng holding one UDP frame and a Decryption Secrets
 /// Block with one TLS key-log line, built from repeated bytes.

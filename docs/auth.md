@@ -120,9 +120,9 @@ Distribute the printed token to clients.
 | `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
 | `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
+| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](fleet-center.md). |
 | `fleet-admin` | fleet center | A fleet center's write routes, which no release serves yet, and nothing else; `admin` does not reach them. A center takes it only with `--tls-bind-token-to-cert`, from a client whose certificate names its id. Audience `fleet`. |
-| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold). |
+| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](fleet-calls.md#drill-into-a-call-the-center-does-not-hold). |
 
 Give each client the narrowest scope that does its job:
 
@@ -306,21 +306,23 @@ It is **re-read when its mtime changes**.
 - (Signed tokens are otherwise valid until `exp`. So a denylist is the revocation mechanism for the
   stateless model.)
 
-### Check the revocation file on an older release
+### Check that the revocation file is in force
 
-**Purpose.** In releases 0.4.3 to 0.5.300, a revocation file that sipnab
-cannot read revokes nothing: every token in it works until it expires, and
-sipnab logs no line about it. A missing file does this, and so does a file
-with one byte that is not UTF-8, such as an `é` in a comment saved as Latin-1.
-It concerns `--api-revoked-file`, `--mcp-revoked-file` and a fleet center's
-`--revoked-file`. From 0.5.301 on, sipnab reads such a file and keeps the
-last list when a read fails. The advisory is
-[GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458).
+> [!IMPORTANT]
+> **Install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+> It contains the current security fixes.**
 
 **Before you start.** You need a shell on the host, and the name of the user
 sipnab runs as, `sipnab` below.
 
 **Steps:**
+
+- Create the file before you start or upgrade sipnab, when it does not exist.
+  Without it sipnab refuses every token:
+
+   ```bash
+   install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
+   ```
 
 - Read the file as that user, as UTF-8:
 
@@ -328,19 +330,9 @@ sipnab runs as, `sipnab` below.
    sudo -u sipnab iconv -f UTF-8 -t UTF-8 /etc/sipnab/revoked.txt > /dev/null && echo valid
    ```
 
-   `valid` means that sipnab reads the list. `cannot open input file` means
-   that the file is missing, or that this user cannot read it. `illegal input
-   sequence at position 17` names the byte to correct.
-
-- Correct the file. An older release reads it again when it changes, with no
-  restart.
-
-- Before you upgrade to 0.5.301 or later, create the file when it does not
-  exist. Without it sipnab refuses every token:
-
-   ```bash
-   install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
-   ```
+   `cannot open input file` means that the file is missing, or that this user
+   cannot read it. `illegal input sequence at position 17` names a byte to
+   correct.
 
 **Verify** with a token of its own, which nobody uses:
 
@@ -351,8 +343,8 @@ printf '\nrevocation-test\n' >> /etc/sipnab/revoked.txt
 curl --cacert tls/ca.pem -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" https://127.0.0.1:8080/v1/dialogs
 ```
 
-`401` means that the list is in force. `200` means that the server accepts
-every token in it.
+`401` means that the list is in force. On `200`, look at the path in
+`--api-revoked-file` and install the latest release.
 
 **When a revoked token was in use.** Start sipnab with a new signing key and
 without the old one. Every token of the old key then gets `401`, whatever the
@@ -403,7 +395,7 @@ sends its requests from Rust, not with `curl`.
 | `401` on one route, `200` on another | The scope of the token does not cover the route | [Scope: what a token may reach](#scope-what-a-token-may-reach) |
 | `401` after a time with no other change | The token passed its expiry. The default life is one hour | Mint a new token, with `--api-token-ttl` for a longer life: [Expiry](#expiry) |
 | `401` for every token, and the log says `the revocation file '<path>' cannot be read` and `every token is refused until it can` | The file of `--api-revoked-file`, `--mcp-revoked-file` or `--revoked-file` is missing, or the user sipnab runs as cannot read it | Create it, empty when you revoke nothing, readable by that user. sipnab reads it at the next request |
-| `200` for a token you revoked | A release from 0.4.3 to 0.5.300 cannot read the file, or the file holds a byte that is not UTF-8 | [Check the revocation file on an older release](#check-the-revocation-file-on-an-older-release) |
+| `200` for a token you revoked | The server reads another file, or runs an older release | Look at `--api-revoked-file`, install the latest release, then [check that the file is in force](#check-that-the-revocation-file-is-in-force) |
 | `401` for one token, `200` for another from the same key | The id of the token is in the file of `--api-revoked-file` | Mint a token with another id: [Revocation](#revocation) |
 | `401` for an API token on the MCP server, or the reverse | A token binds to one audience | [Audience binding](#audience-binding) |
 | `403` or `503` | The server did not look at the token | The table in [Use a token](#use-a-token) |
@@ -448,7 +440,7 @@ The exact refusal messages are in [When the service does not
 start](run-as-a-service.md#when-the-service-does-not-start).
 
 The fleet center, `sipnab fleet serve`, is a listener in a command of its own
-([Run a fleet center](fleet.md#run-a-fleet-center)). It always has a
+([Run a fleet center](fleet-center.md)). It always has a
 credential, because it needs `--signing-key-file`, and it refuses to start
 without `--tls-cert` and `--tls-key`, with exit status 2.
 
@@ -588,7 +580,7 @@ The exception is a revocation list, `--api-revoked-file` or
 it dropped to, so that user must be able to read it. When it cannot, the run
 stops with exit status 2 right after the drop: sipnab refuses every token
 until it has read the list once, so a list it cannot read would lock every
-client out. Before 0.5.301 such a list revoked nothing.
+client out.
 
 A systemd unit with `User=sipnab` starts as `sipnab` and drops nothing, so
 there every file must be readable by `sipnab`. Give the service its own
@@ -664,7 +656,7 @@ What a client sees when something is missing:
 | metrics without `-u` | `401` |
 | a `metrics`-scope token on `/v1/stats` | `401` |
 
-[Run sipnab as a HEP relay](examples.md#carry-the-feed-over-tcp-and-tls) shows
+[Run sipnab as a HEP relay](recipes-collect.md#carry-the-feed-over-tcp-and-tls) shows
 the HEP sender's side. A sender that does not trust the collector's issuer
 stops at startup with exit status 2:
 

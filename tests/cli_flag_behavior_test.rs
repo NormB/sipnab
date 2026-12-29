@@ -985,10 +985,9 @@ fn hep_parse_decodes_encapsulated_sip_from_a_capture() -> Result<(), TestError> 
 /// `--hep-listen 0.0.0.0:9060 --hep-allow 198.51.100.0/24 --reg-flood --fail2ban`:
 /// any host in that range, or a UDP source spoofed into it, can send HEP-wrapped
 /// REGISTERs whose inner source is the customer's SBC, and the jail bans the
-/// SBC. The inner addresses are the sender's claim. The kill path has refused
-/// to act on that claim without `--hep-allow-kill` since SN-01; the ban path
-/// wrote the line unconditionally, and a firewall rule outlives the process
-/// that asked for it.
+/// SBC. The inner addresses are the sender's claim. Without
+/// `--hep-allow-kill`, neither the kill path nor the ban path acts on that
+/// claim: a firewall rule outlives the process that asked for it.
 ///
 /// Driven against a real `--hep-listen` on loopback with real HEP datagrams,
 /// because that listener is the path that tags addressing as HEP-asserted.

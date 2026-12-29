@@ -3,11 +3,11 @@
 
 //! A bounded map that evicts its least recently used entry in constant time.
 //!
-//! Every attacker-keyed map in the security detectors is capped, and each one
-//! chose its eviction victim with `min_by_key` over the whole map: ten
-//! thousand comparisons per packet once a spoofed-source flood had filled it,
+//! Every map in the security detectors whose key comes from the network is
+//! capped, and at the cap one entry has to go for each new one. That happens
 //! on the capture thread, inside `process_parsed_packet`, under both store
-//! write locks while every MCP and API reader waited. Front removal from an
+//! write locks while MCP and API readers wait, so the choice has to cost the
+//! same at every size of the map. Front removal from an
 //! insertion-ordered `IndexMap`, which the capture module uses for the same
 //! job, is not the answer either: `shift_remove_index(0)` decrements every
 //! index in the hash table and moves every entry down one slot, the same

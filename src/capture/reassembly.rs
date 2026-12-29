@@ -627,11 +627,11 @@ impl FragmentReassembler {
     }
 
     /// Evict the oldest entries (a batch of cap/100) when the cap is
-    /// reached. One-at-a-time eviction cost an O(n) min-scan plus a
-    /// warn! line per incoming fragment at capacity — a CPU-DoS and log
-    /// flood under a deliberate fragment flood. One sort per batch is
-    /// amortized across the next cap/100 inserts, and one summary line
-    /// replaces per-fragment spam.
+    /// reached. One sort per batch is amortized across the next cap/100
+    /// inserts, and one summary line stands for the whole batch, so the
+    /// work and the log lines per fragment stay small at capacity. An
+    /// eviction for each fragment would need a scan and a line for
+    /// each one.
     fn evict_oldest(&mut self) {
         let batch = (self.max_entries / 100).max(1).min(self.entries.len());
         let mut by_age: Vec<(Instant, FragmentKey)> = self
@@ -1100,9 +1100,9 @@ impl TcpReassembler {
     /// Give up the hole at the front of a stream that holds more than it may,
     /// and return the data behind it.
     ///
-    /// Without this the ceiling did not hold: data behind a hole is not in
-    /// order, so a flush released none of it, and the stream kept every
-    /// segment the sender went on to send.
+    /// This is what makes the ceiling hold: data behind a hole is not in
+    /// order, so a flush alone releases none of it. The stream goes on with
+    /// the data behind the hole.
     ///
     /// Data that lies before a further hole goes the way of the hole when what
     /// stays behind that one is still more than the stream may hold. Handing on
@@ -1836,10 +1836,10 @@ mod tests {
         Ok(())
     }
 
-    /// At large caps, eviction is batched (cap/100 at a time): the old
-    /// one-at-a-time eviction did an O(n) min-scan PLUS a warn! line per
-    /// incoming fragment once at capacity — a CPU-DoS and log flood
-    /// under a deliberate fragment flood.
+    /// At large caps, eviction is batched (cap/100 at a time), so the scan
+    /// for the oldest entries and the warn! line are paid once per batch and
+    /// not once per incoming fragment. The work per fragment stays small at
+    /// capacity, whatever arrives.
     #[test]
     fn fragment_eviction_batches_at_large_cap() -> Result<(), TestError> {
         let mut r = FragmentReassembler::with_limits(1000, DEFAULT_TTL);

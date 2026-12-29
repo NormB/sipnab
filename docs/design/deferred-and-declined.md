@@ -516,12 +516,12 @@ ledger" is deferred on a stated prerequisite, not on scheduling.**
 
 ### What was worth extracting, and it is done
 
-The original request bundled two things: specific defects in the existing active-
+The original request bundled two things: specific changes to the existing active-
 response paths, and a general design for recording what those paths did. The
-defects were the part with a bounded scope, and every one of them is now in the
+changes were the part with a bounded scope, and every one of them is now in the
 tree.
 
-**Kill-target source spoofing.**
+**The source address of a kill response.**
 [`kill-target-spoofing-spec.md`](kill-target-spoofing-spec.md), in section 10,
 ["Decisions (resolved) — implemented"](kill-target-spoofing-spec.md#10-decisions-resolved--implemented), records the
 decisions as *"Fully implemented (P1–P5)"*, and the code matches claim for
@@ -549,15 +549,12 @@ addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
 ([`cli.rs:12925-12930`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12925-L12930)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
-be opt-in (SN-01)"*).
+be opt-in"*).
 
-**Field injection into the input of a ban decision.** `fail2ban.rs`'s
+**The input of a ban decision.** `fail2ban.rs`'s
 `render_absent` ([`fail2ban.rs:56`](https://github.com/NormB/sipnab/blob/main/src/output/fail2ban.rs#L56)<!-- "/// `-` for absent" -->) quotes and
-escapes every attacker-controlled field, and its doc comment records the exact
-attack it closes: a `User-Agent` of `evil method=REGISTER src=1.2.3.4` produced a
-line with *"two `src=` values, one of them attacker-chosen, in the output that
-feeds a ban decision."* It also unified five spellings of "absent", which is
-what made the hole invisible to the filters that were supposed to catch it.
+escapes every field that comes from a packet, and gives "absent" one spelling, so
+a filter reads each line one way.
 
 **Rate limiting on both the receive and the transmit side.** The HEP receiver
 has a per-peer cap checked ahead of the global one

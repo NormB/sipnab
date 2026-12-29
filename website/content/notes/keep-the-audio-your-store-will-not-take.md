@@ -263,14 +263,14 @@ carrying the audio. The limit does not apply to it.
 
 - [Produce one](@/docs/vcon.md#produce-one): the export options, including
   `--retain-audio`.
-- [Read what a container says the capture missed](@/docs/vcon.md#read-what-a-container-says-the-capture-missed):
+- [Read what a container says the capture missed](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed):
   how to read `capture_completeness`.
 - [What this does not do](@/docs/vcon.md#what-this-does-not-do): the inline
   budget among the exporter's other limits.
 - [`[limits]`](@/docs/config.md#limits): `max_audio_frames`.
 - [`export_audio`](@/docs/mcp-tools-media.md#export-audio): the MCP tool that writes
   a call's audio to a WAV file.
-- [Write calls by rule](@/docs/vcon.md#write-calls-by-rule): every
+- [Write calls by rule](@/docs/vcon-rules.md#write-calls-by-rule): every
   `[[vcon.rule]]` key, including `audio = "url"` and `max_inline_media_mib`.
-- [Fetch the audio a vCon names](@/docs/vcon.md#fetch-the-audio-a-vcon-names):
+- [Fetch the audio a vCon names](@/docs/vcon-deliver.md#fetch-the-audio-a-vcon-names):
   reading back audio a container references by URL.

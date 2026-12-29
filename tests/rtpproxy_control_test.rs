@@ -322,9 +322,9 @@ fn the_command_parser_refuses_the_real_info_reply() -> Result<(), TestError> {
 /// A command carrying an embedded newline is refused.
 ///
 /// The line rule on its own, away from the reply that exposed it. rtpproxy's
-/// protocol is line-oriented; `split_ascii_whitespace` is not, and that gap is
-/// what let a multi-line datagram parse as one command with its later lines as
-/// arguments.
+/// protocol is line-oriented; `split_ascii_whitespace` is not, so the decoder
+/// checks for a second line itself: later lines are never the arguments of the
+/// first.
 #[test]
 fn a_command_may_not_span_lines() -> Result<(), TestError> {
     assert!(

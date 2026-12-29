@@ -1824,8 +1824,8 @@ mod tests {
     /// A From user that a spreadsheet would run as a formula is saved as text.
     ///
     /// The From user comes from the INVITE, so whoever places the call
-    /// chooses it; `=1+1` opened in a spreadsheet was a live formula
-    /// (CWE-1236). The save must write it with the single-quote prefix.
+    /// chooses it. A value that starts like a formula, `=1+1`, must be text in
+    /// a spreadsheet: the save writes it with the single-quote prefix.
     #[test]
     fn csv_save_writes_a_formula_from_user_as_text() -> Result<(), TestError> {
         let t0 = base_ts()?;

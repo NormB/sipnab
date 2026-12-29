@@ -72,7 +72,7 @@ sipnab -N -L 198.51.100.1:9061 --hep-allow 198.51.100.10 \
 - `--duration` stops after that long, then `--report` and `--hep-senders`
   print what arrived. Leave `--duration` out for a collector that runs until
   you stop it, or run it as a service ([Run sipnab as a
-  service](@/docs/cookbook.md#run-sipnab-as-a-service)).
+  service](@/docs/recipes-capture.md#run-sipnab-as-a-service)).
 
 ### Have your SIP server send HEP
 
@@ -167,7 +167,7 @@ are sending, which stopped, and which send while the listener turns them away.
   `hep_senders` tool.
 - In the TUI: `h` for capture health, then `s`.
 
-[Find who feeds the collector and who it refuses](@/docs/cookbook.md#find-who-feeds-the-collector-and-who-it-refuses)
+[Find who feeds the collector and who it refuses](@/docs/recipes-collect.md#find-who-feeds-the-collector-and-who-it-refuses)
 reads each column. A sender that stops while others keep sending gets a log
 line of its own, and another when it comes back. `--hep-silence-warn` sets how
 long it may stay quiet first (30 seconds).
@@ -393,9 +393,8 @@ The start of the run names the transport, as in `HEP listener started on
   has delivered a packet. sipnab closes
   the one that was quiet longest: after 30 seconds for another address, and
   after 5 minutes for the same one. Every other connection that delivered a
-  packet stays open. When none can go, sipnab refuses the new one. Several
-  hosts together, or one that keeps sending on every connection, can still keep
-  the listener full, so list your senders with `--hep-allow`.
+  packet stays open. When none can go, sipnab refuses the new one.
+  List your senders with `--hep-allow`.
 - Under the default TLS profile, `hybrid`, the key exchange prefers the
   hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical
@@ -650,7 +649,7 @@ reported only the INVITE, and the call said:
 Capture sources disagree about this call: the wire carried 12 messages the mirror never reported (100 Giving it a try #2, INVITE (SDP) #3, 180 Ringing #4, and 9 more). 1 message matched on both.
 ```
 
-[Take signaling from HEP and media off the wire, in one process](@/docs/cookbook.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process)
+[Take signaling from HEP and media off the wire, in one process](@/docs/recipes-collect.md#take-signaling-from-hep-and-media-off-the-wire-in-one-process)
 explains each kind of finding, and the combinations sipnab refuses (`-I`,
 `--multi-device` or `-O` with the pair).
 
@@ -670,6 +669,6 @@ explains each kind of finding, and the combinations sipnab refuses (`-I`,
 | OpenSIPS sends nothing | `hep_id` without `transport=udp` and no `hep_tcp` socket | Add `transport=udp`, or the socket |
 | Kamailio exits at startup with TLS | No `[server:default]` certificate | Add one, as above |
 
-[A HEP collector that receives nothing](@/docs/troubleshooting.md#a-hep-collector-that-receives-nothing)
+[A HEP collector that receives nothing](@/docs/troubleshoot-sipnab.md#a-hep-collector-that-receives-nothing)
 lists every refusal reason, and [Error messages](@/docs/errors.md) every startup
 refusal.

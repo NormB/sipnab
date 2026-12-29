@@ -1457,8 +1457,8 @@ mod tests {
     /// Two halves of one fact: `MediaDiagnosis` carries the measurement and
     /// `DiagnosisJson` is what a REST or MCP reader actually gets. They are
     /// separate structs, and a field added to one and not the other is a
-    /// finding that exists and reaches nobody -- which is exactly how the
-    /// `Via` header came to be missing from the vCon redactor's host lists.
+    /// finding that exists and reaches nobody. So this test reads the
+    /// serialized form and not the measurement.
     #[test]
     fn a_dead_air_finding_reaches_the_serialized_dialog() -> Result<(), TestError> {
         let msg = make_invite()?;

@@ -408,6 +408,13 @@ a {
 
 img { max-width: 100%; height: auto; }
 
+// Code shows the characters a reader types: without this, the font draws `--`
+// and `!=` as one sign.
+code, kbd, pre, samp {
+  font-family: $font-mono;
+  font-variant-ligatures: none;
+}
+
 // =============================================================================
 // Accessibility
 // =============================================================================
@@ -1768,6 +1775,113 @@ input:focus-visible,
   .code-block-title { display: none; }
 }
 
+.qs-output { margin: 0.6rem 0 0; }
+
+.front-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 1.5rem 0 0;
+}
+
+// The short lists of the front page.
+.front-section {
+  @extend %home-section;
+}
+
+.front-tasks,
+.front-list {
+  margin: 0;
+  padding-left: 1.25rem;
+
+  li {
+    margin: 0.5rem 0;
+    // An old link such as /#demos lands on an item of the last list.
+    scroll-margin-top: 6rem;
+  }
+}
+
+.front-tasks a,
+.front-list a,
+.front-more a {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+@media (min-width: 640px) {
+  .front-tasks { columns: 2; }
+}
+
+// The field that finds an error message or an option on its long page.
+.page-finder {
+  margin: 0 0 2rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid $border;
+  border-radius: 8px;
+  background: $surface;
+
+  &[hidden] { display: none; }
+
+  label {
+    display: block;
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+  }
+
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid $text-dim;
+    border-radius: 6px;
+    background: $bg;
+    color: $text;
+    font-family: $font-mono;
+    font-size: 1rem;
+  }
+
+  ol {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+
+  li {
+    margin: 0.5rem 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.page-finder-note,
+.page-finder-status {
+  margin: 0.5rem 0 0;
+  color: $text-dim;
+  font-size: 0.85rem;
+}
+
+.doc-body tr[id] { scroll-margin-top: 6rem; }
+.doc-body tr:target { outline: 2px solid $accent; }
+
+// A folded block between paragraphs, such as the same example in more
+// languages: the space of a paragraph below it.
+.doc-body > details {
+  margin-bottom: 1.25rem;
+}
+
+.doc-body > details > summary {
+  cursor: pointer;
+}
+
+// The rest of a long option row, closed until a reader wants it.
+.doc-body td details {
+  margin-top: 0.35rem;
+
+  summary {
+    width: fit-content;
+    color: $link;
+    cursor: pointer;
+  }
+}
+
 .arch-more {
   text-align: center;
   margin: 2.5rem 0 0;
@@ -2574,7 +2688,8 @@ input:focus-visible,
     tab-size: 2;
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
 
-    // Language badge from Zola's data-lang
+    // Language badge from Zola's data-lang. A shell block says "Command", and
+    // the block that code-copy.js finds to be its result says "Output".
     &[data-lang]::before {
       content: attr(data-lang);
       position: absolute;
@@ -2595,6 +2710,17 @@ input:focus-visible,
 
     &[data-lang="text"]::before,
     &[data-lang=""]::before { content: none; }
+
+    &[data-lang="sh"]::before,
+    &[data-lang="bash"]::before,
+    &[data-lang="shell"]::before,
+    &[data-lang="console"]::before { content: "Command"; }
+
+    &.is-output[data-lang] {
+      background: $surface;
+      &::before { content: "Output"; background: $bg; }
+    }
+    &.wraps code { white-space: pre-wrap; overflow-wrap: anywhere; }
 
     code {
       background: none;
@@ -2656,6 +2782,56 @@ input:focus-visible,
     td {
       color: $text-dim;
       code { font-size: 0.82em; white-space: nowrap; }
+    }
+  }
+
+  // A table of options (page.html gives its rows an id): the option, its value,
+  // default and release in one line, and the description under them. As five
+  // columns, the description had 260px on a desktop and stood outside the
+  // window on a phone.
+  table:has(tr[id^="opt-"]) {
+    &, tbody { display: block; }
+
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    tbody tr {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem 1.5rem;
+      padding: 0.8rem 0.9rem;
+      border-bottom: 1px solid $border;
+
+      &:last-child { border-bottom: none; }
+    }
+
+    td {
+      min-width: 0;
+      padding: 0;
+      border: none;
+
+      &:first-child { flex: 1 1 15rem; }
+      &:nth-child(2)::before { content: "Value: "; }
+      &:nth-child(3)::before { content: "Default: "; }
+      &:nth-child(4)::before { content: "Since: "; }
+      &:empty::before { content: none; }
+
+      &:last-child {
+        flex: 1 0 100%;
+        color: $text;
+        // Whole on a line where it fits, not cut at a hyphen.
+        code {
+          display: inline-block;
+          max-width: 100%;
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+      }
     }
   }
 
@@ -2881,16 +3057,10 @@ input:focus-visible,
     transition: color 0.18s ease;
   }
 
-  .doc-task-cmd {
-    font-family: $font-mono;
-    font-size: 0.75rem;
+  .doc-task-what {
+    font-size: 0.85rem;
     color: $text-dim;
-    background: rgba($bg, 0.6);
-    border-radius: 5px;
-    padding: 0.3rem 0.5rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    line-height: 1.45;
   }
 }
 
@@ -2945,7 +3115,7 @@ input:focus-visible,
   }
 }
 
-.doc-index-title {
+.doc-index-heading {
   font-size: 1.15rem;
   margin: 2.5rem 0 0;
 }
@@ -2972,7 +3142,7 @@ input:focus-visible,
 }
 
 // Copy button that website/static/js/code-copy.js adds to every code block of
-// a docs page and a notes page.
+// a docs page and a notes page that is not output.
 .doc-copy-btn {
   position: absolute;
   top: 0.5rem;
@@ -2985,19 +3155,10 @@ input:focus-visible,
   font-size: 0.75rem;
   padding: 0.2rem 0.5rem;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, border-color 0.15s ease;
 
   &:hover { color: $text; border-color: $border-light; }
-  &.copied { color: $good; border-color: rgba($good, 0.5); opacity: 1; }
-}
-.doc-content pre:hover .doc-copy-btn,
-.doc-copy-btn:focus-visible { opacity: 1; }
-
-// A touch screen sends no hover, so the button that appears on hover never
-// appeared there. Show it outright wherever there is no hover.
-@media (hover: none) {
-  .doc-copy-btn { opacity: 1; }
+  &.copied { color: $good; border-color: rgba($good, 0.5); }
 }
 
 // -- Mermaid diagrams (developer docs) --
@@ -3106,7 +3267,43 @@ input:focus-visible,
 .doc-index {
   display: grid;
   gap: 0.85rem;
-  margin-top: 2.5rem;
+  margin-top: 1.25rem;
+}
+
+// The text of the docs landing page follows its index.
+.doc-index + .doc-body { margin-top: 2.5rem; }
+
+// One subject of the docs index: closed, it is one row.
+.doc-group {
+  background: $surface;
+  border: 1px solid $border;
+  border-radius: 10px;
+
+  summary {
+    padding: 0.8rem 1.15rem;
+    cursor: pointer;
+    &:hover .doc-group-title { color: $accent; }
+  }
+
+  .doc-group-title { font-weight: 600; color: $text; }
+  .doc-group-count { font-size: 0.85rem; color: $text-dim; margin-left: 0.4rem; }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0.25rem 1.15rem 0.9rem;
+  }
+
+  li { margin: 0.7rem 0; }
+  a { color: $link; }
+
+  .doc-group-desc {
+    display: block;
+    font-size: 0.875rem;
+    color: $text-dim;
+    margin-top: 0.15rem;
+    line-height: 1.5;
+  }
 }
 
 .doc-index-item {
@@ -3521,8 +3718,10 @@ input:focus-visible,
 
     h2 { margin-top: 2.25rem; }
 
-    // One line per cell on narrow screens: the box around the table scrolls.
-    table { white-space: nowrap; }
+    // Text in a cell wraps, so that a table of two columns fits. One of many
+    // columns keeps them readable, and the box around it scrolls.
+    td { min-width: 6.5rem; }
+    table:has(tr[id^="opt-"]) td:first-child { flex-basis: 100%; }
 
     pre { border-radius: 8px; font-size: 0.85rem; }
   }

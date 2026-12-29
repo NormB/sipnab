@@ -226,4 +226,4 @@ JSON-RPC error (code `-32602`).
   [`find_problems`](@/docs/mcp-tools-core.md#find-problems),
   [`list_dialogs`](@/docs/mcp-tools-core.md#list-dialogs) and
   [`evaluate_expectations`](@/docs/mcp-tools-security.md#evaluate-expectations)
-- [`GET /v1/streams`](@/docs/api.md#get-v1-streams)
+- [`GET /v1/streams`](@/docs/api-routes-calls.md#get-v1-streams)

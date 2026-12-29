@@ -1216,7 +1216,7 @@ mod tests {
         Ok(())
     }
 
-    // ── Hardening regression tests ───────────────────────────────────
+    // ── Damaged and unusual blocks ────────────────────────────────────
 
     /// Helper: build a minimal pcapng SHB (Section Header Block), little-endian.
     /// Returns the raw bytes for a 28-byte SHB.

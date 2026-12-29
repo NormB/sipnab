@@ -643,7 +643,7 @@ rule 0: unknown metric 'bogus'. Known metrics: count, asr, lint_errors, mos_p<N>
 
 > `--expect <FILE>` runs this evaluator from the command line and exits with
 > `exit_code`, so a `sipnab.expect.toml` in a repository can fail a build. See
-> [Fail a build on what a capture shows](cli-reference.md#fail-a-build-on-what-a-capture-shows).
+> [Fail a build on what a capture shows](cli-examples.md#fail-a-build-on-what-a-capture-shows).
 
 
 ## Security
@@ -813,9 +813,8 @@ server started with `--digest-leak`:
 first caveat. Without it the jail never matches.
 
 The start of the pattern lists what can stand before the alert: a syslog
-header, or the head of a sipnab log line. Up to 0.6.1 it was `^.*`, which could
-take the address from text in the detail. So generate the filter again if you
-installed one from such a version.
+header, or the head of a sipnab log line. Generate the filter
+again after each upgrade, and install the new one.
 
 Give `--no-cli-print` to a run whose standard output goes to the same log, as
 it does in a systemd journal. Without it, sipnab prints each SIP message there

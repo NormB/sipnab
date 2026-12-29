@@ -572,10 +572,10 @@ fn required_refuses_only_when_no_sandbox_is_in_force() -> Result<(), TestError> 
 /// `--seccomp enforce` with no allowlist named refuses to capture, exits
 /// non-zero, and says why; `--seccomp log` on the same capture still runs.
 ///
-/// Before 2026-10-10 an enforce run with no list warned "No filter is in
-/// force" and captured unfiltered, the one fail-open path among sipnab's
-/// controls (a routable HEP or MCP bind without auth refuses to start, and so
-/// does `--sandbox required` without a sandbox).
+/// An enforce run with no list refuses to start, like every other control
+/// that cannot do what it was asked for (a routable HEP or MCP bind without
+/// auth refuses to start, and so does `--sandbox required` without a
+/// sandbox).
 #[test]
 fn seccomp_enforce_without_an_allowlist_refuses_to_capture() -> Result<(), TestError> {
     let bin = sipnab_bin();

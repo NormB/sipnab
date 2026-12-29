@@ -116,7 +116,7 @@ the run exits `3`.
 
 `--lint-fail-on` takes `info`, `notice`, `warning` (or `warn`) or `error`.
 
-The [cookbook recipe "Check a capture against the RFCs"](examples.md#check-a-capture-against-the-rfcs)
+The [cookbook recipe "Check a capture against the RFCs"](recipes-share.md#check-a-capture-against-the-rfcs)
 shows the same gate in a CI job.
 
 ## Suppress a rule

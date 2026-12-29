@@ -789,7 +789,11 @@ all of them, in time order.
 ## Save what you found
 
 Select the dialogs you want with `Space` in the Call List. Their checkbox
-changes from `[ ]` to `[*]`. Then press `F2`.
+changes from `[ ]` to `[*]`. Then press `F2`. With none marked, sipnab saves
+the dialogs that the list shows.
+
+PCAP and PCAP-NG hold the SIP messages of these dialogs, without the audio
+packets. From 0.6.4 on, PCAP+RTP holds the audio too.
 
 In the Save dialog, `Tab` cycles the format:
 
@@ -812,7 +816,7 @@ In the Save dialog, `Tab` cycles the format:
 nothing selected, it saves everything.
 
 From a shell, `--save-calls` writes the calls of a filter with their audio:
-[Export one customer's calls as a smaller capture](@/docs/cookbook.md#export-one-customer-s-calls-as-a-smaller-capture).
+[Export one customer's calls as a smaller capture](@/docs/cookbook.md#export-one-customers-calls-as-a-smaller-capture).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -961,7 +965,7 @@ current directory. Download it again with the `curl` command of
 
 **The Call List is empty.** The capture holds no SIP on the ports sipnab reads
 by default.
-[Read a capture whose SIP is not on port 5060](@/docs/cookbook.md#read-a-capture-whose-sip-is-not-on-port-5060)
+[Read a capture whose SIP is not on port 5060](@/docs/recipes-calls.md#read-a-capture-whose-sip-is-not-on-port-5060)
 has the fix.
 
 **A key does something other than this page says.** `F1` lists the keys of

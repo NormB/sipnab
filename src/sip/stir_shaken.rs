@@ -212,10 +212,10 @@ pub fn parse_identity_header(header_value: &str, now_unix: i64) -> Result<StirSh
     // the field as `None` — callers can treat absence as suspicious.
     let verified = match claims.iat {
         Some(iat) => {
-            // `iat` is an attacker-supplied JWT claim, so `now_unix - iat`
-            // could overflow (panic in debug, wrap in release) and `.abs()`
-            // would panic on `i64::MIN`. Saturating subtraction and
-            // `unsigned_abs` cannot: an absurd `iat` saturates to a huge age
+            // `iat` is a claim from the token and can hold any number.
+            // Saturating subtraction and `unsigned_abs` take all of them,
+            // `i64::MIN` included.
+            // An absurd `iat` saturates to a huge age
             // and reads as Expired, which is the honest verdict.
             if now_unix.saturating_sub(iat).unsigned_abs() > 60 {
                 VerificationStatus::Expired
@@ -285,8 +285,8 @@ impl SipMessage {
     ///
     /// # Why the errors are kept
     ///
-    /// An unparseable token is returned as `Err` rather than skipped. It was
-    /// previously logged at `debug!` and nowhere else, which made a forged or
+    /// An unparseable token is returned as `Err` rather than skipped. A
+    /// log line at `debug!` alone would make a forged or
     /// corrupted `Identity` indistinguishable from a message carrying none.
     ///
     /// # Returns
@@ -372,9 +372,9 @@ mod tests {
 
     /// An unparseable token is REPORTED, not dropped.
     ///
-    /// The parse error was logged at `debug!` and nowhere else, so a forged or
-    /// corrupted `Identity` was indistinguishable from a message carrying
-    /// none — measured across four verbosity levels, none of which printed it.
+    /// A corrupted `Identity` is a different fact from a message carrying
+    /// none, and a reader of any output has to see which of the two it is, at
+    /// every verbosity level.
     /// Returning `Err` keeps the failure in the data rather than in a log line
     /// nobody sees.
     #[test]
@@ -488,11 +488,11 @@ mod tests {
         Ok(())
     }
 
-    /// A crafted `iat` cannot overflow the freshness check. `iat = i64::MIN`
-    /// made `now_unix - iat` overflow — a panic in a debug build and a wrapped,
-    /// wrong VerificationStatus in a release build (both reachable from the wire
-    /// via `--stir-shaken`, since `iat` is an attacker-supplied JWT claim). The
-    /// check now uses saturating arithmetic, so an absurd iat is Expired.
+    /// Any `iat` gives a defined answer from the freshness check. The claim
+    /// comes from the token and can hold every `i64`, `i64::MIN` included. The
+    /// check uses saturating arithmetic, so `now_unix - iat` stays in range
+    /// in a debug build and in a release build,
+    /// and an absurd iat is Expired.
     #[test]
     fn a_crafted_iat_does_not_overflow_the_freshness_check() -> Result<(), TestError> {
         for iat in [i64::MIN, i64::MAX, i64::MIN + 1, i64::MAX - 1] {
@@ -776,9 +776,9 @@ mod tests {
     #[test]
     fn compact_identity_header_cannot_evade_extraction() -> Result<(), TestError> {
         // RFC 8224 registers `y` as the compact form of Identity. A caller
-        // emitting `y:` is fully standards-compliant toward verifiers, so if
-        // sipnab only recognized the long form, compact-form PASSporTs would
-        // silently bypass STIR/SHAKEN analysis. Parse a real message (the
+        // emitting `y:` is fully standards-compliant toward verifiers, so
+        // sipnab reads both forms and the STIR/SHAKEN analysis covers both.
+        // Parse a real message (the
         // expansion is a parser concern) and require identical extraction.
         use crate::sip::parser::parse_sip;
         use std::net::{IpAddr, Ipv4Addr};

@@ -738,8 +738,8 @@ pub fn listed_kind(name: &str) -> Option<ListedKind> {
 ///
 /// Regular files only, judged by `DirEntry::file_type`, which does not follow
 /// a symbolic link: a link is skipped wherever it points. `Path::is_file`
-/// follows it, so a link in an MCP file root to a capture outside the root
-/// was listed by `list_captures` and read by `find_in_captures`. This matches
+/// follows it, and `list_captures` and `find_in_captures` answer for what is
+/// in the MCP file root and not for what a link points to. This matches
 /// `vcon_analysis::report_directory`, which skips links the same way.
 ///
 /// # Errors
@@ -1404,7 +1404,7 @@ impl<'l> Walker<'l> {
     ///
     /// A panic in a decoder, sipnab's or a dependency's, marks this stream
     /// broken and stops the walk of the stream holding it, instead of ending
-    /// the process (PANIC-ABORT-HOSTILE-INPUT). Each member is its own scope,
+    /// the process. Each member is its own scope,
     /// because the walk recurses; a panic inside a 7z decoder itself, outside
     /// any member, breaks that whole archive.
     fn walk(&mut self, src: &mut dyn Read, label: &str, layers: &[Layer], depth: usize) -> Flow {
@@ -3071,7 +3071,7 @@ mod tests {
         Ok(())
     }
 
-    /// PANIC-ABORT-HOSTILE-INPUT: a decoder that panics while a member is
+    /// A decoder that panics while a member is
     /// read marks that stream broken and stops its walk, and the process goes
     /// on. The panic comes from the reader, because no real archive is known
     /// to make a decoder panic.
@@ -3529,9 +3529,9 @@ mod tests {
         Ok(())
     }
 
-    /// MCP-SWEEP-FOLLOWS-SYMLINKS: a symbolic link in the root is never
-    /// offered, wherever it points. `is_file` follows the link, so a link to
-    /// a capture outside the root was listed and read.
+    /// A symbolic link in the root is never offered, wherever it points.
+    /// `is_file` follows the link, so the sweep looks at the entry itself
+    /// and lists only files that are in the root.
     #[cfg(unix)]
     #[test]
     fn listed_files_skips_links_directories_and_other_files()

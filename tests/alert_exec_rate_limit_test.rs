@@ -3,12 +3,12 @@
 
 //! `--alert-exec` rate limiting.
 //!
-//! The alert-exec path spawns `sh -c <operator command>` per fired alert. Its
-//! only bound used to be a cap of 100 *concurrent* children, which is not a
-//! rate: a detector naming 180 distinct peers — the shape measured on an
-//! ordinary 11-second carrier capture and recorded in
-//! `docs/design/threat-mitigation-hooks.md` §2 — spawned a process per alert,
-//! throttled only by how fast they exited.
+//! The alert-exec path spawns `sh -c <operator command>` per fired alert. A
+//! cap on *concurrent* children is not a rate, so the path has a budget per
+//! source and a budget for all sources together. A detector can name 180
+//! distinct peers — the shape measured on an ordinary 11-second carrier
+//! capture and recorded in `docs/design/threat-mitigation-hooks.md` §2 — and
+//! the number of commands stays inside those budgets.
 //!
 //! These tests count *actual spawns* by giving the engine a command that
 //! appends one byte to a temp file, so they measure the process behavior
@@ -136,9 +136,9 @@ fn a_command_that_is_slow_to_run_is_still_counted() -> Result<(), TestError> {
 }
 
 /// A detector that names many distinct peers must not spawn a process per
-/// peer. This is the defect: 30 sources, each firing once inside a single
-/// capture second, used to spawn 30 shells because the only bound was a
-/// *concurrency* cap of 100 and each `printf` exits immediately.
+/// peer. 30 sources, each firing once inside a single capture second, stay
+/// inside the budget for all sources together. A *concurrency* cap says
+/// nothing here, because each `printf` exits immediately.
 ///
 /// The bound asserted is the global budget the event-exec path already
 /// enforces (`--exec-rate-limit`, default 10/s) and the kill worker already

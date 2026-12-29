@@ -912,10 +912,10 @@ aaaab1200000-aaaab1290000 r-xp 00000000 fd:01 6311876 /usr/lib/aarch64-linux-gnu
         Ok(())
     }
 
-    // MCP-UPROBE-LIBRARY-INJECTION. The kernel splits a `uprobe_events` line on
-    // whitespace and ends a command at a newline, so a library path that
-    // carries either writes a command other than the one sipnab built: a
-    // newline followed by `-:<name>` removes another tracer's probe.
+    // The kernel splits a `uprobe_events` line on whitespace and ends a
+    // command at a newline. A library path that carries either cannot be
+    // written in such a line, so it is refused here, before sipnab builds
+    // the command.
 
     #[test]
     fn a_plain_library_path_can_be_written_into_a_probe_line() {

@@ -569,7 +569,7 @@ Values: \fBauto\fR, \fBraw\fR, \fBephemeral\fR.
 Default: \fBauto\fR.
 .TP
 \fB\-\-hep\-allow\-kill\fR
-Allow scanner\-kill to send active responses for packets received via the HEP listener, and admit HEP\-carried detections to the \fB\-\-fail2ban\fR jail log. OFF by default: a HEP sender asserts the inner src/dst addresses, so absent \fB\-\-hep\-auth\fR an attacker could aim the kill response at a victim of their choosing (SN\-01), or have the jail ban an address of their choosing. Only enable when HEP input is authenticated and trusted.
+Allow scanner\-kill to send active responses for packets received via the HEP listener, and admit HEP\-carried detections to the \fB\-\-fail2ban\fR jail log. OFF by default: a HEP sender asserts the inner src/dst addresses, so absent \fB\-\-hep\-auth\fR an attacker could aim the kill response at a victim of their choosing, or have the jail ban an address of their choosing. Only enable when HEP input is authenticated and trusted.
 .TP
 \fB\-\-tfps\-ctl\fR \fIPATH\fR
 Where the toll\-fraud prevention system's \fBtfps_ctl\fR program is, for the \fBtfps_*\fR MCP tools and the \fB/v1/tfps/\fR REST routes.

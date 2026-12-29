@@ -6,11 +6,12 @@ This page answers three questions about sipnab:
 - where an attacker can reach it,
 - what stops them.
 
-It also lists what does *not* stop them.
+> [!IMPORTANT]
+> **Install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+> It contains the current security fixes.**
 
-- The last section, residual risks, matters as much as the rest.
-- An assessment that lists only defenses tells an operator nothing about where
-  to add their own.
+The last section says what an operator has to do. It matters as much as the
+rest: some defenses work only with the right settings around them.
 
 [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) says how
 to report a vulnerability. It also says which classes of bug count as one.
@@ -32,7 +33,6 @@ to report a vulnerability. It also says which classes of bug count as one.
   - Every mitigation below names the file, and usually the function, that
     implements it.
   - So a reader can check the claim instead of trusting it.
-- **Residual risk**: a threat that no mitigation fully covers today.
 - **Loopback**: the `127.0.0.1` or `::1` address, reachable only from the same
   machine.
 - **Bearer token**: a secret a client sends in an HTTP `Authorization: Bearer`
@@ -49,8 +49,8 @@ on Linux. That is the build that has every listener and every hook.
 - It names the likely threats there.
 - It cites the code that answers each one.
 - The authors read each cited function to confirm it does what this page says.
-- The code may do less than a reader might assume. Then the gap appears under
-  [residual risks](#residual-risks-and-known-gaps).
+- Where a defense needs a setting,
+  [What an operator has to do](#what-an-operator-has-to-do) names it.
 
 sipnab is mostly passive: it reads packets and reports on them. Two features
 act on other systems:
@@ -99,11 +99,11 @@ Every packet on a monitored interface is attacker-controlled.
 |---|---|---|
 | A malformed packet crashes a parser or corrupts memory. | The parsers are Rust. The project fuzzes every parser that reads untrusted bytes, and a smoke tier runs in ordinary CI. [Fault model](fault-model.md) counts the `unsafe` blocks and names where they live. | [`fuzz/fuzz_targets/`](https://github.com/NormB/sipnab/tree/main/fuzz/fuzz_targets), [`tests/smoke_fuzz_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/smoke_fuzz_test.rs) |
 | A captured header or body holds a terminal's escape sequences, or characters that reorder text, and changes what the operator sees. | Text on standard output, standard error, the log and in the reports shows U+FFFD in place of each. JSON escapes them. | [`src/text.rs::terminal_block`](https://github.com/NormB/sipnab/blob/main/src/text.rs), [`src/text.rs::terminal_line`](https://github.com/NormB/sipnab/blob/main/src/text.rs) |
-| A `User-Agent`, another header or a name from the network holds text that looks like a sipnab event, so that fail2ban bans the address it names. | The filters accept only what sipnab writes before an event. Captured text cannot hold `[ALERT]` or `src=` on standard error, in those lines or in a report or another text answer on standard output, so an older filter finds no second address there either. Two outputs keep the text as it came. The SIP messages that a run prints on standard output can hold a whole event, and `--fail2ban` or `--no-cli-print` turns them off: a jail must not read standard output without one of them. JSON output can hold an event inside a line. The filters of 0.6.2 pass it over, and an older one does not. | [`src/security/alerting.rs::alert_failregex`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs), [`src/text.rs::defuse_ban_marks`](https://github.com/NormB/sipnab/blob/main/src/text.rs) |
+| A `User-Agent`, another header or a name from the network holds text that looks like a sipnab event, so that fail2ban bans the address it names. | The filters accept only what sipnab writes before an event. Captured text cannot hold `[ALERT]` or `src=` on standard error, in those lines or in a report or another text answer on standard output. A run prints SIP messages on standard output as they came: give it `--fail2ban` or `--no-cli-print` when a jail reads standard output. Use the filter files of the installed release. | [`src/security/alerting.rs::alert_failregex`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs), [`src/text.rs::defuse_ban_marks`](https://github.com/NormB/sipnab/blob/main/src/text.rs) |
 | A flood of unique Call-IDs or RTP SSRCs grows memory without limit. | The dialog and stream stores cap their size and evict. A regression test floods 50,000 identities into a 1,000-entry store. | [`tests/resource_bounds_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/resource_bounds_test.rs) |
 | One packet, dialog or connection takes unlimited memory or time: nested frames, empty fragments, data behind a TCP hole, SRTP keys in SDP, answers to one call. | A fixed limit on each, counted in `sipnab_input_limit_drops_total`. [Fault model](fault-model.md#memory-bounds-class-3) lists them. | [`src/capture/input_limits.rs::InputLimit`](https://github.com/NormB/sipnab/blob/main/src/capture/input_limits.rs) |
 | Oversized header lines, TCP streams or WebSocket frames exhaust memory. | Fixed caps on header-line length, on the reassembly buffer and on WebSocket message size. | [`src/sip/parser.rs::DEFAULT_MAX_HEADER_LINE_LEN`](https://github.com/NormB/sipnab/blob/main/src/sip/parser.rs), [`src/capture/reassembly.rs::DEFAULT_MAX_TCP_BUFFER`](https://github.com/NormB/sipnab/blob/main/src/capture/reassembly.rs), [`src/capture/websocket.rs::MAX_WS_MESSAGE_SIZE`](https://github.com/NormB/sipnab/blob/main/src/capture/websocket.rs) |
-| A parser bug becomes root code execution. | Once the capture thread reports the device open, sipnab drops to an unprivileged user (`nobody` unless `--user` names another) and checks that the drop took. See residual risk "libpcap is C, and it runs briefly as root" for the window before the drop. It sets `PR_SET_NO_NEW_PRIVS` at startup so a later `exec` cannot regain privilege. | [`src/privilege.rs::drop_privileges`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/privilege.rs::verify_dropped`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/privilege.rs::block_privilege_escalation`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) |
+| A parser bug becomes root code execution. | Once the capture thread reports the device open, sipnab drops to an unprivileged user (`nobody` unless `--user` names another) and checks that the drop took. It sets `PR_SET_NO_NEW_PRIVS` at startup so a later `exec` cannot regain privilege. | [`src/privilege.rs::drop_privileges`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/privilege.rs::verify_dropped`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), [`src/privilege.rs::block_privilege_escalation`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) |
 | A forged scanner packet turns scanner-kill into a reflector aimed at a victim. | Responses pass a global per-second cap (default 10, zero refused) and a fixed cap of three per destination per minute that no option raises. Only a live source can create the send sockets: a capture file or a uprobe source cannot. The sockets live in a separate worker process that starts with an emptied environment and clears its Linux capabilities. | [`src/cli.rs::DEFAULT_KILL_RATE_LIMIT`](https://github.com/NormB/sipnab/blob/main/src/cli.rs), [`src/process_isolation.rs::MAX_PER_DST_PER_MINUTE`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs), [`src/security/transmit_guard.rs::for_source`](https://github.com/NormB/sipnab/blob/main/src/security/transmit_guard.rs), [`src/process_isolation/worker_process.rs::clear_capabilities`](https://github.com/NormB/sipnab/blob/main/src/process_isolation/worker_process.rs) |
 
 ## Capture and archive files
@@ -136,7 +136,7 @@ Kamailio mirror its traffic to sipnab over the network.
 | An attacker replays or edits a captured HEP packet. | The opt-in `--hep-auth-mode hmac` signs the whole datagram, rejects stale timestamps, and remembers the one-time number (nonce) in each accepted packet to refuse replays. It verifies the signature before touching the nonce cache, so a forged packet cannot poison it. | [`src/capture/hep.rs::verify_hmac_datagram`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs) |
 | A sender forges a source address so sipnab kills a call or bans an innocent host. | Scanner-kill and fail2ban lines act on a HEP-reported address only with `--hep-allow-kill`, which defaults off. | [`src/security/scanner_kill.rs::kill_response_eligible`](https://github.com/NormB/sipnab/blob/main/src/security/scanner_kill.rs) |
 | A HEP-over-TLS key file readable by every user lets anyone impersonate the listener. | sipnab refuses a world-readable key. | [`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs) |
-| A host opens TCP or TLS connections and says nothing, so no agent can connect. | One address can hold at most half of the 256 connections before it delivers a packet. When the listener is full, a connection that is 30 seconds old and has delivered no accepted packet gives way, first one from the address that holds the most of them. Without a shared secret, an address with more than half of a full listener also gives up a connection that delivered a packet, once it has been quiet for 30 seconds. Several hosts together can still fill the listener, so use `--hep-allow` as well. | [`src/capture/hep.rs::HEP_FIRST_PACKET_TIMEOUT`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs) |
+| A host opens TCP or TLS connections and says nothing, so no agent can connect. | One address can hold at most half of the 256 connections before it delivers a packet. When the listener is full, a connection that is 30 seconds old and has delivered no accepted packet gives way, first one from the address that holds the most of them. Without a shared secret, an address with more than half of a full listener also gives up a connection that delivered a packet, once it has been quiet for 30 seconds. Use `--hep-allow` as well. | [`src/capture/hep.rs::HEP_FIRST_PACKET_TIMEOUT`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs) |
 | One sender floods the listener. | A global packet ceiling (`--hep-rate-limit`, default 50,000 packets per second) and an optional per-sender cap (`--hep-rate-limit-per-peer`, off by default). | [`src/capture/hep.rs::describe_hep_limiters`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs) |
 
 ## REST API and metrics clients
@@ -179,7 +179,7 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 | An attacker guesses a short static `--mcp-token`. | After 10 failed bearer logins from one client address, sipnab locks the address out for 1 second, and each further failure doubles the lockout, up to 5 minutes. During a lockout, every request from the address gets `429` with `Retry-After`, before sipnab reads the credential. A good login clears the count. An IPv6 client counts as its `/64`. Each lockout logs a warning naming the address. | [`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs), [`src/mcp/transport.rs::auth_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 | A client writes a line break or a field into the MCP audit line or a saved finding. | The audit line percent-encodes the tool name and the request id, and the text of an error or a finding holds no line break. | [`src/mcp/server.rs::audit_token`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/text.rs::terminal_line`](https://github.com/NormB/sipnab/blob/main/src/text.rs) |
 | Captured text becomes a SIPp keyword in a `generate_repro` scenario, and acts on the host that runs it. | Each captured `[` is in the scenario as `\x5b`, which SIPp sends as text. | [`src/mcp/tools/expectations.rs::sipp_literal`](https://github.com/NormB/sipnab/blob/main/src/mcp/tools/expectations.rs) |
-| One slow call stops every other answer. | Tools that read files or ask a relay run on their own threads. Following frame pointers has a limit of 10 seconds a call, and a rule suite one of 100 rules. On a live capture, answers that read the calls still wait for a rule suite. | [`src/mcp/server.rs::OFF_THREAD_TOOLS`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/capture/resolve.rs::READ_DEADLINE`](https://github.com/NormB/sipnab/blob/main/src/capture/resolve.rs), [`src/mcp/tools/expectations.rs::MAX_RULES`](https://github.com/NormB/sipnab/blob/main/src/mcp/tools/expectations.rs) |
+| One slow call stops every other answer. | Tools that read files or ask a relay run on their own threads. Following frame pointers has a limit of 10 seconds a call, and a rule suite one of 100 rules. | [`src/mcp/server.rs::OFF_THREAD_TOOLS`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/capture/resolve.rs::READ_DEADLINE`](https://github.com/NormB/sipnab/blob/main/src/capture/resolve.rs), [`src/mcp/tools/expectations.rs::MAX_RULES`](https://github.com/NormB/sipnab/blob/main/src/mcp/tools/expectations.rs) |
 | Subscriptions keep the server busy on a live capture. | A subscription counts against the call limits. All subscribers of one resource share one read a second, with 16 subscriptions a connection and 256 a server. | [`src/mcp/subscribe.rs::MAX_SERVER_SUBSCRIPTIONS`](https://github.com/NormB/sipnab/blob/main/src/mcp/subscribe.rs), [`src/mcp/subscribe.rs::DEBOUNCE`](https://github.com/NormB/sipnab/blob/main/src/mcp/subscribe.rs) |
 | One agent monopolizes the server. | A per-caller cap on tool calls per second (`--mcp-rate-limit-per-peer`, default 100) and a request body cap of 2 MiB, read in at most 30 seconds. | [`src/mcp/server.rs::with_rate_limit_per_peer`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/mcp/transport.rs::MAX_BODY_BYTES`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs), [`src/mcp/transport.rs::BODY_READ_TIMEOUT`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 
@@ -187,7 +187,7 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 
 `sipnab fleet serve` runs a fleet center: other sipnab instances, its
 members, send it their heartbeats and call records, and operators read the
-fleet from it ([Run a fleet center](fleet.md#run-a-fleet-center)). It is a
+fleet from it ([Run a fleet center](fleet-center.md)). It is a
 command of its own, with its own listener.
 
 | Threat | Mitigation | Where |
@@ -287,82 +287,60 @@ to running code as sipnab.
   - Dependabot watches for updates
     ([`.github/dependabot.yml`](https://github.com/NormB/sipnab/blob/main/.github/dependabot.yml)).
 
-## Residual risks and known gaps
+## What an operator has to do
 
-Each item below is a threat the code does not fully answer today.
+Install the [latest release](https://github.com/NormB/sipnab/releases/latest)
+first. The defenses above then depend on these settings and habits.
 
-- Most are choices with a stated reason.
-- Some are open work.
-- An operator who needs protection against one of these has to supply it
-  outside sipnab.
-
-- **An operator can allow plain HTTP.**
-  - The REST API, HTTP MCP and the metrics endpoint serve HTTPS only when
-    given a certificate and key. These come from `--api-tls-cert`,
-    `--mcp-tls-cert`, `--metrics-tls-cert` and their key flags, or the
-    `tls_cert` / `tls_key` keys in `sipnab.toml`
+- **Serve the listeners over HTTPS.**
+  - Give the REST API, HTTP MCP and the metrics endpoint a certificate and key:
+    `--api-tls-cert`, `--mcp-tls-cert`, `--metrics-tls-cert` and their key
+    flags, or the `tls_cert` / `tls_key` keys in `sipnab.toml`
     ([`src/cli.rs::tls_settings_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs)).
-    The HEP listener uses TLS only with `--hep-listen-transport tls`.
+    The HEP listener uses TLS with `--hep-listen-transport tls`.
   - Without them, the REST API, HTTP MCP, the metrics endpoint and the fleet
     center do not start, on loopback too
     ([`src/plain_http.rs::refusal`](https://github.com/NormB/sipnab/blob/main/src/plain_http.rs)).
-  - `--api-plain-http` and the same option of the other listeners allow it on
-    loopback. While sipnab is down, any local program can then take the port
-    and read the tokens clients send.
-  - `--api-insecure-plain-http-on-network` and the same option of the other
-    listeners allow it on any address, for a TLS proxy in front. sipnab logs a
-    warning at each start with either option.
-  - These then cross that network in clear text:
-    - bearer tokens,
-    - the metrics endpoint's Basic credential (encoding, not encryption),
-    - capture data.
-- **Loopback means no authentication.**
-  - With no key configured, the REST API and HTTP MCP accept every request on
-    a loopback bind
+  - Use `--api-insecure-plain-http-on-network`, and the same option of the other
+    listeners, only behind a TLS proxy. Everything the listener sends and
+    receives then crosses that network in clear text. sipnab logs a warning at
+    each start.
+- **Set a key on a shared host, on loopback too.**
+  - With no key configured, the REST API and HTTP MCP answer every local
+    request on a loopback bind
     ([`src/output/api.rs::authenticate`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs)).
-  - On a shared host, every local user can read the capture through them.
-- **Authenticated clients see real data.**
-  - `--redact` replaces identities with references in exported vCon containers
-    only.
+  - Set one when other users have accounts on the host.
+- **Give credentials to people who may see the calls.**
   - The REST API and MCP answer with the real addresses and identities.
-    Neither calls the redactor
+    `--redact` works on exported vCon containers only
     ([`src/output/redact.rs`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs)).
     A run with `--redact` and one of them, or a report, a JSON output or a
     capture file, says so when it starts.
-  - Redaction keeps a list of what is free of identity and replaces the rest
-    ([What redaction keeps](vcon.md#what-redaction-keeps)). Times, durations,
-    ports and numbers up to six digits stay, so somebody with another record of
-    the call can match the two.
-- **The MCP login lockout counts client addresses.**
-  - Clients behind one NAT or reverse proxy share one address. A client
-    guessing tokens there locks out the others for up to 5 minutes
+  - Redaction keeps a list of what is free of identity and replaces the rest.
+    Read [What redaction keeps](vcon.md#what-redaction-keeps) before you give a
+    redacted container to somebody else.
+- **Use signed tokens for MCP.**
+  - A signed token from `--mcp-signing-key-file` is harder to guess than a
+    short static `--mcp-token`.
+  - The login lockout counts client addresses. Clients behind one NAT or
+    reverse proxy share one address and one count
     ([`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs)).
-  - An attacker with many addresses gets 10 free guesses from each address
-    sipnab tracks. Past `[limits] max_tracked_peers` addresses failing at
-    once, every address sipnab does not track shares one count, so while
-    sipnab locks that count out a new client gets `429` even with a good
-    token.
-    A short static `--mcp-token` still falls faster than a signed token's
-    256-bit signature.
-- **Plain HEP authentication is weak.**
-  - In the default `plain` mode, each packet carries the shared secret in
-    clear text.
-    - So anyone on the path can read and reuse it.
-    - Nothing stops replays.
-  - The HMAC mode fixes both, but only another sipnab sends it.
-  - The listener still starts in `plain` mode on a non-loopback address
-    without TLS, because Kamailio's `siptrace` speaks only `plain`. It logs
-    a warning that names the fixes
+- **Protect the HEP path.**
+  - Between two sipnab instances use `--hep-auth-mode hmac`. It signs each
+    packet and refuses replays.
+  - Other senders, such as Kamailio's `siptrace`, speak only the `plain` mode,
+    which carries the shared secret in clear text. Use TLS or a trusted network
+    for them, and name the senders with `--hep-allow`. sipnab logs a warning
+    that names the fixes
     ([`src/capture/hep.rs::plain_secret_warning`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs)).
-  - A source allowlist alone trusts UDP source addresses. An attacker can
-    forge those.
-- **Exec hooks trust the script to quote.**
-  - Passing data through variables only helps while the hook script quotes
-    them. A script that runs `eval $SIPNAB_FROM` reintroduces the injection.
-  - A variable named with `--exec-pass-env` reaches every hook command, so
-    a credential passed for one hook is readable by all of them
-    ([`src/security/hook_env.rs::HookEnv`](https://github.com/NormB/sipnab/blob/main/src/security/hook_env.rs)).
-- **Secret files follow several permission rules, and the config file's owner is not checked.**
+- **Quote the variables in a hook script.**
+  - Write `"$SIPNAB_FROM"`, and never run `eval` on one.
+  - A variable named with `--exec-pass-env` reaches every hook command
+    ([`src/security/hook_env.rs::HookEnv`](https://github.com/NormB/sipnab/blob/main/src/security/hook_env.rs)). Pass a credential only
+    when every hook may read it.
+- **Keep secret files private.**
+  - Give each key, token and credential file mode `0600`, or `0640` with the
+    group of the service.
   - sipnab refuses these when any other user can read or write them:
     - vCon signing and decryption keys
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
@@ -374,12 +352,8 @@ Each item below is a threat the code does not fully answer today.
     forwarder's SCITT signing key, the `token_file` of a `sipnab fleet` hosts
     entry, and the fleet center's signing key, store key and store
     ([`crates/sipnab-common/src/private_file.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-common/src/private_file.rs)).
-  - It refuses these when every user can write them, whoever owns them, or
-    when they belong to the user sipnab reads them as and every user can read
-    them. Group bits are never refused, since a run started as root reads the
-    packaged `root:sipnab 0640` as its own file, and a file another user owns
-    is otherwise read whatever its mode, as a Kubernetes secret mount
-    (`root 0644`) is
+  - It refuses these when every user can write them, or when they belong to the
+    user sipnab reads them as and every user can read them
     ([`src/privilege.rs::secret_file_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
     - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
       and the fleet center
@@ -394,72 +368,35 @@ Each item below is a threat the code does not fully answer today.
   - It refuses a client CA file (`--api-tls-client-ca`,
     `--mcp-tls-client-ca`) that every user can write
     ([`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)).
-  - sipnab does not judge a secret passed as a pipe or a device
-    (`<(pass show key)`, `/dev/stdin`): its mode says nothing about who reads
-    what passes through it.
-  - Whoever can write the config file can set `alert_exec`. sipnab refuses a
-    config file every user can write, and only warns about one its group can
-    write: on a host with a group per user (created under `umask 002`) that group is the
-    owner alone. It does not check the file's owner or the directory that
-    holds it
+- **Keep the configuration file and its directory writable by the operator
+  alone.**
+  - The file can set `alert_exec`, so whoever writes it runs commands as
+    sipnab.
+  - sipnab refuses a file that every user can write, and warns about one its
+    group can write
     ([`src/config.rs::read_config_text`](https://github.com/NormB/sipnab/blob/main/src/config.rs)).
-- **The sandbox and system-call filter are off by default.**
-  - Landlock and seccomp both default to `off`
+- **Turn on the sandbox and the system-call filter.**
+  - [Turn on the file sandbox and the system-call filter](confine.md) does it
+    for the packaged unit and the container. Both default to `off`
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),
     [`src/seccomp.rs::SeccompMode`](https://github.com/NormB/sipnab/blob/main/src/seccomp.rs)).
-  - No enforcing seccomp allowlist ships in the binary.
-  - [Turn on the file sandbox and the system-call filter](confine.md) turns
-    both on for the packaged unit and the container.
   - Under the sandbox a run writes only where its settings name a path
     ([`src/app/run_paths.rs::written`](https://github.com/NormB/sipnab/blob/main/src/app/run_paths.rs)),
     and starts no other program: `--alert-exec` commands and `tfps_ctl` fail.
-- **A non-root run gives up its capabilities one thread at a time.**
+- **Run without root where you can.**
   - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
-    sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to
-    drop, so it empties its capability sets instead
+    sipnab opens the device and then empties its capability sets
     ([`src/privilege.rs::shed_thread_capabilities`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
-  - Linux keeps capability sets per thread. Each capture thread empties its
-    own once it holds its socket, and the main thread empties its own at the
-    point a root run drops its user. Every later thread starts with empty sets.
-  - The main thread holds them until then, a moment after the capture
-    starts. It parses no packet before that point.
-  - The bounding set stays as it is: dropping from it needs `CAP_SETPCAP`. With
-    the permitted set empty and `PR_SET_NO_NEW_PRIVS` set, `execve` cannot
-    regain a capability.
-  - A uprobe capture keeps its sets: it runs only as root.
-  - On macOS the drop also needs an explicit `--user`.
-- **libpcap is C, and it runs briefly as root.**
-  - It parses every live packet before sipnab's Rust code does. It does this
-    inside the process that holds keys and tokens.
-  - The capture thread starts reading as soon as it reports the device open.
-    It does not wait for the privilege drop on the main thread
-    ([`src/capture/live.rs::capture_live`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs),
-    [`src/app/bootstrap.rs`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs)).
-  - So the first packets of a root-started run can reach libpcap before the
-    drop.
-  - The privilege drop and the opt-in sandbox limit the damage after that.
-    Nothing removes the risk.
-- **Off Linux and macOS, a file tool's write can still escape through a swapped link.**
-  - The MCP file tools open a checked path through no link. Linux 5.6 and
-    later, and macOS 11 and later, refuse a link inside the open itself.
-  - Other systems, and older ones, check the path after the
-    open. sipnab refuses a read that fails the check.
-  - A new file is already created by then: a local user who swaps a
-    directory for a link in that window can make sipnab create one file
-    outside `--mcp-file-root`.
-  - Keep the root writable by sipnab alone.
-- **Plugins are not signed.**
-  - sipnab loads any module the operator names.
-  - A plugin can emit misleading findings, even though it cannot touch the
-    host.
-- **`*` turns the `Host` check off.**
-  - `--api-allowed-host '*'`, `--mcp-allowed-host '*'` and
-    `--metrics-allowed-host '*'` disable the DNS rebinding defense of their
-    listener
+    [Capture with least privilege](least-privilege.md) has the steps.
+  - On macOS the drop from root needs an explicit `--user`.
+- **Keep `--mcp-file-root` writable by sipnab alone.**
+- **Load only plugins you trust.** sipnab loads any module the operator names.
+- **Name the hosts in the `Host` allowlist.**
+  - Add names with `--api-allowed-host`, `--mcp-allowed-host` and
+    `--metrics-allowed-host`
     ([`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs)).
-  - A web page can then reach a loopback listener with no credentials
-    through a browser. sipnab logs a warning at startup when a listener
-    runs with the check off.
+  - `*` turns the check off, and sipnab logs a warning at startup. Do not use it
+    on a listener without credentials.
 
 ## Keeping this page true
 

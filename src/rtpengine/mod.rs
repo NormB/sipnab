@@ -77,13 +77,13 @@ pub fn is_ng_over_hep(capture_proto: u8, payload: &[u8]) -> bool {
 /// The gate exists because the sniffed path has no authentication of any
 /// kind. It reads a datagram addressed to somebody else, off a segment
 /// anything can transmit on, and takes the Call-ID verbatim out of the
-/// correlation-id chunk — so before this, ANY UDP datagram whose payload
-/// bencode-decoded named a call and bound media to an address of the
-/// sender's choosing, from any source, to any port. A port gate does not
+/// correlation-id chunk. So sipnab takes such a datagram only when it is
+/// addressed to one of these ports.
+/// A port gate does not
 /// authenticate anything, and nothing here should be read as claiming it
-/// does; what it does is stop every datagram on the wire from being a
-/// candidate, which is the difference between "one port an operator can
-/// reason about" and "all 65535".
+/// does; what it does is limit the candidates to
+/// one port an operator can
+/// reason about.
 ///
 /// A collector on a non-standard port therefore loses SNIFFED decoding, and
 /// that is the deliberate trade. The delivered path — `--hep-listen`, with

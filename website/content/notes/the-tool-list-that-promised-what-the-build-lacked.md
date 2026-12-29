@@ -151,5 +151,5 @@ lists what each feature adds.
 - [`server_capabilities`](@/docs/mcp-tools-server.md#server-capabilities)
 - [Choosing which tools load](@/docs/mcp-tools.md#choosing-which-tools-load)
 - [`export_vcon`](@/docs/mcp-tools-vcon.md#export-vcon) and [`validate_vcon`](@/docs/mcp-tools-vcon.md#validate-vcon)
-- [REST API: `GET /v1/capabilities`](@/docs/api.md#get-v1-capabilities)
+- [REST API: `GET /v1/capabilities`](@/docs/api-routes-server.md#get-v1-capabilities)
 - [Feature flags](@/docs/build.md#feature-flags)

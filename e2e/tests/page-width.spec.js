@@ -17,12 +17,46 @@ const { test, expect } = require('@playwright/test');
 // A desktop window, a tablet and a phone.
 const WIDTHS = [1440, 768, 390];
 
-/** The path of every documentation page the site publishes. */
-async function docsPages(request) {
+/** The path of every page the site publishes. */
+async function sitePages(request) {
   const sitemap = await (await request.get('/sitemap.xml')).text();
-  return [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)]
-    .map((m) => new URL(m[1]).pathname)
-    .filter((p) => p.startsWith('/docs/'));
+  return [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+}
+
+/** The path of every documentation page. */
+async function docsPages(request) {
+  return (await sitePages(request)).filter((p) => p.startsWith('/docs/'));
+}
+
+/** Opens a page and waits until its fonts and its observers have settled. */
+async function open(page, path) {
+  await page.goto(path, { waitUntil: 'load' });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    // Two frames: one to lay the fonts out, one for the observer.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+}
+
+/**
+ * The code blocks and boxes that scroll out of a keyboard's reach,
+ * and those that fit and are a Tab stop all the same.
+ */
+function outOfReach() {
+  const faults = [];
+  for (const box of document.querySelectorAll('pre:not(.mermaid, #scalar-app *), .dl-term-body code, .dl-table-wrap, [data-name]')) {
+    const name = (box.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    const scrolls = box.scrollWidth > box.clientWidth || box.scrollHeight > box.clientHeight + 1;
+    const stop = box.tabIndex === 0;
+    if (scrolls && !stop && !box.querySelector('a[href], button')) {
+      faults.push(`a block that scrolls is out of reach: ${name}`);
+    } else if (!scrolls && stop) {
+      faults.push(`a block that fits is a Tab stop: ${name}`);
+    } else if (stop && !(box.getAttribute('role') === 'group' && box.getAttribute('aria-label'))) {
+      faults.push(`a Tab stop without a role and a name: ${name}`);
+    }
+  }
+  return faults;
 }
 
 /** What sticks out of the window, and what is wrong with the tables. */
@@ -68,15 +102,31 @@ for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
     const faults = [];
     for (const path of pages) {
-      await page.goto(path, { waitUntil: 'load' });
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        // Two frames: one to lay the fonts out, one for the observer.
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      });
+      await open(page, path);
       for (const fault of await page.evaluate(measure)) faults.push(`${path}: ${fault}`);
+      for (const fault of await page.evaluate(outOfReach)) faults.push(`${path}: ${fault}`);
     }
     expect(faults, `at ${width}px:\n  ${faults.join('\n  ')}`).toEqual([]);
+  });
+
+  test(`a keyboard reaches every block that scrolls outside the documentation at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const pages = (await sitePages(request)).filter((p) => !p.startsWith('/docs/'));
+    for (const path of ['/', '/tour/', '/download/']) expect(pages, 'pages in /sitemap.xml').toContain(path);
+
+    await page.setViewportSize({ width, height: 900 });
+    const faults = [];
+    let stops = 0;
+    for (const path of pages) {
+      await open(page, path);
+      for (const fault of await page.evaluate(outOfReach)) faults.push(`${path}: ${fault}`);
+      stops += await page.locator('pre[tabindex="0"]').count();
+    }
+    expect(faults, `at ${width}px:\n  ${faults.join('\n  ')}`).toEqual([]);
+    expect(stops, 'blocks that scroll and are a Tab stop').toBeGreaterThan(0);
   });
 }
 

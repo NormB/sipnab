@@ -1020,10 +1020,10 @@ mod tests {
     /// `COMPACT_HEADERS` matches the IANA registry exactly.
     ///
     /// Nineteen header fields have a registered single-letter alias, and
-    /// [RFC 3261 section 7.3.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.3.3) makes the two forms exactly equivalent. A parser that knows
-    /// only the long form does not merely miss a header — it can be walked past
-    /// deliberately, which is the `y:` STIR/SHAKEN evasion this project already
-    /// documents in `docs/design/compact-headers-spec.md`.
+    /// [RFC 3261 section 7.3.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.3.3) makes the two forms exactly equivalent. So the
+    /// parser reads both, and a check finds a header whichever form the sender
+    /// used. `docs/design/compact-headers-spec.md` lists the forms and the
+    /// parts of the program that read them.
     ///
     /// The table is hand-maintained with RFC numbers in trailing comments, and
     /// nothing tied it to the registry. It happens to be right; this keeps it
@@ -2007,7 +2007,7 @@ Content-Length: 0\r\n\
         Ok(())
     }
 
-    // ── Security regression tests ────────────────────────────────────
+    // ── Oversized and odd headers ────────────────────────────────────
 
     /// ~50KB of folded continuation lines is capped at the 8KB line limit
     /// with parse_error set (no unbounded allocation).

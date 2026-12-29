@@ -8337,7 +8337,7 @@ mod codec_tests {
     /// What the codec saves on disk for one filing of a fleet's heartbeats and
     /// one of its call records, on rows of this module's shape: the sealed
     /// file this build writes against the one releases 0.5.249 to 0.5.253
-    /// wrote. The sizes here are small. The numbers in docs/fleet.md came from
+    /// wrote. The sizes here are small. The numbers in docs/fleet-store.md came from
     /// this test with 2,000 members and 10 call records each in the line
     /// below.
     #[test]

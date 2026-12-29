@@ -5,8 +5,8 @@
 //!
 //! `--keylog-fd` and a `--keylog` FIFO hand sipnab the keys of live sessions.
 //! sipnab also starts programs of the operator's choice, and a program holds
-//! every descriptor its parent did not mark close-on-exec: it could read the
-//! secrets, or take them from sipnab. Until 0.6.1 it held both.
+//! every descriptor its parent did not mark close-on-exec. So sipnab
+//! marks these.
 //!
 //! Each test runs the real binary, has the program it starts list its own
 //! descriptors from `/proc/self/fd`, and looks for the pipe by name there.

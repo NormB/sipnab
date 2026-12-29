@@ -75,12 +75,12 @@ const NOT_SIPNAB: &[(&str, &str, &str)] = &[
         "the harness's conserver",
     ),
     (
-        "docs/vcon.md",
+        "docs/vcon-deliver.md",
         "127.0.0.1:18000",
         "a conserver in a recorded run",
     ),
     (
-        "docs/vcon.md",
+        "docs/vcon-deliver.md",
         "127.0.0.1:8765",
         "a conserver in a recorded run",
     ),

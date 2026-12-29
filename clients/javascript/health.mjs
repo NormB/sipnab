@@ -3,7 +3,7 @@
 
 // GET /health: is the REST API up? Prints ok.
 //
-// The example docs/rest-api.md shows is the body of main(), between the snippet
+// The example docs/api-routes-server.md shows is the body of main(), between the snippet
 // markers; this file adds where the inputs come from and what a failure
 // prints. Node.js 18 or later (global fetch); no dependencies.
 //

@@ -119,6 +119,6 @@ Check that `body` or `url` is present before you read either.
 
 ## Related guides
 
-- [vCon: Read what a container says the capture missed](@/docs/vcon.md#read-what-a-container-says-the-capture-missed)
-- [vCon: Read what came out](@/docs/vcon.md#read-what-came-out)
-- [vCon: Someone handed you a sipnab vCon, what may you conclude?](@/docs/vcon.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
+- [vCon: Read what a container says the capture missed](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed)
+- [vCon: Read what came out](@/docs/vcon-read.md#read-what-came-out)
+- [vCon: Someone handed you a sipnab vCon, what may you conclude?](@/docs/vcon-read.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)

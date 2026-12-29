@@ -3,7 +3,7 @@
 
 // GET /v1/dialogs/{call_id}/report: what the media diagnosis says about one call.
 //
-// The example docs/rest-api.md shows is the body of main(), between the snippet
+// The example docs/api-routes-calls.md shows is the body of main(), between the snippet
 // markers; this file adds where the inputs come from and what a failure
 // prints. Node.js 18 or later (global fetch); no dependencies.
 //

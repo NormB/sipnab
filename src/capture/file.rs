@@ -28,8 +28,8 @@ use crate::signals;
 /// to a temporary file and open that instead.
 ///
 /// The decompression is [`crate::capture::archive`]'s, so it runs under the
-/// same `--max-gunzip-bytes` ceiling as every archive layer; it used to inflate
-/// to disk with no bound at all. An ARCHIVE of several captures is refused by
+/// same `--max-gunzip-bytes` ceiling as every archive layer, for what it
+/// writes to disk as well. An ARCHIVE of several captures is refused by
 /// name: this opens one capture, and an archive is a set, which `-I`, the TUI
 /// file browser and MCP `open_capture` each read as one.
 ///
@@ -2001,7 +2001,7 @@ mod tests {
         // The microsecond→nanosecond conversion must clamp rather than overflow
         // u32 (which panics in debug / wraps in release). Values are chosen to
         // fit `suseconds_t` on every target (i32 on macOS, i64 on Linux) while
-        // still overflowing the old `as u32 * 1000`.
+        // being too large for a plain `as u32 * 1000`.
         let _ = pcap_ts_to_chrono(libc::timeval {
             tv_sec: 0,
             tv_usec: 4_294_968, // * 1000 overflows u32
@@ -2799,9 +2799,9 @@ mod tests {
         Ok(())
     }
 
-    /// A `.pcap.gz` is inflated under the same ceiling as an archive. It used
-    /// to be inflated to disk with no bound at all, so a few kilobytes could
-    /// claim the whole temp filesystem.
+    /// A `.pcap.gz` is inflated under the same ceiling as an archive. The
+    /// size of the file says nothing about the size of what it holds, so the
+    /// bound is on the bytes written to disk.
     #[test]
     fn open_offline_bounds_a_compressed_capture() -> Result<(), TestError> {
         let root = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;

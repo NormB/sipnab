@@ -37,7 +37,9 @@ type TestError = Box<dyn std::error::Error>;
 
 /// The pages whose client snippets are held to their programs.
 const DOCS: &[&str] = &[
-    "docs/rest-api.md",
+    "docs/api-routes-calls.md",
+    "docs/api-routes-counts.md",
+    "docs/api-routes-server.md",
     "docs/prometheus-metrics.md",
     "docs/mcp-deploy.md",
     "docs/client-examples.md",
@@ -418,9 +420,15 @@ fn the_reader_sees_every_client_fence_the_pages_hold() -> Result<(), TestError> 
         *counts.entry((f.doc, f.lang)).or_default() += 1;
     }
     let expected: BTreeMap<(&str, String), usize> = [
-        ("docs/rest-api.md", "go", 7),
-        ("docs/rest-api.md", "javascript", 7),
-        ("docs/rest-api.md", "python", 7),
+        ("docs/api-routes-calls.md", "go", 5),
+        ("docs/api-routes-calls.md", "javascript", 5),
+        ("docs/api-routes-calls.md", "python", 5),
+        ("docs/api-routes-counts.md", "go", 1),
+        ("docs/api-routes-counts.md", "javascript", 1),
+        ("docs/api-routes-counts.md", "python", 1),
+        ("docs/api-routes-server.md", "go", 1),
+        ("docs/api-routes-server.md", "javascript", 1),
+        ("docs/api-routes-server.md", "python", 1),
         ("docs/prometheus-metrics.md", "go", 1),
         ("docs/prometheus-metrics.md", "javascript", 1),
         ("docs/prometheus-metrics.md", "python", 1),
@@ -632,7 +640,7 @@ fn every_capability_example_runs_in_ci() -> Result<(), TestError> {
 /// The operator tasks: one program per multi-step cookbook recipe, each
 /// linked from the recipes it carries out and run end to end in CI. `anchor`
 /// is the program's section of docs/client-examples.md, and `recipes` the
-/// numbered sections of docs/examples.md that point at it.
+/// sections of the docs/recipes-*.md pages that point at it.
 const OPERATOR_TASKS: &[(&str, &str, &[&str])] = &[
     (
         "clients/python/triage.py",
@@ -676,6 +684,18 @@ const OPERATOR_TASKS: &[(&str, &str, &[&str])] = &[
             "Open the same evidence in Wireshark",
         ],
     ),
+];
+
+/// The pages of the cookbook's recipes. docs/examples.md is their index.
+const RECIPE_PAGES: [&str; 8] = [
+    "docs/recipes-calls.md",
+    "docs/recipes-audio.md",
+    "docs/recipes-capture.md",
+    "docs/recipes-tls.md",
+    "docs/recipes-collect.md",
+    "docs/recipes-security.md",
+    "docs/recipes-share.md",
+    "docs/recipes-agents.md",
 ];
 
 /// The text of the cookbook recipe titled `title`: from its `## ` heading to
@@ -740,7 +760,11 @@ fn every_operator_task_runs_in_ci_and_is_linked_from_its_recipes() -> Result<(),
     );
 
     let page = read("docs/client-examples.md")?;
-    let cookbook = read("docs/examples.md")?;
+    let cookbook = RECIPE_PAGES
+        .iter()
+        .map(|page| read(page))
+        .collect::<Result<Vec<_>, _>>()?
+        .join("\n");
     let mut unlinked = Vec::new();
     for (program, anchor, recipes) in OPERATOR_TASKS {
         let name = program.rsplit('/').next().ok_or("a file name")?;
@@ -756,10 +780,10 @@ fn every_operator_task_runs_in_ci_and_is_linked_from_its_recipes() -> Result<(),
         let link = format!("client-examples.md#{anchor}");
         for n in *recipes {
             match cookbook_section(&cookbook, n) {
-                None => unlinked.push(format!("docs/examples.md has no recipe {n:?}")),
-                Some(text) if !text.contains(&link) => unlinked.push(format!(
-                    "docs/examples.md recipe {n:?} does not link {link} ({name})"
-                )),
+                None => unlinked.push(format!("no docs/recipes-*.md page has the recipe {n:?}")),
+                Some(text) if !text.contains(&link) => {
+                    unlinked.push(format!("the recipe {n:?} does not link {link} ({name})"))
+                }
                 Some(_) => {}
             }
         }

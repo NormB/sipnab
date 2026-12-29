@@ -832,7 +832,7 @@ mod tests {
         assert!(meta.is_err());
     }
 
-    // ── EMBEDDED-SECRETS-AFTER-DROP ───────────────────────────────────────
+    // ── Embedded secrets after the drop ───────────────────────────────────────
 
     /// Metadata read before the run confines itself answers for its path
     /// once the file can no longer be read there, as after a chroot or a

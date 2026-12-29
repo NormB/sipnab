@@ -161,17 +161,17 @@ them has a ceiling:
 | Data held for one TCP direction | `--max-tcp-buffer` | 65536 bytes, 1024 segments | Hands on what is in order. When a hole blocks the stream, gives the hole up and hands on the data behind it. sipnab holds the data without its packets. For each blocked direction it also keeps the last packet, with its whole frame. |
 | SDP offers, answers and transfers per dialog | none | 500 | Keeps the first 100 and the newest 400 on the timeline. |
 | Answered forks per dialog | none | 64 | Does not list later ones. |
-| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. When no packet used the dropped key and its offer is less than 3 minutes old, sipnab says so, because its call may still ring. A flood of offers can do that. |
+| SRTP keys learned from SDP | none | 16,384, and 4 hours without use | Drops the key longest without use. A key in use stays. When no packet used the dropped key and its offer is less than 3 minutes old, sipnab says so, because its call may still ring. |
 | SRTP keys in one SDP | none | 64 | Learns the first 64 usable keys. |
 | SRTP key tries | none | 16 for each packet, saved up to 2 million | A new stream tries every key at its first packet. Without saved tries, it goes on with the next keys at its next packet. |
 | Incomplete TLS record per direction | none | one record | Drops bytes that begin no record. |
 | Address pairs per TLS session that joined late | none | 64 | Forgets the pair longest without a record. |
-| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain, so about two dozen forged pairs can use up all of it. Each TLS data record gives 64 tries back. While forged records keep coming, a session that joined late can stay closed. |
-| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. When there is none and the listener has no shared secret, an address with more than 128 gives up the connection that was quiet longest, after 30 seconds to another address and after 5 minutes to itself. Otherwise refuses the new connection, so several hosts together can keep the listener full. |
+| Tries to find the place in a TLS session that joined late | none | 8 million for the run | Does not decrypt such a session. One address pair can spend half of the tries that remain. Each TLS data record gives 64 tries back. |
+| HEP connections over TCP or TLS | none | 256, of which 128 from one address may have delivered nothing | Closes a connection that is 30 seconds old and has delivered no accepted packet: the oldest from the address that holds the most of them. When there is none and the listener has no shared secret, an address with more than 128 gives up the connection that was quiet longest, after 30 seconds to another address and after 5 minutes to itself. Otherwise refuses the new connection. List your senders with `--hep-allow`. |
 | TLS sessions | none | 16,384 | Drops the sessions of keys that no handshake confirmed, then the session longest without a record. |
 | Sightings of an Asterisk manager interface | none | 256 | Goes on counting the ones it lists, and does not list later ones. |
 | TLS libraries found in use, for a uprobe | none | 64 | Probes root's own files first, then the ones that the most processes use, and says how many it left out. |
-| TLS writes the eBPF backend holds for their send | none | 4096 | Loses new messages and does not count them. The [uprobe page](uprobe-walkthrough.md#what-this-cannot-do) says when. |
+| TLS writes the eBPF backend holds for their send | none | 4096 | Takes no new message until a place is free. `sipnab_input_limit_drops_total` does not count these messages. The [uprobe page](uprobe-walkthrough.md#what-this-cannot-do) says when to use the other backend. |
 
 sipnab counts what it drops at the fixed limits in
 `sipnab_input_limit_drops_total{limit}` on `/metrics`. When such a drop leaves
@@ -199,18 +199,15 @@ Both dialog policies keep memory bounded.
   output.
   - One variable takes at most 96 KiB, its name included. In a JSON value, each
     string keeps at most 4096 bytes, then 512, then 64, until the value fits.
-  - All variables of one event together stay under 600 KiB. A captured value
-    can still keep a hook from starting where the stack limit (`ulimit -s`,
-    `LimitSTACK=`) is under about 2.5 MiB.
+  - All variables of one event together stay under 600 KiB. Keep the stack
+    limit (`ulimit -s`, `LimitSTACK=`) at 2.5 MiB or more.
   - A hook reads `/dev/null` as its standard input, so a `--chroot` directory
     needs that device.
 - **MCP calls.** A tool that reads files or asks a relay runs on its own
   thread, so REST, `/health` and `/metrics` answer meanwhile. Following frame
   pointers stops after 10 seconds, and the answer names each pointer not
-  reached. sipnab opens no further capture after that limit, but it does not
-  cut short the one it is opening. One `evaluate_expectations` call judges at
-  most 100 rules. It reads the calls and streams of one moment, so on a live
-  capture new packets wait until it ends, and so do answers that read them.
+  reached. sipnab opens no further capture after that limit. One `evaluate_expectations` call judges at
+  most 100 rules. It reads the calls and streams of one moment.
   A connection holds at most 16 resource subscriptions and the server 256. All
   subscribers of one resource share one read of its content a second.
 - **Logs and JSON.** JSON output escapes every value. Alert log values have
@@ -258,7 +255,7 @@ Both dialog policies keep memory bounded.
   Opus encoding, used only for vCon recordings in builds with the `opus`
   feature, uses libopus through the `opus` crate. The build compiles libopus
   from source rather than taking it from the system. sipnab checks the length
-  of what it passes to either, and does not fuzz the codec itself.
+  of what it passes to either.
 - A full disk while writing a pcap or WAV file produces an error. No test
   covers that path.
 

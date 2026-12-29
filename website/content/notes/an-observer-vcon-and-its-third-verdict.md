@@ -304,10 +304,10 @@ an error only when the request itself is wrong:
 
 ## Related guides
 
-- [What a vCon is, and what sipnab is to it](@/docs/vcon.md#what-a-vcon-is-and-what-sipnab-is-to-it)
+- [What a vCon is, and what sipnab is to it](@/docs/vcon-read.md#what-a-vcon-is-and-what-sipnab-is-to-it)
 - [Produce one](@/docs/vcon.md#produce-one)
-- [Read what a container says the capture missed](@/docs/vcon.md#read-what-a-container-says-the-capture-missed)
-- [Someone handed you a sipnab vCon: what may you conclude?](@/docs/vcon.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
-- [What sipnab refuses to put in a container](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
-- [One thing sipnab does supply, narrowly: `tel`](@/docs/vcon.md#one-thing-sipnab-does-supply-narrowly-tel)
-- [The spool contract, for a bridge that consumes it](@/docs/vcon.md#the-spool-contract-for-a-bridge-that-consumes-it)
+- [Read what a container says the capture missed](@/docs/vcon-read.md#read-what-a-container-says-the-capture-missed)
+- [Someone handed you a sipnab vCon: what may you conclude?](@/docs/vcon-read.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
+- [What sipnab refuses to put in a container](@/docs/vcon-read.md#what-sipnab-refuses-to-put-in-a-container)
+- [One thing sipnab does supply, narrowly: `tel`](@/docs/vcon-read.md#one-thing-sipnab-does-supply-narrowly-tel)
+- [The spool contract, for a bridge that consumes it](@/docs/vcon-deliver.md#the-spool-contract-for-a-bridge-that-consumes-it)

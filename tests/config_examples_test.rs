@@ -125,9 +125,21 @@ const FOREIGN_TOML: &[(&str, &str, &str)] = &[
          tests/fleet_inventory_test.rs parses with the command's own parser",
     ),
     (
+        "docs/fleet-center.md",
+        "host",
+        "a `sipnab fleet` center file, which \
+         tests/fleet_inventory_test.rs parses with the command's own parser",
+    ),
+    (
+        "docs/fleet-traffic.md",
+        "host",
+        "a `sipnab fleet` center file, which \
+         tests/fleet_inventory_test.rs parses with the command's own parser",
+    ),
+    (
         "docs/mtls.md",
         "host",
-        "a `sipnab fleet` center file, as on docs/fleet.md",
+        "a `sipnab fleet` center file, as on docs/fleet-center.md",
     ),
     (
         "docs/mcp-tools-security.md",

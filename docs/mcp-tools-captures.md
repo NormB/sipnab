@@ -50,7 +50,7 @@ sizes and the instant each one's first packet arrived.
   signed and encrypted forms under, and `*.vcon.json.gz`, the name `gzip`
   gives the gzip format. Each has `kind: "vcon"`.
   [`open_capture`](#open_capture) and `find_in_captures` read them as
-  [`-I` does](vcon.md#a-signed-encrypted-or-compressed-container).
+  [`-I` does](vcon-analyze.md#a-signed-encrypted-or-compressed-container).
   The `.<name>.partial` file the fetcher and the forwarder write before they
   move a container into place is not listed.
 

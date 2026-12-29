@@ -63,7 +63,7 @@ met: MIT and Apache-2.0 are both OSI-approved, and everything is in English.
 | `repo_interim` | Met | Work lands on `main` continuously between releases |
 | `version_unique` | Met | Every release carries a unique semver, single-sourced from [`Cargo.toml`](https://github.com/NormB/sipnab/blob/main/Cargo.toml) and held there by `docs_current_version_markers_match_cargo` |
 | `release_notes` | Met | [`CHANGELOG.md`](https://github.com/NormB/sipnab/blob/main/CHANGELOG.md), Keep a Changelog format |
-| `release_notes_vulns` | Met | The changelog calls out security-relevant fixes in the entry carrying them |
+| `release_notes_vulns` | N/A | No release so far fixed a vulnerability in sipnab's own code that was publicly known before the release. For a dependency, the changelog names the package and its new version |
 
 The three SUGGESTED items are also met: git is distributed, versioning is
 semantic, and every release is tagged.
@@ -77,7 +77,7 @@ semantic, and every release is tagged.
 | `vulnerability_report_process` | Met | [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) |
 | `vulnerability_report_private` | Met | Private advisories, linked from `ISSUE_TEMPLATE/config.yml` |
 | `report_responses` | Met | Issues #226-229 were each triaged and closed the same day they were opened |
-| `vulnerability_report_response` | Met | [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) defines the private channel; no external report received to date, and internally-found issues (e.g. #226) are fixed and disclosed in the changelog |
+| `vulnerability_report_response` | Met | [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) defines the private channel. Fixes are part of the latest release; reports are handled in private |
 
 The last two ask how quickly reports get answered. When this sheet was first
 drafted no issue had ever been filed, and the honest answer was to say so
@@ -116,7 +116,7 @@ to Met; the floor goes in when it does.
 
 | Criterion | Answer | Evidence |
 |---|---|---|
-| `know_secure_design` | Met | Privilege drop, chroot, and a threat model and security assessment in [`docs/threat-model.md`](https://github.com/NormB/sipnab/blob/main/docs/threat-model.md): assets, trust boundaries, threats with the code that mitigates each, and residual risks. It also answers OpenSSF Baseline SA-03.01. [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) holds the reporting scope, not the assessment |
+| `know_secure_design` | Met | Privilege drop, chroot, and a threat model and security assessment in [`docs/threat-model.md`](https://github.com/NormB/sipnab/blob/main/docs/threat-model.md): assets, trust boundaries, threats with the code that mitigates each, and what an operator has to do. It also answers OpenSSF Baseline SA-03.01. [`SECURITY.md`](https://github.com/NormB/sipnab/blob/main/SECURITY.md) holds the reporting scope, not the assessment |
 | `know_common_errors` | Met | The in-scope list names parser crashes, key-material leakage, privilege-drop escapes, authentication bypass and command injection |
 | `crypto_published` | Met | TLS through `rustls`, no bespoke protocol |
 | `crypto_floss` | Met | `rustls` and `aws-lc-rs` for sipnab's own data; `aes`, `cbc` and `rsa` to read captured traffic |

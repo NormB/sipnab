@@ -41,8 +41,8 @@ const FENCE_CHARS: [char; 2] = ['⟦', '⟧'];
 /// whoever sent the packet. Uncapped, a single header is as much room to write
 /// instructions as the sender cares to spend, and it arrives inside an agent's
 /// context window where the cost is paid by the operator. The body cap
-/// (`--mcp-max-body-bytes`) never reached these: it bounds an SDP body and a
-/// search snippet, and nothing bounded a header value.
+/// (`--mcp-max-body-bytes`) is not for these: it bounds an SDP body and a
+/// search snippet. This cap is the one for a header value.
 ///
 /// # Where the number comes from
 ///
@@ -397,9 +397,9 @@ fn fence_value_in_place(field: &mut serde_json::Value, block: Option<usize>) {
 ///
 /// * `v` — one serialized message object, rewritten in place.
 /// * `body_cap` — the operator's `--mcp-max-body-bytes` ceiling, applied to
-///   the SDP body. Nothing bounded it before: the flag reached search snippets
-///   and dialog bodies, and a message fetched by `get_message` carried its SDP
-///   whole however large the sender made it.
+///   the SDP body. The flag covers search snippets, dialog bodies and the
+///   message that `get_message` fetches, so one number holds for every
+///   answer, however large the sender made the body.
 pub fn fence_message_json(v: &mut serde_json::Value, body_cap: usize) {
     let Some(obj) = v.as_object_mut() else { return };
     for name in MESSAGE_FENCED_FIELDS {
@@ -1045,9 +1045,9 @@ mod injection_tests {
 
     /// An enormous SDP body is bounded by the operator's ceiling.
     ///
-    /// Nothing bounded it before: `--mcp-max-body-bytes` reached search
-    /// snippets, and a message fetched whole carried whatever the sender put
-    /// in it.
+    /// `--mcp-max-body-bytes` holds for a message fetched whole as it holds
+    /// for search snippets, so the size of an answer is the operator's choice
+    /// and not the sender's.
     #[test]
     fn an_enormous_sdp_body_is_bounded_by_the_operator_ceiling() -> Result<(), TestError> {
         let mut v = serde_json::json!({ "sdp": "a=x\n".repeat(50_000) });

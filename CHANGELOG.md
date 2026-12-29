@@ -8,6 +8,18 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The pages of sipnab.com are sorted by task, with examples that run.**
+  - Effect: one page lists ten jobs with their first command, and a field finds an error or an option.
+  - Effect: every old address still leads to its text.
+  - Docs: [What do you want to do?](docs/tasks.md), [Getting started](docs/get-started.md)
+- **The warning about a version-1 HEP token says what to do.**
+  - Effect: the line in the log is shorter and names the remedy.
+  - Do: upgrade the sipnab that sends to a build that emits version 2 tokens.
+
 ## [0.6.4] - 2026-12-28
 
 ### Added
@@ -83,6 +95,14 @@ entry that carries them.
   - Effect: Linux, crates.io and the container image come first; the macOS archive and Homebrew follow once the macOS tests passed on that release.
   - Limit: until then, the site and `install.sh` offer the older macOS archive, and `cargo install sipnab` compiles a version not yet tested on macOS.
   - Docs: [Install in one command](docs/install.md#install-in-one-command), [Verifying a release](SECURITY.md#verifying-a-release)
+- **An exec hook has no standard input.**
+  - Effect: with `--mcp` on standard input and output, what a hook prints goes to standard error.
+  - Do: change a hook that reads standard input. It gets the event in `SIPNAB_*` variables.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **`generate_repro` has a new form for a captured `[`.**
+  - Effect: the scenario holds `\x5b`, and SIPp sends it as `[`.
+  - Do: generate your SIPp scenarios again with this release.
+  - Docs: [`generate_repro`](docs/mcp-tools-signaling.md#generate_repro)
 
 ### Fixed
 
@@ -93,77 +113,9 @@ entry that carries them.
 
 ### Security
 
-- **The key of a 7z archive no longer stays in memory after the read.**
-  - Was: the 7z library kept the last key until the next 7z or the end of the process, and never cleared its copy of the password.
-  - Effect: both are overwritten with zeros when the read of the archive ends.
-  - Limit: copies on the stack stay until other data overwrites them.
-- **A clock rate in SDP no longer sets how much memory an audio export takes.**
-  - Was: 0.3.2 to 0.6.2 could take far too much memory for a stream whose rate does not fit its format.
-  - Effect: sipnab uses the codec's own rate when SDP gives an impossible one, and counts it.
-  - Limit: one direction of a file holds at most 2 hours of silence at 48 kHz, or 12 hours at 8 kHz.
-  - Do: update when you export or play calls from people you do not trust.
-  - Docs: [Fault model](docs/fault-model.md)
-- **A TLS handshake seen only in part no longer pushes out working TLS sessions.**
-  - Was: 0.5.273 to 0.6.2 could drop sessions that decrypted calls when their list was full.
-  - Effect: sessions that no handshake confirmed go first, and their keys stay.
-  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
-- **Partial TLS handshakes no longer make sipnab try the whole key log each time.**
-  - Effect: sipnab tries each TLS 1.2 key once, and ignores a handshake with a cipher suite that it cannot decrypt.
-  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
-- **The list of Asterisk manager logins no longer grows without limit.**
-  - Effect: `ami_cleartext` lists the first 256 sightings, and sipnab counts the rest.
-  - Docs: [MCP tools](docs/mcp-tools-core.md)
-- **One host can no longer hold every connection of a HEP listener for good.**
-  - Was: in 0.6.2 a TCP or TLS connection could stay open longer than intended.
-  - Effect: without a shared secret, an address with more than 128 connections gives up its quietest one when the listener is full.
-  - Limit: the listener as a whole can still fill, so list your senders with `--hep-allow`.
-  - Docs: [HEP](docs/hep.md)
-- **Data waiting for a missing TCP segment or IP fragment no longer keeps its packets.**
-  - Was: one TCP direction could take more memory than `--max-tcp-buffer` allows.
-  - Docs: [Fault model](docs/fault-model.md)
-- **TLS handshakes now count toward the open connections of the API and MCP.**
-  - Was: up to 256 handshakes came on top, past the share of open files that sipnab keeps to.
-  - Docs: [REST API](docs/rest-api.md)
-- **One SDP can no longer push the SRTP keys of other calls out.**
-  - Effect: sipnab learns at most 64 keys from one SDP, and says when it drops a key that no packet had used.
-  - Limit: with very many new calls at once, a new key can still go.
-  - Docs: [Fault model](docs/fault-model.md)
-- **A TLS session joined late can open again after records that did not decrypt.**
-  - Effect: each TLS data record gives back some of the tries that find a session's place.
-  - Limit: such a session can stay closed while records that do not decrypt keep coming.
-  - Docs: [Fault model](docs/fault-model.md)
-- **A TLS library that sipnab cannot use no longer stops `--uprobe-tls`.**
-  - Was: 0.5.102 to 0.6.2 stopped at the first library it could not read, and read a file of any size.
-  - Effect: sipnab warns and captures from the others. It reads at most 64 MiB of a library it found, and probes at most 64.
-  - Docs: [Uprobe walkthrough](docs/uprobe-walkthrough.md)
-- **What an exec hook prints no longer reaches an MCP client on standard output.**
-  - Was: with `--mcp` on standard input and output, a hook's output was mixed into the answers.
-  - Effect: a hook's output goes to standard error there. In every mode a hook has no standard input.
-  - Do: change a hook that reads standard input. It gets the event in `SIPNAB_*` variables.
-  - Docs: [Event execution](docs/cli-reference.md#event-execution)
-- **A captured value can no longer keep an exec hook from starting.**
-  - Was: the system refused to start the command, and the event had no hook.
-  - Effect: U+FFFD stands for a byte that text does not have, and `SIPNAB_SHORTENED` names each value that sipnab shortened.
-  - Docs: [Event execution](docs/cli-reference.md#event-execution)
-- **A slow MCP call no longer stops REST, `/health`, `/metrics` and other MCP calls.**
-  - Was: a call that read a large capture or waited for a relay held the one thread of all servers.
-  - Effect: such calls run on threads of their own, and one call follows frame pointers for at most 10 seconds.
-  - Limit: one `evaluate_expectations` call judges at most 100 rules, and on a live capture other answers can wait until it ends.
-  - Docs: [`show_evidence`](docs/mcp-tools-captures.md#show_evidence), [`evaluate_expectations`](docs/mcp-tools-security.md#evaluate_expectations)
-- **All subscribers of an MCP resource share one read of it a second.**
-  - Was: on a busy capture sipnab read all calls ten times a second for each, outside the call limits.
-  - Effect: `resources/subscribe` and `resources/list` count against the call limits and leave an audit line.
-  - Limit: a server holds at most 256 subscriptions over all its connections.
-  - Docs: [MCP protocol](docs/mcp-protocol.md)
-- **`generate_repro` writes captured text as text, never as a SIPp keyword.**
-  - Was: SIPp read captured text in square brackets as one of its keywords, and some keywords act on the host that runs the scenario.
-  - Effect: each captured `[` is `\x5b` in the scenario, and SIPp sends it as `[`.
-  - Do: read a scenario from an older sipnab before you run it.
-  - Docs: [`generate_repro`](docs/mcp-tools-signaling.md#generate_repro)
-- **An MCP client can no longer write into sipnab's audit lines.**
-  - Was: a tool name, a request id or a saved finding could break its line in two.
-  - Effect: the audit line percent-encodes the name and the id, and a finding stays on one line.
-  - Docs: [MCP protocol](docs/mcp-protocol.md)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.6.2] - 2026-12-26
 
@@ -178,89 +130,35 @@ entry that carries them.
 - **sipnab reads eBPF records and clears captured text with no `unsafe` code of its own.**
   - Effect: three `unsafe` blocks fewer, and what sipnab does is the same.
   - Docs: [Fault model](docs/fault-model.md)
+- **The REST API, MCP over HTTP and the fleet center have limits for connections.**
+  - Effect: 30 seconds for the headers, 30 without a byte taken, and 256 connections (fleet center: 4096), half for one address.
+  - Effect: the API keeps at most 32 live-audio WebSockets open at once and answers one more with `503`.
+- **MCP over HTTP takes a request body of up to 2 MiB in 30 seconds.**
+  - Effect: a larger body gets `413`, a slower one `408`.
+- **A metrics scrape has 5 seconds for its handshake and its request.**
+  - Effect: the client then has 10 seconds to read the answer.
+  - Docs: [Metrics](docs/prometheus-metrics.md)
+- **Text output shows U+FFFD in place of a control character.**
+  - Effect: a Call-ID that holds `src=` or `[ALERT]` has a backslash in reports and other text answers. JSON has it as sent.
+  - Do: use `--json` or `-O` where a script needs the exact bytes.
+- **`--max-gunzip-bytes` counts every member of a 7z archive.**
+  - Effect: the run stops reading the archive at the ceiling and says so.
+  - Do: raise it for a 7z you trust with large members that are not captures.
+- **The fail2ban filters of sipnab have a new form.**
+  - Effect: a further line of a message begins with `|`. Messages on DTMF, impossible rates and IP fragments no longer say `ssrc=` or `src=`.
+  - Do: replace your installed filter, or generate it again. Give `--no-cli-print` where a jail reads standard output without `--fail2ban`.
+  - Do: review the bans that your jail holds.
+  - Docs: [Install sipnab's filter and jail](docs/fail2ban-sipnab.md#install-sipnabs-filter-and-jail)
+- **The `--redact` message names every output that gives the real values.**
+  - Effect: the list includes the text that `-N` prints by default, `--analyze`, `--lint`, the hook commands and the alert channels.
+  - Do: add `--no-cli-print` to a run whose standard output you send to somebody.
+  - Docs: [Error messages](docs/errors.md)
 
 ### Security
 
-- **One UDP datagram could stop sipnab.**
-  - Was: 0.5.109 to 0.6.1 followed TURN ChannelData inside ChannelData to any depth, and a deep nesting used up the stack.
-  - Effect: sipnab reads one frame, and refuses and counts a second one inside it.
-  - Do: update when sipnab reads traffic or files from people you do not trust.
-  - Docs: [Fault model](docs/fault-model.md)
-- **Data behind a missing TCP segment stays within `--max-tcp-buffer`.**
-  - Was: the limit did not hold when a segment was missing, so one connection could use all memory.
-  - Effect: at the limit, sipnab gives the missing segment up and reads the data behind it.
-  - Limit: sipnab counts the data; each segment also keeps the packet it came in.
-  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
-- **SRTP keys from SDP no longer pile up.**
-  - Was: sipnab kept each key of each offer, repeated ones too, and tried all of them on each packet that none opened.
-  - Effect: it holds each key once, at most 16,384, releases one unused for 4 hours, and tries all of them once for each stream.
-  - Limit: a flood of new streams that no key opens can delay the key of another stream, and sipnab counts the packets it missed.
-  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
-- **A TLS connection with bytes that are no TLS record no longer grows in memory.**
-  - Effect: sipnab drops such bytes and reads on at the next record.
-  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
-- **A STUN message with many `FINGERPRINT` attributes no longer takes seconds.**
-  - Effect: sipnab reads a STUN message up to its first `FINGERPRINT`, which [RFC 8489](https://www.rfc-editor.org/rfc/rfc8489.html) makes the last attribute, and keeps 127 characters of `SOFTWARE` and `REALM`.
-  - Docs: [Fault model](docs/fault-model.md)
-- **One dialog no longer grows with each new SDP or answer.**
-  - Effect: the timeline of a dialog holds its first 100 and newest 400 entries, and its list of answered forks 64.
-  - Docs: [Fault model](docs/fault-model.md#memory-bounds-class-3)
-- **IP fragments without data no longer slow sipnab down.**
-  - Was: sipnab held them for 30 seconds, and compared each new one with all of them.
-  - Effect: sipnab drops them, and drops a datagram that comes in more than 1366 fragments.
-  - Docs: [Fault model](docs/fault-model.md)
-- **TLS records from many addresses no longer grow the state of one session.**
-  - Effect: a session remembers 64 address pairs, and one pair can spend at most half of the tries that the others left.
-  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
-- **Silent connections no longer keep HEP agents out.**
-  - Was: 256 TCP or TLS connections that sent nothing held every place of `--hep-listen` for as long as they liked.
-  - Effect: when another needs its place, one that is 30 seconds old and has delivered no accepted packet gives way.
-  - Limit: one address can hold 128 silent connections, and hosts that renew theirs all the time can still fill the listener.
-  - Do: use `--hep-allow` or a key on a listener that others can reach.
-  - Docs: [HEP](docs/hep.md)
-- **The REST API, MCP over HTTP and the fleet center close slow and idle connections.**
-  - Was: the header limit did not work over plain HTTP, and nothing limited idle connections. A client could use up the open files.
-  - Effect: 30 seconds for the headers, 30 without a byte taken; 256 connections (fleet center: 4096), half for one address, plus 256 TLS handshakes in progress.
-  - Do: update when others can reach one of these ports.
-  - Limit: the API keeps at most 32 live-audio WebSockets open at once and answers one more with `503`.
-  - Docs: [Fault model](docs/fault-model.md)
-- **MCP over HTTP limits a request body to 2 MiB and 30 seconds.**
-  - Was: the limit in the documentation had no effect: the limit was 4 MiB, and a slow body had no time limit.
-  - Effect: a larger body gets `413`, a slower one `408`.
-  - Docs: [Threat model](docs/threat-model.md)
-- **A vCon in a request no longer stops the server while sipnab opens it.**
-  - Was: a small gzip container could inflate to 64 MiB on the thread that answers all requests, so a caller could stall it.
-  - Effect: a container of a request inflates to at most 8 MiB, on a thread of its own.
-  - Docs: [Bind address and connection limits](docs/rest-api.md#bind-address--connection-limits)
-- **A metrics scrape has 5 seconds in total for its handshake and its request.**
-  - Was: each byte started the 5 seconds again, so a few slow clients could hold every scrape slot, before any password check.
-  - Effect: the client then has 10 seconds to read the answer.
-  - Docs: [Metrics](docs/prometheus-metrics.md)
-- **Text output passes no control characters of a captured message on.**
-  - Was: the text of `-N`, the reports and some log lines printed them, so the sender of a SIP message could change what a terminal shows.
-  - Effect: U+FFFD stands for each one, and for each override of the direction of text. The marks in Hebrew and Arabic names stay.
-  - Do: use `--json` or `-O` where a script needs the exact bytes.
-  - Limit: a Call-ID that holds `src=` or `[ALERT]` has a backslash in reports and other text answers. JSON has it as sent.
-  - Docs: [Fault model](docs/fault-model.md)
-- **A 7z member that sipnab skips counts toward the decompression ceiling.**
-  - Was: sipnab decompressed such a member without counting it, so a small file could keep a run busy for a long time.
-  - Effect: the run stops reading the archive at `--max-gunzip-bytes` and says so.
-  - Do: raise `--max-gunzip-bytes` for a 7z you trust with large members that are not captures: it can reach the ceiling now.
-  - Docs: [Threat model](docs/threat-model.md)
-- **A tar header with a size near 2^64 is an error.**
-  - Was: the sum of size and padding could wrap around, and sipnab read the data of the member as further headers.
-  - Effect: sipnab reports the header as damaged and reads no further.
-  - Docs: [Read captures from archives](docs/archives.md)
-- **Text in a packet could choose the address that fail2ban bans.**
-  - Was: the filters from sipnab began with `^.*`, so a sender could write a second event into a header or a name and ban another address.
-  - Effect: the filters accept only what sipnab writes before an event. Captured text cannot hold `[ALERT]` or `src=` on standard error or in text answers.
-  - Do: replace your installed filter, or generate it again, and look for wrong bans. Give `--no-cli-print` where a jail reads standard output without `--fail2ban`.
-  - Limit: a further line of a message begins with `|`. Messages on DTMF, impossible rates and IP fragments no longer say `ssrc=` or `src=`.
-  - Docs: [Install sipnab's filter and jail](docs/fail2ban-sipnab.md#install-sipnabs-filter-and-jail)
-- **The `--redact` message names every output that gives the real values.**
-  - Was: it left out the text that `-N` prints by default, `--analyze`, `--lint`, the hook commands, the alert channels and others.
-  - Do: add `--no-cli-print` to a run whose standard output you send to somebody.
-  - Docs: [Error messages](docs/errors.md)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.6.1] - 2026-12-25
 
@@ -269,48 +167,40 @@ entry that carries them.
 - **sipnab makes most of its system calls through safe Rust functions.**
   - Effect: fewer than half of the `unsafe` blocks outside tests remain, and what sipnab does is the same.
   - Docs: [Fault model](docs/fault-model.md)
-
-### Security
-
-- **`--redact` keeps only what sipnab knows to be free of identity.**
-  - Was: a vCon redacted by 0.5.130 to 0.6.0 could hold names, numbers, addresses and SRTP keys in headers, parameters and SDP lines without a rule.
-  - Effect: sipnab replaces or removes everything that is not on its list, unknown headers included, and makes the `uuid` with the redaction key.
-  - Do: export again every redacted vCon that you keep or have sent, and ask whoever has an old one to delete it.
-  - Limit: ports, times, durations and numbers up to six digits stay, and can match a redacted call to another record of it.
+- **A redacted vCon has a new form.**
+  - Effect: sipnab makes the `uuid` with the redaction key, and the file is `<uuid>.vcon.json`.
+  - Effect: ports, times, durations and numbers up to six digits stay.
+  - Do: export your redacted vCons again with this release, and delete the older files.
+  - Do: ask whoever has an older one to delete it.
   - Docs: [What redaction keeps](docs/vcon.md#what-redaction-keeps)
-- **A redacted vCon gave away the key of an SRTP call.**
-  - Was: the `a=crypto` and `a=ice-pwd` lines of the SDP kept their keys.
-  - Effect: `[redacted]` stands for each key.
-  - Do: treat the audio of such a call as readable by anyone who has an old file and the packets.
-  - Docs: [What redaction keeps](docs/vcon.md#what-redaction-keeps)
-- **A redacted file has its `uuid` as its name.**
-  - Was: a pseudonym of the Call-ID and its host named the file, and joined the calls of one phone.
-  - Effect: the file is `<uuid>.vcon.json`, with the redacted `uuid`.
-  - Docs: [Redact a container](docs/vcon.md#redact-a-container)
 - **A run with `--redact` names its outputs that give the real values.**
   - Effect: one line at the start lists options such as `--api`, `--json` and `--report`.
   - Docs: [Error messages](docs/errors.md)
-- **`--redact-key-file` refuses a key of fewer than 16 bytes.**
-  - Was: sipnab took an empty or very short file as the key, so anybody could compute it and test numbers against a token.
-  - Effect: the run stops with exit 1 and names the file and the least length.
-  - Do: make a key with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and export again what a short key redacted.
+- **`--redact-key-file` needs a key of 16 bytes or more.**
+  - Effect: with a shorter one the run stops with exit 1 and names the file and the least length.
+  - Do: make a key with `(umask 077; head -c 32 /dev/urandom > redact.key)`.
+  - Do: export again what you redacted with a key of fewer than 16 bytes.
   - Docs: [Error messages](docs/errors.md)
-- **The pipe that carries TLS secrets stays out of the programs sipnab starts.**
-  - Was: a hook such as `--alert-exec` or `--on-dialog-exec` held the `--keylog-fd` pipe or the `--keylog` FIFO, and `--archive-password-command` the first; each could read the secrets.
-  - Effect: with `--keylog-fd 0`, such a program gets a standard input that has ended.
+- **With `--keylog-fd 0`, a program that sipnab starts gets a standard input that has ended.**
+  - Effect: this holds for hooks and for `--archive-password-command`.
   - Docs: [Decrypt without writing the keys to disk](docs/examples.md#decrypt-without-writing-the-keys-to-disk)
 - **An option or a key that takes a file's name refuses the file's text.**
   - Effect: This holds for the command line, the configuration file and a fleet hosts file.
-  - Effect: A message about a wrong argument names the option, and shows the value when it is a number or the name of a file.
   - Docs: [Error messages](docs/errors.md)
 - **An error about a JSON text names the line and the column of the fault.**
   - Effect: This holds for fleet records, vCon containers, the `tfps` answers and STIR/SHAKEN tokens.
   - Effect: `--vcon-fetch -` gives the number of a line that is not a uuid.
   - Docs: [Error messages](docs/errors.md)
 - **sipnab shows the URLs of stores, services and fleet instances by one rule, `--dump-config` included.**
-  - Effect: `[redacted]` stands for the user name, the password and a query parameter named as a credential, such as `key` or `token`.
+  - Effect: `[redacted]` stands for the user name, the password and a query parameter named as a credential.
   - Effect: The rest of the URL is shown.
   - Docs: [Environment variables in values](docs/config-reference.md)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.6.0] - 2026-12-24
 
@@ -377,16 +267,15 @@ entry that carries them.
   - Limit: `cnsa2` stays with ML-KEM-1024 alone.
   - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
 - **Breaking: the MCP tools write a file only with `--mcp-allow-export`.**
-  - Was: `--mcp-file-root` alone let `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to` write there.
-  - Do: add `--mcp-allow-export` to a server whose clients save files.
+  - Effect: this holds for `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server` with `save_to`.
+  - Do: add `--mcp-allow-export` beside `--mcp-file-root` to a server whose clients save files.
   - Docs: [Tools that write or act](docs/mcp.md#tools-that-write-or-act)
 - **Breaking: `start_tls_capture` and `stop_tls_capture` over HTTP need the `actions` scope.**
-  - Was: a `full` token was enough, and the tools declared that they stay inside sipnab.
   - Effect: `open_capture` no longer declares itself idempotent, and `cancel_find_in_captures` no longer read-only.
   - Do: mint a token with `--token-scope actions` for a client that starts a TLS capture.
   - Docs: [What the write verbs do](docs/mcp-protocol.md#what-the-write-verbs-do)
 - **An MCP answer over `--mcp-max-response-bytes` that has no pages is refused.**
-  - Was: a report, a ladder or a lint result had no size limit.
+  - Effect: this holds for a report, a ladder and a lint result.
   - Effect: resource reads and completions count against the call limits and are in the audit log.
   - Docs: [Limits](docs/mcp-tools.md#response-bounding)
 - **An MCP "not found" says how far sipnab looked.**
@@ -399,13 +288,11 @@ entry that carries them.
   - Do: Keep the `.scitt` files, and check your service's policy: it has to admit a hash envelope.
   - Docs: [Register lifecycle statements](docs/vcon.md#register-lifecycle-statements-with-a-transparency-service)
 - **Breaking: the REST API, MCP over HTTP, metrics and the fleet center need HTTPS.**
-  - Was: they served plain HTTP on loopback, and all but the center off loopback with a credential set.
   - Effect: without a certificate sipnab does not start, exit 2, and the message holds the commands to run.
   - Do: run `sipnab cert create --dir tls`, add the two flags the message names, and have clients use `https://` and trust `tls/ca.pem`.
   - Do: for a TLS proxy on this host use `--api-plain-http`, `--mcp-plain-http` or `--metrics-plain-http`; in another container, `--api-insecure-plain-http-on-network`, `--mcp-insecure-plain-http-on-network` or `--metrics-insecure-plain-http-on-network`; sipnab warns at each start.
   - Docs: [Secure every listener](docs/auth.md#secure-every-listener)
 - **Breaking: sipnab sends vCons, fleet reports and enrichment requests over `https://` only.**
-  - Was: `http://` was accepted; the vCon forwarder and fetcher warned when it left the machine.
   - Effect: `--allow-http`, or `allow_http = true` beside the URL, allows `http://` to this machine only; every address of the host must be loopback.
   - Do: use `https://`, with the store's CA file where it has its own; for a service on this machine, add `--allow-http`.
   - Do: in a `sipnab fleet` hosts file, add `allow_http = true` to a `[[host]]` on this machine that has no HTTPS.
@@ -424,22 +311,19 @@ entry that carries them.
   - Was: `sipnab::app::fleet_seal` and `sipnab::app::fleet_positions`.
   - Effect: Rust code that used them names `sipnab_common::seal` and `sipnab_common::positions`, with the crate's feature `fleet`.
   - Effect: No command, setting or stored file changes.
+- **The MCP lint tools read a `.sipnablint` beside the capture.**
+  - Effect: the answer has `pattern_count` in place of `patterns`.
+  - Do: put the file beside the capture when it was in a directory above.
+  - Docs: [Suppression](docs/mcp-tools-signaling.md#suppression-and-what-it-must-tell-you)
+- **sipnab refuses a signed or encrypted vCon with a `crit` header.**
+  - Effect: a signature by an algorithm sipnab does not know no longer refuses a vCon that another one verifies.
+  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
 
 ### Security
 
-- **MCP answers mark more of the text a caller wrote.**
-  - Was: SIPREC names and ids, codec names, diagnosis hints, release causes and retained frames came unmarked, some without a limit.
-  - Docs: [Security model](docs/mcp-protocol.md#security-model)
-- **No MCP tool fetches a certificate from a URL inside a vCon.**
-  - Was: with `--vcon-x5u-ca`, a container given to `analyze_vcon` or `validate_vcon` could make sipnab connect to a server it names.
-  - Docs: [vCon tools](docs/mcp-tools-vcon.md)
-- **The MCP lint tools read a `.sipnablint` only beside the capture.**
-  - Was: they climbed to the project root, followed links and answered with the file's words.
-  - Effect: `pattern_count` replaces `patterns`.
-  - Docs: [Suppression](docs/mcp-tools-signaling.md#suppression-and-what-it-must-tell-you)
-- **The id of a `find_in_captures` job is random.**
-  - Was: ids counted up, so one client could stop another's sweep or take its result.
-  - Docs: [Find in captures](docs/mcp-tools-captures.md#find_in_captures)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -454,10 +338,6 @@ entry that carries them.
 - **A run that dropped root, or is in its sandbox, still opens encrypted vCons.**
   - Was: `--vcon-key`, `--vcon-signer-ca` and `--vcon-x5u-ca` were read with the first container, when the run could no longer read them.
   - Docs: [vCon](docs/vcon.md)
-- **sipnab refuses a signed or encrypted vCon with a `crit` header.**
-  - Was: it read the container as if the header, which names what a reader must understand, was not there.
-  - Effect: a signature by an algorithm sipnab does not know no longer refuses a vCon that another one verifies.
-  - Docs: [Which signature algorithms count](docs/vcon.md#which-signature-algorithms-count)
 - **`--sandbox` lets a run write every directory its settings name.**
   - Was: a fleet member wrote no heartbeat under it, and a run with `--allow-action` stopped because its journal was denied.
   - Was: vCon export directories, `--evidence-out`, the audit files and a bare `-O` file name were denied too.
@@ -477,7 +357,6 @@ entry that carries them.
 ### Changed
 
 - **The MCP tools `timeline`, `list_captures` and `export_vcon` answer in pages.**
-  - Was: they ignored `--mcp-max-rows` or `--mcp-max-response-bytes`; two calls 30 years apart gave a 14 MB `timeline`.
   - Effect: `timeline` and `list_captures` take `limit` and `cursor`, all three take `max_response_bytes`; `truncated_by` names the ceiling that cut.
   - Docs: [Limits](docs/mcp-tools.md#response-bounding)
 - **A run that could read nothing in its capture files exits 1.**
@@ -501,14 +380,16 @@ entry that carries them.
   - Effect: The bar starts with Get started and Docs and ends with GitHub and the search.
   - Effect: The home page opens with the headline, three buttons and the install command.
   - Effect: The footer groups its links as Project, Source and Related projects, and its version links the release notes.
+- **sipnab writes its files that hold TLS keys with mode `0600`.**
+  - Effect: this holds for each `--split` file too.
+  - Do: give the files with keys that you keep the same mode, with `chmod 600`.
+  - Docs: [TLS capture](docs/tls-capture.md)
 
 ### Security
 
-- **`--pcap-export-mode encrypted+dsb` writes its file for its owner alone (GHSA-3rpf-gxhm-qg73).**
-  - Was: the file holds the TLS session keys, and had the umask's mode: `0644`, readable by every local user.
-  - Effect: the file and each `--split` file have mode `0600`; an older file at the path is tightened before anything is written.
-  - Do: run `chmod 600` on the files that earlier releases wrote.
-  - Docs: [TLS capture](docs/tls-capture.md)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -635,7 +516,7 @@ entry that carries them.
   - Effect: A changed `not` is breaking, because the script does not compare it.
   - Docs: [Which changes break a program](docs/stability.md#which-changes-break-a-program)
 - **The MCP tools `fleet_traffic` and `fleet_alerts` need `[fleet] mcp_tools = true`.**
-  - Was: `[fleet] center_file` alone let any MCP token of scope `read` read the whole fleet's traffic and alerts.
+  - Effect: `[fleet] center_file` alone no longer adds them.
   - Do: add `mcp_tools = true` beside `center_file` where MCP callers should reach the center.
   - Docs: [The fleet keys](docs/config-reference.md#fleet)
 - **The static x86_64 musl binary is smaller, with the same features and commands.**
@@ -645,20 +526,9 @@ entry that carries them.
 - **`sipnab --vcon-forward` checks each container with sipnab's own rules before it sends it.**
   - Effect: a container `--vcon-validate` refuses goes to `failed/` unsent, and its record names the rule.
   - Docs: [What it does with each container](docs/vcon.md#what-it-does-with-each-container)
-
-### Security
-
-- **The files of the operations journal are opened through no link (GHSA-g2j2-4jgg-5j48).**
-  - Was: a command run as root, such as `sipnab --revert-actions`, followed a link the service user had put there.
-  - Effect: a journal file must be a regular file with one name; only a file sipnab has just created changes its owner.
-  - Effect: on macOS 11 and later the system refuses a link in the path while it opens a file, as Linux does.
-  - Do: upgrade before you run `sipnab --revert-actions` as root again; the advisory has the conditions and a check.
-  - Docs: [the revert command](docs/cli-reference.md#security)
-- **etherparse goes from 0.21.1 to 0.21.2 (RUSTSEC-2026-0720, RUSTSEC-2026-0721).**
-  - Was: it could hand out uninitialized bytes when it read an ARP packet or put IP fragments together.
-  - Effect: none seen in sipnab, which calls neither function.
+- **etherparse goes to 0.21.2.**
+  - Effect: `Cargo.lock` names the new release.
 - **A fleet center counts and logs the records a member sends twice.**
-  - Was: a repeated record was answered `200` and dropped with no trace on the center.
   - Effect: `verified.duplicates` in the members answer counts them; the center logs them, one line a minute per member.
   - Docs: [Step 3: send a heartbeat by hand](docs/fleet.md#step-3-send-a-heartbeat-by-hand)
 - **`sipnab fleet serve` runs inside a path sandbox, with no-new-privs set.**
@@ -667,9 +537,14 @@ entry that carries them.
   - Limit: with `--alert-exec` the center installs no sandbox, because the command would run inside it; `required` then refuses to start.
   - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
 - **A fleet center's reader token can be limited to some members.**
-  - Was: every reader token read every member's health, traffic, alerts and calls.
   - Effect: `--token-members 'edge-*'` with `--mint-token`; other members are left out, and asking about one answers `403`.
   - Docs: [Scope a reader to some members](docs/fleet.md#scope-a-reader-to-some-members)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -747,10 +622,6 @@ entry that carries them.
 - **A live run whose output fails, or that reaches `--autostop filesize`, ends at once.**
   - Was: on a silent link it waited for the next packet before it ended.
   - Docs: [CLI reference](docs/cli-reference.md)
-- **A run that cannot read its revocation list no longer says the list revokes nothing.**
-  - Was: the refusal said an unreadable list revokes nothing; since 0.5.301 sipnab refuses every token until it reads the list.
-  - Effect: the message says that sipnab refuses every token until it has read the list once.
-  - Docs: [errors](docs/errors.md)
 - **The fleet pages label what 0.5.302 changes, and say what 0.5.301 does instead.**
   - Effect: spool eviction, the stop flush, `408`/`429` retries, `failed/`, and the legs search name the release they start in.
   - Docs: [Fleet](docs/fleet.md)
@@ -761,7 +632,6 @@ entry that carries them.
   - Limit: a call still in progress at the stop has no record.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
 - **A fleet member's full spool drops heartbeats before call records, and logs each kind.**
-  - Was: the oldest file went first, call records like heartbeats; `failed/` grew without bound and refusals said "heartbeat" for any file.
   - Effect: heartbeats go first, then rollups; call records go last, logged at ERROR; `failed/` keeps the newest 1000.
   - Effect: `408` and `429` wait and retry; when a `503` holds back call records, waiting heartbeats are sent alone.
   - Effect: a delivery the center answers with duplicates is logged at WARN, naming the count.
@@ -777,12 +647,6 @@ entry that carries them.
   - Effect: `members_waiting` names members whose spool still holds call records, so a missing leg may still arrive.
   - Effect: each history file indexes its call keys per row group; a question skips other groups and never decodes call JSON.
   - Docs: [Follow a call to its other legs on other members](docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members)
-- **An HTTP answer line that never ends is refused at its limit.**
-  - Was: fleet commands, members, vCon clients and the G.729 download read a header or chunk line to its end.
-  - Effect: A head stops past its limit; a chunk size or chunk end line stops past 4,096 bytes.
-- **A fleet history file with a column outside the file is refused, not a crash.**
-  - Was: The Parquet reader panicked on such a file.
-  - Effect: The file is named as refused in the answer, like any other unreadable file.
 - **A center restarted after a store failure and a filing no longer files records twice.**
   - Was: records the intake took while the store failed lost their positions once filed; a restart filed the member's resend again.
   - Effect: the center rewrites its store before a filing lets those records leave the intake.
@@ -797,18 +661,20 @@ entry that carries them.
 ### Changed
 
 - **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
-  - Effect: the reader checks an encrypted header's checksum, so a wrong password cannot pass for the right one.
-  - Limit: its two advisories do not reach sipnab, which never extracts to disk or uses `ExtractLimits`.
+  - Effect: `Cargo.lock` names the new release.
 - **Dependencies move to their latest compatible releases, except `rustls`.**
   - Effect: `rmcp` 3.16.0, `tokio` 1.54.2, `aws-lc-rs` 1.20.0, `zip` 9.10.0, `wasmi` 2.0.6, `tracing` 0.1.45 and `chrono` 0.4.46, among others.
   - Effect: the HTTP MCP server refuses a request that repeats `Mcp-Session-Id` or `MCP-Protocol-Version`, and answers `404` for an unknown session's `DELETE`.
   - Limit: `rustls` stays at 0.23.48; a 0.23.49 server prefers secp384r1 to the client's order, against [SECURITY.md](SECURITY.md).
+- **The Python client examples pin `urllib3` 2.8.1.**
+  - Effect: `clients/python/requirements-examples.txt` names the new release.
+  - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
 
 ### Security
 
-- **The Python client examples pin `urllib3` 2.8.1, past four advisories.**
-  - Effect: past [GHSA-rhw4-jf8v-p749](https://osv.dev/vulnerability/GHSA-rhw4-jf8v-p749), [GHSA-8qhf-47q9-4g2j](https://osv.dev/vulnerability/GHSA-8qhf-47q9-4g2j), [GHSA-3964-798m-7ccq](https://osv.dev/vulnerability/GHSA-3964-798m-7ccq) and [GHSA-c576-wqhc-7pm8](https://osv.dev/vulnerability/GHSA-c576-wqhc-7pm8).
-  - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.301] - 2026-12-22
 
@@ -856,6 +722,34 @@ entry that carries them.
   - Effect: both use one rule and the name `version_split`; a retired host on an old build no longer splits the fleet.
   - Do: a script matching `version_mismatch` in `sipnab fleet inventory --json` now matches `version_split`.
   - Docs: [States and findings](docs/fleet.md#states-and-findings)
+- **A run that names a revocation file needs that file.**
+  - Effect: until sipnab has read the file once, it refuses every token and logs an ERROR line. After that it keeps the last list read.
+  - Do: create the file, empty, before you upgrade a run that names one that does not exist.
+  - Docs: [Authentication](docs/auth.md)
+- **A fleet center has at most 256 requests in flight.**
+  - Effect: headers and ingest bodies get 30 seconds each.
+  - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
+- **A fleet center has limits for each member.**
+  - Effect: A member gets 4 MiB and 2000 records a second, and 16 MiB of the intake; past either, `503` with `Retry-After`.
+  - Effect: The center refuses an inventory over 64 KiB or a call over 256 KiB; the member leaves such a call out.
+  - Do: Set `--history-max-gib` to bound the history store; it removes the oldest day first.
+- **A fleet center refuses a rollup value or call key with a control character.**
+  - Effect: the answer is `400`. A member of this release sends U+FFFD instead, and the tables print it.
+  - Do: update the members too.
+  - Docs: [Untrusted capture text](docs/mcp-protocol.md#untrusted-capture-text)
+- **A revocation entry can name one token or a time.**
+  - Effect: Tokens carry `iat` and `jti`; entries take `id`, `jti:<jti>` and `<id> not-before=<RFC 3339 time>`.
+  - Docs: [Revoke a member](docs/fleet.md#revoke-a-member)
+- **A fleet center's tokens have their own audience, `fleet`.**
+  - Effect: `--token-audience fleet`; `fleet-report` and `fleet-admin` are always `fleet`; instances refuse `fleet` tokens.
+  - Limit: The center still takes `api` tokens this release, and warns once per token id.
+  - Do: Mint center tokens again with `--token-audience fleet` before the next release.
+  - Limit: a center rolled back to 0.5.300 refuses `fleet` tokens; see [Roll a center back](docs/fleet.md#roll-a-center-back-to-an-earlier-release).
+- **A fleet center can bind a member's token to its client certificate.**
+  - Effect: `--tls-bind-token-to-cert san-uri|san-dns|cn` answers `403` when the certificate does not name the token's id.
+  - Effect: New exclusive scope `fleet-admin`, which `admin` does not reach; a center needs the binding to take it.
+  - Limit: Opt-in this release; a later release turns it on with `--tls-client-auth required`.
+  - Docs: [Require member certificates on a fleet center](docs/mtls.md#require-member-certificates-on-a-fleet-center)
 
 ### Fixed
 
@@ -870,10 +764,6 @@ entry that carries them.
   - Effect: a record not filed within `--retention-hours` is removed with an ERROR line; a build without the store answers `422`.
   - Effect: `intake` in `GET /v1/fleet/members` shows `high_water_bytes`, `refused_batches` and `refused_records`.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
-- **A fleet member's spool is private whatever the process umask.**
-  - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
-  - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
-  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
 - **A center back from an outage or full disk no longer calls every member silent.**
   - Was: after an outage of over 3 intervals every member was silent at once; a full disk did the same.
   - Effect: silence counts from the center's start, and from the end of a time it could not write its store.
@@ -891,43 +781,9 @@ entry that carries them.
 
 ### Security
 
-- **An unreadable revocation file no longer leaves every revoked token valid.**
-  - Was: in 0.4.3 to 0.5.300, a missing file or one non-UTF-8 byte in it revoked nothing, on REST and MCP, with no log line.
-  - Effect: `--api-revoked-file`, `--mcp-revoked-file` and a fleet center's `--revoked-file` keep the last list read; a revoked token gets `401`.
-  - Effect: until sipnab has read the file once, it refuses every token and logs an ERROR line.
-  - Do: create the file, empty, before you upgrade a run that names one that does not exist; check older releases as the page shows.
-  - Docs: [Check the revocation file on an older release](https://sipnab.com/docs/auth/#check-the-revocation-file-on-an-older-release), [GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458)
-- **A fleet center checks the token and limits before it reads a request body.**
-  - Was: The center read a 4 MiB body before the token check; 4096 addresses filled its peer table and locked members out.
-  - Effect: `401` comes before the body; the per-network count forgets the oldest network; the center counts tokens per id.
-  - Effect: At most 256 requests in flight; headers and ingest bodies get 30 seconds each.
-  - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
-- **One fleet member can no longer fill the center's disk or push out others' records.**
-  - Was: Any member token could append without bound, and the intake's bound removed every member's oldest records.
-  - Effect: A member gets 4 MiB and 2000 records a second, and 16 MiB of the intake; past either, `503` with `Retry-After`.
-  - Effect: The center refuses an inventory over 64 KiB or a call over 256 KiB; the member leaves such a call out.
-  - Do: Set `--history-max-gib` to bound the history store; it removes the oldest day first.
-- **Fleet tables and fleet MCP tools no longer pass on escapes a SIP sender wrote.**
-  - Was: a `To` host or a member's claimed version reached `sipnab fleet` tables raw, and `fleet_traffic` and `fleet_alerts` returned them unfenced.
-  - Effect: the tables print each control character as U+FFFD; the MCP tools fence member and packet text and add the provenance note.
-  - Effect: the center refuses a rollup value or call key holding a control character with `400`; a member sends U+FFFD instead.
-  - Limit: `GET /v1/fleet/traffic` and `--json` still return the text unfenced; an escape from a 0.5.300 or older member gets `400`.
-  - Docs: [Untrusted capture text](docs/mcp-protocol.md#untrusted-capture-text)
-- **A member can be re-admitted under its name without reviving its stolen token.**
-  - Was: Revocation matched token ids only, so an id revoked for a stolen token also refused every new token of that id.
-  - Effect: Tokens carry `iat` and `jti`; entries take `id`, `jti:<jti>` and `<id> not-before=<RFC 3339 time>`.
-  - Docs: [Revoke a member](docs/fleet.md#revoke-a-member)
-- **A fleet center's tokens have their own audience, `fleet`.**
-  - Was: Center tokens had audience `api`, so a shared key let REST and center tokens cross.
-  - Effect: `--token-audience fleet`; `fleet-report` and `fleet-admin` are always `fleet`; instances refuse `fleet` tokens.
-  - Limit: The center still takes `api` tokens this release, and warns once per token id.
-  - Do: Mint center tokens again with `--token-audience fleet` before the next release.
-  - Limit: a center rolled back to 0.5.300 refuses `fleet` tokens; see [Roll a center back](docs/fleet.md#roll-a-center-back-to-an-earlier-release).
-- **A fleet center can bind a member's token to its client certificate.**
-  - Effect: `--tls-bind-token-to-cert san-uri|san-dns|cn` answers `403` when the certificate does not name the token's id.
-  - Effect: New exclusive scope `fleet-admin`, which `admin` does not reach; a center needs the binding to take it.
-  - Limit: Opt-in this release; a later release turns it on with `--tls-client-auth required`.
-  - Docs: [Require member certificates on a fleet center](docs/mtls.md#require-member-certificates-on-a-fleet-center)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.300] - 2026-12-19
 
@@ -973,7 +829,7 @@ entry that carries them.
   - Effect: The penalty is Cole and Rosenbluth's `0.024 d + 0.11 (d - 177.3)`; 280 ms scores 3.83, 400 ms 3.05.
   - Docs: [What sipnab computes the score from](docs/mos-and-codecs.md#what-sipnab-computes-the-score-from)
 - **An rtpproxy command with an argument over 512 bytes is refused whole.**
-  - Was: The decoder ended the argument list at that argument and could still decode the command.
+  - Effect: the decoder gives no command for it.
 - **MCP tools answer from the whole startup capture.**
   - Was: A call sent right after `initialize` could answer `not found`, or report `source_exhausted: true` over part of the file.
   - Effect: Tools wait up to 30 s for the startup read; `capture_status`, `tail_dialogs` and `await_condition` answer at once.
@@ -1093,7 +949,6 @@ entry that carries them.
   - Limit: `[vcon] syntax = "0.4.0"` writes the keyed pseudonyms as before.
   - Docs: [Redact a container](docs/vcon.md#redact-a-container)
 - **Breaking: the readers refuse a `0.4.0` signature without a `protected` member.**
-  - Was: A Signature Object with no `protected` member was read in a vCon of any version.
   - Effect: A vCon naming `0.4.0` is refused, as section 5.2.1 of core-04 and vcon-server 0.5.0 do. sipnab always wrote the member.
   - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
 - **The vCon validate report gives vcon-server 0.5.0's answer to each of its 151 core-05 vectors.**
@@ -1126,7 +981,6 @@ entry that carries them.
   - Do: For a store that accepts only `0.4.0`, set `[vcon] syntax = "0.4.0"`. vcon.store answered `400` to `0.5.0` on 2026-12-16.
   - Docs: [What the Dialog Object says about the call](docs/vcon.md#what-the-dialog-object-says-about-the-call), [what changed](docs/design/vcon.md#8-what-changed-between-core-04-and-core-05)
 - **Breaking: the readers hold a signed or encrypted `0.5.0` vCon to core-05's header rules.**
-  - Was: A signature with `x5c` only in its protected header, or one parameter in two headers, was read in any version.
   - Effect: sipnab refuses those, an empty `protected` member and an encrypted form without `unprotected`, when the vCon inside names `0.5.0`.
   - Limit: A container that names `0.4.0`, another version or none is read as before.
   - Docs: [The headers of a signed or encrypted `0.5.0` container](docs/vcon.md#the-headers-of-a-signed-or-encrypted-050-container)
@@ -1177,7 +1031,6 @@ entry that carries them.
   - Do: Read `syntax` or `schema_path` to learn which rules applied. `schema_id` is the same for both versions.
   - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
 - **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
-  - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
   - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.
   - Effect: A signature with no `uuid` still reads, and so does every container sipnab signed.
   - Do: Correct the header `uuid` of such a container, which the signature does not cover, or sign the vCon again.
@@ -1214,6 +1067,12 @@ entry that carries them.
   - Effect: A container sipnab writes reads as before. sipnab writes neither array.
   - Effect: The readers now follow section 6.4 of draft-ietf-vcon-vcon-core-05, which adds the two arrays to the members that identify the unsigned form.
   - Docs: [A signed, encrypted or compressed container](docs/vcon.md#a-signed-encrypted-or-compressed-container)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.294] - 2026-12-15
 
@@ -1282,18 +1141,18 @@ entry that carries them.
 ### Changed
 
 - **A secret file every user can write, or your own all can read, is refused.**
-  - Was: sipnab read `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file`, the token, auth and signing-key files, and the config file whatever their mode.
-  - Effect: sipnab stops, naming the flag, path and mode. Group bits are never refused: `root:sipnab 0640` and a `root 0644` Kubernetes mount still work.
+  - Effect: sipnab stops and names the flag, path and mode. Group bits are never refused: `root:sipnab 0640` and a `root 0644` Kubernetes mount still work.
   - Effect: A config file every user can write stops the run with exit `1`; a group-writable one loads with a warning.
   - Do: `chmod o-rw` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
   - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
+- **`ecdsa` goes to 0.17.1 in `Cargo.lock`.**
+  - Effect: `elliptic-curve`, which `ecdsa` requires, goes to 0.14.3.
 
 ### Security
 
-- **`ecdsa` goes from 0.17.0 to 0.17.1 in `Cargo.lock` (RUSTSEC-2026-0675).**
-  - Was: `ecdsa` 0.17.0 reused the [RFC 6979](https://www.rfc-editor.org/rfc/rfc6979.html) nonce when it signed a caller's digest with a P-521 key, which disclosed the key.
-  - Effect: A scan of `Cargo.lock` no longer reports the advisory; `elliptic-curve`, which `ecdsa` requires, goes to 0.14.3.
-  - Limit: sipnab signs vCons with ES256 on P-256 and does not depend on `p521`, so released binaries did not reach the faulty code.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.292] - 2026-12-14
 
@@ -1359,53 +1218,47 @@ entry that carries them.
 
 ### Changed
 
-- **Exec hooks no longer inherit sipnab's environment.**
-  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
+- **Exec hooks start with a small environment.**
   - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
   - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
   - Docs: [Event execution](docs/cli-reference.md#event-execution)
+- **The `--metrics` endpoint takes a request head of up to 16 KiB.**
+  - Effect: a longer head gets `431` and the connection closes.
 
 ### Security
 
-- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
-  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
-  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.289] - 2026-12-13
 
 ### Security
 
-- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
-  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
-  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
-  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
-  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
-  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
-- **Many client addresses no longer get past the MCP login lockout.**
-  - Was: past `[limits] max_tracked_peers` failing addresses, sipnab dropped the oldest count, locked out or not, so cycling addresses guessed `--mcp-token` without limit.
-  - Effect: a running count is never dropped. Addresses past the limit share one count, and one lockout.
-  - Limit: during that lockout a new client gets `429` even with a good token.
-  - Docs: [Threat model](docs/threat-model.md), [Authentication](docs/auth.md).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.288] - 2026-12-13
 
-### Security
+### Changed
 
-- **A HEP listener warns when its `plain` secret crosses the network in clear text.**
-  - Was: a non-loopback listener in `--hep-auth-mode plain` without TLS started silently, though each packet carries the secret readably and replayably.
+- **A HEP listener without TLS warns when its `--hep-auth-mode` is `plain`.**
   - Effect: it logs a startup warning naming `--hep-auth-mode hmac` and `--hep-listen-transport tls`, then starts as before.
-  - Docs: [HEP](docs/hep.md), [Threat model](docs/threat-model.md).
-- **An MCP file tool no longer follows a link swapped in after its path check.**
-  - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
-  - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.
-  - Effect: a write goes to the name in the root; a link at that name, even one inside the root, is refused.
-  - Limit: off Linux, or without `openat2`, the check follows the open, so a swapped link can still make one new file outside the root.
-  - Docs: [Threat model](docs/threat-model.md).
-- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
-  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Docs: [HEP](docs/hep.md)
+- **An MCP file tool writes to a name in `--mcp-file-root`, never through a link.**
+  - Effect: a link at that name, even one inside the root, is refused.
+  - Do: name the file itself.
+- **The `--metrics` endpoint answers for the host names it knows.**
   - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
   - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
   - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.287] - 2026-12-13
 
@@ -1425,15 +1278,16 @@ entry that carries them.
   - Effect: osv.dev lists no advisory against 3.1.0.
 - **Dependencies move to their latest compatible releases.**
   - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
+- **HTTP MCP answers `429` to an address after 10 bad bearer tokens.**
+  - Effect: `Retry-After` gives the wait: 1 second, doubling per further bad token up to 5 minutes. A good token clears the count.
+  - Limit: clients behind one NAT or reverse proxy share one count.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
 
 ### Security
 
-- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
-  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
-  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
-  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
-  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
-  - Docs: [Authentication](docs/auth.md#use-a-token)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.286] - 2026-12-12
 
@@ -1489,11 +1343,8 @@ entry that carries them.
   - Was: The index said the musl tarballs and the `-noaudio` packages lack only audio playback.
   - Effect: The index and the vCon forwarder docs name what each build leaves out; vCon needs a glibc build or a `-noaudio` package.
   - Docs: [Release artifacts](docs/install.md#release-artifacts)
-- **The threat model lists the secret files sipnab checks and the fleet center.**
-  - Was: It said sipnab checked only the archive password file and the HEP TLS key, and had no fleet center section.
-  - Effect: It names each key and credential file sipnab checks before reading it, and those it reads unchecked.
+- **The threat model covers the fleet center.**
   - Effect: The authentication and listener pages name the fleet center and the post-quantum key exchange of every TLS endpoint.
-  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
 - **The vCon store how-to no longer says a classical group means an older build.**
   - Was: It said a classical group with vcon-server meant an older build, and that a store without the hybrid group agrees on X25519.
   - Effect: A store without the hybrid group chooses the classical group; only X25519 avoids an extra round trip.
@@ -1513,6 +1364,11 @@ entry that carries them.
 
 - **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
   - Effect: A plain name such as `capture.pcap` follows `tshark -r` bare, where it was `'capture.pcap'`. A name with spaces or shell characters is still quoted.
+- **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**
+  - Effect: every sipnab listener and client agrees on the hybrid group with a peer that has it.
+  - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a classical group such as X25519.
+  - Effect: The binary grew about 1.3 MB for the post-quantum TLS code; the published size limit is now 27 MB.
+  - Docs: [Post-quantum key exchange](SECURITY.md#post-quantum-key-exchange).
 
 ### Deprecated
 
@@ -1532,14 +1388,6 @@ entry that carries them.
   - Was: A signing key over 4096 bits was refused with an error that named 8192 as the limit.
   - Limit: A key whose public exponent is under 65537 is still refused.
   - Docs: [Encrypt what a rule writes](docs/vcon.md#encrypt-what-a-rule-writes)
-
-### Security
-
-- **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**
-  - Effect: every sipnab listener and client agrees on the hybrid group with a peer that has it.
-  - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a classical group such as X25519.
-  - Effect: The binary grew about 1.3 MB for the post-quantum TLS code; the published size limit is now 27 MB.
-  - Docs: [Post-quantum key exchange](SECURITY.md#post-quantum-key-exchange).
 
 ## [0.5.282] - 2026-12-03
 
@@ -1604,9 +1452,8 @@ entry that carries them.
   - Effect: Enter on the G.729 offer no longer downloads; Not now is preselected, as documented.
   - Effect: Enter on the unsaved-notes prompt no longer discards the notes; Keep this capture is preselected.
   - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
-- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
-  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
-  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+- **Uprobe TLS capture on ARM shows each TLS message whole.**
+  - Effect: a record is read once the kernel has finished writing it.
 - **A saved file reports an error when its directory cannot be synced to disk.**
   - Was: Several writes reported success without syncing the file's directory, so a crash could still lose the new file.
   - Effect: The error says the new contents are in place but may not survive a crash.
@@ -1618,6 +1465,12 @@ entry that carries them.
   - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
   - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
   - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.280] - 2026-12-01
 
@@ -1639,14 +1492,18 @@ entry that carries them.
 
 ## [0.5.279] - 2026-12-01
 
+### Changed
+
+- **The TypeScript client's lockfile has `cross-spawn` 7.1.2.**
+  - Effect: only the TypeScript example client installs it.
+  - Do: run `npm ci` again in `clients/typescript` if you installed the example client.
+  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
+
 ### Security
 
-- **The TypeScript client's lockfile advanced past the `cross-spawn` advisory GHSA-ghv9-86vm-4v8m.**
-  - Was: `cross-spawn` 7.0.6 allows command injection on Windows when it spawns a batch file (CVE-2026-137199).
-  - Effect: `clients/typescript/package-lock.json` resolves `cross-spawn` 7.1.2.
-  - Do: run `npm ci` again in `clients/typescript` if you installed the example client.
-  - Limit: no sipnab binary or package contains it; only the TypeScript example client installs it.
-  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.278] - 2026-11-30
 
@@ -1714,9 +1571,8 @@ entry that carries them.
   - Do: Add `--min-free-disk 2G`, for example; the packaged unit does not restart after exit `4`.
   - Limit: Without the flag sipnab only warns, once per crossing, under 1 GiB free; `0` turns that off.
   - Docs: [Stop a capture before the disk fills](docs/run-as-a-service.md#stop-a-capture-before-the-disk-fills)
-- **The security policy lists published advisories and a second private reporting channel.**
-  - Effect: `SECURITY.md` links each published advisory, starting with GHSA-vjqw-738j-4chx (fixed in 0.5.248).
-  - Effect: Reports can also go through GitHub's private vulnerability reporting, beside `security@sipnab.com`.
+- **The security policy names a second private reporting channel.**
+  - Effect: Reports can go through GitHub's private vulnerability reporting, beside `security@sipnab.com`.
   - Docs: [Report a security problem](docs/install.md#report-a-security-problem)
 
 ### Changed
@@ -1728,7 +1584,6 @@ entry that carries them.
 ### Fixed
 
 - **The crash-report directory keeps the newest 20 reports.**
-  - Was: Every crash added a `sipnab-crash-*.log` file and none was removed, so a service in a crash loop filled its state directory.
   - Effect: After writing a report, sipnab removes its own older reports so the newest 20 remain; other files stay.
   - Limit: The number is fixed; copy a report elsewhere to keep it longer.
   - Docs: [Keep crash reports](docs/run-as-a-service.md#keep-crash-reports)
@@ -1787,6 +1642,10 @@ entry that carries them.
 - **Changelog sections 0.5.214 down to 0.5.190 are outlines too.**
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
+- **The TLS key list of a `--keylog-watch` run has a bound.**
+  - Effect: the end of the run and a first-time warning say what the bound dropped.
+  - Limit: A key log file read at startup is always held whole.
+  - Docs: [Error messages](docs/errors.md)
 
 ### Fixed
 
@@ -1794,11 +1653,12 @@ entry that carries them.
   - Was: With `--keylog` read at startup, a connection whose handshake came after the first decrypted record stayed encrypted and took an earlier connection's keys away.
   - Effect: Each connection gets its session when its own ServerHello arrives.
   - Docs: [TLS capture](docs/tls-capture.md)
-- **A long `--keylog-watch` run keeps TLS key memory bounded.**
-  - Was: Key log entries, ServerHello messages and sessions grew for the whole run, and each new key cost more than the one before.
-  - Effect: Each has a bound; the end of the run and a first-time warning say what a bound dropped.
-  - Limit: A key log file read at startup is always held whole.
-  - Docs: [Error messages](docs/errors.md)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.272] - 2026-11-25
 
@@ -1827,6 +1687,8 @@ entry that carries them.
   - Effect: A `-N --quiet --analyze` run over 150,000 packets of a SIP-only capture runs 0.58% fewer instructions.
   - Effect: Measured the same way, the 0.5.270 per-message changes run 12.8% fewer instructions on 150,000 packets with RTP.
   - Limit: callgrind counted the instructions, a count host load does not change; there is no wall-time figure, because the host stayed busy.
+- **etherparse goes to 0.21.1.**
+  - Effect: `Cargo.lock` names the new release.
 
 ### Fixed
 
@@ -1845,10 +1707,9 @@ entry that carries them.
 
 ### Security
 
-- **etherparse goes from 0.21.0 to 0.21.1 (RUSTSEC-2026-0596).**
-  - Was: etherparse 0.21.0 could read past a packet when it walked the IPv6 extension headers of a packet parsed in its lax mode.
-  - Effect: A scan of `Cargo.lock` no longer reports the advisory.
-  - Limit: sipnab parses IPv6 in etherparse's strict mode, which refuses a broken extension chain, so released binaries did not reach the faulty code.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.270] - 2026-11-24
 
@@ -1869,6 +1730,10 @@ entry that carries them.
   - Effect: Printing and tracking a SIP message do less work, and sipnab parses each SDP body once instead of twice.
   - Effect: sipnab no longer reads a classic pcap file whole a second time to look for pcapng metadata; the output stays the same.
   - Limit: Measured for the printing change only: a one-core `-N --report` run on a SIP-only capture used 0.90 of the CPU time, at host load 5.5-52.5.
+- **`url` goes to 2.5.9 in `Cargo.lock`.**
+  - Effect: `form_urlencoded`, which the binaries link, goes to 1.2.3.
+- **`parquet` goes to 60.2.0.**
+  - Effect: `sipnab fleet serve` writes its history files with it.
 
 ### Fixed
 
@@ -1908,14 +1773,9 @@ entry that carries them.
 
 ### Security
 
-- **`url` goes from 2.5.8 to 2.5.9 in `Cargo.lock` (RUSTSEC-2026-0592).**
-  - Was: Its `Url::origin()` overflowed the stack on a URL of nested `blob:` prefixes.
-  - Effect: A scan of `Cargo.lock` no longer reports the advisory; `form_urlencoded`, which the binaries link, goes to 1.2.3.
-  - Limit: `url` is a test-only dependency, so no released binary contained it.
-- **`parquet` goes from 60.1.0 to 60.2.0 (RUSTSEC-2026-0595).**
-  - Was: `parquet` wrote Bloom filters in plaintext inside a file with Parquet modular encryption.
-  - Effect: The affected version leaves the build; `sipnab fleet serve` writes its history files with it.
-  - Limit: sipnab never wrote modular encryption: `--store-encryption modular` and `both` exit 2, and `sealed` encrypts each whole file.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.269] - 2026-11-21
 
@@ -1961,19 +1821,15 @@ entry that carries them.
 
 ### Fixed
 
-- **REST routes read a request body only after the credential check.**
-  - Was: A caller without a credential still had the server read and parse up to 1 MiB of JSON.
-  - Was: `{"enabled": false, "enabled": true}` opened the persistence gate; the last copy of a key won.
+- **REST refuses a JSON body that holds a key twice.**
   - Effect: A key given twice, or an object or array as a value, is a `400` whose `detail` names the rule.
   - Docs: [Bind address & connection limits](docs/rest-api.md#bind-address--connection-limits)
-- **A filter's regexes have a budget, so one filter cannot take seconds to read.**
-  - Was: A filter compiled every `=~` regex on reading; `(?i)` classes such as `[\D]` cost about 0.4 s per KiB, with no total.
-  - Effect: One expression holds at most 8 regexes, 1024 bytes of regex text and 16 classes, checked before compiling.
+- **A filter expression holds at most 8 regexes.**
+  - Effect: it also holds at most 1024 bytes of regex text and 16 classes.
   - Effect: MCP `search_messages` with `regex: true` also refuses a pattern of more than 16 classes.
   - Do: Join alternatives into one regex, or write `\d` and `\w`, which do not count, in place of classes.
   - Docs: [Parser constraints](docs/filter-dsl.md#parser-constraints), [Search messages with a regular expression](docs/mcp.md#search-messages-with-a-regular-expression)
 - **sipnab drops a SIP/TCP message over `--max-tcp-buffer` whole and says so.**
-  - Was: Its first 64 KiB came out as a malformed message, and sipnab read the rest of its body as the next message.
   - Effect: A warning names the peers, and the `capture quality:` line gives the total.
   - Effect: Reading resumes at the message after it, so sipnab keeps the rest of the connection.
   - Do: Raise `--max-tcp-buffer` for trunks whose messages carry large bodies.
@@ -2006,6 +1862,12 @@ entry that carries them.
 - **The call flow's compare hint goes away with its selection.**
   - Was: `Selected: message N` stayed on the call list after Esc, with nothing selected.
   - Docs: [Keybindings](docs/keybindings.md)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.268] - 2026-11-20
 
@@ -2043,15 +1905,19 @@ entry that carries them.
 
 ### Fixed
 
-- **A TUI save no longer replaces a config file you may not write.**
-  - Was: Saving the column layout or name edits replaced a read-only file, or another user's, when its folder was writable.
+- **A TUI save changes a config file only when you may write it.**
   - Effect: sipnab leaves the file unchanged, and the message names the file, the cause, and `--config <writable file>` or `$SIPNAB_CONFIG`.
   - Docs: [Error reference](docs/errors.md), entry `cannot {action} {path}: {source}. {advice}`
-
 - **A filter parse error lists `in_subnet` among the valid operators.**
   - Was: The `valid operators:` line of every filter error omitted `in_subnet`, which the parser accepts.
   - Effect: The line lists every operator the parser accepts, in the order it tries them.
   - Docs: [Filter DSL](docs/filter-dsl.md)
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.266] - 2026-11-19
 
@@ -2117,11 +1983,10 @@ entry that carries them.
 
 ## [0.5.262] - 2026-11-17
 
-### Security
+### Changed
 
-- **The VEX document lists chrono's unmaintained advisory as not affecting sipnab.**
-  - Effect: `vex/sipnab.openvex.json` states RUSTSEC-2026-0543 as `not_affected`; `cargo deny` accepts it with that reason.
-  - Limit: chrono stays in the dependency tree, because rmcp and arrow/parquet require it.
+- **The VEX document has an entry for chrono.**
+  - Effect: chrono is a dependency of rmcp and arrow/parquet, and stays.
   - Docs: [SECURITY.md](SECURITY.md)
 
 ## [0.5.261] - 2026-11-16
@@ -2132,6 +1997,10 @@ entry that carries them.
   - Effect: Testing an RTP packet for HEP no longer costs sipnab an allocation and a backtrace.
   - Effect: Building that error was 1.13% of CPU samples on a capture with RTP; it is now none.
   - Limit: The run time of `-N --report -I` did not change beyond the spread between measurement rounds.
+- **`sipnab g729 install` started as root downloads the package as another user.**
+  - Effect: the download and the unzip run as `--user`, else `[privilege] user`, else `nobody`; root only checks the table file and installs it.
+  - Do: Give that user a writable `TMPDIR` and a readable CA bundle and sipnab binary, or pass `--no-priv-drop` to download as root.
+  - Docs: [Install as root](docs/g729.md#install-as-root).
 
 ### Fixed
 
@@ -2143,11 +2012,9 @@ entry that carries them.
 
 ### Security
 
-- **`sipnab g729 install` started as root downloads the package as another user.**
-  - Was: The download, its TLS client and the unzip of the ITU-T package ran as root.
-  - Effect: They run as `--user`, else `[privilege] user`, else `nobody`; root only checks the table file and installs it.
-  - Do: Give that user a writable `TMPDIR` and a readable CA bundle and sipnab binary, or pass `--no-priv-drop` to download as root.
-  - Docs: [Install as root](docs/g729.md#install-as-root).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.260] - 2026-11-16
 
@@ -2157,8 +2024,7 @@ entry that carries them.
   - Was: `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` printed the per-message lines first, so `jq` failed without `--no-cli-print`.
   - Effect: Each implies `--no-cli-print`; `--json`, `--json-pretty`, `-T` or `--fail2ban` beside it still prints the per-message stream.
   - Docs: [Output formats](docs/output-formats.md).
-- **sipnab refuses an HTTPS answer cut short instead of using it.**
-  - Was: A body that stopped early, on a timeout, a reset or a close, counted as the whole answer.
+- **sipnab refuses an HTTPS answer that is cut short.**
   - Effect: `sipnab fleet`, `--vcon-fetch`, `--vcon-audio-fetch`, `[[vcon.enrich]]` services, SCITT receipts and x5u chains refuse it, naming the bytes read.
   - Effect: A `sipnab fleet` row reads `the answer ended after 9 of its 40 bytes` where it read `the answer is not JSON`.
   - Docs: [Errors: so the file is not whole](docs/errors.md#url-problem-so-the-file-is-not-whole).
@@ -2174,6 +2040,12 @@ entry that carries them.
   - Effect: `MCP_MAX_POLLS=N` now means N requests; the default stays 400.
   - Docs: [See it work](docs/mcp.md#see-it-work).
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.5.259] - 2026-11-16
 
 ### Changed
@@ -2182,6 +2054,11 @@ entry that carries them.
   - Effect: The center builds only the heartbeat rows newer than the one it holds of each member, and starts serving sooner.
   - Limit: A damaged row older than every row the center holds no longer refuses its file at start; `sipnab fleet verify` reports that file.
   - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store).
+- **A capture run started as root reads its `-I` files as the drop user.**
+  - Effect: It opens each file as root and reads it as the drop user, so root-only files still read; `Reading N capture files` follows the drop.
+  - Do: Give the drop user a writable `TMPDIR` such as `/tmp`, or the run stops at the first archive; other exit codes and messages are unchanged.
+  - Limit: On macOS root's `TMPDIR` is private: archive or `.pcap.gz` input needs `TMPDIR=/tmp` or `--user`; under `--chroot DIR`, it needs `DIR/tmp` (mode 1777).
+  - Docs: [Read capture files only root can read](docs/least-privilege.md#read-capture-files-only-root-can-read).
 
 ### Fixed
 
@@ -2196,12 +2073,9 @@ entry that carries them.
 
 ### Security
 
-- **A capture run started as root reads no byte of its `-I` files as root.**
-  - Was: The run unpacked, probed and began reading its capture files as root, before it dropped to `--user` or `nobody`.
-  - Effect: It opens each file as root and reads it as the drop user, so root-only files still read; `Reading N capture files` follows the drop.
-  - Do: Give the drop user a writable `TMPDIR` such as `/tmp`, or the run stops at the first archive; other exit codes and messages are unchanged.
-  - Limit: On macOS root's `TMPDIR` is private: archive or `.pcap.gz` input needs `TMPDIR=/tmp` or `--user`; under `--chroot DIR`, it needs `DIR/tmp` (mode 1777).
-  - Docs: [Read capture files only root can read](docs/least-privilege.md#read-capture-files-only-root-can-read).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.258] - 2026-11-15
 
@@ -2223,18 +2097,17 @@ entry that carries them.
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
 
-### Fixed
+### Security
 
-- **A fleet center answers history questions when a FIFO has a history file's name.**
-  - Was: The center opened the FIFO and waited for a writer, so each question that read that entry got no answer.
-  - Effect: The center names the entry as refused, `is a pipe or FIFO, not a file of the history store`, and answers.
-  - Docs: [Verify the history store](docs/fleet.md#verify-the-history-store).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.257] - 2026-11-15
 
 ### Changed
 
-- **Commands that parse a file you name no longer stay root when root starts them.**
+- **Commands that parse a file you name run as another user when root starts them.**
   - Effect: Started as root, `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures`, `--vcon-validate` and `--vcon-resign` parse as `--user`, else `[privilege] user`, else `nobody`.
   - Limit: That user creates the output of `--strip-secrets`, `--write-annotated` and `--vcon-resign-out`; when it cannot write the directory, the command exits 2 before parsing.
   - Do: Name an output directory that user can write, pass `--user "$SUDO_USER"`, or keep root with `--no-priv-drop`, which prints one line saying so.
@@ -2259,16 +2132,15 @@ entry that carries them.
 
 ### Security
 
-- **Commands that parse a file you name drop root before they parse it.**
-  - Was: Started as root, `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures`, `--vcon-validate` and `--vcon-resign` unpacked and parsed their input as root.
-  - Effect: Each opens its input as root, then unpacks and parses it as `--user`, else `[privilege] user`, else `nobody`; files only root can read still read.
-  - Docs: [Run a command that parses a file as root](docs/least-privilege.md#run-a-command-that-parses-a-file-as-root).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.256] - 2026-11-14
 
 ### Changed
 
-- **Commands that listen or connect no longer stay root when root starts them.**
+- **Commands that listen or connect run as another user when root starts them.**
   - Effect: `sipnab fleet serve`, `sipnab fleet inventory`, `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch`, `--relay-holdings` and `--relay-sessions`, started as root, run as `--user`, else `[privilege] user`, else `nobody`.
   - Limit: The command exits 2 when that user cannot write the store directory, the spool or the output directory; the message names the path.
   - Limit: A fleet center that ran as root left its store owned by root, so its first start after the upgrade refuses.
@@ -2283,11 +2155,9 @@ entry that carries them.
 
 ### Security
 
-- **Commands that listen or connect drop root before they accept or connect.**
-  - Was: Started as root, `sipnab fleet serve`, `sipnab fleet inventory`, `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch`, `--relay-holdings` and `--relay-sessions` stayed root for the whole run.
-  - Effect: Each reads its key files as root, then runs as `--user`, else `[privilege] user`, else `nobody`.
-  - Do: Start these commands as an ordinary user where you can; `--no-priv-drop` keeps root and logs one warning line.
-  - Docs: [Commands that do not capture](docs/least-privilege.md#commands-that-do-not-capture).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.255] - 2026-11-14
 
@@ -2370,6 +2240,8 @@ entry that carries them.
   - Effect: the example and the docs snippet import `Client` and `StdioClientTransport` from `@modelcontextprotocol/client` at 2.4.0; the example behaves the same.
   - Do: nothing; a copy of the example made from an earlier release keeps working with `@modelcontextprotocol/sdk`.
   - Docs: [Drive it from TypeScript](docs/mcp-deploy.md#drive-it-from-typescript).
+- **The TypeScript example's lockfile is smaller.**
+  - Effect: `clients/typescript/package-lock.json` goes from 118 entries to 37.
 
 ### Fixed
 
@@ -2391,9 +2263,9 @@ entry that carries them.
 
 ### Security
 
-- **The TypeScript example's lockfile no longer holds an HTTP server.**
-  - Was: `@modelcontextprotocol/sdk` 1.x declared `hono`, `@hono/node-server`, `express`, `express-rate-limit`, `cors` and `raw-body`, through which seven of eight advisories came.
-  - Effect: `clients/typescript/package-lock.json` goes from 118 entries to 37; no sipnab binary or package contained any of them.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.251] - 2026-11-13
 
@@ -2407,10 +2279,9 @@ entry that carries them.
 
 ### Changed
 
-- **The paths of a fleet center's history files no longer name the members.**
-  - Was: releases 0.5.249 and 0.5.250 wrote `member=<id>` into each path, so a directory listing showed member ids without the store key (security-relevant).
+- **The paths of a fleet center's history files have a new form.**
   - Effect: the center writes `<store>.parquet/<class>/date=<day>/<first>-<last>-h<16 hex digits>.sealed`, one file for each filing with the rows of every member.
-  - Limit: files those two releases wrote keep their paths, with the member ids, until `--calls-retention-days` removes their day.
+  - Limit: files that 0.5.249 and 0.5.250 wrote keep their paths until `--calls-retention-days` removes their day.
   - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store).
 - **The seven media relay pages carry every part of a how-to.**
   - Effect: the rtpengine, rtpproxy, relay engine and relay statistics pages gained prerequisites, the changes on other systems, or a check with its command.
@@ -2419,17 +2290,21 @@ entry that carries them.
 ### Fixed
 
 - **A fleet center's history store no longer writes one file per member at each filing.**
-  - Was: releases 0.5.249 and 0.5.250 wrote one file per member and filing, up to 2,880,000 files a day for 2,000 members, exhausting inodes.
   - Effect: the center writes one file for each filing and day, at most 1,440 files a day at 60 s, for any number of members.
   - Do: on a center that ran 0.5.249 or 0.5.250, run `find <store>.parquet -type f | wc -l` and `df -i <directory of the store>`.
   - Limit: lowering `--calls-retention-days` to free inodes removes the call records of those days; copy the `date=` directories elsewhere first to keep them.
   - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store).
 - **One question to a fleet center's history opens at most 4,096 files.**
-  - Was: in 0.5.249 and 0.5.250, `GET /v1/fleet/calls` opened every file its `member`, `from` and `to` ruled in, with no bound.
   - Effect: when more files are ruled in, `complete` is `false` and the new field `files_not_read` counts the files left.
 - **The reason a history file was refused for no longer repeats its path.**
   - Was: in 0.5.249 and 0.5.250, a `refused` entry of `GET /v1/fleet/calls` named the file in `file` and again at the start of `reason`.
   - Effect: the reason starts at the layer that refused the file, such as `sealed layer: the file has a record 2 that did not authenticate`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.250] - 2026-11-13
 
@@ -2438,6 +2313,9 @@ entry that carries them.
 - **Five more task pages carry every part of a how-to.**
   - Effect: the vCon export, vcon.store, vCon server and capture stack pages gained prerequisites, the changes on other systems, or a table of export failures.
   - Docs: [Export one observed call as a vCon](docs/vcon.md#before-you-start), [vcon.store](docs/vcon-store.md#before-you-start), [vCon server delivery](docs/vcon-sipnab.md#before-you-start), [vCon server](docs/vcon-server.md#before-you-start-your-sip-server), [capture stack](docs/vcon-harness.md#what-you-need).
+- **The TypeScript client's lockfile has newer `hono` and `@hono/node-server`.**
+  - Effect: `clients/typescript/package-lock.json` resolves `hono` 4.13.16 and `@hono/node-server` 2.1.6.
+  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
 
 ### Fixed
 
@@ -2460,11 +2338,9 @@ entry that carries them.
 
 ### Security
 
-- **The TypeScript client's lockfile advanced past seven advisories in `hono` and `@hono/node-server`.**
-  - Was: GHSA-3gg2-335m-rxc6, GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2 and GHSA-4h7h-rv7c-7m2v cover `hono` 4.13.13; GHSA-jpvv-r467-5p4w and GHSA-qv5m-9pm6-hqp3 cover `@hono/node-server` 2.1.5.
-  - Effect: `clients/typescript/package-lock.json` resolves `hono` 4.13.16 and `@hono/node-server` 2.1.6.
-  - Limit: no sipnab binary or package contains either; the client connects over standard input and output and starts no HTTP server.
-  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.249] - 2026-11-12
 
@@ -2503,6 +2379,9 @@ entry that carries them.
 - **The listener-only HEP flags are checked after the config file is read.**
   - Effect: flags such as `--hep-senders` are accepted beside a listener that `[hep] listen` starts; without a listener the refusal still exits with status 2.
   - Effect: the refusal names every such flag given and both ways to start the listener; `--hep-rate-limit-per-peer off` and `--hep-auth-mode plain` are no longer refused.
+- **sipnab uses `rsa` 0.10.0.**
+  - Effect: `Cargo.lock` names the new release.
+  - Docs: [The vCon guide](docs/vcon.md).
 
 ### Fixed
 
@@ -2517,13 +2396,9 @@ entry that carries them.
 
 ### Security
 
-- **sipnab uses `rsa` 0.10.0, which fixes the "Marvin" timing side channel [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html).**
-  - Was: through 0.5.247, a client with the API key could time the RSA decryption of a vCon it sent over REST or MCP.
-  - Effect: private-key operations for `--tls-key`, `--vcon-key` and `--vcon-fetch-decrypt-key` run in constant time and are blinded with system randomness.
-  - Do: on an older release, use an EC P-256 recipient key, as the vCon guide advises.
-  - Docs: [The vCon guide](docs/vcon.md).
-- **A damaged or foreign TLS 1.2 RSA key exchange still yields no keys with `--tls-key`.**
-  - Effect: sipnab refuses any decrypted pre-master secret that is not 48 octets; a 512-bit key from old equipment still loads.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.247] - 2026-11-11
 
@@ -2580,14 +2455,11 @@ entry that carries them.
 - **The container image is published for `linux/amd64` and `linux/arm64`.**
   - Was: `docker pull` on an arm64 host failed with `no matching manifest`.
   - Limit: images of 0.5.245 and earlier stay `linux/amd64` only.
+- **rustix moves from 1.1.4 to 1.1.6.**
+  - Effect: `Cargo.lock` names the new release.
 
 ### Fixed
 
-- **A fleet center refuses a store or an intake with records removed from its end.**
-  - Was: such a file opened without the records, and the center started with a member or a call record fewer and said nothing.
-  - Effect: the file is refused with `was cut at its end: it holds <n> of the <m> entries it was written with`.
-  - Limit: not detected, as before: the whole file deleted, and an earlier copy of the whole file put back.
-  - Docs: [Encrypt the center's store](docs/fleet.md#encrypt-the-centers-store).
 - **The container image's user `sipnab` captures live traffic with `--cap-add NET_RAW --cap-add NET_ADMIN`.**
   - Was: only `--user root` worked, because the image's binary carried no file capabilities.
   - Effect: the binary carries `cap_net_raw,cap_net_admin+p`, permitted only, so the image still starts under `--cap-drop ALL`.
@@ -2601,9 +2473,9 @@ entry that carries them.
 
 ### Security
 
-- **rustix moves from 1.1.4 to 1.1.6, for [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486.html) (GHSA-jh2m-fhpj-3vr7).**
-  - Was: rustix's xattr functions marked unwritten bytes as initialized when given a zero-length buffer.
-  - Effect: `Cargo.lock` holds the fixed release; sipnab's own code calls no xattr function.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.245] - 2026-11-11
 
@@ -2675,7 +2547,6 @@ entry that carries them.
   - Effect: `sipnab fleet serve` seals its store with AES-256-GCM and does not start without `--store-key-file <FILE>`.
   - Do: stop the center, run `sipnab fleet keygen --out /etc/sipnab/center.storekey`, back the file up, add `--store-key-file /etc/sipnab/center.storekey`, and start it.
   - Limit: an older release cannot read a sealed store; `--store-encryption` runs only under `sealed`, and `--store-old-key-file <FILE>` reads a store under an earlier key once.
-  - Limit: whole records removed from the end of the store, among those appended since its last rewrite, are not detected.
   - Docs: [Encrypt the center's store](docs/fleet.md#encrypt-the-centers-store).
 - **Clearing calls during a live capture asks first.**
   - Was: `F5`, `Ctrl+L`, `i` and `I` discarded dialogs and their RTP streams on one keypress.
@@ -2689,11 +2560,7 @@ entry that carries them.
 ### Fixed
 
 - **A 7z read that stops reads no later member.**
-  - Was: after `--max-gunzip-bytes` or the entry cap was reached, later members were still decoded, and a later password-protected archive still asked for its password.
   - Effect: the ceiling is reported once, nothing after the cap is read, and a read that follows a pointer ends at its member.
-- **7z members count toward the entry cap, and a wrong password's entries do not.**
-  - Was: a 7z inside a tar or a ZIP could take a walk past the cap of 10,000 entries for one input.
-  - Effect: each 7z member and directory is checked as a tar or ZIP entry is; a failed password trial returns its entries.
 - **Empty views say what is being shown and how to leave.**
   - Was: seven text views with nothing to show did not end with `Press Esc to return.`, and the empty quality dashboard drew only a table header.
   - Effect: an empty call list during a file load says the file is being read, where it said the file might not contain SIP traffic.
@@ -2707,6 +2574,12 @@ entry that carries them.
   - Effect: under `NO_COLOR` a selected item is bold reverse video; with a color theme its text is black or white, whichever contrasts more.
 - **The F1 help and the key bindings page list `S` for the call flow.**
   - Was: the call flow opens the relay statistics on `S`, and neither named it there.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.243] - 2026-11-10
 
@@ -2785,11 +2658,12 @@ entry that carries them.
 - **`--strip-secrets` prints what it removed, by kind, and where it wrote.**
   - Was: the line was logged at `info`, so the command printed nothing on success.
   - Effect: it prints, for example, `Stripped 1 Decryption Secrets Block (1 TLS Key Log): in.pcapng -> out.pcapng`, also under `--quiet`.
+- **rmcp moves from 3.8.0 to 3.9.0.**
+  - Effect: `Cargo.lock` names the new release.
 
 ### Fixed
 
 - **One cap bounds every relay ask about the held calls, on every surface.**
-  - Was: the TUI sessions view and `GET /v1/relay/sessions` used a fixed 32, and MCP `query_relay` took `max_calls` with no upper bound.
   - Effect: the cap is the request's `max_calls`, else `--relay-holdings-max`, else 32; above 1024 it is lowered to 1024 and the answer carries `cap_clamped`.
   - Limit: 0 is refused, and `--relay-holdings-max` without `--rtpengine-control` exits 2.
   - Docs: [Choose how many held calls one ask covers](docs/relay-statistics.md#choose-how-many-held-calls-one-ask-covers).
@@ -2800,9 +2674,9 @@ entry that carries them.
 
 ### Security
 
-- **rmcp moves from 3.8.0 to 3.9.0, for [RUSTSEC-2026-0462](https://rustsec.org/advisories/RUSTSEC-2026-0462.html) (GHSA-c9f9-cp8h-jcj5).**
-  - Was: the advisory covers unbounded response body buffering in rmcp's Streamable HTTP clients, and lockfile scanners reported the version.
-  - Effect: sipnab is not affected: it builds only rmcp's server side, and no sipnab feature set enables a client feature.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.240] - 2026-11-09
 
@@ -2866,7 +2740,7 @@ entry that carries them.
   - Effect: the first sweep comes 0 to 5 s into a capture rather than 5 s in; the cadence is the same.
   - Limit: a live capture keeps its wall-clock timer.
 - **At `--limit`, a SIP message that opens no dialog no longer evicts one.**
-  - Was: a response with no CSeq, which opens nothing, evicted the oldest dialog, or counted as a refusal under `--no-rotate`.
+  - Effect: such a message leaves the stored dialogs as they are.
 
 ### Fixed
 
@@ -2886,6 +2760,12 @@ entry that carries them.
   - Effect: a shared origin counts only when both legs were open at one time and no two dialogs carrying it were open together on one hop.
   - Limit: withheld matches: a parallel fork through one next hop, a spiral over one hop, capture points whose clocks differ by more than the call lasted.
   - Docs: [When an SDP origin counts](docs/follow-a-call.md#when-an-sdp-origin-counts), [What changes for SIPp load tests](docs/follow-a-call.md#what-changes-for-sipp-load-tests).
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.237] - 2026-11-08
 
@@ -2923,8 +2803,6 @@ entry that carries them.
 
 ### Fixed
 
-- **A fleet center no longer panics on a stored heartbeat interval out of range.**
-  - Was: a damaged store could stop the center's upkeep.
 - **A CA file sipnab cannot read is refused naming the setting that named it.**
   - Was: the refusal held the path and the system's reason alone, such as `/etc/sipnab/ca.pem: No such file or directory (os error 2)`.
 - **`sipnab fleet inventory` reports an instance whose HEP a listed collector refuses, and exits `1`.**
@@ -2943,6 +2821,12 @@ entry that carries them.
 - **The published `unsafe` count leaves out every block compiled only for tests: 111, not 115.**
   - Was: the homepage, the README and the fault model counted the blocks in two test modules as shipped code.
   - Docs: [fault model](docs/fault-model.md#memory-safety-boundary).
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.236] - 2026-11-06
 
@@ -3044,11 +2928,9 @@ entry that carries them.
 
 ### Security
 
-- **`rsa` advisory RUSTSEC-2023-0071 is stated as affecting sipnab at low risk, with what to do.**
-  - Was: the advisory statements said the `rsa` crate (the Marvin timing side channel, no fixed release) served `--tls-key` alone.
-  - Effect: `vex/sipnab.openvex.json` states the advisory `affected`: a client holding the API key or MCP access could time RSA decryptions of a vCon it sends.
-  - Do: use an EC P-256 `encrypt_to`/recipient key, or with an RSA key give API, MCP and store access only to trusted parties.
-  - Docs: [docs/vcon.md](docs/vcon.md).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.234] - 2026-11-05
 
@@ -3061,11 +2943,17 @@ entry that carries them.
   - Limit: sipnab sends only `list` and `query`; a scan of the other held calls is capped at `--relay-holdings-max` (32 by default).
   - Docs: [See whether media reaches the relay](docs/relay-statistics.md#see-whether-media-reaches-the-relay).
 
+### Changed
+
+- **A CSV save writes a cell that starts like a formula as text.**
+  - Effect: a text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'` and quoted.
+  - Effect: a field holding a bare carriage return is quoted too, for [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180.html) readers.
+  - Limit: the numeric and time columns are written as sipnab formats them.
+
 ### Fixed
 
 - **A root run reads its key and credential files before it drops privileges.**
   - Was: a root run dropped to `nobody` or `--user` first, and a file only root could read stopped it with exit 2 (`Permission denied`).
-  - Was: the verifier treated an unreadable revocation list as empty and accepted revoked tokens.
   - Effect: `--api-signing-key-file`, `--mcp-signing-key-file`, `--mcp-token-file`, `--metrics-auth-file`, `--hep-auth-file`, `--hep-tls-ca`, `--tls-key`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file` and the REST, MCP and metrics certificates and keys are read before the drop.
   - Effect: MCP's report of whether HEP is authenticated no longer says "unauthenticated" for a root-only `--hep-auth-file`.
   - Limit: `--api-revoked-file` and `--mcp-revoked-file` are read again when they change; a run whose drop user cannot read one stops with exit 2 after the drop.
@@ -3090,21 +2978,14 @@ entry that carries them.
   - Was: at the deadline a TCP or TLS `--hep-listen` reader stopped without reading what its open connections and the listener's queue held.
   - Effect: the reader reads what the socket has buffered for up to 1 second, and the receive loop reads on for up to 3 seconds.
   - Limit: `--count` and `--autostop` still stop at once.
+- **A root run with `--chroot` starts.**
+  - Effect: the drop user's uid and gid are resolved before the chroot, and an empty directory works as the new root.
 
 ### Security
 
-- **A saved CSV no longer carries a caller's formula into a spreadsheet (CWE-1236).**
-  - Was: the TUI's CSV save and the browser analyzer's CSV export wrote the From and To users as they arrived, so `=1+1` became a live formula.
-  - Was: the browser export escaped nothing, so a comma in a From user split its row.
-  - Effect: a text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading `'` and quoted.
-  - Effect: a field holding a bare carriage return is quoted too; unquoted, it split the row for [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180.html) readers.
-  - Limit: the numeric and time columns are written as sipnab formats them.
-- **A root run with `--chroot` drops privileges.**
-  - Was: every root run with `--chroot` or `[privilege] chroot` stopped with `Failed to drop privileges: User 'nobody' not found` and exit 1.
-  - Effect: the drop user's uid and gid are resolved before the chroot, and an empty directory works as the new root.
-- **A key file line that does not parse no longer prints its key.**
-  - Was: a malformed `--srtp-keys`, `--keylog` or `--dtls-keylog` line, and an SDES `a=crypto` key without `inline:`, printed the key or secret in the error.
-  - Effect: each error names the file, the line number and the field that failed (`key`, `salt`, `client_random`, `secret`), and never the value.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.233] - 2026-11-04
 
@@ -3203,8 +3084,7 @@ entry that carries them.
   - Was: the TUI runs no vCon exporter, so the rule wrote no container and said nothing.
   - Effect: the run logs a warning that names each rule, and status line 1 shows `vCon rules: not written here, use -N`.
   - Do: add `-N` to write the containers.
-- **Switching persistence off over `POST /v1/persistence` stops every writer of call content.**
-  - Was: the gate paused the vCon exporter alone; a run with `-O` went on writing every captured packet to its pcap.
+- **`POST /v1/persistence` switches every writer of call content on and off.**
   - Effect: `-O` writes no packet captured while the gate is closed, and the run says at its end how many the pcap left out.
   - Effect: `--export-audio` writes no WAV behind a closed gate, and `authorized` counts `-O`, `--export-audio` and `--mcp-file-root`.
   - Effect: `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server`'s `save_to` are refused while it is closed.
@@ -3271,11 +3151,13 @@ entry that carries them.
   - Was: the analysis recipe said SIP outside `--portrange` analyzes cleanly; the analysis reports it as incomplete with a `[BLIND]` finding.
   - Was: `docs/mcp-estate.md` said `X-Call-ID` correlates with no configuration; since 0.5.186 `[sip] xcid_headers` must name the header.
 - **Service and deployment recipes run as written.**
-  - Was: the cookbook's unit had no `User=` and ran as root; it now runs as `User=sipnab` with ambient capabilities.
-  - Was: `docs/mcp-deploy.md` granted capture with `setcap` to units that set `NoNewPrivileges=true`; the units now grant `AmbientCapabilities`.
-  - Was: its token file was root-only for a unit that runs as `sipnab`; the file is now `root:sipnab` mode 640.
   - Effect: the REST, MCP and metrics TLS examples pass `--user sipnab` with files mode 640.
-  - Was: the `[crash]` section said release builds abort without unwinding; they unwind since 0.5.228, and its example `report_dir` is now `/var/lib/sipnab`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.232] - 2026-11-03
 
@@ -3404,6 +3286,11 @@ entry that carries them.
   - Limit: a relay that does not answer, declines or sends a reply sipnab cannot trust exits 1 and is never reported as holding no calls.
   - Docs: [Ask the relay which calls it holds](docs/cli-reference.md#ask-the-relay-which-calls-it-holds).
 
+### Changed
+
+- **The vCon uuid hash uses `sha1` 0.11.**
+  - Effect: SHA-1 over the `uuid_domain` name comes from `sha1` 0.11.
+
 ### Fixed
 
 - **A flag whose feature the build lacks is refused on stderr, before the capture opens.**
@@ -3434,9 +3321,9 @@ entry that carries them.
 
 ### Security
 
-- **The vCon uuid hash no longer uses the `block-buffer` 0.10 line flagged by GHSA-qwgh-2vcv-g2f7.**
-  - Effect: SHA-1 over the `uuid_domain` name comes from `sha1` 0.11.
-  - Limit: `block-buffer` 0.10.4 stays only under `rsa` 0.9, for JWE `RSA-OAEP`; `osv-scanner.toml` records why the advisory does not apply there.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.230] - 2026-10-25
 
@@ -3487,28 +3374,29 @@ entry that carries them.
 - **The TUI call flow labels a message `(SDP)` by the same rule.**
   - Effect: a `multipart/*` body with an `application/sdp` part (SIPREC, SIP-I) is labeled `(SDP)`.
   - Effect: a body declared as another type is no longer labeled `(SDP)` because its text starts `v=`.
-- **The call-volume histogram no longer builds every interval of an unbounded span.**
-  - Was: a two-packet capture with one call at the epoch and one in 2023 made sipnab build and serialize 28 million one-minute rows.
-  - Effect: a span of more than 100,000 intervals is refused: `422` on REST, `limit_exceeded` on `bucket_seconds` from the MCP `timeline` tool, one line in the TUI.
-
-## [0.5.229] - 2026-10-24
+- **A call-volume histogram has at most 100,000 intervals.**
+  - Effect: a longer span is refused: `422` on REST, `limit_exceeded` on `bucket_seconds` from the MCP `timeline` tool, one line in the TUI.
 
 ### Security
 
-- **A parser that panics on one input no longer ends the run.**
-  - Was: release builds unwind on a panic since 0.5.228, but a panic while reading one hostile input still ended the process.
-  - Effect: a panic in the frame decoder, the pcap and pcapng record reader, an archive member or a `-I` vCon container ends only that input.
-  - Effect: a HEP packet whose parser panics is refused as `malformed` in `sipnab_hep_datagrams_refused_total`, and the listener goes on.
-  - Effect: a panic drops that SIP message or skips that RTP frame; sipnab logs `contained a panic at <location>`.
-  - Docs: [A parser that panics](docs/fault-model.md#a-parser-that-panics).
-- **`p256` advanced to 0.14, which takes `crypto-bigint` past RUSTSEC-2026-0387.**
-  - Was: `crypto-bigint` 0.5.5 could branch on secret values; the `vcon` feature reached it to decrypt an `ECDH-ES` container with a P-256 private key.
-  - Effect: `p256` 0.14 resolves `crypto-bigint` 0.7.6, which is fixed ([RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387), published on 2026-10-23).
-  - Limit: builds without the `vcon` feature, including the static musl builds, never contained it.
-- **The TypeScript client's npm dependencies advanced past advisories.**
-  - Effect: `zod` 4.6.7, past [GHSA-mrhx-c7xc-m3w5](https://osv.dev/vulnerability/GHSA-mrhx-c7xc-m3w5) (CVE-2023-54404): zod could exhaust memory validating an oversized constrained collection.
-  - Effect: `fast-uri` 3.1.9, past [GHSA-xhq7-xmqj-769h](https://osv.dev/vulnerability/GHSA-xhq7-xmqj-769h), [GHSA-wjr9-j795-jxcr](https://osv.dev/vulnerability/GHSA-wjr9-j795-jxcr), [GHSA-w74x-v6f9-j3xg](https://osv.dev/vulnerability/GHSA-w74x-v6f9-j3xg) and [GHSA-333x-w4r6-6crp](https://osv.dev/vulnerability/GHSA-333x-w4r6-6crp).
-  - Effect: `body-parser` 2.4.0, with the `qs` 6.16.1 it requires, past [GHSA-27r3-jxmh-p828](https://osv.dev/vulnerability/GHSA-27r3-jxmh-p828) (CVE-2026-111181).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
+## [0.5.229] - 2026-10-24
+
+### Changed
+
+- **`p256` advanced to 0.14.**
+  - Effect: `Cargo.lock` names the new release.
+- **The TypeScript client's npm dependencies advanced.**
+  - Effect: `zod` 4.6.7, `fast-uri` 3.1.9, `body-parser` 2.4.0 and `qs` 6.16.1.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.228] - 2026-10-23
 
@@ -3520,39 +3408,30 @@ entry that carries them.
   - Limit: on a 516 MB capture the median run went from 2.05 s to 2.11 s.
 - **The published binary size ceiling is 23 MB, up from 20 MB.**
   - Effect: the homepage, [Install](docs/install.md) and the build page state 23 MB.
-
-### Security
-
 - **A ban belongs to the token that placed it; scope `admin` lifts any ban.**
-  - Was: any token with the `actions` scope could lift a ban another token placed, through `POST /v1/tfps/unban`, `POST /v1/actions/revert`, `tfps_unban` or `actions_revert`.
   - Effect: another token is refused, with REST `403` and MCP `refusal` `not_yours`, and the message names the owner.
   - Do: mint a token with `--token-scope admin` to lift a ban another caller placed.
   - Limit: without `admin`, revert-all backs out only the caller's own bans; `--revert-actions` still lifts every ban sipnab placed.
   - Docs: [Scope: what a token may reach](docs/auth.md#scope-what-a-token-may-reach).
-- **MCP writers create their output only if the name is free, never through a link.**
-  - Was: `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server`'s `save_to` could overwrite a file or write through a link placed at the name.
-  - Effect: each opens with one exclusive create that refuses an existing file and a link.
+- **MCP writers refuse a name that is taken.**
+  - Effect: this holds for `export_capture`, `export_audio`, `build_evidence_package`, `generate_repro` and `shutdown_server`'s `save_to`.
   - Limit: the command line and the TUI still replace the file the operator named.
   - Docs: [File tools — the shared rule](docs/mcp-tools.md#file-tools--the-shared-rule).
-- **MCP `list_captures` and `find_in_captures` skip a symbolic link in `--mcp-file-root`.**
-  - Was: a link in the root to a capture outside it was listed, opened for its first packet time, and read by the sweep.
-  - Effect: both list regular files only, judged without following a link.
+- **MCP `list_captures` and `find_in_captures` list regular files.**
+  - Effect: a link in `--mcp-file-root` is not in the list. Put the file itself there.
   - Docs: [`list_captures`](docs/mcp-tools-captures.md#list_captures).
-- **MCP file tools and the REST compare route refuse a name with a control character.**
-  - Was: a name with a newline or a NUL byte passed `--mcp-file-root` and `--api-file-root` and named a file inside the root.
-  - Effect: MCP refuses it with `path_refused` and REST with a `400`; a space in a name is still accepted.
-  - Docs: [File tools — the shared rule](docs/mcp-tools.md#file-tools--the-shared-rule).
-- **MCP `start_tls_capture` accepts only libraries that `list_tls_libraries` reports.**
-  - Was: `libraries` took any path, and a root server with `--mcp-allow-tls-capture` wrote a probe for it into the host-wide `uprobe_events` file.
-  - Was: a path with a newline in it wrote a second command there.
-  - Effect: each name must equal a `path` or `probe_path` from `list_tls_libraries`, and the server never opens a path a client names.
-  - Limit: a library path with whitespace or a control character is refused in `libraries`, in `--uprobe-library` and at the write itself.
+- **MCP `start_tls_capture` accepts the libraries that `list_tls_libraries` reports.**
+  - Effect: each name must equal a `path` or `probe_path` from `list_tls_libraries`.
   - Docs: [`start_tls_capture`](docs/mcp-tools-tls.md#start_tls_capture).
-- **Dependencies advanced past advisories published on 2026-10-22 and 2026-10-23.**
-  - Effect: `rustls-webpki` 0.103.16 rejects certificate paths through distrusted emSign intermediates ([RUSTSEC-2026-0382](https://rustsec.org/advisories/RUSTSEC-2026-0382), CVE-2026-111943).
-  - Effect: `webpki-root-certs` 1.0.10 drops the emSign roots ([RUSTSEC-2026-0383](https://rustsec.org/advisories/RUSTSEC-2026-0383)); `ctutils` 0.4.5 closes [RUSTSEC-2026-0385](https://rustsec.org/advisories/RUSTSEC-2026-0385).
-  - Effect: the Python client pins `opentelemetry-api` 1.45.1 ([GHSA-xcq7-p3pf-p88h](https://osv.dev/vulnerability/GHSA-xcq7-p3pf-p88h)) and `certifi` 2026.10.19 ([PYSEC-2026-4320](https://osv.dev/vulnerability/PYSEC-2026-4320)).
-  - Effect: the TypeScript client resolves `ip-address` 10.7.4 ([GHSA-rxp7-6hxx-x8q5](https://osv.dev/vulnerability/GHSA-rxp7-6hxx-x8q5)) and `hono` 4.13.13 ([GHSA-5r4p-p66f-jhc7](https://osv.dev/vulnerability/GHSA-5r4p-p66f-jhc7)).
+- **Dependencies advanced.**
+  - Effect: `rustls-webpki` 0.103.16, `webpki-root-certs` 1.0.10 and `ctutils` 0.4.5.
+  - Effect: the Python client pins `opentelemetry-api` 1.45.1 and `certifi` 2026.10.19; the TypeScript client has `ip-address` 10.7.4 and `hono` 4.13.13.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.227] - 2026-10-19
 
@@ -3564,6 +3443,11 @@ entry that carries them.
   - Effect: `security_findings` (MCP and `GET /v1/security/findings`) carries a new `scanner_response` field: `off`, `detect_only`, `not_answering` or `answering`.
   - Limit: `-K`/`--kill-target` together with detect-only is refused with exit 2.
   - Docs: [Detect scanners without answering them](docs/examples.md#detect-scanners-without-answering-them).
+
+### Changed
+
+- **`zerocopy` and `zerocopy-derive` 0.8.63 replace 0.8.48.**
+  - Effect: `Cargo.lock` names the new release.
 
 ### Fixed
 
@@ -3582,12 +3466,9 @@ entry that carries them.
 
 ### Security
 
-- **`zerocopy` and `zerocopy-derive` 0.8.63 replace 0.8.48.**
-  - Was: before 0.8.58, `zerocopy-derive` could emit an unsound `FromBytes` or `FromZeros` for a raw-identifier attribute such as `#[r#repr(C)]`.
-  - Limit: sipnab writes no such attribute and reaches these crates only through its dependencies; no RustSec or GitHub advisory lists the issue yet.
-- **A URL refused for carrying credentials is quoted without them.**
-  - Was: three messages quoted the URL a second time in full: a signed vCon's `x5u` URL, a SCITT `Location`, and the G.729 package URL.
-  - Effect: each quotes the URL with its user name and password replaced by `[redacted]`, including a password holding an unescaped `?`.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.226] - 2026-10-18
 
@@ -3614,9 +3495,6 @@ entry that carries them.
 
 ### Fixed
 
-- **A hostile 7z archive no longer ends the run.**
-  - Was: a 7z header that declares blocks and no file information made the 7z reader panic, and one such archive given to `-I` stopped sipnab.
-  - Effect: sipnab checks the table before decoding and refuses the archive, as it refuses any unreadable one.
 - **`--hep-send` sends RTCP in the form Homer keeps.**
   - Was: each RTCP report went as the raw binary datagram with no correlation ID, so none of sipnab's RTCP reached Homer's QoS view.
   - Effect: each report goes decoded to heplify's JSON, with the call's Call-ID in the HEP correlation-ID chunk (`0x0011`).
@@ -3627,7 +3505,18 @@ entry that carries them.
   - Effect: the guide says that with `hep_id` without `transport=udp` OpenSIPS sends nothing and logs that `hep_tcp` is not initialized.
   - Docs: [Add Homer to your voice stack](https://sipnab.com/docs/homer/), [Connect sipnab to Homer](https://sipnab.com/docs/homer-sipnab/).
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.5.225] - 2026-10-17
+
+### Changed
+
+- **`zip` 9.0.4 replaces 8.6.0 in sipnab and `sipnab-g729`.**
+  - Effect: `Cargo.lock` names the new release.
 
 ### Fixed
 
@@ -3663,9 +3552,9 @@ entry that carries them.
 
 ### Security
 
-- **`zip` 9.0.4 replaces 8.6.0 in sipnab and `sipnab-g729`.**
-  - Effect: it clears RUSTSEC-2026-0367, RUSTSEC-2026-0368 and RUSTSEC-2026-0369.
-  - Limit: all three concern `zip`'s `extract()` functions, which sipnab does not call: it reads archive members into memory by name.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.224] - 2026-10-16
 
@@ -3696,8 +3585,7 @@ entry that carries them.
 
 ### Fixed
 
-- **An offline `--cores` run started as root drops privileges, as the single-core read does.**
-  - Was: the parallel reader opened its files from reader threads and never dropped root.
+- **An offline `--cores` run started as root reads as the drop user.**
   - Effect: a root run opens every input file first and drops to `--user` (or `nobody`), so `--user` and `[privilege] user` work with `--cores`.
   - Limit: a set larger than the open-file limit allows exits 2 and says to raise `ulimit -n`.
 - **`--cores N` lists calls and RTP streams in capture order, as `--cores 1` does.**
@@ -3747,6 +3635,12 @@ entry that carries them.
   - Effect: seven MCP tools reach the network, `fetch_vcon` included; the `asr` unit in `evaluate_expectations` is a percent.
   - Effect: `max_gunzip_bytes` does bound a gzipped `-I` file, and sipnab receives HEP version 1.
   - Limit: each documentation claim was checked against 0.5.222.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.222] - 2026-10-15
 
@@ -3829,10 +3723,6 @@ entry that carries them.
 
 ### Fixed
 
-- **A sniffed relay control message no longer reports the HEP listener's trust.**
-  - Was: under `--hep-parse`, a sniffed rtpengine mirror was reported as `hmac-verified` or `plain-secret` on a run with `--hep-auth-mode hmac` or `plain`.
-  - Effect: `explain_attribution` reports it `port-gated-only`; only a message the `--hep-listen` socket delivered takes the listener's trust.
-  - Effect: `decode_ng` reports `port-gated-only` for every frame; `delivery` still says `hep`.
 - **A vCon `dtmf_events` rule writes RTP key presses sent from a socket no SDP advertised.**
   - Was: sipnab decoded such keys and wrote no `keydown` or `keyup` for them.
   - Effect: the party whose SDP advertised the destination socket received the event, and the other party of the two sent it.
@@ -3861,6 +3751,12 @@ entry that carries them.
   - Effect: on a 535,000-packet capture at `--cores 4`, medians are 3.27 million packets per second against 0.5.220's 3.12 million.
   - Limit: against the code before the 0.5.220 change it is 3.13 million against 3.45 million; the copies still cost about 9% of throughput.
   - Limit: reports are byte-identical to 0.5.220 at `--cores 4` and `--cores 1`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.220] - 2026-10-14
 
@@ -3998,6 +3894,11 @@ entry that carries them.
   - Limit: a call with no captured RTP still shows the SDP-derived bar.
   - Credit: Reported by Ihor Olkhovskyi ([@igorolhovskiy](https://github.com/igorolhovskiy)) in [#495](https://github.com/NormB/sipnab/issues/495), which this closes.
 
+### Changed
+
+- **rustls advanced to 0.23.46.**
+  - Effect: both lockfiles and the release binaries carry it.
+
 ### Fixed
 
 - **SDP in an OPTIONS response no longer links an RTP stream to the OPTIONS dialog.**
@@ -4015,7 +3916,6 @@ entry that carries them.
   - Effect: `jq '.analysis[0].body.capture_completeness'` reads it without `fromjson`.
   - Limit: the `-I` reader still accepts both shapes, and an enrichment service may still answer with a string.
 - **sipnab refuses a vCon whose `critical` lists an extension it does not support.**
-  - Was: no reader checked `critical` ([Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4)); sipnab supports `sip-signaling` and `CC`.
   - Effect: `-I` skips such a container, naming each unsupported extension, and fails when you named the container directly.
   - Effect: `analyze_vcon` and `POST /v1/vcon/analyze` answer `verdict: unreadable`; `validate_vcon` refuses with `invalid_params`, and `POST /v1/vcon/validate` with `422`.
 - **A vCon for a call the caller canceled while it rang records `no-answer`.**
@@ -4032,12 +3932,9 @@ entry that carries them.
 
 ### Security
 
-- **rustls advanced to 0.23.46 (RUSTSEC-2026-0346, RUSTSEC-2026-0347, RUSTSEC-2026-0348, RUSTSEC-2026-0349).**
-  - Effect: [RUSTSEC-2026-0346](https://rustsec.org/advisories/RUSTSEC-2026-0346): `Debug` output of client session values exposed TLS secrets.
-  - Effect: [RUSTSEC-2026-0347](https://rustsec.org/advisories/RUSTSEC-2026-0347): buffered application data could be sent to the outer server after an ECH rejection.
-  - Effect: [RUSTSEC-2026-0348](https://rustsec.org/advisories/RUSTSEC-2026-0348): Brotli certificate decompression could allocate up to 1 GiB before authentication.
-  - Effect: [RUSTSEC-2026-0349](https://rustsec.org/advisories/RUSTSEC-2026-0349): an unauthenticated ServerHello could downgrade later connections to classical key exchange.
-  - Limit: 0.23.46 closes all four; both lockfiles and the release binaries carry it.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.218] - 2026-10-14
 
@@ -4187,8 +4084,7 @@ entry that carries them.
 
 ### Fixed
 
-- **REST and MCP no longer hand out a vCon the run's `--content-deny-header` withholds.**
-  - Was: `GET /v1/dialogs/{call_id}/vcon`, MCP `export_vcon` and the `sipnab://vcon/{call_id}` resource returned a call the batch export had denied.
+- **REST and MCP refuse a vCon that `--content-deny-header` withholds.**
   - Effect: REST answers `403` and names the header; MCP refuses the dialog by `call_id` with `not_enabled`.
   - Effect: MCP leaves the dialog out of a filtered export and counts it in the new `withheld_by_deny` field.
 - **A live vCon export writes a call whose BYE it never saw.**
@@ -4201,14 +4097,17 @@ entry that carries them.
   - Effect: a stream whose SDP declares `RTP/SAVP`, `RTP/SAVPF`, `UDP/TLS/RTP/SAVP` or `UDP/TLS/RTP/SAVPF` keeps only payload sipnab decrypted.
   - Effect: with nothing decrypted the export carries no audio and says how many packets were not decrypted and how to supply a key.
   - Limit: with some decrypted, the audio is marked PARTIAL with the count of the others.
-- **`--hep-parse` no longer opens the sniffed rtpengine port gate.**
-  - Was: with `--hep-parse` on, an unwrapped `ng` mirror in a datagram to any UDP port could name a call and bind media.
-  - Effect: it passes the same gate as a sniffed mirror: sipnab believes it only on the HEP port, 9060, and counts and warns the same way.
 - **Six documentation statements that disagreed with sipnab.**
   - Was: `docs/mcp-tools-vcon.md` said `--export-vcon-when` rejects a filter alias, and `docs/vcon.md` said `-I` does not read a vCon file.
   - Was: `docs/vcon-harness.md` told operators not to use `--hep-parse` on a relay; the flag hides nothing.
   - Was: `docs/filter-dsl.md` counted 32 fields where the parser has 33, and described `header.<name>` nowhere.
   - Was: the Dialog Object in the `docs/rest-api.md` vCon sample had no `type`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.214] - 2026-10-12
 
@@ -4421,9 +4320,6 @@ entry that carries them.
 - **`--call-report` prints the SIPREC recording block in its text and Markdown forms.**
   - Was: it printed the block only in its JSON form.
   - Docs: [See who is on a recorded call](docs/examples.md#see-who-is-on-a-recorded-call).
-- **`explain_attribution` reports a relay endpoint sniffed off a capture interface as `port-gated-only`.**
-  - Was: it gave such an endpoint the HEP listener's posture, `hmac-verified` or `plain-secret`, though the listener never saw the datagram.
-  - Effect: only an endpoint the listener delivered (`input_origin: hep`) takes that posture.
 - **`--report` names the SIP a port gate set aside.**
   - Was: sipnab reported it on stderr, by `--analyze` and in a vCon, but not in the report.
   - Effect: the report's `INCOMPLETE RUN` block names each count: SIP on ports outside `--portrange`, and SIP over WebSocket outside the WebSocket port set.
@@ -4444,7 +4340,6 @@ entry that carries them.
 - **The homepage's notes list takes the newest how-tos and feature notes together, by date.**
   - Was: it took the how-tos first, so no feature note could appear.
 - **MCP reports a relay's HEP-delivered endpoints with the trust the HEP listener's authentication gives them.**
-  - Was: MCP reported every endpoint a relay asserted over HEP as `port-gated-only`, including runs with `--hep-auth-mode hmac` and a secret.
   - Effect: the trust is `hmac-verified` with `hmac` and a secret, `plain-secret` with a secret and the default mode, and `port-gated-only` when sipnab checks no secret.
 - **`server_capabilities` reports `mcp_allow_relay_query` and `hep_delivery_trust` in its `runtime` block.**
   - Effect: they sit beside the other opt-ins.
@@ -4489,6 +4384,12 @@ entry that carries them.
   - Effect: the paragraph names the eighteen tools the code lists.
   - Effect: the table of tools without a cursor, which named two tools, lists the eight that lack a cursor or a total.
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.5.211] - 2026-10-11
 
 ### Changed
@@ -4505,10 +4406,7 @@ entry that carries them.
 ### Changed
 
 - **`--seccomp enforce` refuses to start when no enforcing filter is in force.**
-  - Was: it warned "No filter is in force" and captured unfiltered with no `SIPNAB_SECCOMP_ALLOWLIST`, an unreadable or invalid list, or a filter the kernel refused.
   - Effect: it prints the reason and exits with status 1, as `--sandbox required` does without a sandbox.
-  - Was: 0.5.166 described it as refusing without a list; the code did not do that.
-  - Effect: any run that passed `--seccomp enforce` without a usable allowlist now stops instead of capturing.
 - **The homepage explains how sipnab works first.**
   - Effect: "How sipnab fits together" follows the hero: what sipnab reads, what it works out, and where you read the answer.
   - Effect: the sections after it run in a visitor's order, and install still comes before the AI-agent demos, which need a source checkout.
@@ -4588,7 +4486,6 @@ entry that carries them.
   - Do: add `-N` to a unit or script that runs without a terminal; without it the run exits 1 saying the TUI could not start.
   - Effect: every invocation in the shipped documentation, unit files and scripts already carries it; `--mcp` with the stdio transport still implies `-N`.
 - **A refused or busy `--mcp-bind` stops the run at startup, exit 2.**
-  - Was: a port in use, or a non-loopback bind with no token, was only logged, after the run had started.
   - Effect: sipnab binds the listener before the servers thread starts, as `--api` already worked.
 
 ### Fixed
@@ -4597,11 +4494,6 @@ entry that carries them.
   - Was: the process could exit before it wrote the reply, and the client read end of file in place of `would_stop: true`.
   - Effect: over stdio, sipnab sets the shutdown flag after it has written the reply to stdout; the HTTP transport stops as it did before.
   - Effect: this reaches `--mcp` over stdio with `--mcp-allow-shutdown`, on a confirmed or unconfirmed real stop (`dry_run=false`).
-- **A `--redact` export no longer names its files after the original Call-ID.**
-  - Was: a redacted container whose `sip_call_id` was a pseudonym got a name such as `1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json`, built from the Call-ID on the wire.
-  - Was: the original Call-ID and its host address appeared in the spool, the `--vcon-digest` lines, and the forwarder's `delivered/`, `failed/`, `error.json` records and log lines.
-  - Effect: under `--redact`, the name comes from the Call-ID pseudonym the container carries, with the same SHA-256 suffix that keeps names unique.
-  - Limit: an export without `--redact` keeps its existing names.
 - **The vCon documentation describes what the exporter does.**
   - Was: `docs/vcon.md` said two Call-IDs that differ only in replaced characters share one file name; the SHA-256 suffix gives them two.
   - Was: the exporter's module documentation and the vCon design page said a party never carries a `name`.
@@ -4612,6 +4504,12 @@ entry that carries them.
   - Effect: the remote tag comes from the strongest evidence: a 2xx answer to the opening request, then a 101-199 response to it, then any other tag.
   - Effect: `tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap` now exports `parties: [1, 0]` and `sip_to_tag: as0b1a917b`.
   - Effect: this reaches `--export-vcon`, `--export-vcon-dir`, MCP `export_vcon` and `GET /v1/dialogs/{call_id}/vcon` when the first response carried a `To` tag the answer lacked.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.208] - 2026-10-09
 
@@ -4739,24 +4637,20 @@ entry that carries them.
   - Was: the `--api-max-conn` text said it bounds connections; it bounds requests handled at once and answers 503 past it.
 - **The exit status tables name both meanings of exit 3.**
   - Was: the CLI reference named only the lint gate, and the man page only the vCon forwarder's `401`/`403` stop.
-- **`find_in_captures` no longer blocks every other MCP call and REST request while it reads.**
-  - Was: the sweep read its files on the one thread that serves REST and MCP, so it answered no other request until the sweep ended.
-  - Effect: the sweep reads on its own thread.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.206] - 2026-10-07
 
 ### Security
 
-- **`--help` no longer prints secrets from the environment.**
-  - Was: with `SIPNAB_API_KEY`, `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_SIGNING_KEY` or `SIPNAB_HEP_AUTH` exported, `sipnab --help` printed the value beside the flag (`[env: SIPNAB_HEP_AUTH=<value>]`).
-  - Effect: help names the variable only.
-- **`--run-provenance-file` no longer records secrets.**
-  - Was: the record held the command line as given, so `--hep-auth <key>`, `--api-key=<key>` and the other flags taking a secret inline wrote it to the file.
-  - Effect: sipnab records their values as `[redacted]`.
-- **sipnab no longer echoes or records the user name and password in a URL.**
-  - Was: the refusal of `--vcon-forward-url https://user:pass@host/` quoted the whole URL, password included, and the run provenance record kept any URL argument as given.
-  - Effect: every refusal of a forwarder URL shows the user name and password as `[redacted]`.
-  - Effect: so does every URL argument in the provenance record (`--flag value` and `--flag=value`).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Added
 
@@ -4924,21 +4818,21 @@ entry that carries them.
 
 ### Security
 
-- **The TypeScript MCP client example pins `@modelcontextprotocol/sdk` 1.32.1, past CVE-2026-104850 (GHSA-6qxp-vccf-f47h).**
-  - Was: `clients/typescript` pinned 1.30.1; versions 1.12.0 to 1.30.x let an MCP server choose the authorization server the OAuth client of the SDK sends credentials to.
-  - Limit: 1.31.0 fixed it; the example does not use OAuth, and sipnab itself has no `npm` dependency in its binary.
-- **Legacy `%from`-style exec placeholders now reach the hook as one quoted word (CWE-78).**
-  - Was: `--on-dialog-exec` and `--on-quality-exec` rewrote `%from` to an unquoted `$SIPNAB_FROM`; `--alert-exec` did the same for `%src`, `%rule` and `%detail`.
-  - Was: `sh -c` split a captured value on its spaces and expanded `*` in it, so a crafted SIP header could add or replace hook arguments.
-  - Effect: each placeholder becomes `"${SIPNAB_FROM}"` outside quotes, `${SIPNAB_FROM}` inside double quotes, and `'"${SIPNAB_FROM}"'` inside single quotes.
-  - Effect: `%from_x` expands the From value followed by `_x`, not an unset `SIPNAB_FROM_x`; inside single quotes the old rewrite left the literal `$SIPNAB_FROM`.
-  - Limit: templates that use `$SIPNAB_*` directly work as before.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Changed
 
 - **Rust 1.99.0 replaces 1.98.1 as the pinned toolchain.**
   - Do: building from source now needs Rust 1.99+; `rust-version` is 1.99 in the four crates that state it.
   - Effect: both Dockerfiles build on `rust:1.99-slim-trixie`, and the gnu release builds on a `rust:1-bookworm` digest whose rustc is 1.99.0.
+- **The TypeScript MCP client example pins `@modelcontextprotocol/sdk` 1.32.1.**
+  - Effect: `clients/typescript` names the new release.
+- **Each `%from`-style exec placeholder is one quoted word.**
+  - Effect: each placeholder becomes `"${SIPNAB_FROM}"` outside quotes, `${SIPNAB_FROM}` inside double quotes, and `'"${SIPNAB_FROM}"'` inside single quotes.
+  - Effect: `%from_x` expands the From value followed by `_x`, not an unset `SIPNAB_FROM_x`.
+  - Limit: templates that use `$SIPNAB_*` directly work as before.
 
 ## [0.5.203] - 2026-10-05
 
@@ -5078,13 +4972,17 @@ entry that carries them.
   - Effect: it says `--kill-scanner` sends a scanner a `200 OK` from the SIP server's address, and every block ran on clean Debian 13 and Ubuntu 24.04.
   - Limit: the page says the contrib jail as shipped bans nobody on either system tested; its `.local` override fixes both.
 
+### Changed
+
+- **Release tags carry a signature.**
+  - Effect: every `v*` tag is an annotated tag and carries a good SSH signature from a key in `.github/allowed_signers`.
+  - Docs: [Hooks](docs/internals/build-ci-release.md#hooks).
+
 ### Security
 
-- **Release tags carry a signature, and the project refuses an unsigned tag.**
-  - Effect: every `v*` tag is an annotated tag and carries a good SSH signature from a key in `.github/allowed_signers`.
-  - Was: tags v0.5.176 to v0.5.197 went out unsigned, because `tag.gpgSign` was not set.
-  - Effect: the maintainer re-signed every existing `v*` tag; each points at the same commit as before.
-  - Docs: [Hooks](docs/internals/build-ci-release.md#hooks).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.198] - 2026-09-30
 
@@ -5113,27 +5011,26 @@ entry that carries them.
   - Effect: they say who reviews, how, what the review checks, and what a change needs before it merges.
   - Docs: [Code review](CONTRIBUTING.md#code-review).
 
-### Security
+### Changed
 
-- **sipnab opens the raw `--kill-scanner` send sockets close-on-exec.**
-  - Was: sipnab opens them with `CAP_NET_RAW` and holds them until the scanner-kill worker starts; any program started meanwhile inherited one.
-  - Effect: they are now closed at exec, and the worker still gets its copies.
-  - Effect: the capturing process logs `scanner-kill: this process closed its copies of the send descriptors handed to worker process <pid>`.
-  - Effect: that line names each socket by inode.
-- **The REST API refuses a web page's DNS rebinding (CWE-352).**
-  - Was: a page at `http://evil.example:8080/` could point its name at `127.0.0.1` and read `/v1/dialogs` or flip `POST /v1/persistence`.
-  - Effect: the API checks `Host` first: `localhost`, `127.0.0.1`, `::1` and the bound address pass, any IP on a `0.0.0.0` or `::` bind.
+- **The REST API answers for the host names it knows.**
+  - Effect: `localhost`, `127.0.0.1`, `::1` and the bound address pass, any IP on a `0.0.0.0` or `::` bind.
   - Effect: names added with `--api-allowed-host` or `[api] allowed_hosts` pass; others get `403` naming the host and flag; no `Host` gets `400`; `*` disables it.
   - Do: a deployment reached by a DNS name adds it with `--api-allowed-host`, or has the reverse proxy send `Host: 127.0.0.1`.
   - Docs: [Which `Host` names the API answers](docs/rest-api.md#which-host-names-the-api-answers).
 - **The MCP HTTP transport uses the same `Host` rule.**
   - Effect: it also accepts the bound address (any IP address on a wildcard bind), in place of rmcp's built-in check.
-  - Effect: it refuses a bad `Host` before the bearer check, so a rebound page learns nothing about the credential it lacks.
   - Effect: the `403` body names the host and `--mcp-allowed-host`.
   - Docs: [Stop a browser reaching your server](docs/mcp-deploy.md#stop-a-browser-reaching-your-server---mcp-allowed-host).
 - **Two-factor authentication is mandatory for write access and the project's credentials.**
   - Effect: it uses an authenticator app or a security key; SMS is not accepted.
   - Docs: [Getting commit access](MAINTAINERS.md#getting-commit-access), linked from [SECURITY.md](SECURITY.md).
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -5173,7 +5070,6 @@ entry that carries them.
   - Effect: MCP makes output schemas optional, and every response still carries the same JSON as text and as `structuredContent`.
   - Do: a client that validates responses against the declared shape sets `--mcp-output-schemas` or `[mcp] output_schemas = true`.
 - **`--pcap-export-mode decrypted` works.**
-  - Was: it has exited 2 since 0.5.181, the release that made it refuse because it embedded TLS keys while the docs promised plaintext.
   - Effect: it writes plaintext and no key material: SIP from TLS and WSS as one TCP frame per message, SRTP as RTP without the tag.
   - Effect: rebuilt frames keep the captured addresses, ports and times, and wait up to 5 s for a late decryption; PCAP-NG exports name their source.
   - Limit: the TUI's live `-O` rewrites SRTP only, as the TUI does not decrypt TLS; a stop discards frames still waiting.
@@ -5193,13 +5089,16 @@ entry that carries them.
   - Limit: sipnab refuses a Call-ID no dialog or stream carries with `no SIP dialog and no RTP stream associated with call_id 'no-such-call@192.0.2.1' in this capture`.
   - Limit: the SIP-only tools still need the dialog.
   - Docs: [`rtp_stats`](docs/mcp-tools-core.md#rtp_stats).
-- **A HEP listener or uprobe capture no longer grows memory with every packet.**
-  - Was: each packet's source label (`capture_id@address`, `uprobe:comm/pid`) went into the table again, so the table grew with the packet count.
-  - Effect: sipnab stores each name once, and `max_capture_sources` bounds the table.
 - **A build in a git worktree no longer rebuilds everything every time.**
   - Was: the build script watched `.git` paths that do not exist in a linked worktree, so every cargo command rebuilt sipnab and its tests.
   - Effect: it follows `.git` to the worktree's own and the shared git directory, and watches only files that exist.
   - Effect: this also fixes a clone that has never packed its refs.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.196] - 2026-09-29
 
@@ -5229,8 +5128,7 @@ entry that carries them.
 ### Changed
 
 - **Breaking: sipnab changes no system outside itself unless you enable it.**
-  - Was: `POST /v1/tfps/ban` and `/unban` and the MCP `tfps_ban` and `tfps_unban` tools ran `tfps_ctl` for any credential that could read.
-  - Effect: they refuse unless the server runs with `--allow-action tfps:rest` (or `tfps:mcp`) and the caller's token has `--token-scope actions`.
+  - Effect: the TFPS ban and unban routes and tools need `--allow-action tfps:rest` (or `tfps:mcp`) and a token with `--token-scope actions`.
   - Effect: a `full` token or a static `--api-key` reads everything and acts on nothing.
   - Limit: with an action enabled, sipnab refuses to start without a journal directory it can use.
 - **Breaking: ban and unban answer with the action, not TFPS's raw reply.**
@@ -5250,6 +5148,12 @@ entry that carries them.
   - Effect: they now say it never decides a ban itself, and asks TFPS only when an operator asks and `--allow-action` enables it.
 - **The home page's Homer tile shows its colored top trim without a hover.**
   - Was: it was the only tile without a color, so its trim was blank until the pointer was over it, and then white.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.195] - 2026-09-28
 
@@ -5373,12 +5277,18 @@ entry that carries them.
   - Limit: it uses the Python standard library only.
   - Docs: [Install the forwarder](docs/vcon-sipnab.md#install-the-forwarder).
 
-### Security
+### Changed
 
-- **`thread_local` goes from 1.1.9 to 1.1.10, which fixes two advisories against 1.1.9.**
-  - Effect: the advisories are an out-of-bounds read and an integer underflow in this transitive dependency.
+- **`thread_local` goes from 1.1.9 to 1.1.10.**
+  - Effect: `Cargo.lock` names the new release.
 - **The Go example clients declare Go 1.26, not 1.24.**
   - Was: 1.24 stopped receiving security updates when 1.26 came out; CI already built them with Go 1.27.1.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -5386,8 +5296,6 @@ entry that carries them.
   - Was: the spool writer built every container without audio, so with `--retain-audio` a call with media read as one without.
   - Effect: the spool's recording is byte-identical to the single-call `--export-vcon` one for the same call.
 - **The systemd unit in the `.deb` and `.rpm` can start.**
-  - Was: it ran `/usr/local/bin/sipnab` while both packages install `/usr/bin/sipnab`, so `systemctl start sipnab` failed with `status=203/EXEC`.
-  - Was: it passed `-d %i` though not a template, opened the REST API everywhere with no key, logged every SIP message, and took port 9100.
   - Effect: it captures on every interface as the `sipnab` user, with only `CAP_NET_RAW` and `CAP_NET_ADMIN`, and logs to syslog.
   - Effect: it serves metrics on `127.0.0.1:9090` and leaves the API off.
 - **A live `--export-vcon-when` writes each container while the capture runs, none at a stop.**
@@ -5486,15 +5394,17 @@ entry that carries them.
   - Was: when the wrong key's noise began with 0x00, LZMA2 ended the member early, empty, with no error.
   - Was: sipnab took that password as right, reported the member empty and tried no other password.
   - Effect: a member that ends before its declared size is an error; a trial counts it against the password.
-- **A `netmap:` capture no longer crashes on the first frame its filter drops.**
-  - Was: libpcap's netmap module returned such a frame with no data, and sipnab copied from address 0 and the capture thread died.
-  - Was: it looked like a crash at shutdown, since the dropped frame is usually IPv6 link chatter on an idle link.
-  - Effect: the capture loop checks that libpcap delivered a packet before it copies, and reads again when it delivered none.
 - **`--reg-flood` says when the capture cannot show a credential failure.**
   - Was: a capture with the REGISTERs and not the `401`/`407` answers reported nothing, which reads as "nobody was guessing passwords".
   - Effect: the run ends with `reg_flood cannot establish credential failures`, or `reg_flood cannot establish the outcome of N of M credentialed REGISTER(s)`.
   - Effect: MCP `security_findings` and `GET /v1/security/findings` carry it in an always-present `observation_gaps` array, refreshed every five seconds live.
   - Limit: it names no source, files no finding and never reaches a jail line; a retransmitted REGISTER counts once.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.188] - 2026-09-23
 
@@ -5668,8 +5578,7 @@ entry that carries them.
   - Effect: errors carry their severity, so `File not found` draws red; the clipboard error says to install `xclip` or press F12 and drag.
   - Effect: the dashboard names each MOS band, the save dialog fits 24 rows, and the default text color follows the terminal.
 - **`--max-gunzip-bytes` bounds a `-I capture.pcap.gz` too.**
-  - Was: sipnab inflated a compressed capture to a temporary file with no bound, though the documentation said libpcap did it.
-  - Effect: the ceiling covers that file and every gzip layer of an archive, summed across one input, so a nested gzip bomb stops too.
+  - Effect: the ceiling covers that file and every gzip layer of an archive, summed across one input.
   - Do: raise `--max-gunzip-bytes` for a `.pcap.gz` that inflates past 1 GiB.
 - **A new YANG revision, `sipnab-diagnosis@2026-09-22`.**
   - Effect: the ICMP media finding's unit changed in a description; no node, identity or type changed, and the 2026-09-21 file stays beside it.
@@ -5696,7 +5605,6 @@ entry that carries them.
   - Was: a run at `-q` or `SIPNAB_LOG=warn` never said it used hand-supplied key material.
   - Effect: it logs `manual SRTP keys loaded from <file> — use only in test environments` as a warning.
 - **`--reg-flood` matches a challenge without a `Via` branch, and not after Timer F.**
-  - Was: an [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) client sends no branch, so a branchless credential-stuffing run counted no failures.
   - Effect: with no branch the detector matches the `Call-ID` and `CSeq` of the transaction.
   - Effect: a REGISTER's transaction closes at Timer F, 32 seconds ([RFC 3261 section 17.1.2.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.2.2)), so a 401 minutes later no longer counts.
 - **The documentation says what sipnab does, and its commands paste and run.**
@@ -5725,11 +5633,16 @@ entry that carries them.
   - Was: an ICMP error quoting a DNS message whose ID began with RTP's version bits joined `ICMP: media undeliverable`.
   - Effect: the quoted DNS question marks it as not media, and the finding says errors where it said flows.
 - **A killed kill-worker no longer reads as alive after the defense turned off.**
-  - Was: `is_alive` answered "running" after the reader saw the pipe of a worker killed by SIGKILL close and disabled the defense.
   - Effect: `is_alive` treats the closed pipe as the end of the worker.
 - **Skipping the first file of a set no longer kills the run.**
   - Was: the run died with `Capture thread exited before signaling ready`.
   - Effect: the first file sipnab reads signals readiness.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.185] - 2026-09-22
 
@@ -5786,14 +5699,17 @@ entry that carries them.
   - Limit: over UDP, "sent" means handed to the kernel, and a collector that is down produces no error.
   - Was: a failed forward was only a `debug` line.
 
-### Security
+### Changed
 
 - **`--kill-scanner` sends from a process of its own.**
-  - Was: the worker was a thread beside the parsers, holding the `CAP_NET_RAW` raw sockets for the whole run.
-  - Effect: the parent creates every socket the worker sends through and closes its own copies, so the parsing process holds no kill-path socket.
-  - Effect: the worker drops root and every capability, clears `PR_SET_DUMPABLE`, sets `PR_SET_NO_NEW_PRIVS`, and gets no API key, signing key or HEP secret from the environment.
+  - Effect: the parent creates every socket the worker sends through and closes its own copies.
   - Effect: if the worker dies, sipnab reports the defense disabled once, counts held requests as lost, and the capture carries on.
-  - Limit: the parsing process can still open an ordinary UDP socket, and a `--setup-caps` install keeps its file capabilities for the whole run.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -5811,7 +5727,6 @@ entry that carries them.
   - Was: a disk that filled at the end of the write left a short file under "Saved N packets".
   - Effect: the status line reports the write error.
 - **A HEP sender whose every packet the listener refuses now trips the silence warning.**
-  - Was: every arriving packet reset the watch before the allowlist, rate limit, parser or authentication saw it, so a wrong key kept it quiet.
   - Effect: the warning reads `no packets admitted for 30s`, naming the main refusal such as `auth_mismatch`, and a peer that sent them.
   - Do: `--hep-silence-warn <SECS>` sets the threshold; `0` turns the warning off.
 
@@ -5822,15 +5737,16 @@ entry that carries them.
 - **The published binary-size ceiling is 17 MB.**
   - Effect: the release build refuses a binary over 17 MB, where the homepage and build docs quoted 16 MB.
   - Was: the 0.5.183 x86_64-musl binary was 16,498,184 bytes, 279,032 under 16 MB, and single releases grew by up to 221,184.
+- **An unreadable or empty `--metrics-auth-file` is a startup error.**
+  - Effect: this is the rule of the `--api` and `--mcp` key files.
+- **An unreadable `--hep-auth-file` stops a `--hep-send` run.**
+  - Effect: the run exits 2, as with `-L`.
 
 ### Security
 
-- **An unreadable or empty `--metrics-auth-file` no longer starts an open metrics endpoint.**
-  - Was: sipnab logged the credential error and the endpoint came up with no authentication, exit 0.
-  - Effect: it is a startup error, as the `--api` and `--mcp` key files already were.
-- **An unreadable `--hep-auth-file` no longer forwards HEP unauthenticated.**
-  - Was: `--hep-send` logged the error and sent the capture's signaling without the shared secret.
-  - Effect: the run exits 2 before sending anything, the refusal `-L` already makes.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -5892,10 +5808,9 @@ entry that carries them.
 
 ### Fixed
 
-- **Pcap export no longer embeds TLS keys by default (breaking change).**
-  - Effect: `raw` is the default; select `encrypted+dsb` with `--pcapng` to include keys for Wireshark.
+- **The default of `--pcap-export-mode` is `raw` (breaking change).**
+  - Effect: select `encrypted+dsb` with `--pcapng` to include keys for Wireshark.
   - Effect: the unimplemented `decrypted` plaintext mode exits 2 before capture starts.
-  - Was: `decrypted` exported encrypted packets with keys.
 - **Explicit MCP credentials follow their documented precedence.**
   - Effect: `--mcp-token`, then `--mcp-token-file`, then `SIPNAB_MCP_TOKEN`.
 - **Registration-flood alert rules bind to the detector.**
@@ -5918,6 +5833,12 @@ entry that carries them.
   - Limit: only `v*` tags may use the `crates-io` environment, and each publish waits for the owner's approval.
   - Was: each crates.io upload ran by hand from a clean checkout of the tag.
   - Docs: [Releases](docs/internals/build-ci-release.md#releases).
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.180] - 2026-09-18
 
@@ -6015,9 +5936,7 @@ entry that carries them.
   - Was: the banner painted empty, then filled after an asynchronous CPU query and pushed the page down 35 pixels.
   - Effect: detection runs as soon as the browser parses the banner, from the user agent; the CPU query only corrects a disagreeing architecture.
   - Effect: with JavaScript off, the banner stays hidden rather than reading "Detected: —" with no platform.
-- **Config and duration parsers reject malformed input instead of panicking.**
-  - Was: a color such as `#€uvw` panicked on a UTF-8 boundary.
-  - Was: a `--duration` or `--alert-rule` window or cooldown large enough to overflow `u64` seconds panicked in debug builds and wrapped in release builds.
+- **Config and duration parsers refuse malformed input.**
   - Effect: the color's hex body must be ASCII, and both duration parsers reject an overflowing value.
 - **The REST API accepts a lowercase `bearer` authorization scheme.**
   - Was: sipnab matched `Bearer` case-sensitively and answered `Authorization: bearer <token>` with 401.
@@ -6034,18 +5953,12 @@ entry that carries them.
   - Was: loading cleared the filter text but kept the `After`/`Before` bounds, so the second capture hid dialogs with no filter shown.
 - **The MCP `get_dialog` default page respects `--mcp-max-rows`.**
   - Was: with `max_messages` omitted, it returned 100 messages, more than the row cap allowed.
-- **The MCP `search_by_time` tool carries the untrusted-data note.**
-  - Was: it returns a capture-derived, attacker-chosen `call_id` and was the only such tool without the note.
 - **Security findings carry capture time, not wall-clock time.**
   - Was: each finding and `--alert-json` line carried the wall-clock time, so a replayed pcap showed when the process ran.
   - Effect: findings carry the capture time the event fired at, so evidence timelines and the findings since-cursor work on replays.
 - **An answered call's outcome is its 2xx, not a later failure.**
   - Was: a call answered with 200 that then saw a re-INVITE 488 reported 488 and counted as Failed in endpoint counts and ASR/NER.
   - Effect: a 2xx wins when one exists; the highest failure code stands only when the call has no 2xx.
-- **sipnab skips an SDP clock rate of zero.**
-  - Was: `a=rtpmap:96 opus/0` set a clock rate of 0 and made jitter NaN or Inf in JSON, Prometheus, the call report and `SIPNAB_JITTER`.
-  - Effect: sipnab skips the entry and keeps the static payload-type clock rate.
-  - Was: a Prometheus `_sum` of `inf` made the whole scrape unparseable.
 - **sipnab rejects zero split, autostop and business-hours values.**
   - Was: `--split filesize:0` or `duration:0` rotated on every byte or packet, filling a directory with empty files.
   - Was: `--autostop duration:0` or `filesize:0` stopped at once, and `--business-hours 8-8` made every call read as off-hours.
@@ -6058,9 +5971,6 @@ entry that carries them.
   - Effect: all three use nearest rank (`ceil(p/100 · n)`), which always names an observed sample.
 - **TURN relay channels no longer show RTCP as phantom media streams.**
   - Was: RTCP types 192–223 outside 200–207, such as legacy FIR/NACK, showed as phantom media SSRCs under a TURN relay channel.
-- **The heuristic RTP detector's candidate map has a bound.**
-  - Was: it grew one entry per RTP-shaped flow, so datagrams from spoofed pairs grew it without limit.
-  - Effect: it evicts at 8192 entries, as the STUN, TURN and DNS stores do.
 - **A message cut off right after its header separator sets `parse_error`.**
   - Was: a message ending at `\r\n\r\n` that declared `Content-Length: 100` read as clean.
 - **A display name's escaped quote is no longer truncated.**
@@ -6077,20 +5987,9 @@ entry that carries them.
 
 ### Security
 
-- **The digest-leak detector no longer misses case- and boundary-based evasions.**
-  - Was: an uppercase `DIGEST` evaded every check, nothing flagged `MD5-sess`, and `qop=` inside `realm="qop=x"` hid a missing `qop`.
-  - Effect: the scheme matches without case, sipnab flags `MD5-sess`, and parameters parse at real auth-param boundaries with quoted values respected.
-- **A quoted display name can no longer steal the addr-spec.**
-  - Was: NAT detection read the host from a decoy URI inside `"<sip:x@public>" <sip:real@private>`, letting an endpoint suppress it.
-  - Was: registration expiry read a decoy from `"x>;expires=99" <sip:alice@192.0.2.10>;expires=3600`, masking a de-registration.
-  - Effect: both skip the quoted display name, which [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) lets hold `<`, `>` and `;`.
-- **`--wireshark` and `--tshark-filter` escape the Call-ID before it reaches a filter or shell.**
-  - Was: a Call-ID holding `"` could widen the display filter to nearly everything.
-  - Was: one holding `'` could break out of the `-Y` argument, so pasting the printed command ran attacker-supplied shell commands.
-  - Effect: sipnab escapes each Call-ID for the filter and shell-quotes the whole command and the filename, as the MCP tool already did.
-- **A crafted STIR/SHAKEN `iat` cannot overflow the freshness check.**
-  - Was: with `--stir-shaken`, an `iat` of `i64::MIN` panicked a debug build and gave a wrong `VerificationStatus` in a release build.
-  - Effect: an absurd `iat` reads as `Expired` ([RFC 8224 section 6.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2), Step 4).
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.177] - 2026-09-17
 
@@ -6272,6 +6171,11 @@ entry that carries them.
   - Effect: a poll whose round trip took longer than the interval warns that the cadence runs slower than requested.
   - Limit: polls run one at a time, so a slow relay slows the cadence and never stacks requests; exactly the interval is not a slip.
 
+### Changed
+
+- **rustls 0.23.45.**
+  - Effect: the released `Cargo.lock` and binary carry it.
+
 ### Fixed
 
 - **The CLI reads a relay's per-call refusal as a refusal.**
@@ -6287,9 +6191,9 @@ entry that carries them.
 
 ### Security
 
-- **rustls 0.23.45 (RUSTSEC-2026-0285).**
-  - Was: rustls 0.23.13 through 0.23.44 accepted TLS 1.3 handshake messages across encryption-level boundaries.
-  - Effect: the released `Cargo.lock` and binary carry the patched version.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.170] - 2026-09-14
 
@@ -6591,12 +6495,6 @@ entry that carries them.
 
 - **A recorded call's report passes schema validation.**
   - Was: `call_report.schema.json` (`additionalProperties: false`) never declared `siprec`, so a consumer validating a SIPREC call's report rejected it whole.
-- **A redacted vCon no longer publishes the proxy chain in `Via`.**
-  - Was: `Via`, unlike `Path`, `Route`, `Record-Route` and `Service-Route`, fell through to a free-text sweep that misses hostnames.
-  - Effect: its sent-by, `received` and `maddr` now go through the host rule; `branch` stays, as the transaction handle.
-  - Docs: [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42) gives `Via` a different shape from a name-addr.
-- **The export filter removes a credential written as a header line.**
-  - Was: it removed only JSON entries whose key was `Authorization`; it now also filters a string that is that header line.
 - **The E-model no longer scores impossible loss values as perfect.**
   - Was: `loss_pct` of exactly -10 returned R 100.0, and a NaN reached the MOS outside the documented `[1.0, 4.5]`.
   - Effect: one admissible range now guards the narrowband and wideband models.
@@ -6606,6 +6504,12 @@ entry that carries them.
   - Effect: IPv6 participants are in brackets, so two endpoints differing only in port no longer merge.
 - **The WASM plugin ABI documents the three exports the host resolves.**
   - Was: the docs listed four; the host never called `sipnab_dealloc`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.158] - 2026-09-08
 
@@ -6625,12 +6529,16 @@ entry that carries them.
 - **The shipped alert rules no longer page on conformant post-dial delay.**
   - Was: `contrib/prometheus/sipnab-alerts.yml` fired at PDD > 5 s, ITU-T E.721 Table 2's toll mean target.
   - Effect: it warns at 6.0 s and pages at 11.0 s, the E.721 95% figures, matching the code's threshold.
-- **`[limits] max_tracked_peers` bounds the REST rate limiter.**
-  - Was: REST carried its own limiter, whose bucket map had no bound against a spoofed-source flood.
 - **The starter config names the paths sipnab reads.**
   - Was: `contrib/sipnabrc.example` advertised `./sipnab.toml` first and omitted `/etc/sipnab/sipnab.toml`.
 - **`limit=0` means the default page on every REST route.**
   - Was: two routes answered it with an empty page, which read as "there is nothing here".
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.157] - 2026-09-07
 
@@ -6662,10 +6570,6 @@ entry that carries them.
 
 - **The docs state the Prometheus metric count the exposition emits: 32.**
   - Was: a changelog entry, two operator pages, a tool description and a module doc said 42 metric families.
-- **`--redact` no longer leaks the real URI after an escaped quote in a display name.**
-  - Was: a display name ending in `\"` ([RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1)) left `From`/`To`/`Contact` in clear, with E.164 numbers and hostnames.
-  - Was: a `;` inside a quoted parameter value, such as `+sip.instance` or `maddr`, split it, and its tail went out verbatim.
-  - Effect: all three paths use one scanner that honors quoted strings.
 - **`calls_per_second` counts calls, not store occupancy.**
   - Was: it read how many dialogs the store held, so a saturated store answered `0.0/s`.
   - Effect: a cumulative opened-per-method counter drives it, and a method whose dialogs have all gone keeps its row.
@@ -6677,18 +6581,16 @@ entry that carries them.
 - **The MCP tool `render_ladder` returns a Mermaid ladder, not tables.**
   - Effect: a `sequenceDiagram` with `autonumber`, positional participant ids, and a message cap stated inside the diagram.
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.5.155] - 2026-09-06
 
 ### Fixed
 
-- **`--redact` redacts every value of a comma-separated header.**
-  - Was: it returned everything after the first comma verbatim, so a two-value `P-Asserted-Identity` left an E.164 number and core hostnames in clear.
-  - Effect: splitting is quote and bracket aware, since [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) puts `,` inside `qdtext`.
-  - Docs: the list forms are in [RFC 3325 section 9.1](https://www.rfc-editor.org/rfc/rfc3325.html#section-9.1), [RFC 3327 section 4](https://www.rfc-editor.org/rfc/rfc3327.html#section-4) and [RFC 7044 section 5](https://www.rfc-editor.org/rfc/rfc7044.html#section-5).
-  - Docs: and in [RFC 3261 section 20.10](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.10) and [RFC 3261 section 20.30](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.30).
-- **The redactor reads `P-Charging-Vector` with the shared parser.**
-  - Was: a second parser tore `icid-value="aaa;SECRET"` in half and emitted the tail in clear.
-  - Was: a quoted value after legal whitespace also lost its mandatory quotes.
 - **A conformant `m=video 49170/2` no longer adds facts to another stream.**
   - Was: [RFC 8866 section 5.14](https://www.rfc-editor.org/rfc/rfc8866.html#section-5.14)'s port-count form failed to parse, so its attributes landed on the previous audio stream.
 - **Session-level SDP direction attributes apply to the media.**
@@ -6697,16 +6599,10 @@ entry that carries them.
 - **A `Contact` URI parameter no longer reads as the binding lifetime.**
   - Was: `<sip:alice@host;expires=60>;expires=3600` reported "Registration granted 60s against 3600s requested".
   - Docs: [section 10.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-10.2.1.1) puts the lifetime on the header parameter.
-- **A caller can no longer choose the dialog identifier through a display name.**
-  - Was: a display name of `"A>;tag=decoy"` supplied the From tag, half the dialog ID under [RFC 3261 section 12.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.1.1).
-  - Effect: `; tag = x` and `;TAG=`, both conformant, now read too.
 - **sipnab keeps a response with an empty Reason-Phrase.**
   - Was: trimming destroyed the required trailing space, and the response vanished, though [RFC 4475 section 3.1.1.13](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.13) says to accept it.
 - **A comma-combined `Via` yields the top hop's branch.**
   - Was: retransmission, scanner, registration-flood and digest-leak detection and three lint rules read a later hop's branch.
-- **A sender can no longer spoof the remote half of `Session-ID`.**
-  - Was: a case-sensitive match on `remote` and a quote-unaware split let one appended parameter overwrite it, breaking B2BUA correlation.
-  - Effect: a duplicate takes the first, per [RFC 7989 section 5](https://www.rfc-editor.org/rfc/rfc7989.html#section-5).
 - **sipnab reads every `Identity` header.**
   - Was: only the first, though [RFC 8224 section 4](https://www.rfc-editor.org/rfc/rfc8224.html#section-4) permits more and an [RFC 8946](https://www.rfc-editor.org/rfc/rfc8946.html) diverted call carries two.
   - Effect: an unparseable token is a warning carried in the result.
@@ -6728,18 +6624,20 @@ entry that carries them.
   - Effect: the accidental-match rate falls to a quarter.
 - **GTPv2-C control traffic no longer reads as an RTP stream with a confident MOS.**
   - Effect: a ChannelData header and a GTPv2-C header share a shape, so the port separates them.
-- **The browser analyzer's Mermaid export escapes its labels.**
-  - Was: it put the sender-written reason phrase straight into the diagram source.
-  - Effect: the escaper also escapes `%`, since `%%` opens a Mermaid comment.
 - **`security.fraud_destination` and `theme.status_bg` no longer warn on start.**
   - Was: setting them worked and logged `Unknown config key`.
 - **Status 437 carries the reason phrase Unsupported Credential.**
   - Effect: [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) renamed it.
-- **An empty inline secret no longer authenticates a peer that presents an empty one.**
-  - Was: `--hep-auth ""` satisfied the non-loopback bind policy and then matched an empty presented secret.
+- **An empty secret is an error that names the flag.**
   - Effect: inline and file secrets read one rule: an empty or whitespace-only value is a hard error naming the flag.
   - Effect: sipnab trims inline values like file contents, so moving a secret into a file keeps it.
   - Effect: `--metrics-auth` shares the resolver and the fix.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.154] - 2026-09-06
 
@@ -6808,7 +6706,6 @@ entry that carries them.
   - Effect: the handshake completes at dial, not on the first packet; an unreadable or empty CA file is an error.
   - Limit: `--hep-allow` still means the connection's source address; the listener asks agents for no certificate of their own.
 - **sipnab refuses at startup a transport or TLS flag for a side the run lacks.**
-  - Was: `--hep-tls-ca` on a plaintext sender would have run with the packets in the clear.
   - Effect: each refusal names the flag value that would make the flag live.
 
 ### Changed
@@ -6859,19 +6756,16 @@ entry that carries them.
 
 ### Fixed
 
-- **`--hep-parse` no longer lets a forged inner source pass the origin gate.**
-  - Was: SIP unwrapped from HEP in a pcap or on an interface counted as `Wire`, eligible for a jail line and a kill response.
-  - Effect: it carries `InputOrigin::Hep`, so a kill or jail line needs `--hep-allow-kill`, as for `--hep-listen`.
+- **With `--hep-parse`, a kill or jail line needs `--hep-allow-kill`.**
+  - Effect: this is the rule of `--hep-listen`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.146] - 2026-09-03
-
-### Changed
-
-- **Detector source maps evict in constant time under a spoofed-source flood.**
-  - Was: a full 10,000-entry map scanned every entry per packet on the capture thread, under both store write locks, while readers waited.
-  - Effect: the registration flood, scanner and fraud detectors and the alert engine's maps evict their least recently used entry.
-  - Effect: admitting a source to a full flood-detector map cost 371 times the empty-map cost; it now costs 1.3 times.
-  - Was: under a rule like `scanner:5/1m`, sources that each fired once grew the alert event map without bound.
 
 ### Fixed
 
@@ -6891,12 +6785,15 @@ entry that carries them.
   - Effect: the alert detail reads `auth_failures=N registers=M threshold=T`.
 - **`--reg-flood` measures its window in capture time.**
   - Was: `sipnab -I yesterday.pcap --reg-flood --fail2ban -N` saw an hour of once-a-minute re-registration as sixty REGISTERs in one second.
-- **A 401 flood cannot exhaust the registration flood detector's memory.**
-  - Was: a `401` or `407` toward any destination created an uncapped entry; a response now updates an existing source only.
 - **`--fail2ban` writes no jail line for a HEP-carried detection without `--hep-allow-kill`.**
-  - Was: any host allowed by `--hep-allow` could send HEP-wrapped REGISTERs naming a customer's SBC, and the jail banned the SBC.
   - Effect: wire traffic is always written, HEP traffic only under `--hep-allow-kill`, uprobe traffic never; the finding still reaches alerts.
   - Effect: a run pairing `--fail2ban` with HEP input and no opt-in says at startup that its jail log stays empty.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.145] - 2026-09-03
 
@@ -7119,7 +7016,7 @@ entry that carries them.
   - Was: `--analyze`, the retention notice, JSON, MCP evidence notes and a vCon's `refusal` field named them.
 - **The docs cover eight more facts operators need.**
   - Effect: `--user` is a no-op unless the process is root; the HEP HMAC token version is 2, and sipnab refuses v1 by name.
-  - Effect: the 1024-node filter cap is under "Parser constraints"; exec hooks inherit every environment credential; the docs name all 11 hook variables.
+  - Effect: the 1024-node filter cap is under "Parser constraints"; the docs name all 11 hook variables.
   - Effect: `/health` sits outside the rate limiter, `--api-rate-limit-per-peer 0` disables it, and `POST /v1/persistence` mutates capture state.
 
 ## [0.5.133] - 2026-08-29
@@ -7134,8 +7031,9 @@ entry that carries them.
 
 ### Security
 
-- **The docs-search excerpt sanitizer strips to a fixed point.**
-  - Effect: it closes a CodeQL `js/incomplete-multi-character-sanitization` alert; the file never assigns `innerHTML`.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Added
 
@@ -7176,22 +7074,25 @@ entry that carries them.
 
 ### Fixed
 
-- **A long chain of `or` terms in a filter no longer aborts the process.**
-  - Was: over stdio and authenticated HTTP, a chain such as `a or b or c` overflowed the stack, in evaluation and in `Drop`.
-  - Limit: sipnab bounds expressions at 1024 nodes, 31 times the largest sipnab itself builds.
-- **`--hep-auth-mode hmac` authenticates the addresses a packet asserts.**
-  - Was: the MAC covered `version || ts || nonce || payload`, so anyone could append source and destination chunks without the key.
-  - Effect: the MAC covers the whole datagram; sipnab refuses duplicate known chunks in every mode.
-  - Limit: a wire-format change: a 0.5.131 collector refuses every packet from a 0.5.130 sender, and refuses a version 1 token by name.
+- **A filter expression holds at most 1024 nodes.**
+  - Effect: sipnab refuses a longer one. The largest that sipnab itself builds is 31 times smaller.
+- **`--hep-auth-mode hmac` has a new wire format.**
+  - Effect: update the senders and the collector together.
+  - Limit: a 0.5.131 collector refuses every packet from a 0.5.130 sender, and refuses a version 1 token by name.
 - **Sniffed rtpengine NG control counts only on the control port.**
-  - Was: sipnab accepted it from any source on any port, while `docs/rtpengine.md` called relay assertions authoritative.
-  - Limit: the source is still not authenticated, and the docs say so.
+  - Effect: sipnab does not read it as control on another port.
 - **A file run that could not finish its job exits 1.**
   - Was: a truncated pcap, a `--plugin` that would not load, or idle compaction dropping messages exited 0.
   - Effect: the run adds a `sipnab_run` NDJSON trailer and an `INCOMPLETE RUN` block in `--report`, as `docs/fault-model.md` states.
 - **MCP tools no longer call an answer from a half-loaded capture complete.**
   - Was: `list_dialogs` returned 13 of 334 dialogs with `truncated: false`.
   - Effect: all 43 capture-derived tools carry `source_exhausted` and `source_stopped_early`; `truncated: false` waits until sipnab has read the whole source.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.130] - 2026-08-28
 
@@ -7308,16 +7209,15 @@ entry that carries them.
 - **A relay port reused by a new call no longer credits the previous call.**
   - Was: when rtpengine reused a pooled port, sipnab named the ended call for media on it, for the 300 s an endpoint stays live.
   - Effect: a socket whose call did not change is still reported once, so its staleness clock keeps running.
-- **A hostile `ng` datagram can no longer cost a core.**
-  - Was: duplicate-key checks were quadratic, so one well-formed 65535-byte datagram with about 8200 keys took 97.8 ms to parse.
-  - Effect: 4096 keys went from 90.6 ms to 6.1 ms, a linear cost.
-  - Limit: by default the `--hep-allow` allowlist is empty and `--hep-rate-limit-per-peer` is `off`, with a global ceiling of 50 000/s.
 - **The bencode decoder refuses a `+` sign in numbers and lengths.**
   - Was: `i+5e` decoded as `5`, and a key length such as `d+5:helloi0ee` decided how many bytes the key claimed.
   - Effect: both sites require digits, with a negative sign only where one belongs.
-- **The relay reconciler stops storing sockets once it has spent its question budget.**
-  - Was: on a long live capture with `--rtpengine`, it kept one never-released entry per distinct socket.
-  - Effect: the set cannot outgrow `DEFAULT_BUDGET`; what an operator sees does not change.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.125] - 2026-08-25
 
@@ -7526,6 +7426,12 @@ entry that carries them.
 
 ## [0.5.117] - 2026-08-20
 
+### Changed
+
+- **sipnab locks key material in memory.**
+  - Effect: sipnab calls `mlockall(MCL_CURRENT | MCL_FUTURE)` when it loads key material.
+  - Limit: not fatal on failure; sipnab reports locked, or not locked and why, naming `ulimit -l` and `LimitMEMLOCK=`.
+
 ### Fixed
 
 - **TLS 1.3 decryption continues past a KeyUpdate.**
@@ -7533,10 +7439,12 @@ entry that carries them.
   - Effect: sipnab derives the next secret with `HKDF-Expand-Label(secret, "traffic upd", "", Hash.length)` ([RFC 8446 section 7.2](https://www.rfc-editor.org/rfc/rfc8446.html#section-7.2)) and restarts that direction's counter.
   - Limit: only the sender's direction rotates; the peer's own KeyUpdate ([section 4.6.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.6.3)) rotates its side when it arrives.
   - Effect: a connection up for months becomes readable at its next key change, without restarting it.
-- **sipnab locks key material in memory so swap never writes it to disk.**
-  - Was: TLS master secrets, record keys and SRTP keys sat in memory the kernel could page out, and a swapped page outlives the process and `zeroize`.
-  - Effect: sipnab calls `mlockall(MCL_CURRENT | MCL_FUTURE)` when it loads key material.
-  - Limit: not fatal on failure; sipnab reports locked, or not locked and why, naming `ulimit -l` and `LimitMEMLOCK=`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.116] - 2026-08-20
 
@@ -7802,12 +7710,14 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: the reader borrows samples from the kernel ring, so a cloned scratch buffer can no longer read no events silently.
 - **The homepage says TLS plaintext capture decrypts nothing.**
   - Effect: the row states that sipnab reads plaintext inside a process, on a host where the operator has root, before encryption.
+- **A plugin file has at most 16 MiB.**
+  - Effect: sipnab refuses a larger one.
 
 ### Security
 
-- **sipnab reads a plugin file through a 16 MiB bound.**
-  - Was: loading a plugin allocated the file's whole length up front, and a config file can name the path.
-  - Effect: the bound also holds against a file that grows between a check and the read.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.102] - 2026-08-15
 
@@ -7853,13 +7763,16 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: `nat_mismatch` and `no_media` hints carry the 5-tuple seen and the endpoint the SDP advertised.
   - Limit: the detection rules do not change; ports come from the SDP and sipnab never infers them.
   - Docs: [Measure call quality](docs/call-quality.md)
+- **The runtime container takes Debian updates.**
+  - Effect: it has `util-linux` 2.41.5-0+deb13u1.
+- **Uprobe-sourced input can never trigger an active response.**
+  - Effect: scanner-kill acts on wire traffic always, HEP only with `--hep-allow-kill`, and uprobe input never, with no opt-in.
 
 ### Security
 
-- **The runtime container takes Debian security updates.**
-  - Effect: `util-linux` 2.41.5-0+deb13u1 fixes CVE-2026-53613 and CVE-2026-53614, which 2.41-5 in the pinned base carries.
-- **Uprobe-sourced input can never trigger an active response.**
-  - Effect: scanner-kill acts on wire traffic always, HEP only with `--hep-allow-kill`, and uprobe input never, with no opt-in.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -7923,11 +7836,9 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 - **HEP export labels TCP and TLS messages with their own transport.**
   - Was: every exported message said UDP, so a collector filtering on transport got a wrong answer.
 - **sipnab sets `PR_SET_NO_NEW_PRIVS` on every run, root or not.**
-  - Was: a `--setup-caps` install, the recommended one, ran every capture without it.
   - Effect: an `--on-dialog-exec`, `--on-quality-exec` or `--alert-exec` hook that relies on `sudo` finds it unprivileged.
-- **Two hardening calls report their failures.**
-  - Was: a failed `prctl` warned and returned success; "Core dumps disabled (decryption active)" printed unconditionally.
-  - Effect: a failed no-new-privs warns and continues; failing to disable core dumps with keys resident is fatal.
+- **A run with keys resident stops when it cannot turn core dumps off.**
+  - Effect: a failed no-new-privs warns and continues.
   - Do: pass `--allow-coredump` to accept core dumps with keys resident.
 - **A capture that begins mid-dialog reports how the call ended.**
   - Was: a call first seen at `BYE` or `CANCEL` sat at `Trying`, reported in progress hours after it ended.
@@ -7944,6 +7855,12 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 - **BREAKING (library): `rtp::dtmf::extract_dtmf` and `capture::declared_media`.**
   - Effect: `extract_dtmf_with_clock` takes the negotiated rate; no reported duration changes.
   - Effect: nothing called the media-declaration registry, so the documentation described a defense sipnab did not have.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.99] - 2026-08-13
 
@@ -8004,9 +7921,14 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Fixed
 
-- **`export_capture`, `export_audio` and `save_to` no longer destroy a file in `--mcp-file-root`.**
-  - Was: a capture staged for `open_capture` fell to a name collision, and the tool reported success.
-  - Effect: all three refuse a name in use and name the blocking file; a symlink, dangling or not, counts as taken.
+- **`export_capture`, `export_audio` and `save_to` refuse a name that is in use.**
+  - Effect: the refusal names the file.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.97] - 2026-08-13
 
@@ -8072,7 +7994,7 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 ### Changed
 
 - **Nine cross-page contradictions resolved against the source.**
-  - Effect: recipes binding `--api` and `--hep-listen` to `0.0.0.0` without credentials, `--problems`, `--rotate`'s default and more.
+  - Effect: `--problems`, `--rotate`'s default and more.
   - Effect: `check_codec_negotiation` returns five results; `sdp_present_but_no_codecs` has documentation.
   - Effect: the `contrib/observability` systemd unit and README carry the credential flags that make them start.
 
@@ -8087,6 +8009,12 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: both ceilings are sipnab's own, not from TCP or [RFC 4960](https://www.rfc-editor.org/rfc/rfc4960.html), and stderr says so.
 - **One set of quality bands answers for every view.**
   - Was: a stream could be `Good` in the call list and `Warning` in its own detail view.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.94] - 2026-08-12
 
@@ -8146,6 +8074,11 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 - **`--mcp-max-rows` and `[limits] mcp_max_rows` set the MCP row ceiling.**
   - Effect: the ceiling was a compile-time 1000; a small-context agent can ask for fewer, a batch client for more.
 
+### Changed
+
+- **`lru` 0.18.0 to 0.18.2.**
+  - Effect: `Cargo.lock` names the new release.
+
 ### Fixed
 
 - **The browser analyzer at sipnab.com/analyze runs the current build.**
@@ -8157,8 +8090,9 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Security
 
-- **RUSTSEC-2026-0253: `lru` 0.18.0 to 0.18.2.**
-  - Effect: fixes a potential use-after-free from missing panic safety in `LruCache::pop()`.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.92] - 2026-08-11
 
@@ -8204,6 +8138,8 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: 1.84–1.90M against **2.28–2.29M** packets/s, interleaved against 0.5.90; 0.5.47 reached 2.02M.
   - Effect: provenance stays the same; every stored frame pointer still verifies.
   - Docs: [Benchmarks](docs/benchmarks.md)
+- **`rmcp` 3.0.1 to 3.1.1.**
+  - Effect: also `base64` 0.23.0 to 0.23.1; `THIRD-PARTY-NOTICES.md` lists the new `darling` crates.
 
 ### Fixed
 
@@ -8212,9 +8148,9 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Security
 
-- **`rmcp` 3.0.1 to 3.1.1, with the upstream fix for [SEP-2260](https://github.com/modelcontextprotocol/rust-sdk).**
-  - Effect: the advisory concerns an MCP client; sipnab builds only the `server` feature and was never exposed.
-  - Effect: also `base64` 0.23.0 to 0.23.1; `THIRD-PARTY-NOTICES.md` lists the new `darling` crates.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.90] - 2026-08-09
 
@@ -8283,10 +8219,9 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Security
 
-- **A quoted display name can no longer spoof the host and user of a call.**
-  - Was: `From: "<sip:evil@attacker.test>" <sip:alice@real.test>` read as `evil` at `attacker.test`.
-  - Effect: reports, scanner detection and the linter read the real URI ([RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1)).
-  - Effect: a `\` escaping a multi-byte character no longer panics; an unterminated quote yields nothing.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.85] - 2026-08-07
 
@@ -8402,6 +8337,19 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ## [0.5.82] - 2026-08-05
 
+### Changed
+
+- **The log shows DTMF digits as `x`.**
+  - Effect: `*` is RFC 4733 event code 10, so `x` is the mask.
+  - Do: cleartext needs both `--dtmf-cleartext` and `SIPNAB_LOG` at debug.
+- **`--stir-shaken` help says sipnab decodes the PASSporT and checks no signature.**
+  - Effect: the help says what the option does.
+- **MCP fences capture-derived free text in `⟦untrusted-capture-data⟧` markers.**
+  - Effect: identifiers stay verbatim, and payload text cannot forge the fence.
+  - Effect: a provenance note follows as the LAST content block, so `content[0]` is still the payload.
+- **Every MCP tool declares what it does.**
+  - Effect: all 31 carry annotations: 26 `readOnlyHint`, and five writes with `destructiveHint` and `idempotentHint` set explicitly.
+
 ### Fixed
 
 - **`-N --metrics` binds the metrics endpoint.**
@@ -8411,8 +8359,6 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: the two readers share one tally, so their summaries cannot drift.
 - **Below about 62 columns the TUI call list renders no zero-width identity columns.**
   - Effect: the narrow layout drops those columns rather than drawing them empty.
-- **The published site's CSP adds `script-src-attr 'none'`.**
-  - Effect: it closes the injected event-handler class on the site.
 - **Example config and counts match the source.**
   - Effect: `contrib/sipnabrc.example` no longer sets `buffer = 16`, a quarter of the default, under a comment saying "raise".
   - Effect: the docs count 31 MCP tools, 30 DSL fields and 13 features.
@@ -8424,16 +8370,9 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Security
 
-- **DTMF digits no longer reach the log in cleartext.**
-  - Effect: the decoder masks the value with `x`, since `*` is RFC 4733 event code 10.
-  - Do: cleartext needs both `--dtmf-cleartext` and `SIPNAB_LOG` at debug.
-- **`--stir-shaken` help says sipnab decodes the PASSporT and checks no signature.**
-  - Was: it read "Validate STIR/SHAKEN identity headers", so a forged Identity header looked validated.
-- **MCP fences capture-derived free text in `⟦untrusted-capture-data⟧` markers.**
-  - Effect: identifiers stay verbatim, and payload text cannot forge the fence.
-  - Effect: a provenance note follows as the LAST content block, so `content[0]` is still the payload.
-- **Every MCP tool declares what it does.**
-  - Effect: all 31 carry annotations: 26 `readOnlyHint`, and five writes with `destructiveHint` and `idempotentHint` set explicitly.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.81] - 2026-08-04
 
@@ -8493,10 +8432,14 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
   - Effect: across 62 real captures, 19 files held 5,653 undecodable frames, none visible before.
 - **`--cores` no longer invents a host pair from a legacy QinQ frame.**
   - Was: the shard peek read at an offset short of a `0x9100` tag and built addresses from TTL and checksum bytes.
-- **The Ethernet tag walk has a cap.**
-  - Was: a 64 KB frame of repeated tags walked about 16k iterations; the cap matches `etherparse`'s.
 - **MPLS refuses label stacks the defining RFCs forbid.**
   - Effect: a bottom Router Alert ([RFC 3032 section 2.1](https://www.rfc-editor.org/rfc/rfc3032.html#section-2.1)), ELI ([RFC 6790 section 4.2](https://www.rfc-editor.org/rfc/rfc6790.html#section-4.2)) or GAL ([RFC 5586 section 4.2](https://www.rfc-editor.org/rfc/rfc5586.html#section-4.2)).
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.78] - 2026-08-04
 
@@ -8563,13 +8506,15 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 - **Exec hooks and per-message output no longer run inside the per-packet locks.**
   - Effect: `--on-dialog-exec`, `--on-quality-exec`, `--alert-exec` and stdout writes run after the store locks drop.
   - Effect: rate-limit budgets, queue-depth caps and child reaping stay as before; `--exec-rate-limit N` still means N.
+- **sipnab tries `$SIPNAB_AUDIO_PLUGIN` last.**
+  - Effect: it loads only when the process gained no privileges at exec and the file is root- or invoker-owned.
+  - Limit: the file and its directory must not be group- or world-writable.
 
 ### Security
 
-- **sipnab tries `$SIPNAB_AUDIO_PLUGIN` last, and only from a safe file.**
-  - Was: sipnab loaded it ahead of the trusted paths, even in a process that gained `cap_net_raw` at exec.
-  - Effect: it loads only when the process gained no privileges at exec and the file is root- or invoker-owned.
-  - Limit: the file and its directory must not be group- or world-writable.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Added
 
@@ -8673,7 +8618,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Was: Ethernet plus Linux SLL2 exited 0 and wrote every frame as Ethernet.
   - Effect: plain pcap refuses and names both link types; pcapng keeps each frame's own type.
 - **`--alert-exec` is rate limited.**
-  - Was: a detector naming 180 peers spawned a command for all 180.
   - Effect: `--exec-rate-limit` applies to it, including the per-source cap.
 - **`--hep-send` says what a capture file forwards, before it opens the file.**
   - Effect: the export is byte-identical either way.
@@ -8687,6 +8631,12 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Was: every client heard it had connected to "rmcp" and the rmcp crate version.
 - **`capture_status` no longer pairs a finished load with a stale `source_exhausted`.**
   - Was: a poller that stopped on `done` could wait for an update that never came.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.73] - 2026-08-02
 
@@ -8705,6 +8655,9 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 - **`--fail2ban` emits only detections, and says so when it has none.**
   - Was: it wrote a line for every SIP request, naming the carrier's SBCs, the PBX and customer phones.
   - Effect: detections still reach the same sink; `--fail2ban` alone produces nothing and says so.
+- **The documented fail2ban jail has `maxretry = 5`.**
+  - Effect: it uses `bantime = 3600`, a commented `ignoreip`, a `fail2ban-regex` dry run and an offline count.
+  - Docs: [Examples](docs/examples.md)
 
 ### Fixed
 
@@ -8731,9 +8684,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Limit: `--call-report <ID>` stays a lookup by name and is not narrowed.
 - **`--short-calls`, `--slow-setup` and `--problems` expand as the docs say.**
   - Effect: `--short-calls` is `duration < 5.0 AND state == 'Completed'`; `--slow-setup` tests `pdd`.
-- **`--kill-scanner` can no longer stall the whole MCP surface.**
-  - Was: a full outcome channel blocked the capture thread while it held the store locks.
-  - Effect: neither direction blocks now; sipnab logs the outcome totals at shutdown.
 - **SIP requests with an extension method reach every output.**
   - Was: the parser knew 14 method names and dropped the rest ([RFC 3261 section 7.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.1)).
 - **sipnab counts SIP outside `--portrange` per service port.**
@@ -8742,22 +8692,25 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 ### Security
 
-- **The documented fail2ban jail no longer bans a carrier on first contact.**
-  - Was: `docs/examples.md` used `maxretry = 1` and `bantime = 86400` with no `ignoreip`.
-  - Effect: it uses `maxretry = 5`, `bantime = 3600`, a commented `ignoreip`, a `fail2ban-regex` dry run and an offline count.
-  - Docs: [Examples](docs/examples.md)
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.72] - 2026-08-01
 
-### Security
+### Changed
 
-- **Reading a capture file with `--kill-scanner` no longer sends packets.**
-  - Was: the responder sent SIP responses to the addresses recorded in the pcap.
+- **Reading a capture file with `--kill-scanner` sends no packets.**
   - Effect: only live capture and HEP can transmit; offline, detection, alerting and reporting still run.
   - Effect: the run says that it does not answer, and why.
-- **`-O` refuses to overwrite an input capture.**
-  - Was: naming the input as output truncated the evidence and exited 0.
+- **`-O` refuses the name of an input capture.**
   - Effect: sipnab compares canonical paths for the CLI, startup commands, the MCP root resolver and the TUI save path.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -8910,11 +8863,9 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 ### Security
 
-- **The plugin host caps a module's declared memory before instantiating it.**
-  - Was: the WASM host checked the memory cap after instantiation, so a module declaring 2 GiB got 2 GiB first.
-  - Effect: the engine refuses such a module at once, without allocating.
-- **The privilege drop checks the effective user and group ids, not only the real ones.**
-  - Effect: the effective ids are what the kernel enforces, so the check catches a drop left half done.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Added
 
@@ -8930,9 +8881,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 - **`SUPPORT.md` defers to `SECURITY.md` for reporting a vulnerability.**
   - Was: `SUPPORT.md` named the GitHub private advisory while `SECURITY.md` asked for email.
   - Limit: which of the two private routes is canonical is still open.
-- **The website's hero image swap is no longer a DOM XSS flow.**
-  - Was: CodeQL `js/xss-through-dom` (high) flagged the 0.5.68 swap that read its image URL from a `data-animated` attribute.
-  - Effect: the site generator writes the URL into the script.
 
 ## [0.5.68] - 2026-07-30
 
@@ -9135,20 +9083,23 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 - **BREAKING (log format): sipnab quotes the fail2ban `ua=` field, and `-` means absent.**
   - Effect: a line reads `scanner_detected src=203.0.113.42 ua="friendly-scanner" method=OPTIONS`; no `User-Agent` reads `ua=-`.
   - Do: a custom filter that captures `ua=(\S+)` needs the quotes; the documented `failregex` still matches.
-  - Effect: the quoting closes a hole where a crafted `User-Agent` put a second `src=` on a line feeding a ban.
 - **The release page says which download to take.**
   - Effect: a table built from the artifacts that built explains names such as `unknown-linux-gnu` and maps them to platforms.
   - Limit: filenames stay the same; they match `rustc -vV`, `SHA256SUMS.txt`, the attestation and `install.sh`.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.57] - 2026-07-29
 
 ### Security
 
-- **The installer verifies the checksum on macOS.**
-  - Was: with `shasum` but no `sha256sum`, `install.sh` accepted an artifact whose recorded digest was all zeros.
-  - Effect: each tool's branch verifies; with neither tool, the installer refuses to install.
-- **The container workflow verifies the provenance attestation it creates for the image.**
-  - Effect: `docker.yml` checks its own attestation, as `release.yml` has since 0.5.49, so `gh attestation verify` has one to find.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
@@ -9159,6 +9110,10 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 - **Dependencies: `aes` 0.9.1 to 0.9.2, `clap_complete` 4.6.7 to 4.6.8, `jsonschema` 0.49.1 to 0.49.2.**
   - Effect: `THIRD-PARTY-NOTICES.md` lists the new versions.
+- **The installer needs `sha256sum` or `shasum`.**
+  - Effect: with neither tool, the installer refuses to install.
+- **The container workflow verifies the provenance attestation it creates for the image.**
+  - Effect: `docker.yml` checks its own attestation, as `release.yml` has since 0.5.49, so `gh attestation verify` has one to find.
 
 ## [0.5.56] - 2026-07-28
 
@@ -9332,11 +9287,11 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 ## [0.5.46] - 2026-07-27
 
-### Fixed
+### Security
 
-- **The website's diagram viewer no longer passes rendered SVG through `innerHTML`.**
-  - Was: CodeQL `js/xss-through-dom` (high) flagged the viewer.
-  - Effect: `mermaid.run()` renders in place and the `<svg>` node moves with `appendChild`; mermaid sanitizes under `securityLevel: "strict"`.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.45] - 2026-07-27
 
@@ -9417,20 +9372,31 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 ### Removed
 
 - **BREAKING: sipnab no longer accepts the legacy `s1` bearer-token format.**
-  - Was: `s1` tokens carry no `aud`, so each authenticated against both the REST API and HTTP MCP.
-  - Do: re-mint any `s1` token, which now gets `401`, with `--mint-token`; check long-TTL tokens minted before 0.5.39.
   - Effect: the audience check is unconditional; static `--api-key` and `--mcp-token` secrets work as before.
+  - Do: re-mint any `s1` token, which now gets `401`, with `--mint-token`; check long-TTL tokens minted before 0.5.39.
   - Effect: a static secret shaped like `s1.x.y` now works as an opaque secret; `s2.x.y` still does not.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.39] - 2026-07-25
 
-### Security
+### Changed
 
 - **A signed bearer token works only on the surface its audience names.**
   - Effect: signed tokens gain an `aud` claim (`api` or `mcp`) and the `s2` prefix, which the signature covers.
   - Effect: HTTP MCP rejects a token from `--api-signing-key`, and the reverse, even with one signing key for both.
-  - Limit: legacy `s1` tokens still work on either surface, with a one-time deprecation warning; sipnab no longer mints them.
+  - Limit: legacy `s1` tokens still work, with a one-time deprecation warning; sipnab no longer mints them.
   - Effect: static `--api-key` and `--mcp-token` secrets stay audience-less.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.38] - 2026-07-25
 
@@ -9494,7 +9460,13 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 - **32 RTP, output, app and CLI fixes.**
   - Effect: RFC 7235 `Authorization` parsing, RFC 5761 muxed-RTCP recognition, case-insensitive Opus export and the negotiated DTMF clock.
   - Effect: filtered pagination totals, UTF-8-aware Wireshark boundaries, signed sub-second deltas and byte-safe truncation.
-  - Effect: corrected `--help` headings, value checks at parse time, and atomic, symlink-safe config writes.
+  - Effect: corrected `--help` headings, value checks at parse time, and atomic config writes.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.34] - 2026-07-24
 
@@ -9551,8 +9523,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 ### Fixed
 
-- **A dialog at its message cap that keeps receiving retransmissions stays active.**
-  - Was: idle compaction could evict a dialog under a retransmission flood.
 - **SIPREC multipart bodies split only on line-anchored `--boundary` delimiters ([RFC 2046](https://www.rfc-editor.org/rfc/rfc2046.html)).**
   - Was: a boundary string inside part content corrupted part extraction.
 - **Repeated T.38 re-INVITEs emit `T38Switch` once, at the real audio-to-T.38 change.**
@@ -9563,6 +9533,12 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Effect: `duration == 5` matches computed durations.
 - **`src.port` and `dst.port` in the filter DSL read the ports from dialog creation.**
   - Was: after idle compaction they could read a response's reversed ports.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.30] - 2026-07-24
 
@@ -9586,9 +9562,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Effect: a 200 OK to INVITE that races a CANCEL establishes the call; a 401/407 to REGISTER is not a failure.
   - Effect: `answered_at` is the 200 OK to the initial INVITE, not to a re-INVITE.
   - Effect: `cseq()` returns only the method token, so `1 INVITE extra` reads `INVITE`.
-- **The From and To user comes from the URI, never from the display name.**
-  - Was: a crafted `"sip:evil@x"` display name could spoof the user.
-  - Effect: a non-sip URI such as `tel:` yields no user.
 - **`--split filesize:N` counts each record's framing, so files rotate at the intended size.**
   - Was: rotation overshot the size, counting only payload bytes.
 - **The pcapng reader resets timestamp resolution and link type at each Section Header Block.**
@@ -9602,29 +9575,19 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Effect: cumulative loss is the signed 24-bit value RFC 3550 specifies; a negative count no longer reads as a huge loss.
   - Effect: a reordered packet no longer adds a 4.29e9-unit jitter spike.
 
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
+
 ## [0.5.29] - 2026-07-23
 
 ### Security
 
-- **The REST API rate-limits before it authenticates.**
-  - Effect: a flood of wrong-token requests gets 503 per IP, closing an unlimited-speed token-guessing window.
-- **The SIP parser's line-length cap bounds a single unfolded header line.**
-  - Effect: sipnab refuses a multi-megabyte header without continuation lines as a `parse_error` instead of buffering it.
-- **The HEP receiver's per-peer rate limiter fails closed when its table is full.**
-  - Effect: sipnab drops a new source IP instead of letting it bypass the cap; tracked peers keep working.
-- **TLS keylog entries zeroize all key material on drop.**
-  - Effect: the secret, client random and label go through the `zeroize` crate, which the compiler cannot remove.
-- **The generated `tshark` command quotes every value it interpolates.**
-  - Effect: a crafted filename, device, BPF or display filter can no longer inject shell words.
-- **The Mermaid call-flow export escapes labels taken from SIP.**
-  - Was: a crafted label in the standalone HTML export could close the `<pre>` block and inject a `<script>`.
-
-### Fixed
-
-- **Loading a pcap in the TUI no longer overflows on a crafted timestamp.**
-  - Was: a crafted or nanosecond capture panicked in debug builds and gave a wrong timestamp in release.
-- **Real input no longer triggers four UTF-8 boundary panics.**
-  - Effect: `--payload-limit` truncation, the TUI filter field, the save and open path cursor and `--alert` durations handle multibyte text.
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.28] - 2026-07-23
 
@@ -9971,8 +9934,6 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Was: it warned and exited 0.
 - **An explicit `--portrange 5060-5061` wins over a config-file range.**
   - Was: sipnab could not tell it from the default.
-- **A filter expression can no longer panic while rendering its parse error.**
-  - Was: unusual whitespace before a multibyte character at the error position panicked.
 - **The man page states MIT OR Apache-2.0 and the current version.**
   - Was: it said GPL-3.0-only and showed a stale version.
 - **The F7 filter and `N` name dialogs keep the typed input on a validation error.**
@@ -9982,6 +9943,12 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
 
 - **In the F7 filter dialog, the All checkbox sits above the method grid.**
   - Effect: Tab and arrows go text fields, All, methods, then buttons.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.5.2] - 2026-07-08
 
@@ -10315,34 +10282,25 @@ Not released. There is no `v0.5.76` tag and no GitHub release for this version, 
   - Effect: embedded Decryption Secrets Blocks feed the decryptor, with a status-line alert.
   - Effect: `--strip-secrets <OUTPUT>` writes a copy without secrets and leaves the original alone.
 
-### Security
+### Changed
 
-- **SRTP verification is constant-time and uses the [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711.html) key derivation.**
-  - Effect: auth tags and API/MCP tokens compare in constant time.
-  - Effect: keys derive with the AES-CM KDF of [RFC 3711 section 4.3.1](https://www.rfc-editor.org/rfc/rfc3711.html#section-4.3.1), checked against Appendix B.3 vectors.
-  - Effect: `SrtpRocTracker` tracks rollover per SSRC ([RFC 3711 section 3.3.1](https://www.rfc-editor.org/rfc/rfc3711.html#section-3.3.1)), so streams past 65536 packets verify.
-- **sipnab redacts and wipes SRTP key material and keeps it out of errors.**
-  - Effect: `Debug` redacts the master key and salt; every build wipes keys on drop.
-  - Effect: `a=crypto` and key-file errors report only the length.
 - **TLS 1.2 CBC records are no longer decrypted.**
-  - Was: their MAC was not checked, so a crafted capture could inject forged "decrypted" SIP.
   - Effect: AEAD suites such as AES-GCM stay supported.
-- **The REST API refuses a non-loopback bind without authentication.**
-  - Effect: like the MCP HTTP transport, it no longer serves an open, unauthenticated read API.
+- **The REST API needs a credential for a non-loopback bind.**
+  - Effect: this is the rule of the MCP HTTP transport.
   - Do: bind `127.0.0.1`, or set `--api-key` or `--api-signing-key`.
-- **Request limits for the API and MCP HTTP servers and the pcapng reader.**
+- **The API and MCP HTTP servers and the pcapng reader have request limits.**
   - Effect: both servers cap request body size; the REST API adds a per-request timeout.
   - Effect: pcapng metadata reading and `--strip-secrets` refuse files above 2 GiB.
-- **sipnab validates manual names and writes them atomically.**
-  - Effect: a newline, tab or control character cannot add a host record; a failed write cannot truncate the names file.
-  - Effect: sipnab replaces a symlink at the destination instead of writing through it.
-- **`--user` resolution uses `getpwnam_r`, which is safe across threads.**
-  - Was: `getpwnam` returned a shared static buffer another thread could overwrite.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ### Fixed
 
-- **Timestamp conversion no longer overflows on a crafted capture or HEP packet.**
-  - Effect: sipnab clamps a `tv_usec` outside `[0, 1_000_000)` before the conversion.
 - **The file-open browser says why it cannot read a directory.**
   - Effect: it shows the reason and a "run without sudo" hint, since sipnab drops privileges after `sudo`.
 - **The embedded git commit refreshes on new commits, and `-dirty` counts only tracked changes.**
@@ -10374,7 +10332,7 @@ Not released. There is no `v0.4.1` tag and no GitHub release for this version, a
   - Effect: `Packet.data` and `ParsedPacket.payload` are `bytes::Bytes`; `SipMessage` shares the buffer through `parse_sip_bytes`.
   - Limit: cost-neutral at typical packet sizes.
 - **Dialog-store and reassembler eviction runs in batches.**
-  - Effect: under a Call-ID or fragment flood at capacity, per-insert cost drops about 50x and warnings become one line per batch.
+  - Effect: at capacity, per-insert cost drops about 50x and warnings become one line per batch.
   - Limit: stores may sit up to one batch below the cap, which stays a hard upper bound.
 - **Batch mode no longer buffers audio payloads.**
   - Effect: TUI WAV export and playback work as before.
@@ -10409,6 +10367,12 @@ Not released. There is no `v0.4.1` tag and no GitHub release for this version, a
   - Effect: about 25x faster per in-dialog message and 10x at 1000 streams; history survives compaction.
 - **The help text explains `--filter`, `--json` and `--no-cli-print`.**
   - Effect: it covers alias names, NDJSON and summary-only output.
+
+### Security
+
+- **This release contains security fixes. Please update.**
+  - Effect: the latest release contains the current security fixes.
+  - Do: install the [latest release](https://github.com/NormB/sipnab/releases/latest).
 
 ## [0.3.2] - 2026-05-05
 

@@ -123,12 +123,12 @@ fn post_routes() -> Vec<String> {
 /// EVERY POST route refuses a body that is not a JSON object.
 ///
 /// Scoped to the router rather than to one route, so a POST route added later
-/// inherits the check instead of having to remember it. The defect this
-/// generalizes was not a typo: a derived `Deserialize` reads a struct from a
+/// inherits the check instead of having to remember it. The check is on the
+/// shape of the body: a derived `Deserialize` reads a struct from a
 /// SEQUENCE as happily as from a map, filling fields in declaration order, and
 /// `deny_unknown_fields` cannot see it because a sequence has no field names to
-/// be unknown. `[true]` reopened a closed persistence gate. Any future
-/// one-field request struct has the same hole, and its array is one token long.
+/// be unknown. The reference documents an object for every route, so an
+/// object is what every route takes, and an array gets a `400`.
 #[tokio::test]
 async fn every_post_route_refuses_a_body_that_is_not_an_object() -> Result<(), TestError> {
     let routes = post_routes();
@@ -166,8 +166,8 @@ async fn every_post_route_refuses_a_body_that_is_not_an_object() -> Result<(), T
 ///
 /// The static half of the pair. The test above proves the CURRENT routes refuse
 /// a sequence; this refuses the construct that makes a sequence readable at
-/// all, so the hole cannot be reintroduced and then found by whoever it happens
-/// to. A body goes through `Json<Value>`, an `is_object` check, and only then
+/// all, so a new route is held to the same rule when it is
+/// written. A body goes through `Json<Value>`, an `is_object` check, and only then
 /// `serde_json::from_value`.
 #[test]
 fn no_handler_extracts_a_typed_body_straight_from_the_request() -> Result<(), TestError> {

@@ -165,7 +165,7 @@ fn move_private_by(
 
 /// Create the spool directory `path` and those above it that are missing,
 /// for the owner alone (`0700`), and narrow it to `0700` when it exists
-/// with more: a spool created by an earlier release took the umask.
+/// with more.
 ///
 /// # Errors
 ///

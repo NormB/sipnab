@@ -625,7 +625,7 @@ fn the_threat_model_exists_covers_each_boundary_and_cites_real_code() -> Result<
         ("WASM plugins", "plugin"),
         ("TLS key material", "key material"),
         ("configuration files", "configuration"),
-        ("residual risks", "residual risk"),
+        ("what an operator has to do", "operator has to do"),
     ];
     for (what, needle) in required {
         assert!(

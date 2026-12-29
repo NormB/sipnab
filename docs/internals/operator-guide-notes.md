@@ -168,10 +168,8 @@ packet as out of window, so the collector admits nothing.
 - A live run of the `bpf` uprobe backend showed a REGISTER and its `200 OK`
   as `127.0.0.1:36160 -> 127.0.0.1:15061` and the reverse, each
   connection with its own ephemeral port.
-- Exec hooks: sipnab sets `PR_SET_NO_NEW_PRIVS` on every Linux run. Root runs
-  always did; unprivileged runs (`--setup-caps`) gained it later. A hook
-  inherited sipnab's whole environment through 0.5.286, and a
-  credential set there for the API reached every hook with it. A hook now starts
+- Exec hooks: sipnab sets `PR_SET_NO_NEW_PRIVS` on every Linux run, also on
+  unprivileged runs (`--setup-caps`). A hook starts
   with `PATH`, `HOME`, `LANG`, `LC_*` and `TZ` only
   ([`src/security/hook_env.rs`](../../src/security/hook_env.rs)); a hook that
   calls back into the API names its credential with `--exec-pass-env`.
@@ -225,15 +223,10 @@ to 2 (since 0.5.131) and refuses `HMAC_TOKEN_VERSION_UNBOUND` (1) with
 `HmacAuthError::UnsupportedVersion`, logged once by
 `warn_hmac_version_one_sender`.
 
-- Version 1's MAC covered only the payload. The addressing chunks
-  (`0x0003`, `0x0004`, `0x0008`) were outside it, so anyone holding a captured
-  v1 packet could append forged address chunks without the key. The
-  last-wins chunk walk then recorded the forged addresses, which are the
-  fields `--hep-allow-kill` aims a kill response at.
-- Version 2 signs the whole datagram (`hmac_over_datagram`), so no in-place upgrade
+- Version 2 signs the whole datagram (`hmac_over_datagram`), the addressing
+  chunks (`0x0003`, `0x0004`, `0x0008`) with it, so no in-place upgrade
   turns a v1 token into a v2 one.
-- There is deliberately no flag to accept v1: accepting it would report HMAC
-  authentication as active over addresses nothing signed.
+- There is deliberately no flag to accept v1.
 - A 0.5.130 collector also refuses v2 tokens: its check was
   `token[0] != HMAC_TOKEN_VERSION` with the constant at 1. A mixed pair loses
   every packet in either direction.
@@ -584,7 +577,7 @@ frame limit. It is `MAX_FRAME_SIZE` (65,536 bytes) in
 #### Scripted WAV export
 
 `--export-audio <CALL-ID>` writes one call's audio to a WAV file (see
-[One call's audio as a WAV file](../cli-reference.md#one-calls-audio-as-a-wav-file)).
+[One call's audio as a WAV file](../cli-examples.md#one-calls-audio-as-a-wav-file)).
 The library functions `export_stream_to_wav` and `export_dialog_to_wav` in
 [`src/rtp/audio_export.rs`](../../src/rtp/audio_export.rs) are what the TUI's
 Save dialog calls. `--export-audio` and the MCP `export_audio` tool write
@@ -620,18 +613,10 @@ symptom table. This section records the mechanism behind each.
   published x86_64-musl binary captured 5 of 5 SIP messages through `netmap:`
   on that host.
 
-**Crash on the first filtered frame (fixed in 0.5.189).**
+**A frame that the BPF filter rejects.**
 
-- libpcap's netmap module reports a frame its BPF filter rejects as a
-  successful read that delivers no data.
-- 0.5.188 and earlier then copied the previous packet's length from address 0,
-  and the capture thread died. The kernel log recorded a segfault at
-  address 0 in the `capture-netmap` thread.
-- It presented as a crash at shutdown. The dropped frame is usually link
-  chatter, such as an IPv6 router solicitation, arriving while the capture is
-  idle. An idle capture that had captured nothing survived, because no packet
-  had yet set a length to copy.
-- Later builds check that a read delivered a packet before they copy it.
+- libpcap's netmap module reports it as a successful read that delivers no data.
+- sipnab checks that a read delivered a packet before it copies it.
 
 **No stop on a silent link (fixed in 0.5.190).**
 
@@ -716,9 +701,9 @@ filter (CLI flags, `[filter] expression`, `[filters]` entries, REST, MCP, the
 TUI filter dialog) inherits them.
 
 - `MAX_EXPRESSION_NODES = 1024`. The bound a caller is most likely to reach.
-  Without it, a long flat chain such as `a OR b OR c OR d` built one node per term and
-  overflowed the stack during evaluation, which aborts the process instead of
-  returning an error. `MAX_NESTING_DEPTH` could not catch it, because a flat
+  A long flat chain such as `a OR b OR c OR d` builds one node per term, and
+  evaluation calls itself for each level of them, so this bound limits their number.
+  `MAX_NESTING_DEPTH` does not cover this case, because a flat
   chain has no parentheses. `count_nodes` runs after the syntax checks, so a
   malformed expression is still reported as malformed rather than as
   oversized. A comparison, `AND`, `OR` and `NOT` each count as one node; 600

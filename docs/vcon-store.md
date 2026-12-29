@@ -9,7 +9,7 @@
 vcon.store is a hosted store for
 [vCons](glossary.md#vcon). This page sends the containers sipnab writes to it.
 It uses `sipnab --vcon-forward`, the forwarder that
-[Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store)
+[Deliver the spool to a store](vcon-deliver.md#deliver-the-spool-to-a-store)
 describes.
 
 The forwarder sends each container byte for byte: it does not change what
@@ -84,7 +84,7 @@ vcon.store is another party's system. Decide what may leave the machine first:
   the parties and has no `body`.
 - A container exported without `--redact` and with `--retain-audio` carries
   the call audio and the identifiers the signaling carried, as captured.
-- [What may you conclude](vcon.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
+- [What may you conclude](vcon-read.md#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
   lists what a container carries.
 
 ## Write the containers
@@ -104,7 +104,7 @@ Export the calls from a capture file with their audio.
   writes by default. On 2026-12-16 it answered `400`,
   `vcon must be "0.4.0" when present`, to a `0.5.0` container.
   - So the first command below writes a configuration file that sets
-    [`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+    [`[vcon] syntax = "0.4.0"`](vcon-deliver.md#write-the-previous-syntax-for-a-store-that-needs-it).
   - It is a deprecated setting. Delete it once the service accepts `0.5.0`.
 
 ```sh
@@ -261,7 +261,7 @@ After one delivery and one refusal, it reads:
 A capture run with `--mcp` or `--api` answers the same through:
 
 - the MCP tool [`vcon_spool_status`](mcp-tools-vcon.md#vcon_spool_status),
-- [`GET /v1/vcon/spool`](rest-api.md#get-v1vconspool).
+- [`GET /v1/vcon/spool`](api-routes-server.md#get-v1vconspool).
 
 ## Replace a container the store already holds
 
@@ -304,9 +304,9 @@ container in `spool` meanwhile.
 sipnab signs a container only when a `[[vcon.rule]]` asks it to:
 
 - `sign_only = true` writes the signed form alone, a JWS with no encryption.
-  See [Sign without encrypting](vcon.md#sign-without-encrypting).
+  See [Sign without encrypting](vcon-sign-encrypt.md#sign-without-encrypting).
 - `encrypt_to` writes a signed container, encrypted. See
-  [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes).
+  [Encrypt what a rule writes](vcon-sign-encrypt.md#encrypt-what-a-rule-writes).
 
 The containers `--export-vcon-dir` writes, as on this page, carry no
 signature. A signature that the store adds covers what the store received. It
@@ -334,7 +334,7 @@ name already exists, the fetcher skips that uuid and the run exits `1`. Add
 `--vcon-fetch-overwrite` to replace the file.
 
 More:
-[Fetch a stored vCon](vcon.md#fetch-a-stored-vcon).
+[Fetch a stored vCon](vcon-deliver.md#fetch-a-stored-vcon).
 
 ## Run the forwarder or the fetcher from root
 

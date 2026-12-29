@@ -260,6 +260,6 @@ The private key does not decrypt them.
 - [Capture SIP over TLS: which method can you use?](@/docs/tls-capture.md#which-method-can-you-use)
 - [No keys at all](@/docs/tls-capture.md#no-keys-at-all-read-the-plaintext-in-the-process)
   and [Plaintext and the peer address](@/docs/tls-capture.md#plaintext-and-the-peer-address)
-- Cookbook [7g](@/docs/cookbook.md#read-tls-with-no-keys-at-all) and
-  [7h](@/docs/cookbook.md#read-tls-and-who-the-peer-was)
+- Cookbook [Read TLS with no keys at all](@/docs/recipes-tls.md#read-tls-with-no-keys-at-all) and
+  [Read TLS *and* who the peer was](@/docs/recipes-tls.md#read-tls-and-who-the-peer-was)
 - [CLI reference: TLS / decryption](@/docs/cli.md#tls-decryption)

@@ -100,8 +100,8 @@ fn hostile_archives_never_panic_or_hang() -> Result<(), TestError> {
         input(&pw, &zip_plain),
         input(&pw, &sz),
         input(b"x", &sz),
-        // A crash the flip sweep found once in thousands of runs, replayed on
-        // every run: blocks with no stream map (see sevenz.rs).
+        // A shape the flip sweep reaches once in thousands of runs, replayed
+        // on every run: blocks with no stream map (see sevenz.rs).
         input(
             b"fz5d1763f9c4a",
             &std::fs::read(concat!(

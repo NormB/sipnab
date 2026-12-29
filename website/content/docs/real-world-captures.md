@@ -300,7 +300,7 @@ deltas above 40 s. Those figures describe calls rather than files.
 - The whole 921 MB ring took 3.3 seconds of wall clock on one aarch64 host,
   measured with sipnab 0.5.130 on 2026-08-28.
 - So the cost of reading everything is not the reason to read one file.
-- See [Cookbook recipe "Read a very large capture faster"](@/docs/cookbook.md#read-a-very-large-capture-faster)
+- See [Cookbook recipe "Read a very large capture faster"](@/docs/recipes-capture.md#read-a-very-large-capture-faster)
   for the flags that matter on captures too large to hold in memory.
 
 ---
@@ -443,7 +443,7 @@ configuration. Remove the ones that no longer exist. Until then, each of them:
 ## The scanner detector flagged the PBX itself
 
 **Situation:** you are about to wire `--fail2ban` to a jail. The
-[cookbook](@/docs/cookbook.md#detect-sip-scanners-and-auto-block-via-fail2ban) says
+[cookbook](@/docs/recipes-security.md#detect-sip-scanners-and-auto-block-via-fail2ban) says
 to measure first against a capture of a normal hour. Here is why.
 
 **Command:**
@@ -852,7 +852,7 @@ believing "transcoding".
   PCMU, 2 of CN and 2 on a dynamic payload type.
 - That is a single-codec trunk. So any report of transcoding on it deserves a
   second look.
-- Recipe [11](@/docs/cookbook.md#find-why-a-call-sounds-bad-in-one-direction-only)
+- Recipe [Find why a call sounds bad in one direction only](@/docs/recipes-audio.md#find-why-a-call-sounds-bad-in-one-direction-only)
   covers the asymmetry aliases and what each one compares.
 
 ---
@@ -1075,7 +1075,7 @@ requires `opus/48000/2`. The whole ring holds 24 of them.
 - The
   [design note on the ACK branch rule](https://github.com/NormB/sipnab/blob/main/docs/internals/lint-rules.md#why-the-ack-branch-rule-covers-only-non-2xx)
   explains what each transaction rule compares.
-- [Cookbook recipe "Check a capture against the RFCs"](@/docs/cookbook.md#check-a-capture-against-the-rfcs) covers
+- [Cookbook recipe "Check a capture against the RFCs"](@/docs/recipes-share.md#check-a-capture-against-the-rfcs) covers
   running the linter in CI.
 
 ---
@@ -1188,7 +1188,7 @@ address is one rented host.
 
 Block the destination prefix at the trunk as well as the source. The source is
 disposable, and the prefix is what pays.
-[Cookbook recipe "Detect toll fraud and wangiri call-back bait"](@/docs/cookbook.md#detect-toll-fraud-and-wangiri-call-back-bait)
+[Cookbook recipe "Detect toll fraud and wangiri call-back bait"](@/docs/recipes-security.md#detect-toll-fraud-and-wangiri-call-back-bait)
 covers the fraud heuristics that run over this pattern live.
 
 ---
@@ -1318,7 +1318,7 @@ and their `CANCEL` is the number that identifies whose timer is wrong.
 
 - [Troubleshooting](@/docs/troubleshooting.md#find-your-symptom) — symptom to command,
   when you have a complaint rather than a capture.
-- [Cookbook](@/docs/cookbook.md#triage-a-pcap-fast) — the recipes these examples
+- [Cookbook](@/docs/recipes-calls.md#triage-a-pcap-fast) — the recipes these examples
   apply, including the fail2ban wiring, the audio export and the MCP surface.
 - [Tuning capture](@/docs/tuning-capture.md#capture-less-bpf-filters) — the BPF
   expressions that scope a capture to one hop, as

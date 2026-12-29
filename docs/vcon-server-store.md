@@ -10,7 +10,7 @@
 [vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
 This page sends the containers sipnab writes to it with `sipnab
 --vcon-forward`, the forwarder that
-[Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store)
+[Deliver the spool to a store](vcon-deliver.md#deliver-the-spool-to-a-store)
 describes, and reads one back with `sipnab --vcon-fetch`.
 
 This vcon-server is not the conserver that
@@ -51,7 +51,7 @@ sipnab wrote.
   its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
   expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
 - **Containers to send**: a spool that `--export-vcon-when` with
-  `--export-vcon-dir`, or a `[[vcon.rule]]`, writes. [Write calls by rule](vcon.md#write-calls-by-rule)
+  `--export-vcon-dir`, or a `[[vcon.rule]]`, writes. [Write calls by rule](vcon-rules.md#write-calls-by-rule)
   says how.
 - **A decision on what may leave the machine.**
   [Send sipnab's vCons to vcon.store](vcon-store.md#before-you-send-anything)
@@ -94,7 +94,7 @@ forms the next section lists.
 
 sipnab writes `"vcon": "0.5.0"`, the syntax of draft-ietf-vcon-vcon-core-05.
 Releases up to 0.5.295 wrote `"0.4.0"`, and
-[`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
+[`[vcon] syntax = "0.4.0"`](vcon-deliver.md#write-the-previous-syntax-for-a-store-that-needs-it)
 still writes it. It is a deprecated setting, and no vcon-server release needs
 it: leave it out for this store.
 
@@ -125,7 +125,7 @@ it: leave it out for this store.
     vcon-server verifies from 0.4.27. Write the key's modulus and exponent as
     an `RSA` JWK: `{"keys": [{"kty": "RSA", "n": "<the modulus, base64url>", "e": "AQAB"}]}`.
   - An EC P-256 `sign_key` signs `ES256`, which vcon-server also verifies,
-    from an `EC` JWK. See [Which key to choose](vcon.md#which-key-to-choose).
+    from an `EC` JWK. See [Which key to choose](vcon-sign-encrypt.md#which-key-to-choose).
   - An ML-DSA `sign_key`, from sipnab 0.6.0 on, signs `ML-DSA-44`, `ML-DSA-65`
     or `ML-DSA-87`. Its JWK has the `kty` `AKP`
     ([RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)). vcon-server
@@ -303,7 +303,7 @@ forwarder's flags are the same there.
     delivered. The forwarder keeps vcon-server's `ETag` beside them, in
     `<uuid>.etag`. For a container an earlier release delivered, the forwarder
     reads the stored vCon, so the key also needs the `read` scope.
-  - [Find and resend refused containers](vcon.md#find-and-resend-refused-containers)
+  - [Find and resend refused containers](vcon-deliver.md#find-and-resend-refused-containers)
     says how to send it again.
 - **A container lands in `spool/failed` with status `422`.**
   - vcon-server read the container and found that it breaks a rule the server
@@ -331,7 +331,7 @@ forwarder's flags are the same there.
     |---|---|---|
     | `missing-uuid`, `bad-uuid` or `missing-created-at` | The vCon lacks `uuid` or `created_at`, or its `uuid` is not in the text form of a UUID | sipnab writes both members. Find the program that wrote or changed the file, and correct it |
     | `not-json`, `duplicate-member`, `no-form`, `too-deep` or `not-a-vcon` | The file is not a vCon the server can read | Keep every file that is not a complete container out of `spool` |
-    | `uuid-mismatch` | A signature's header names another `uuid` than the vCon it signs | sipnab refuses the same container ([The uuid a signature names](vcon.md#the-uuid-a-signature-names)). Sign the vCon again |
+    | `uuid-mismatch` | A signature's header names another `uuid` than the vCon it signs | sipnab refuses the same container ([The uuid a signature names](vcon-analyze.md#the-uuid-a-signature-names)). Sign the vCon again |
     | `bad-payload`, `bad-signature`, `bad-jws`, `bad-jwe`, `missing-algorithm`, `alg-none`, `repeated-header-parameter`, `missing-chain` or `bad-chain` | A signed or encrypted container breaks a rule for its members, its headers or its signer | Read the `title`. Correct the program that signed or encrypted the container |
     | `bad-critical` or `unsupported-extension` | `critical` is not a list of names, or it names an extension the server does not support | sipnab writes no `critical`. Find the program that added it |
     | `analysis-unsourced` or `voice-unspecified` | The tenant's settings require a member the container lacks | Ask the server's operator which setting applies |

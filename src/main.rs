@@ -366,9 +366,9 @@ fn run_immediate_steps(cli: &Cli) {
     //     Here, and not inside `drop_privileges`, because it has no
     //     precondition and that function has two — `--no-priv-drop`, and "not
     //     root, nothing to shed" — both of which return before the flag was
-    //     ever reached. `sipnab --setup-caps` runs capture as an ordinary user
-    //     holding cap_net_raw, so it took the second of those and hardened
-    //     nothing. See `privilege::block_privilege_escalation`.
+    //     reached. `sipnab --setup-caps` runs capture as an ordinary user
+    //     holding cap_net_raw, which is the second of those, and this call
+    //     covers it. See `privilege::block_privilege_escalation`.
     //
     //     After step 2 rather than before it: `--setup-caps` runs
     //     `sudo setcap`, and sudo is itself a setuid binary that this flag

@@ -41,6 +41,8 @@ A filter selects **dialogs**, and every output that lists dialogs honors it:
     included.
 - `--call-report <CALL-ID>` is **not** narrowed. It names one call, and a
   lookup by name is not a listing.
+- `-O <file>` is **not** narrowed. The file holds every packet, whatever the
+  filter. See [Save only some of the packets](@/docs/output-formats.md#save-only-some-of-the-packets).
 
 The [`--since`/`--until` time window](@/docs/cli.md#scope-a-run-to-a-time-window)
 joins the filter.
@@ -232,7 +234,7 @@ Where to find them:
 
 - The `--report` output carries an "Orphaned Streams" section.
 - The [REST
-  API](@/docs/api.md#get-v1-streams) answers the same question at
+  API](@/docs/api-routes-calls.md#get-v1-streams) answers the same question at
   `/v1/streams?orphaned=true` when you run sipnab with `--api`.
 
 Orphans usually mean one of these:
@@ -684,10 +686,10 @@ sipnab -N -I capture.pcap --config sipnab.toml --filter "@sales AND method == 'I
   - This applies on the command line or through REST or MCP.
   - sipnab lists the defined names.
 - REST and MCP list the table and take a name on its own:
-  [`GET /v1/filters`](@/docs/api.md#get-v1-filters) and the MCP tool
+  [`GET /v1/filters`](@/docs/api-routes-calls.md#get-v1-filters) and the MCP tool
   [`list_named_filters`](@/docs/mcp-tools-signaling.md#list-named-filters) list it,
   and a `named` parameter selects one entry in place of `filter`. See
-  [Select dialogs with a named filter](@/docs/api.md#select-dialogs-with-a-named-filter).
+  [Select dialogs with a named filter](@/docs/api-routes-calls.md#select-dialogs-with-a-named-filter).
 
 For example, with this `sipnab.toml`:
 
@@ -898,7 +900,7 @@ These preset expressions are available as:
 - shorthand to `--filter` (e.g. `--filter codec-asym`),
 - the value of any MCP tool's `filter` argument,
 - the value of the REST API's
-  [`filter` query parameter](@/docs/api.md#get-v1-dialogs) (e.g.
+  [`filter` query parameter](@/docs/api-routes-calls.md#get-v1-dialogs) (e.g.
   `/v1/dialogs?filter=codec-asym`),
 - `kinds` entries for the MCP
   [`find_problems`](@/docs/mcp-tools-core.md#find-problems) tool.

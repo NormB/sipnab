@@ -79,7 +79,7 @@ INFO sipnab::capture::live: Live capture on 'hepx' finished: 0 packets, no drops
   `sudo`.
 - Under systemd, `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN` grants the
   same to a unit that runs as an ordinary user ([Run sipnab as a
-  service](@/docs/cookbook.md#run-sipnab-as-a-service)).
+  service](@/docs/recipes-capture.md#run-sipnab-as-a-service)).
 
 ## Let sipnab drop root after opening the interface
 
@@ -101,7 +101,7 @@ INFO sipnab::privilege: Dropped privileges to user 'nobody' (uid=65534, gid=6553
   reach is unreachable after that.
 - It creates `-O` and `--split` files after the drop, as the dropped user, so
   that user must be able to write their directory ([An output file sipnab
-  cannot create](@/docs/troubleshooting.md#an-output-file-sipnab-cannot-create)).
+  cannot create](@/docs/troubleshoot-sipnab.md#an-output-file-sipnab-cannot-create)).
 - The dropped user usually cannot read your home directory, so the TUI's file
   browser (`O`) shows nothing there. Capture with capabilities instead.
 - `--no-priv-drop` (or `[privilege] no_priv_drop = true`) keeps root for the
@@ -146,10 +146,10 @@ started as root changes in nothing.
   history directory, every directory in it and every file in them. When
   that user cannot, the command refuses before it reads a history file,
   exits 2, and the message says `cannot read` with the path
-  ([Verify the history store](@/docs/fleet.md#verify-the-history-store)).
+  ([Verify the history store](@/docs/fleet-store.md#verify-the-history-store)).
 - Under `sudo`, the message names the calling user in `--user` when that
   user can write the path. Otherwise it prints `--user USER`.
-- `--no-priv-drop` keeps root, as before 0.5.256, and the command logs one
+- `--no-priv-drop` keeps root, and the command logs one
   warning line that says so.
 - On macOS a command started as root with no `--user` keeps root, as a
   capture does there, and logs one warning line.

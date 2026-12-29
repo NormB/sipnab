@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! Filter DSL size bounds (VAL1).
+//! Filter DSL size bounds.
 //!
 //! `MAX_NESTING_DEPTH` counts parentheses, and parentheses are not what makes
 //! a parse tree deep. `state == 'Completed' or state == 'Completed' or …`
@@ -9,17 +9,9 @@
 //! left-associated, so the tree is exactly as deep as the chain is long. Every
 //! recursive walk of that tree then has one stack frame per term.
 //!
-//! Measured on the 0.5.130 debug build before the fix (2026-08-28):
-//!
-//! - A 4,633-term chain evaluated; a 4,634-term chain aborted the process with
-//!   `fatal runtime error: stack overflow` while *evaluating* against dialogs.
-//!   The same expression against a capture holding no dialogs survived, which
-//!   is what placed the overflow in the evaluator rather than the parser.
-//! - A 17,901-term chain that was *rejected for trailing input* — parsed into
-//!   a tree, never evaluated — returned an error; at 17,902 terms the process
-//!   aborted while **freeing** that tree, because the compiler's drop glue
-//!   walks a tree the way it is shaped. So a size cap alone could not fix
-//!   this: refusing an oversized expression means dropping it first.
+//! Evaluating walks the tree, and so does freeing it, because the compiler's
+//! drop glue walks a tree the way it is shaped. So the bound holds while the
+//! expression is parsed, before a deep tree exists.
 //!
 //! Both paths are asserted here, along with the two things a bound like this
 //! gets wrong in the other direction: rejecting expressions people actually
@@ -60,14 +52,14 @@ const TERMS_UNDER_CAP: usize = MAX_EXPRESSION_NODES / 2;
 /// Terms in the smallest chain that exceeds it — 513 terms, 1025 nodes.
 const TERMS_OVER_CAP: usize = TERMS_UNDER_CAP + 1;
 
-/// Chain length used for the reported P0 and its `and`/mixed variants.
+/// Chain length used for the `or` chain and its `and`/mixed variants.
 const P0_TERMS: usize = 12_000;
 
 /// Chain length for the drop-path tests.
 ///
-/// Comfortably past the 17,902 terms measured to abort while freeing a
-/// rejected tree, so the test fails the way the defect did rather than
-/// landing in the margin.
+/// Deep enough that a destructor with one stack frame per level cannot free
+/// the tree, so the test holds the iterative one and does not land
+/// in a margin.
 const DROP_TERMS: usize = 100_000;
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -121,14 +113,11 @@ fn parse_err(expr: &str) -> Result<String, TestError> {
     })
 }
 
-// ── The P0: flat chains ─────────────────────────────────────────────
+// ── Flat chains ─────────────────────────────────────────────────────
 
-/// A 12,000-term `or` chain — the reported P0 — is refused with an error
-/// instead of aborting the process.
+/// A 12,000-term `or` chain is refused with an error, and the process goes on.
 ///
-/// Reaching the assertion at all is half the result: before the fix this
-/// killed the whole test binary with `fatal runtime error: stack overflow`,
-/// because the tree survived parsing and overflowed in the evaluator.
+/// Reaching the assertion at all is half the result.
 #[test]
 fn or_chain_of_twelve_thousand_terms_is_refused_not_fatal() -> Result<(), TestError> {
     let expr = chain("state == 'Completed'", " or ", P0_TERMS);
@@ -345,11 +334,11 @@ fn dropping_accepted_at_cap_expressions_does_not_overflow() -> Result<(), TestEr
 
 /// A 100,000-term chain is refused — and the refusal itself does not abort.
 ///
-/// This is the second, independent overflow: `parse` must build the tree
+/// A bound on evaluation is only half of it: `parse` must build the tree
 /// before it can count it, so refusing an oversized expression means
-/// **freeing** an oversized tree. Before the iterative destructor, the
-/// compiler's drop glue recursed once per level and aborted here at 17,902
-/// terms, with no evaluation involved at all.
+/// **freeing** an oversized tree. The destructor is iterative, so freeing one
+/// needs the same small stack at every size, with no evaluation involved
+/// at all.
 #[test]
 fn dropping_a_refused_oversized_tree_does_not_overflow() -> Result<(), TestError> {
     let err = parse_err(&chain("state == 'Completed'", " OR ", DROP_TERMS))?;

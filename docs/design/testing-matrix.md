@@ -317,7 +317,7 @@ behind them.
 | `--api-max-conn` |  | `N` | Network listeners | e2e | `tests/api_test.rs` | **parse-only** | DoS BOUND. Asserts the server still serves with the flag set; the 503 saturation path is untested |
 | `--api-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/api_test.rs`, `tests/doc_commands_run_test.rs` |  |  |
 | `--api-console` |  |  | Network listeners | e2e | `tests/api_test.rs`, `tests/tui_lost_terminal_test.rs` | **behavior** | api_console_serves_the_page, the_console_is_not_served_without_the_flag, the_console_config_key_turns_it_on_and_the_flag_overrides_it (tests/api_test.rs): 200 with the flag or the [api] console key, 404 without and with =false over the key; a rebound Host is 403; the page needs no token and /v1/ still does |
-| `--metrics-max-conn` |  | `N` | Network listeners | referenced | `src/cli.rs` | **parse-only** | DoS BOUND (SN-02). Resolver precedence tested, ConnGate tested, the join between them is not |
+| `--metrics-max-conn` |  | `N` | Network listeners | referenced | `src/cli.rs` | **parse-only** | DoS BOUND. Resolver precedence tested, ConnGate tested, the join between them is not |
 | `--api-max-rows` |  | `N` | Network listeners | referenced | `src/cli.rs`, `src/output/api.rs` | **parse-only** | Resolver tested and enforcement tested by setting state.max_rows directly; the wiring between them is not |
 | `--api-allow-relay-query` |  |  | Network listeners | e2e | `tests/app_servers_wiring_test.rs`, `tests/relay_fetch_end_to_end_test.rs` |  |  |
 | `--api-allow-vcon-fetch` |  |  | Network listeners | e2e | `tests/privilege_drop_test.rs`, `tests/vcon_fetch_doors_test.rs` |  |  |

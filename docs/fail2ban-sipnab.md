@@ -62,7 +62,7 @@ your SIP port. That is true even when your SIP server answers nothing.
 in place of `--kill-scanner`. It runs the same scanner detector and writes the
 same `scanner_detected` lines, and sipnab sends nothing to the scanner. This
 option is newer than the tests below. See
-[Detect scanners without answering them](examples.md#detect-scanners-without-answering-them).
+[Detect scanners without answering them](recipes-security.md#detect-scanners-without-answering-them).
 
 ## Before you start
 
@@ -218,7 +218,7 @@ The status shows `File list: /var/log/sipnab.log`.
 
 Before you leave this running on real traffic, measure who the detectors would
 name on a capture of your own.
-[Detect SIP scanners and auto-block via fail2ban](examples.md#detect-sip-scanners-and-auto-block-via-fail2ban)
+[Detect SIP scanners and auto-block via fail2ban](recipes-security.md#detect-sip-scanners-and-auto-block-via-fail2ban)
 shows how.
 
 - Change the jail in a `sipnab.local` beside it.

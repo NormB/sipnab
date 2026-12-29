@@ -2283,7 +2283,7 @@ pub(crate) fn fit_set_under_open_file_limit(files: usize) -> Result<(), PlanErro
 /// drops to `--user` (or `nobody`), judges the set as that user through
 /// those descriptors ([`judge_cores_inputs`]), and opens each capture for
 /// the parallel readers from the descriptor it was judged with: no byte of
-/// an input is read as root (CAPTURE-RESOLVE-AS-ROOT). A run that will not
+/// an input is read as root. A run that will not
 /// drop (not root, or `--no-priv-drop`) judges the set and returns no
 /// opened set: its readers open each file by path, as before.
 ///
@@ -3973,7 +3973,7 @@ pub fn launch(
 
     // 13b. A file run that will drop privileges confines itself first and
     //      judges its `-I` set as the user it dropped to: no byte of an input
-    //      is read, unwrapped or parsed as root (CAPTURE-RESOLVE-AS-ROOT).
+    //      is read, unwrapped or parsed as root.
     //      Every named file was opened as root when the run planned, so a
     //      root-only input is still read, through that descriptor. A
     //      `--chroot` run chroots first too, and unwraps inside the new root.
@@ -4172,7 +4172,7 @@ fn confine_privileged(
     //      the drop, for the same reason as 15c: the batch run reads the TLS
     //      secrets embedded in its input after this point, and a root-only
     //      capture, or one the new root does not hold, used to yield none
-    //      without a word (EMBEDDED-SECRETS-AFTER-DROP). Empty unless the run
+    //      without a word. Empty unless the run
     //      opened its set up front and reads those secrets.
     crate::capture::pcapng_meta::read_before_confinement(read_in_advance);
 
@@ -17984,11 +17984,11 @@ mod secret_read_tests {
         assert!(text.contains("user 'nobody'"), "{text}");
         assert!(
             text.contains("sipnab refuses every token until it has read the list once"),
-            "the refusal says what an unreadable list does since 0.5.301: {text}"
+            "the refusal names the rule: {text}"
         );
         assert!(
             !text.contains("revokes nothing"),
-            "an unreadable list no longer revokes nothing: {text}"
+            "the refusal does not carry the older wording: {text}"
         );
         let missing = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(
@@ -18005,7 +18005,7 @@ mod secret_read_tests {
 }
 
 /// The `-I` set `plan` names and the run judges later
-/// (CAPTURE-RESOLVE-AS-ROOT), as an ordinary user.
+///, as an ordinary user.
 #[cfg(test)]
 mod planned_inputs_tests {
     use super::*;

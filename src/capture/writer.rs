@@ -4585,9 +4585,9 @@ mod raw_pcap_writer_tests {
         }
     }
 
-    // MCP-WRITE-TOCTOU: a writer opened for a path a remote caller named
-    // must not follow a link or truncate a file that appeared at that name
-    // after the caller's name check.
+    // A writer opened for a path a remote caller named creates its file. A
+    // name that is taken, by a file or by a link, is refused at the open and
+    // stays as it was.
 
     #[cfg(unix)]
     #[test]

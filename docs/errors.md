@@ -4,8 +4,29 @@ When sipnab refuses to start a run, or stops part way through one, it prints a
 message. The message says why.
 
 - This page lists those messages, so that you can look one up by its text.
-- Search this page for a distinctive part of the message you see. For example,
-  search for a flag name or the first few words.
+- On sipnab.com, paste the message into the field at the top. It shows the
+  entries that fit.
+- Elsewhere, search this page for a distinctive part of the message you see. For
+  example, search for a flag name or the first few words.
+
+## Messages of the first hour
+
+Most people meet one of these first. A name in braces stands for your own value.
+
+| Message | What to do |
+|---|---|
+| `-I/--input: '{file}' does not exist` | Check the name and the directory you are in |
+| `'{file}' is a file, and sipnab reads the words after its options as a capture filter. Read the file with: sipnab -I {file}` | Put `-I` before the name of the file |
+| `-I/--input: cannot read capture '{file}' named with -I: Failed to open pcap file '{file}': libpcap error: unknown file format` | The file is no capture. A text log of your SIP server does not work: record packets with `tcpdump -w` |
+| `Permission denied on '{interface}'. Grant capture capabilities once (Linux), then re-run without sudo:` | Run `sudo sipnab --setup-caps`, then your command again. Do it again after each upgrade |
+| `Output flags ({option}) require -N/--no-tui mode (or --call-report, or --export-vcon)` | Add `-N` |
+| `error: unexpected argument '{option}' found` | The option does not exist. The line `tip:` names one with a similar spelling |
+| `Call-ID '{call_id}' not found in tracked dialogs` | Copy the whole Call-ID from `sipnab -N -q -I FILE --report --no-cli-print` |
+| `Invalid --filter expression: unexpected input at position {n}: '{text}'` | The mark `^` shows the place. Compare with `==`, and put a word in quotes: `state == 'Failed'` |
+| `Failed to compile BPF filter '{filter}' against '{file}'` | The words after the options are a capture filter, such as `host 192.0.2.10` or `udp port 5060`. For a text in the SIP messages use `-e` |
+| `Failed to read keylog file: {file}: the file can be read by every user (mode {mode}); chmod o-r it` | A key log is a secret. Run `chmod 600` on it |
+| `Run incomplete: no SIP and no RTP was read, and {n} TLS application-data record(s) could not be decrypted; a zero in a report of this run is not a finding.` | TLS encrypts the SIP, and sipnab has no key. See [Capture SIP over TLS](tls-capture.md) |
+| `Key material is NOT locked into RAM: mlockall failed: {reason}` | A warning. The run goes on, and its result is the same. This machine may write the key to its swap space |
 
 ## How to read an entry
 
@@ -379,7 +400,7 @@ A secret file given with `--hep-auth-file` or `--metrics-auth-file` is empty or 
 
 ### `{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)`
 
-A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing. The message of release 0.5.301 still said so. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
+A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. [Check that the revocation file is in force](auth.md#check-that-the-revocation-file-is-in-force) shows how to test it.
 
 **What to do:** Make the file readable by the `--user` account, for example `chown root:sipnab` and `chmod 640` with `--user sipnab`.
 
@@ -2087,7 +2108,7 @@ A whole-number `[vcon_fetch]` key is out of range. `{}` is the key (`timeout`, `
 
 From 0.6.0 on: the config file has `algorithms = []` in `[signatures]`. With an empty list, sipnab could neither read a signed vCon nor sign one. The printed line starts with `invalid config value: `.
 
-**What to do:** Name the algorithms you allow, such as `algorithms = ["ML-DSA-65", "ML-DSA-87"]`, or remove the key. See [Which signature algorithms count](vcon.md#which-signature-algorithms-count).
+**What to do:** Name the algorithms you allow, such as `algorithms = ["ML-DSA-65", "ML-DSA-87"]`, or remove the key. See [Which signature algorithms count](vcon-sign-encrypt.md#which-signature-algorithms-count).
 
 **Exit code:** 1.
 
@@ -2129,7 +2150,7 @@ The `[vcon]` section's `syntax` key names a vCon syntax sipnab does not write.
 - The two `{}` are the accepted values: `0.5.0` and `0.4.0`.
 - The printed line starts with `invalid config value: `.
 
-**What to do:** Remove the key to write `0.5.0`. Set it to `"0.4.0"` only for a store that refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+**What to do:** Remove the key to write `0.5.0`. Set it to `"0.4.0"` only for a store that refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon-deliver.md#write-the-previous-syntax-for-a-store-that-needs-it).
 
 **Exit code:** 1.
 
@@ -2141,7 +2162,7 @@ A warning, logged once at startup: the configuration file sets `[vcon] syntax = 
 - sipnab keeps running. The containers are the ones sipnab 0.5.295 wrote.
 - A later release removes the setting, and then refuses the key's value.
 
-**What to do:** Keep the key only while your store refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) for what each store answered.
+**What to do:** Keep the key only while your store refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon-deliver.md#write-the-previous-syntax-for-a-store-that-needs-it) for what each store answered.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -2153,7 +2174,7 @@ The `[vcon]` section's `uuid_domain` key is not a fully qualified host name.
 - `{why}` says which rule it breaks: it is empty, it has one label, a label is empty or longer than `MAX_UUID_DOMAIN_LABEL` (63) characters, the name is longer than `MAX_UUID_DOMAIN_NAME` (253) characters, it has a character other than an ASCII letter, a digit, a hyphen or a dot, a label starts or ends with a hyphen, or it is an IPv4 address.
 - The printed line starts with `invalid config value: `.
 
-**What to do:** Set `uuid_domain` to a host name such as `node1.pbx.example.com`, writing an internationalized name in its `xn--` form, or remove the key. See [The uuid under a domain](vcon.md#the-uuid-under-a-domain).
+**What to do:** Set `uuid_domain` to a host name such as `node1.pbx.example.com`, writing an internationalized name in its `xn--` form, or remove the key. See [The uuid under a domain](vcon-rules.md#the-uuid-under-a-domain).
 
 **Exit code:** 1.
 
@@ -2268,7 +2289,7 @@ An entry in `[pbx] addresses` is neither an IP address nor a CIDR range. `{entry
 
 ### `[[vcon.rule]] name '{name}' is not usable: a name is 1 to {} ASCII letters, digits, '-' or '_', starting with a letter or digit`
 
-A [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) has a `name` sipnab cannot use. `{name}` is the name, and `{}` is the longest a name may be.
+A [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) has a `name` sipnab cannot use. `{name}` is the name, and `{}` is the longest a name may be.
 
 **What to do:** Use 1 to 64 ASCII letters, digits, `-` or `_`, starting with a letter or digit.
 
@@ -2276,7 +2297,7 @@ A [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) has a `name` sipnab cannot use.
 
 ### `[[vcon.rule]] name '{name}' is used by two rules; each rule needs its own`
 
-Two [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) entries have the same `name`. A rule's name picks its spool on REST and MCP, so each must be unique.
+Two [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) entries have the same `name`. A rule's name picks its spool on REST and MCP, so each must be unique.
 
 **What to do:** Rename one of the rules.
 
@@ -2284,7 +2305,7 @@ Two [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) entries have the same `name`.
 
 ### `[[vcon.rule]] '{name}' has no dir: say where its containers go`
 
-The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has no `dir`, so its containers would go nowhere.
+The [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` has no `dir`, so its containers would go nowhere.
 
 **What to do:** Add `dir = "/path/to/spool"` to the rule.
 
@@ -2292,7 +2313,7 @@ The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has no `dir`, 
 
 ### `[[vcon.rule]] '{name}' has {why}`
 
-A key of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has a value sipnab does not take. `{why}` names the key, the value and the values it takes: `audio` takes `inline`, `url` or `omit`, `audio_format` takes `wav` or `opus`, and `grouping` takes `leg` or `call`.
+A key of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` has a value sipnab does not take. `{why}` names the key, the value and the values it takes: `audio` takes `inline`, `url` or `omit`, `audio_format` takes `wav` or `opus`, and `grouping` takes `leg` or `call`.
 
 - A sipnab built without the `opus` Cargo feature refuses `audio_format = "opus"`, and `{why}` names the feature. The static musl builds do not have it.
 
@@ -2302,7 +2323,7 @@ A key of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has a
 
 ### `audio = '{other}'; use 'inline', 'url' or 'omit'`
 
-The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio` value other than `inline`, `url` and `omit`. `{other}` is the value given. See [`[[vcon.rule]]`](vcon.md#write-calls-by-rule).
+The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio` value other than `inline`, `url` and `omit`. `{other}` is the value given. See [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule).
 
 **What to do:** Set `audio` to `inline`, `url` or `omit`.
 
@@ -2310,7 +2331,7 @@ The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio` value other 
 
 ### `grouping = '{other}'; use 'leg' or 'call'`
 
-The reason inside `[[vcon.rule]] '{name}' has {why}` for a `grouping` value other than `leg` and `call`. `{other}` is the value given. See [Calls through a PBX or a B2BUA](vcon.md#calls-through-a-pbx-or-a-b2bua).
+The reason inside `[[vcon.rule]] '{name}' has {why}` for a `grouping` value other than `leg` and `call`. `{other}` is the value given. See [Calls through a PBX or a B2BUA](vcon-rules.md#calls-through-a-pbx-or-a-b2bua).
 
 **What to do:** Set `grouping` to `leg` (one container per dialog) or `call` (one per call).
 
@@ -2318,7 +2339,7 @@ The reason inside `[[vcon.rule]] '{name}' has {why}` for a `grouping` value othe
 
 ### `sealed_updates = '{other}'; use '{}', '{}' or '{}'`
 
-The reason inside `[[vcon.rule]] '{name}' has {why}` for a `sealed_updates` value other than `new-uuid`, `same-uuid` and `final-only`, which fill the three `{}`. `{other}` is the value given. See [When an encrypted call changes](vcon.md#when-an-encrypted-call-changes).
+The reason inside `[[vcon.rule]] '{name}' has {why}` for a `sealed_updates` value other than `new-uuid`, `same-uuid` and `final-only`, which fill the three `{}`. `{other}` is the value given. See [When an encrypted call changes](vcon-sign-encrypt.md#when-an-encrypted-call-changes).
 
 **What to do:** Set `sealed_updates` to `new-uuid` (the default: each change is a new instance with a new uuid), `same-uuid` (rewrite the file under the same uuid) or `final-only` (write once, when the call ends), or remove the key.
 
@@ -2326,7 +2347,7 @@ The reason inside `[[vcon.rule]] '{name}' has {why}` for a `sealed_updates` valu
 
 ### `audio_format = '{other}'; use 'wav' or 'opus'`
 
-The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio_format` value other than `wav` and `opus`. `{other}` is the value given. See [Audio as Ogg Opus](vcon.md#audio-as-ogg-opus).
+The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio_format` value other than `wav` and `opus`. `{other}` is the value given. See [Audio as Ogg Opus](vcon-rules.md#audio-as-ogg-opus).
 
 **What to do:** Set `audio_format` to `wav` (the default) or `opus`, or remove the key.
 
@@ -2334,7 +2355,7 @@ The reason inside `[[vcon.rule]] '{name}' has {why}` for an `audio_format` value
 
 ### `[[vcon.rule]] '{name}' has audio_format without audio = 'inline' or 'url': the rule carries no audio to format`
 
-The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` sets `audio_format`, and its `audio` is `omit` or unset.
+The [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` sets `audio_format`, and its `audio` is `omit` or unset.
 
 - An `omit` rule writes no audio, so `audio_format` would do nothing.
 
@@ -2344,7 +2365,7 @@ The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` sets `audio_fo
 
 ### `[[vcon.rule]] '{name}' has audio = 'url' and no audio_url_base: say where your storage serves the audio files sipnab writes beside the containers`
 
-The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has `audio = "url"` and no `audio_url_base`.
+The [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` has `audio = "url"` and no `audio_url_base`.
 
 - A `url` rule writes each call's audio file beside its container, and names it by URL.
 - That needs the base your storage serves the files from.
@@ -2355,7 +2376,7 @@ The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` has `audio = "
 
 ### `[[vcon.rule]] '{name}' has audio_url_base '{base}': a vCon names external media over https (draft-ietf-vcon-vcon-core-05 section 2.4.1)`
 
-The `audio_url_base` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` is not `https://`. `{base}` is the value. A vCon names external media over HTTPS.
+The `audio_url_base` of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` is not `https://`. `{base}` is the value. A vCon names external media over HTTPS.
 
 **What to do:** Give an `https://` base URL.
 
@@ -2363,7 +2384,7 @@ The `audio_url_base` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named
 
 ### `[[vcon.rule]] '{name}': 'when' is not a valid filter expression: {e}`
 
-The `when` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` does not parse as a filter expression. `{e}` is the parser's reason. See [Filter DSL](filter-dsl.md).
+The `when` of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` does not parse as a filter expression. `{e}` is the parser's reason. See [Filter DSL](filter-dsl.md).
 
 **What to do:** Correct the expression. Test it first with `--filter`, giving the rule's `when` expression, such as `sipnab -N -I capture.pcap --filter "state == 'Failed'"`.
 
@@ -2371,7 +2392,7 @@ The `when` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` 
 
 ### `[[vcon.rule]] '{name}': '@{reference}' is not a valid filter expression: {e}`
 
-The `when` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` references the named filter `@{reference}`, and its expansion does not parse on its own. sipnab compiles each referenced name by itself to tag a container with the names the call matched. `{e}` is the parser's reason.
+The `when` of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` references the named filter `@{reference}`, and its expansion does not parse on its own. sipnab compiles each referenced name by itself to tag a container with the names the call matched. `{e}` is the parser's reason.
 
 **What to do:** Correct that entry in `[filters]` so it is a complete expression by itself. Test it first with `sipnab -N -I capture.pcap --filter "@{reference}"`.
 
@@ -2379,7 +2400,7 @@ The `when` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` 
 
 ### `[[vcon.rule]] '{name}' has {key} = '{header}', which is not a SIP header name: use letters, digits and '-', such as 'X-Queue'`
 
-The `campaign_header`, `skill_header` or `interaction_id_header` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` is empty or holds a character a SIP header name cannot hold. `{key}` is the key and `{header}` the value. Such a name matches no header, and the Dialog parameter would stay empty on every call.
+The `campaign_header`, `skill_header` or `interaction_id_header` of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` is empty or holds a character a SIP header name cannot hold. `{key}` is the key and `{header}` the value. Such a name matches no header, and the Dialog parameter would stay empty on every call.
 
 **What to do:** Write the header name alone, without a colon or a value, such as `skill_header = "X-Queue"`.
 
@@ -2387,7 +2408,7 @@ The `campaign_header`, `skill_header` or `interaction_id_header` of the [`[[vcon
 
 ### `[[vcon.rule]] '{name}': no filter`
 
-The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` resolved to no filter at all. This is an internal check: a rule's `when` always gives one.
+The [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` resolved to no filter at all. This is an internal check: a rule's `when` always gives one.
 
 **What to do:** Report it, with the rule as written.
 
@@ -2395,7 +2416,7 @@ The [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` resolved to no
 
 ### `[[vcon.rule]] '{name}': {}`
 
-The `when` of the [`[[vcon.rule]]`](vcon.md#write-calls-by-rule) named `{name}` names a filter that does not resolve. `{}` is why: usually an `@name` that `[filters]` does not define, or a `[filters]` entry that does not resolve.
+The `when` of the [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule) named `{name}` names a filter that does not resolve. `{}` is why: usually an `@name` that `[filters]` does not define, or a `[filters]` entry that does not resolve.
 
 **What to do:** Define the name under `[filters]`, or correct the reference.
 
@@ -2423,7 +2444,7 @@ containers, run with `-N`.
 A rule with `live_audio = true` serves call audio on the REST API. `--api` binds to an address other than loopback, without TLS and a signing key.
 
 - `{addr}` is the address.
-- See [Hear a call while it is in progress](vcon.md#hear-a-call-while-it-is-in-progress).
+- See [Hear a call while it is in progress](vcon-rules.md#hear-a-call-while-it-is-in-progress).
 
 **What to do:** Bind `--api` to `127.0.0.1`, or give `--api-tls-cert`, `--api-tls-key` and `--api-signing-key-file`, and mint the transcriber a token with `--token-scope audio`.
 
@@ -2434,7 +2455,7 @@ A rule with `live_audio = true` serves call audio on the REST API. `--api` binds
 A rule names a `live_rtp` target, and the run is a `--cores` run or the terminal UI. Neither sends live audio.
 
 - The first `{}` is the rule's name, the second its target.
-- See [Send a call's audio as RTP](vcon.md#send-a-calls-audio-as-rtp).
+- See [Send a call's audio as RTP](vcon-rules.md#send-a-calls-audio-as-rtp).
 
 **What to do:** Run with `-N` and without `--cores` to send the audio.
 
@@ -2446,7 +2467,7 @@ At the end of the run, the count of RTP packets and control messages a `live_rtp
 
 - `{}` is the count.
 - The receiver sees a gap in the sequence numbers of a leg that lost a packet.
-- See [Send a call's audio as RTP](vcon.md#send-a-calls-audio-as-rtp).
+- See [Send a call's audio as RTP](vcon-rules.md#send-a-calls-audio-as-rtp).
 
 **What to do:** Check that a program is reading the target's port, and that it keeps up with the audio.
 
@@ -2454,7 +2475,7 @@ At the end of the run, the count of RTP packets and control messages a `live_rtp
 
 ### `[[vcon.enrich]] name '{name}' is not usable: a name is 1 to {} ASCII letters, digits, '-' or '_', starting with a letter or digit`
 
-An [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) has a `name` sipnab cannot use. `{name}` is the name, and `{}` is the longest a name may be.
+An [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) has a `name` sipnab cannot use. `{name}` is the name, and `{}` is the longest a name may be.
 
 **What to do:** Use 1 to 64 ASCII letters, digits, `-` or `_`, starting with a letter or digit.
 
@@ -2462,7 +2483,7 @@ An [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) has a `name` 
 
 ### `[[vcon.enrich]] name '{name}' is used by two enrichments; each needs its own`
 
-Two [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) entries have the same `name`. The name is how a container records which service sipnab sent it to, so each must be unique.
+Two [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) entries have the same `name`. The name is how a container records which service sipnab sent it to, so each must be unique.
 
 **What to do:** Rename one of them.
 
@@ -2470,7 +2491,7 @@ Two [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) entries have
 
 ### `[[vcon.enrich]] cannot run with --redact: a service is sent the call as it was captured, and nothing it answers can be pseudonymized`
 
-The run has `--redact` and an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written).
+The run has `--redact` and an [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written).
 
 - sipnab sends a service the call as it captured it.
 - It cannot replace what the service answers, such as a transcript, with pseudonyms.
@@ -3435,7 +3456,7 @@ The command line has `--api-console` and no `--api`. The REST API listener serve
 
 **What to do:** To use the console, add `--api` with the address to listen on, such as `--api 127.0.0.1:8080`. To run without it, remove `--api-console`.
 
-[The console without the API](rest-api.md#the-console-without-the-api) has an example.
+[The console without the API](web-console.md#the-console-without-the-api) has an example.
 
 **Exit code:** 2.
 
@@ -4665,7 +4686,7 @@ The run has `--redact` and one or more outputs that `--redact` does not change. 
 
 The file `--redact-key-file` names has fewer than 16 bytes, so sipnab wrote no redacted vCon. With a key that is empty or short, somebody can try every key and every telephone number, and find the number behind a token.
 
-**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file.
+**What to do:** Make a key of 32 random bytes with `(umask 077; head -c 32 /dev/urandom > redact.key)`, and give that file. Export again what you redacted with a key of fewer than 16 bytes.
 
 **Exit code:** 1.
 
@@ -5066,7 +5087,7 @@ You gave `--redact` without `--redact-key-file`, so sipnab asked the operating s
 
 So `--redact` has nothing to act on. vCon is a JSON format for a recorded conversation.
 
-**What to do:** Add `--export-vcon CALL-ID`, `--export-vcon-when` (with `--export-vcon-dir`) or a [`[[vcon.rule]]`](vcon.md#write-calls-by-rule), or remove `--redact`.
+**What to do:** Add `--export-vcon CALL-ID`, `--export-vcon-when` (with `--export-vcon-dir`) or a [`[[vcon.rule]]`](vcon-rules.md#write-calls-by-rule), or remove `--redact`.
 
 **Exit code:** 2.
 
@@ -5085,7 +5106,7 @@ The store answered with a 4xx status that a retry does not change. So the forwar
 
 **What to do:**
 
-- Read the reason. [Find and resend refused containers](vcon.md#find-and-resend-refused-containers) says what to do for the common ones.
+- Read the reason. [Find and resend refused containers](vcon-deliver.md#find-and-resend-refused-containers) says what to do for the common ones.
 - Correct the container or the forwarder settings. For example, `--vcon-forward-url`, `--vcon-forward-kind`, or `--vcon-forward-replace-url` for a 409.
 - Move the container back into the spool to send it again.
 
@@ -5120,7 +5141,7 @@ Containers the store or sipnab's own check refused wait in the failed directory.
 - The first `{}` is how many. The second is the failed directory, and the third the spool.
 - `{ERROR_RECORD_SUFFIX}` is `.error.json`.
 
-**What to do:** Follow [Find and resend refused containers](vcon.md#find-and-resend-refused-containers).
+**What to do:** Follow [Find and resend refused containers](vcon-deliver.md#find-and-resend-refused-containers).
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -5169,7 +5190,7 @@ A live run wrote this call's vCon, and more of the call arrived later. sipnab no
 - Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` and no `--vcon-out` writes no such file.
 - For `audio`, raise `[limits] max_audio_bytes` when the log also names released audio.
 - For `messages`, raise `[limits] idle_compact_after_secs`.
-- [When a call changes after sipnab wrote it](vcon.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.
+- [When a call changes after sipnab wrote it](vcon-deliver.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.
 
 **Exit code:** None. This is a warning, and the run continues.
 
@@ -5445,7 +5466,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 ### `--vcon-resign-key signs {}, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
 
-`--vcon-resign` signs with an EC P-256 or ML-DSA key. The new signature is `ES256`, which sipnab and vcon-server verify, or, from 0.6.0 on, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which is post-quantum (FIPS 204). But a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](vcon.md#which-key-to-choose).
+`--vcon-resign` signs with an EC P-256 or ML-DSA key. The new signature is `ES256`, which sipnab and vcon-server verify, or, from 0.6.0 on, `ML-DSA-44`, `ML-DSA-65` or `ML-DSA-87`, which is post-quantum (FIPS 204). But a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](vcon-sign-encrypt.md#which-key-to-choose).
 
 **What to do:** Nothing, if every reader of the archive verifies the algorithm. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
 
@@ -5683,7 +5704,7 @@ sipnab could not write the fetched vCon to the file named before the colon. `{e}
 
 ### `Calls were still waiting for [[vcon.enrich]] after an hour; their containers are not written.`
 
-A live capture ended on its own (`--duration`) while calls still waited for an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) service. An hour passed without them finishing.
+A live capture ended on its own (`--duration`) while calls still waited for an [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) service. An hour passed without them finishing.
 
 - Its `timeout_secs` bounds each service call.
 - So this means a service kept every call waiting its full timeout.
@@ -5698,7 +5719,7 @@ A live capture ended on its own (`--duration`) while calls still waited for an [
 
 ### `{label}[[vcon.enrich]] '{}' for Call-ID '{call_id}': {}: {}. The container is written without its analysis and records this.`
 
-An [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) service did not succeed for one call.
+An [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) service did not succeed for one call.
 
 - `{label}` names the rule.
 - The first `{}` is the service.
@@ -5721,7 +5742,7 @@ On a live capture, sipnab enriched a call's container and then could not write i
 
 ### `answered HTTP {status}: {excerpt}`
 
-The `detail` an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) records when its URL answered with a status other than 2xx. `{status}` is the status and `{excerpt}` the start of the answer. It appears as the last `{}` of the `{label}[[vcon.enrich]] '{}' for Call-ID '{call_id}': {}: {}. The container is written without its analysis and records this.` line, and in the container's `sipnab-enrichment` attachment.
+The `detail` an [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) records when its URL answered with a status other than 2xx. `{status}` is the status and `{excerpt}` the start of the answer. It appears as the last `{}` of the `{label}[[vcon.enrich]] '{}' for Call-ID '{call_id}': {}: {}. The container is written without its analysis and records this.` line, and in the container's `sipnab-enrichment` attachment.
 
 **What to do:** Fix the service. The excerpt is its own reason.
 
@@ -5729,7 +5750,7 @@ The `detail` an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) 
 
 ### `answered with more than {MAX_ANSWER_BYTES} bytes`
 
-The `detail` an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) records when the service's answer was larger than 16 MiB, which sipnab does not read.
+The `detail` an [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) records when the service's answer was larger than 16 MiB, which sipnab does not read.
 
 **What to do:** Make the service answer with less: an analysis, not the audio.
 
@@ -5737,7 +5758,7 @@ The `detail` an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) 
 
 ### `analysis {i} has encoding '{encoding}'; core-05 allows none, json and base64url`
 
-The `detail` of a `malformed` outcome: entry `{i}` of an [`[[vcon.enrich]]`](vcon.md#enrich-a-call-before-it-is-written) service's `analysis` has an `encoding` core-05 does not define. `{encoding}` is the value. sipnab keeps none of that answer.
+The `detail` of a `malformed` outcome: entry `{i}` of an [`[[vcon.enrich]]`](vcon-rules.md#enrich-a-call-before-it-is-written) service's `analysis` has an `encoding` core-05 does not define. `{encoding}` is the value. sipnab keeps none of that answer.
 
 **What to do:** Answer with `encoding` `none`, `json` or `base64url`.
 
@@ -6056,7 +6077,7 @@ so the URL most likely names something that is not a sipnab REST API.
 ## Fleet member (`--fleet-report-url`)
 
 A run with `--fleet-report-url` or `[fleet] report_url` reports its heartbeat
-to a fleet center. [Make an instance a fleet member](fleet.md#make-an-instance-a-fleet-member)
+to a fleet center. [Make an instance a fleet member](fleet-center.md#step-3-make-an-instance-a-fleet-member)
 describes it. A setting the run cannot use stops it before any capture, with
 exit code 2 for a flag and 1 for a config key. A problem after the start only
 stops the reporting: the capture goes on.
@@ -6109,7 +6130,7 @@ started. The member does not report, and the capture goes on. The line follows
 `[fleet] call_push` holds another value than the three it takes.
 
 **What to do:** Set it to `exceptions`, `all` or `none`, in lower case.
-[Push call records to the center](fleet.md#push-call-records-to-the-center)
+[Push call records to the center](fleet-calls.md#push-call-records-to-the-center)
 says what each sends.
 
 **Exit code:** 1.
@@ -6195,7 +6216,7 @@ its spool. The member's inventory carries the same time as
 **What to do:** On the center, mint a new token for the member with
 `--api-token-ttl`, and write it over the member's token file. The member
 uses it from its next delivery, with no restart.
-[Renew a member's token](fleet.md#renew-a-members-token) shows the steps.
+[Renew a member's token](fleet-members.md#renew-a-members-token) shows the steps.
 
 ### `fleet member: the token file '{shown}' changed but was not read again: {why}{user}; the member keeps the token it has`
 
@@ -6312,8 +6333,7 @@ a newer one on the center.
 From 0.5.302 on. A warning. The center has been away long enough to fill the spool, and the
 member removed its oldest heartbeats to stay under the cap, then its oldest
 rollups when it held no heartbeat. A newer heartbeat carries everything an
-older one did. Releases before 0.5.301 removed deliveries of call records
-alike.
+older one did.
 
 **What to do:** Bring the center back. Raise `[fleet] spool_max_files` to keep
 more of the history while it is away.
@@ -6437,7 +6457,7 @@ The drill-down shows the member `pending`, then `timed_out`.
 ## Fleet center (`sipnab fleet serve`)
 
 `sipnab fleet serve` prints these messages, and answers a member with some of
-them. [Run a fleet center](fleet.md#run-a-fleet-center) describes the command.
+them. [Run a fleet center](fleet-center.md) describes the command.
 A message that starts with `sipnab fleet serve:` stops the center with exit
 code 2. A message the center answers a member with goes in the `detail` of a
 `400` or `503` answer, and the center keeps running.
@@ -6453,7 +6473,7 @@ rebuilding its member list from the history store` when it binds, and
 `fleet center serving` once it answers again. A start with its store file
 reads one heartbeat file. A start without it reads every heartbeat file of
 `--retention-hours`, which takes seconds for a large fleet
-([The files of the history store](fleet.md#the-files-of-the-history-store)).
+([The files of the history store](fleet-history.md#the-files-of-the-history-store)).
 A build without the history store answers `the center is opening its store`
 for the same window. A SIGTERM or SIGINT during the rebuild ends it before
 the next file it would read, and the center exits 0: the store file holds
@@ -6567,7 +6587,7 @@ the store as it found it.
 **What to do:** Start the center with the file of that key as
 `--store-key-file`. To move the store to a new key, give the new key as
 `--store-key-file` and the old one as `--store-old-key-file` for one start.
-[Encrypt the center's store](fleet.md#encrypt-the-centers-store) has the steps.
+[Encrypt the center's store](fleet-store.md#encrypt-the-centers-store) has the steps.
 
 **Exit code:** 2.
 
@@ -6582,7 +6602,7 @@ The center could not open its encrypted store, and leaves it as it found it.
   center wrote it. Releases 0.5.244 to 0.5.247 also left a file that gives
   the second message, with no one changing it: an append failed, for example
   on a full disk, and a later append worked before the center wrote the file
-  again. [Encrypt the center's store](fleet.md#encrypt-the-centers-store)
+  again. [Encrypt the center's store](fleet-store.md#encrypt-the-centers-store)
   has what the center loses and how to start again.
 - `was truncated: it ends before its records do`: the file is shorter than
   the center wrote it.
@@ -6728,7 +6748,7 @@ setting. The center answered `403`. It can be a member using a token someone
 stole from another member.
 
 **What to do:** Give each member the certificate issued to its name. When
-someone stole the token, revoke it ([Revoke a member](fleet.md#revoke-a-member)).
+someone stole the token, revoke it ([Revoke a member](fleet-members.md#revoke-a-member)).
 
 ### `fleet center: token '{id}' was minted for the audience '{audience}'; this release takes it and the next refuses it: mint it again with --token-audience {}`
 
@@ -6887,7 +6907,7 @@ not firing before. A line `fleet alert <rule> resolved` follows when it
 ends.
 
 **What to do:** As the rule's row in
-[the alert rules](fleet.md#steps-to-send-rollups) says.
+[the alert rules](fleet-traffic.md#steps-to-send-rollups) says.
 
 ### `fleet alert {rule} firing for {} member(s): {}`
 
@@ -7131,15 +7151,14 @@ fleet-store)`, with what follows from it: it refuses call records and
 rollups with `422`, keeps no heartbeat history, and `GET /v1/fleet/calls`
 answers `501`. The `422` of `POST /v1/fleet/ingest` to a batch that holds a call record
 or a rollup says `this center has no history store (cargo feature
-fleet-store) and takes heartbeats only`. Releases before 0.5.301
-acknowledged such records and removed them without filing them. A member
+fleet-store) and takes heartbeats only`. A member
 that sends each spool file alone after a refused batch still delivers its
 heartbeats. The text names the builds that have the
 store. The route's `501` carries the same text as its `detail`.
 
 **What to do:** To keep call history, install a build whose `--version` lists
 `fleet-store` and start the center on the same store.
-[Keep call history at the center](fleet.md#keep-call-history-at-the-center)
+[Keep call history at the center](fleet-history.md#keep-call-history-at-the-center)
 lists the builds. To stop the members sending what this center refuses, set their
 `[fleet] call_push` to `"none"` and `[fleet] rollup_secs` to `0`.
 
@@ -7244,7 +7263,7 @@ compacted file, and still answers each row once.
 **What to do:** Free disk space or fix the directory's permissions. Remove
 a plan `.compact-<name>.list` that this build does not read by hand: the
 center names it each pass until then. See [The files of the history
-store](fleet.md#the-files-of-the-history-store).
+store](fleet-history.md#the-files-of-the-history-store).
 
 ### `{name} exists and is not one of the files compacted`
 
@@ -7379,7 +7398,7 @@ intact.
 
 **What to do:** On a center of 0.5.299 or earlier, install 0.5.300 or later
 again. See [Roll a center back to an earlier
-release](fleet.md#roll-a-center-back-to-an-earlier-release). Otherwise, move
+release](fleet-store.md#roll-a-center-back-to-an-earlier-release). Otherwise, move
 the file out of the directory and tell us which release wrote it.
 
 ### `parquet: column {column} is compressed with {codec}; this build reads zstd and uncompressed files`
@@ -7394,7 +7413,7 @@ files.
 
 **What to do:** A release newer than this one wrote the file. Install that
 release on the center: the file is intact. See [Upgrade a center to
-compressed history files](fleet.md#upgrade-a-center-to-compressed-history-files).
+compressed history files](fleet-store.md#upgrade-a-center-to-compressed-history-files).
 
 ### `{rel}: sealed layer: the file was written as '{written}' and is not at that path`
 
@@ -7776,7 +7795,7 @@ or past `--ask-ttl-secs`.
 ## Fleet verify (`sipnab fleet verify`)
 
 `sipnab fleet verify` prints these messages.
-[Verify the history store](fleet.md#verify-the-history-store) describes the
+[Verify the history store](fleet-store.md#verify-the-history-store) describes the
 command. A message that starts with `sipnab fleet verify:` means the pass
 did not run, and the exit code is 2. A line that starts with `refused:`
 names one refused file with the first reason, and the exit code is then 1.
@@ -7792,7 +7811,7 @@ Four lines have no entry of their own below:
 - `refused: <file>: <reason>`: the command refused the file at that path
   under the history directory. The reason is the first check that failed,
   and the command went on to the next file. The troubleshooting list of
-  [Verify the history store](fleet.md#verify-the-history-store) says what
+  [Verify the history store](fleet-store.md#verify-the-history-store) says what
   to do for each kind of reason. The exit code is 1 when the pass ends.
 - `sipnab fleet verify: the history store: <class>: <reason>`: the command
   could not list a directory of the class. Run the command as the center's
@@ -7993,7 +8012,7 @@ Root started a command that opens no capture: `sipnab fleet serve`, `sipnab flee
 
 - Give the path to the user: `chown {target} '{path}'`. For a center's store or a forwarder's spool, give it the whole directory with `chown -R`. For `sipnab fleet verify` on a store that a center uses, do not change the owner: name the center's user with `--user`.
 - Name a user who can use the path, with `--user`.
-- Pass `--no-priv-drop` to keep root, as before 0.5.256.
+- Pass `--no-priv-drop` to keep root.
 
 [Commands that do not capture](least-privilege.md#commands-that-do-not-capture) lists what each command needs.
 
@@ -8046,7 +8065,7 @@ sipnab could not create the capture thread. `{e}` is the error from starting it 
 
 sipnab lacks the permission to open the capture device, and found the cause in its own process state. `{target}` names the interfaces involved. `{}` is one or both of the paragraphs below, the bounding set first. sipnab reads `CapBnd` from `/proc/self/status`, and `NoNewPrivs` as it read when sipnab started: sipnab sets `NoNewPrivs` on itself before the capture opens.
 
-**What to do:** Follow the paragraph's remedy. See [Live capture says Permission denied](troubleshooting.md#live-capture-says-permission-denied).
+**What to do:** Follow the paragraph's remedy. See [Live capture says Permission denied](troubleshoot-sipnab.md#live-capture-says-permission-denied).
 
 **Exit code:** 1.
 
@@ -8205,7 +8224,7 @@ From 0.5.304, `--analyze` gives the same sentences, under
 | `N hole(s) in TCP streams, N byte(s) of sequence space the capture never held, were skipped` | sipnab resumed at the next SIP message or TLS record behind each hole. A message in a hole is missing. Capture closer to the traffic, or with a larger buffer |
 | `N SIP/TCP message(s) longer than the reassembly ceiling were dropped` | Raise `--max-tcp-buffer` |
 | `N WebSocket frame(s) longer than the 65536-byte frame limit were dropped` | sipnab did not analyze the SIP in them. No setting changes the limit |
-| `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present) |
+| `N IP datagram(s) arrived as a first fragment whose later fragments never did` | A SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports, which only the first fragment carries. Append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to your filter, or capture without one. See [Requests missing, replies present](troubleshoot-sipnab.md#requests-missing-replies-present) |
 | `N datagram(s) held TURN ChannelData inside ChannelData` | From 0.6.2. No TURN relay sends this. Look at who sent the datagrams |
 | `N hole(s) in TCP streams were given up because the data held behind them was at its limit` | From 0.6.2. sipnab missed a segment and held as much behind it as `--max-tcp-buffer` allows. It then read on where that data begins, so a message can be missing. Capture closer to the traffic |
 | `N SRTP key(s) from SDP were dropped before a packet had used them` | From 0.6.3. More SRTP keys came in a few minutes than sipnab holds, or one SDP had more than 64. The audio of a new call can stay encrypted. Look at who sends the offers |
@@ -8243,7 +8262,7 @@ Part of the capture-quality summary. The capture's snapshot length (snaplen, the
 
 Part of the capture-quality summary. `{datagrams}` IP datagrams arrived as a first fragment, and the rest of each datagram never arrived. sipnab could not reassemble them, so a SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports: only the first fragment carries the ports, so the kernel drops the later fragments. The `{}` is the clause `(ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)`. The same count is `incomplete_ip_datagrams` in `capture_status` and the REST capture-quality block, and `sipnab_capture_incomplete_ip_datagrams_total` on `/metrics`.
 
-**What to do:** If you gave your own capture filter, append the clause to it, or capture without a filter so that sipnab generates one that passes fragments. If you set no filter, the capture point missed the fragments: capture closer to the traffic. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present).
+**What to do:** If you gave your own capture filter, append the clause to it, or capture without a filter so that sipnab generates one that passes fragments. If you set no filter, the capture point missed the fragments: capture closer to the traffic. See [Requests missing, replies present](troubleshoot-sipnab.md#requests-missing-replies-present).
 
 **Exit code:** None. This is a warning, and the run continues.
 

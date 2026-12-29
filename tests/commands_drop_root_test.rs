@@ -1464,11 +1464,11 @@ mod verify {
     }
 }
 
-/// The commands that parse a file the caller named, started as root
-/// (COMMANDS-PARSE-AS-ROOT): `--show-frame`, `--write-annotated`,
+/// The commands that parse a file the caller named, started as root.
+/// These are the commands: `--show-frame`, `--write-annotated`,
 /// `--strip-secrets`, `--find-in-files`, `--compare-captures`,
-/// `--vcon-validate` and `--vcon-resign` open and read their inputs as
-/// root, drop, and only then judge and parse them.
+/// `--vcon-validate` and `--vcon-resign`. Each opens and reads its inputs
+/// as root, drops, and only then judges and parses them.
 ///
 /// Two facts are read from the kernel for the five that read captures. A
 /// gzip capture is inflated into the temporary directory when it is judged:
@@ -2164,7 +2164,7 @@ mod file_commands {
 }
 
 /// A capture run that reads files (`-I`), started as root
-/// (CAPTURE-RESOLVE-AS-ROOT): it opens its inputs as root and judges, unwraps
+///: it opens its inputs as root and judges, unwraps
 /// and reads them only as the user it drops to.
 mod capture_runs {
     use super::*;
@@ -2202,10 +2202,10 @@ mod capture_runs {
     /// The reader of a two-file set reaches the second file only after it has
     /// read every record of the first. Started as root, the run logs the
     /// drop before the reader logs that it moved on: no record of the first
-    /// file is read while the process is still root. Before
-    /// CAPTURE-RESOLVE-AS-ROOT the reader read on while the run confined
-    /// itself (read of the second file's metadata, the drop), so the second
-    /// file's line came first.
+    /// file is read while the process is still root. The
+    /// reader waits while the run confines itself (it reads the second
+    /// file's metadata, then it drops), so the line about the drop comes
+    /// first.
     #[test]
     fn no_record_of_the_first_file_is_read_before_the_drop() -> Result<(), TestError> {
         if !sudo_or_skip("no_record_of_the_first_file_is_read_before_the_drop") {

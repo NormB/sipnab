@@ -144,8 +144,8 @@ impl Drop for SrtpKeyMaterial {
     /// Zero the master key and salt bytes in place before the memory is
     /// freed, so key material does not linger on the heap.
     fn drop(&mut self) {
-        // Always wipe key material on drop (previously gated behind `tls`, so
-        // non-tls builds leaked keys to freed heap). Best-effort manual zeroize
+        // Always wipe key material on drop, in a build with the `tls` feature
+        // and in one without it. Best-effort manual zeroize
         // avoids requiring the `zeroize` crate outside the `tls` feature;
         // `black_box` blocks dead-store elimination of the writes.
         for b in self.master_key.iter_mut() {

@@ -4,7 +4,7 @@
 
 """GET /health: is the REST API up? Prints ok.
 
-The example docs/rest-api.md shows is the body of show(), between the snippet
+The example docs/api-routes-server.md shows is the body of show(), between the snippet
 markers; this file adds where the inputs come from and what a failure prints.
 
 SIPNAB_URL sets the API base URL (default https://127.0.0.1:8080).

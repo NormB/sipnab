@@ -2392,9 +2392,9 @@ impl StreamStore {
             }
             None => {
                 // Batched oldest-out eviction (SNB-0015 pattern): `shift_remove_index(0)`
-                // is O(n), so evicting one entry per insert under a unique-endpoint flood
-                // paid a full-map shift on every insert → O(calls²) — the same cliff the
-                // stream and dialog caps already fixed. Drain the oldest ~10% in a single
+                // is O(n), so evicting one entry per insert would pay a full-map shift on
+                // every insert once the map is full. The stream and dialog caps drain in
+                // batches for the same reason. Drain the oldest ~10% in a single
                 // shift so the O(n) cost amortizes to O(1) per insertion (mirrors
                 // `ensure_capacity` and `DialogStore::evict_oldest`). `.max(1)` keeps small
                 // caps evicting singly; the cap stays a hard upper bound, though the map may
@@ -6127,8 +6127,8 @@ a=rtpmap:96 H264/90000\r\n";
     }
 
     /// MOS is scored from sipnab's own measurement, so a forged RTCP report
-    /// cannot move it. RTCP is unauthenticated; before this, a single spoofed
-    /// datagram claiming heavy loss dropped a clean stream to the MOS floor.
+    /// cannot move it. RTCP is unauthenticated, so what a report claims is
+    /// shown beside the score and is no input to it.
     #[test]
     fn a_spoofed_rtcp_report_cannot_move_mos() -> Result<(), TestError> {
         let mut store = StreamStore::new(100);

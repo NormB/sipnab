@@ -209,7 +209,7 @@ pub fn run_detectors(
         }
 
         // D16: the response goes to the isolated worker thread.
-        // SN-01: HEP-origin packets are ineligible unless the operator opted
+        // HEP-origin packets are ineligible unless the operator opted
         // in (--hep-allow-kill), since their src/dst are sender-asserted and
         // unauthenticated absent --hep-auth.
         if policy.kill_armed
@@ -251,7 +251,7 @@ pub fn run_detectors(
                 method: method.map(str::to_string),
             }));
         }
-        // SN-01: same HEP-origin ineligibility as behavioral kill above.
+        // The same HEP-origin ineligibility as behavioral kill above.
         if policy.kill_armed
             && scanner_kill::kill_response_eligible(policy.origin, policy.hep_allow_kill)
             && let Some(response_bytes) =
