@@ -323,6 +323,8 @@ pub struct SipDialog {
     pub timing: DialogTiming,
     /// SDP offer/answer timeline.
     pub sdp_timeline: Vec<SdpExchange>,
+    /// Who sent each entry of [`Self::sdp_timeline`].
+    pub(crate) sdp_senders: super::sdp_timeline::SenderIndex,
     /// REFER transfer target URI, if a REFER has been received in this dialog.
     pub refer_to: Option<String>,
     /// SIPREC recording metadata, if present.
@@ -344,6 +346,11 @@ pub struct SipDialog {
     pub(crate) cancel_seen_at: Option<DateTime<Utc>>,
     /// Messages idle compaction dropped from [`Self::messages`].
     pub(crate) messages_compacted: usize,
+    /// Every source that delivered a message to this dialog, as a set of
+    /// `crate::sip::message::origin_bit`s; bits of messages no longer stored
+    /// stay. A message from the only source there is copies no stored one, so
+    /// none is searched for it.
+    pub(crate) message_sources: u8,
     /// Whether an INVITE without a `To` tag, one that asks for a call, was seen.
     pub(crate) opening_invite_seen: bool,
     /// The CSeq numbers of the re-INVITEs this dialog carried: INVITE
@@ -765,6 +772,7 @@ impl SipDialog {
             tags: Vec::new(),
             timing: DialogTiming::default(),
             sdp_timeline: Vec::new(),
+            sdp_senders: super::sdp_timeline::SenderIndex::default(),
             refer_to: None,
             siprec_metadata: None,
             seen_cseq: seen_cseq_key(msg).into_iter().collect(),
@@ -774,6 +782,7 @@ impl SipDialog {
             reinvite_cseqs: Vec::new(),
             cancel_seen_at: None,
             messages_compacted: 0,
+            message_sources: msg.sources(),
             opening_invite_seen: crate::sip::call_reuse::is_opening_invite(msg),
         })
     }

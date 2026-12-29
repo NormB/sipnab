@@ -73,7 +73,7 @@ pub struct SdpExchange {
 /// The dialog party that sent an SDP body, as the timeline identifies it.
 ///
 /// Two exchanges come from the same party when both fields are equal.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SdpSender {
     /// The sender's own dialog tag: the `From` tag of a request, the `To` tag
     /// of a response ([RFC 3261 section 12](https://www.rfc-editor.org/rfc/rfc3261.html#section-12)).
@@ -102,6 +102,65 @@ impl SdpSender {
             tag: tag.map(str::to_string),
             addr: msg.src_addr,
         }
+    }
+}
+
+/// The sender of each entry of a timeline as one number, in the timeline's
+/// order, so that finding a party's previous entry reads eight bytes an entry
+/// instead of the entry.
+///
+/// A long dialog has many entries, and most of its messages come from a party
+/// that has no earlier one. Equal numbers are only a hint: [`Self::latest`]
+/// compares the senders themselves.
+#[derive(Debug, Default)]
+pub(crate) struct SenderIndex(Vec<u64>);
+
+impl SenderIndex {
+    /// The number of `sender`. Keyed once per process.
+    fn number(sender: &SdpSender) -> u64 {
+        static KEY: std::sync::LazyLock<ahash::RandomState> =
+            std::sync::LazyLock::new(ahash::RandomState::default);
+        KEY.hash_one(sender)
+    }
+
+    /// Cover `timeline`: numbers its entries afresh when they are not as many
+    /// as the numbers held, as for a caller that keeps no index, or when the
+    /// last number is not that of the last entry. The latter is how
+    /// [`track_sdp`] leaves a full timeline whose index it was not given: one
+    /// entry gone, one added, and as many as before.
+    fn cover(&mut self, timeline: &[SdpExchange]) {
+        let newest = timeline.last().map(|e| Self::number(&e.sender));
+        if self.0.len() != timeline.len() || self.0.last().copied() != newest {
+            self.0.clear();
+            self.0
+                .extend(timeline.iter().map(|e| Self::number(&e.sender)));
+        }
+    }
+
+    /// The newest entry of `timeline` that holds SDP from `sender`.
+    fn latest<'t>(
+        &self,
+        timeline: &'t [SdpExchange],
+        sender: &SdpSender,
+    ) -> Option<&'t SdpExchange> {
+        let is_theirs = |e: &&SdpExchange| e.sender == *sender && !is_transfer(e);
+        let number = Self::number(sender);
+        let latest = self
+            .0
+            .iter()
+            .zip(timeline)
+            .rev()
+            .filter(|(n, _)| **n == number)
+            .map(|(_, e)| e)
+            .find(is_theirs);
+        debug_assert!(
+            match (latest, timeline.iter().rev().find(is_theirs)) {
+                (Some(a), Some(b)) => std::ptr::eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            },
+            "the sender index does not match its timeline"
+        );
+        latest
     }
 }
 
@@ -210,13 +269,20 @@ impl From<&MediaDirection> for MediaMode {
 /// `application/sdp` body, in place of an earlier one when the timeline is
 /// full; otherwise leaves it untouched.
 pub fn track_sdp(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
-    track_sdp_read(timeline, msg, &sdp::SdpRead::Unread);
+    track_sdp_read(
+        timeline,
+        &mut SenderIndex::default(),
+        msg,
+        &sdp::SdpRead::Unread,
+    );
 }
 
 /// [`track_sdp`] with the message's SDP as a caller already parsed it, so the
 /// body is not parsed a second time; [`sdp::SdpRead::Unread`] parses it here.
+/// `senders` is the index the caller keeps beside `timeline`.
 pub(crate) fn track_sdp_read(
     timeline: &mut Vec<SdpExchange>,
+    senders: &mut SenderIndex,
     msg: &SipMessage,
     read: &sdp::SdpRead,
 ) {
@@ -250,17 +316,21 @@ pub(crate) fn track_sdp_read(
         is_t38,
         event: None,
     };
-    exchange.event = detect_event(timeline, &exchange);
-    record(timeline, exchange);
+    senders.cover(timeline);
+    exchange.event = detect_event(timeline, senders, &exchange);
+    record(timeline, senders, exchange);
 }
 
-/// Append `exchange`. At [`MAX_SDP_EXCHANGES_PER_DIALOG`] the oldest entry past
+/// Append `exchange`, and its sender to `senders`, which covers `timeline`. At
+/// [`MAX_SDP_EXCHANGES_PER_DIALOG`] the oldest entry past
 /// [`FIRST_SDP_EXCHANGES_KEPT`] makes room, and is counted.
-fn record(timeline: &mut Vec<SdpExchange>, exchange: SdpExchange) {
+fn record(timeline: &mut Vec<SdpExchange>, senders: &mut SenderIndex, exchange: SdpExchange) {
     if timeline.len() >= MAX_SDP_EXCHANGES_PER_DIALOG {
         timeline.remove(FIRST_SDP_EXCHANGES_KEPT);
+        senders.0.remove(FIRST_SDP_EXCHANGES_KEPT);
         crate::capture::input_limits::InputLimit::SdpExchanges.note(1);
     }
+    senders.0.push(SenderIndex::number(&exchange.sender));
     timeline.push(exchange);
 }
 
@@ -281,6 +351,15 @@ fn record(timeline: &mut Vec<SdpExchange>, exchange: SdpExchange) {
 /// the transfer target, or `None` when the header is absent — a REFER without
 /// one is malformed, and saying so beats inventing a target for it.
 pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
+    track_transfer_indexed(timeline, &mut SenderIndex::default(), msg);
+}
+
+/// [`track_transfer`] with the index the caller keeps beside `timeline`.
+pub(crate) fn track_transfer_indexed(
+    timeline: &mut Vec<SdpExchange>,
+    senders: &mut SenderIndex,
+    msg: &SipMessage,
+) {
     if !msg.is_request || msg.method.as_ref() != Some(&super::method::SipMethod::Refer) {
         return;
     }
@@ -297,7 +376,8 @@ pub fn track_transfer(timeline: &mut Vec<SdpExchange>, msg: &SipMessage) {
         is_t38: false,
         event: Some(SdpEvent::Transfer { target }),
     };
-    record(timeline, transfer);
+    senders.cover(timeline);
+    record(timeline, senders, transfer);
 }
 
 /// Determine whether an SDP body is an offer or answer, using both the SIP
@@ -453,6 +533,7 @@ fn is_transfer(exchange: &SdpExchange) -> bool {
 /// # Arguments
 ///
 /// * `timeline` — prior exchanges, oldest first.
+/// * `senders` — the index that covers them.
 /// * `current` — the exchange being added; its `event` is not read.
 ///
 /// # Returns
@@ -460,11 +541,12 @@ fn is_transfer(exchange: &SdpExchange) -> bool {
 /// The highest-priority detected event, or `None` when the sender has no
 /// earlier exchange, nothing changed, or an answer only accepted its offer's
 /// change.
-fn detect_event(timeline: &[SdpExchange], current: &SdpExchange) -> Option<SdpEvent> {
-    let prev = timeline
-        .iter()
-        .rev()
-        .find(|e| e.sender == current.sender && !is_transfer(e))?;
+fn detect_event(
+    timeline: &[SdpExchange],
+    senders: &SenderIndex,
+    current: &SdpExchange,
+) -> Option<SdpEvent> {
+    let prev = senders.latest(timeline, &current.sender)?;
     let event = detect_change(prev, current)?;
     if current.direction == OfferAnswer::Answer && event != SdpEvent::MediaAnchorChange {
         let answered = timeline
@@ -2233,6 +2315,96 @@ a=sendrecv\r\n";
             timeline[0].event,
             Some(SdpEvent::Transfer { target: None }),
             "an absent Refer-To must not become a target string"
+        );
+        Ok(())
+    }
+
+    /// A timeline with an index kept beside it records what one without gives,
+    /// also past the limit, where entries leave the middle: a party that comes
+    /// back between ever new ones is compared with its own previous SDP, not
+    /// with its REFER.
+    #[test]
+    fn a_kept_index_records_what_a_timeline_without_one_does() -> Result<(), TestError> {
+        let t0 = base_ts()?;
+        let from = |line: &str, tag: &str, more: &str, body: &[u8]| {
+            let raw = build_sip(
+                line,
+                &[
+                    &format!("From: <sip:alice@example.com>;tag={tag}"),
+                    "To: <sip:bob@example.com>;tag=t2",
+                    "Call-ID: kept-index@example.com",
+                    more,
+                    &format!("Content-Length: {}", body.len()),
+                ],
+                body,
+            );
+            let ip = localhost();
+            parse_sip(&raw, t0, ip, ip, 5060, 5060, TransportProto::Udp)
+        };
+        let invite = "INVITE sip:bob@example.com SIP/2.0";
+        let sdp_headers = "CSeq: 1 INVITE\r\nContent-Type: application/sdp";
+        let refer = "REFER sip:bob@example.com SIP/2.0";
+        let refer_headers = "CSeq: 2 REFER\r\nRefer-To: <sip:carol@example.com>";
+
+        let (mut kept, mut senders, mut plain) = (Vec::new(), SenderIndex::default(), Vec::new());
+        for n in 0..1300u16 {
+            let returns = n % 97 == 0;
+            let msg = if n % 50 == 7 {
+                from(refer, "old", refer_headers, b"")?
+            } else if returns {
+                let body = sendrecv_sdp("PCMU", "10.0.0.1", 4000 + n);
+                from(invite, "old", sdp_headers, &body)?
+            } else {
+                let body = sendrecv_sdp("PCMU", "10.0.0.1", 9000);
+                from(invite, &format!("new-{n}"), sdp_headers, &body)?
+            };
+            track_sdp_read(&mut kept, &mut senders, &msg, &sdp::SdpRead::Unread);
+            track_transfer_indexed(&mut kept, &mut senders, &msg);
+            track_sdp(&mut plain, &msg);
+            track_transfer(&mut plain, &msg);
+            if returns && n > 0 {
+                assert_eq!(
+                    kept.last().and_then(|e| e.event.clone()),
+                    Some(SdpEvent::MediaAnchorChange),
+                    "message {n}: the old party moved its port"
+                );
+            }
+        }
+        assert_eq!(kept.len(), MAX_SDP_EXCHANGES_PER_DIALOG, "full");
+        assert_eq!(
+            format!("{kept:?}"),
+            format!("{plain:?}"),
+            "the same entries"
+        );
+        Ok(())
+    }
+
+    /// [`track_sdp`] on a full timeline that has an index beside it keeps the
+    /// number of entries. The index notices all the same, and a party's
+    /// previous SDP is still found.
+    #[test]
+    fn an_entry_added_beside_the_index_of_a_full_timeline_is_noticed() -> Result<(), TestError> {
+        let t0 = base_ts()?;
+        let from_host = |host: u16, port: u16| -> Result<SipMessage, TestError> {
+            let mut msg = make_invite_with_sdp(&sendrecv_sdp("PCMU", "10.0.0.1", port), t0)?;
+            let [high, low] = host.to_be_bytes();
+            msg.src_addr = IpAddr::from([10, 1, high, low]);
+            Ok(msg)
+        };
+        let (mut timeline, mut senders) = (Vec::new(), SenderIndex::default());
+        for host in 0..500 {
+            let msg = from_host(host, 4000)?;
+            track_sdp_read(&mut timeline, &mut senders, &msg, &sdp::SdpRead::Unread);
+        }
+        assert_eq!(timeline.len(), MAX_SDP_EXCHANGES_PER_DIALOG, "full");
+
+        track_sdp(&mut timeline, &from_host(900, 4000)?);
+        let moved = from_host(450, 5000)?;
+        track_sdp_read(&mut timeline, &mut senders, &moved, &sdp::SdpRead::Unread);
+        assert_eq!(
+            timeline.last().and_then(|e| e.event.clone()),
+            Some(SdpEvent::MediaAnchorChange),
+            "compared with the party's own previous SDP"
         );
         Ok(())
     }

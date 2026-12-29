@@ -46,6 +46,9 @@ entry that carries them.
 - **`--cores N` hands a media packet straight to its worker.**
   - Was: every packet went through the step that copies SDP for all workers.
   - Effect: the output stays the same.
+- **sipnab looks for copies of a message only when a second source sent some.**
+  - Was: it compared each message with the last 64.
+  - Effect: the output stays the same.
 
 ### Fixed
 
