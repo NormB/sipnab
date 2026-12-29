@@ -51,7 +51,7 @@
             <span aria-live="polite">Copy</span>
           </button>
         </div>
-        <pre tabindex="0"><code class="language-bash">curl -fsSL https://sipnab.com/install.sh | sh</code></pre>
+        <pre><code class="language-bash">curl -fsSL https://sipnab.com/install.sh | sh</code></pre>
       </div>
       <p class="hero-quick-note"><a href="{{ get_url(path='@/docs/install.md') }}">Other ways to install</a></p>
     </div>
@@ -185,7 +185,7 @@
       </div>
       <pre><code class="language-bash">sipnab -N -q -I sip-problem-call.pcap --problems --report --no-cli-print</code></pre>
     </div>
-    <pre class="demo-json qs-output" tabindex="0" aria-label="What sipnab prints: four failed calls">Call-ID                          From           To             State        Code   Duration   Msgs   PDD      Tags
+    <pre class="demo-json qs-output" data-name="What sipnab prints: four failed calls">Call-ID                          From           To             State        Code   Duration   Msgs   PDD      Tags
 -------------------------------------------------------------------------------------------------------------------------
 busy-3a2b1c@192.0.2.30           carol          dave           Failed       486    1s         4      -        -
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
@@ -203,7 +203,7 @@ unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503 
       </div>
       <pre><code class="language-bash">sipnab -N -q -I sip-problem-call.pcap --call-report 'unavail-4e5f60@192.0.2.50' --no-cli-print | tail -3</code></pre>
     </div>
-    <pre class="demo-json qs-output" tabindex="0" aria-label="What sipnab prints: the reason of the failure">Signaling Issues:
+    <pre class="demo-json qs-output" data-name="What sipnab prints: the reason of the failure">Signaling Issues:
   - Final failure: 503 Service Unavailable
     evidence: #2 503 Service Unavailable</pre>
     <p class="front-more"><a href="{{ get_url(path='@/docs/get-started.md') }}">Get started, with each step explained &rarr;</a> <a href="{{ get_url(path='@/docs/install.md') }}">Other ways to install &rarr;</a></p>

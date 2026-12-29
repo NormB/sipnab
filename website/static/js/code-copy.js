@@ -7,8 +7,8 @@
 // Output is a `text` block with a shell block before it in the same section,
 // or a JSON block directly after a shell block. JSON further away can be a
 // file that the reader writes, so it keeps its button. Output gets the label
-// "Output" (style.scss) and no button. When it is wider than its box, the box
-// is a Tab stop, as a wide table is in table-scroll.js.
+// "Output" (style.scss) and no button. When it is wider than its box,
+// scroll-focus.js makes the box a Tab stop.
 //
 // The button does two jobs. It copies the block, and the docs are mostly shell
 // commands. It is also the focusable element inside a block that scrolls
@@ -41,19 +41,6 @@
       (shells.includes(before.dataset.lang) || before.classList.contains("is-output"));
   }
 
-  var observer = new ResizeObserver(function (entries) {
-    entries.forEach(function (entry) {
-      var pre = entry.target;
-      if (pre.scrollWidth > pre.clientWidth) {
-        pre.tabIndex = 0;
-        pre.setAttribute("role", "group");
-        pre.setAttribute("aria-label", "Output");
-      } else {
-        ["tabindex", "role", "aria-label"].forEach(function (name) { pre.removeAttribute(name); });
-      }
-    });
-  });
-
   document.querySelectorAll(".doc-content pre:not(.mermaid)").forEach(function (pre) {
     if (follows(pre)) {
       pre.classList.add("is-output");
@@ -61,7 +48,6 @@
       if (!table.test(output) && output.split("\n").some(function (line) { return line.length > longLine; })) {
         pre.classList.add("wraps");
       }
-      observer.observe(pre);
       return;
     }
     var btn = document.createElement("button");

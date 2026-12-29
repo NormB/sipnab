@@ -204,14 +204,14 @@
             </details>
           </div>
           <div class="flow-placeholder" id="flow-placeholder">Select a dialog to view its call flow</div>
-          <div class="flow-container" id="flow-container" style="display: none;">
+          <div class="flow-container" id="flow-container" data-name="Call flow" style="display: none;">
             <div class="flow-endpoints" id="flow-endpoints"></div>
             <div class="flow-messages" id="flow-messages"></div>
           </div>
           <!-- Stream detail view (shown when a stream row is clicked) -->
-          <div class="stream-detail" id="stream-detail" style="display: none;">
+          <div class="stream-detail" id="stream-detail" data-name="Stream details" style="display: none;">
             <div class="stream-detail-summary" id="stream-detail-summary"></div>
-            <div class="stream-detail-intervals" id="stream-detail-intervals"></div>
+            <div class="stream-detail-intervals" id="stream-detail-intervals" data-name="Quality intervals"></div>
           </div>
         </div>
 
@@ -222,8 +222,8 @@
         <div class="panel-right-bottom" id="panel-raw">
           <div class="panel-header" id="panel-raw-header" role="heading" aria-level="2">Raw Message</div>
           <div class="raw-placeholder" id="raw-placeholder">Click a message in the call flow to view raw SIP</div>
-          <pre class="raw-message" id="raw-message" style="display: none;"></pre>
-          <div class="stream-burst-gap" id="stream-burst-gap" style="display: none;"></div>
+          <pre class="raw-message" id="raw-message" data-name="Raw message" style="display: none;"></pre>
+          <div class="stream-burst-gap" id="stream-burst-gap" data-name="Burst and gap" style="display: none;"></div>
         </div>
       </div>
 

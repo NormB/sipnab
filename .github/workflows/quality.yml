@@ -1074,7 +1074,8 @@ jobs:
       #
       # page-width.spec.js opens every page under /docs/ at 1440, 768 and
       # 390px: none may scroll sideways, and a table that scrolls in its own
-      # box must be reachable from the keyboard.
+      # box must be reachable from the keyboard. On every page of the site, a
+      # code block that scrolls must be reachable from the keyboard too.
       #
       # page-finder.spec.js looks up every message of docs/errors.md in the
       # field above the list, and uses that field as a reader does.

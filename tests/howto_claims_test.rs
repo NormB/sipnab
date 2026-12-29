@@ -50,6 +50,7 @@ const INTEGRATIONS: &str = include_str!("../docs/integrations.md");
 // Read by the tests of a center, which need the REST API.
 #[cfg(feature = "api")]
 const FLEET_HISTORY: &str = include_str!("../docs/fleet-history.md");
+#[cfg(feature = "api")]
 const FLEET_STORE: &str = include_str!("../docs/fleet-store.md");
 const VCON: &str = include_str!("../docs/vcon.md");
 const VCON_READ: &str = include_str!("../docs/vcon-read.md");

@@ -343,6 +343,8 @@
   </footer>
   {% endblock footer %}
 
+  {# After the page's own deferred scripts, which run in the order of the page. #}
+  <script src="{{ get_url(path='js/scroll-focus.js', cachebust=true) }}" defer></script>
   <script>
   // Mobile nav toggle. aria-expanded tells a screen reader what the class
   // tells the stylesheet: whether the links are showing.
