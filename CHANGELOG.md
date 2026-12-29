@@ -40,6 +40,9 @@ entry that carries them.
   - Effect: `--help` has them too, between the usage line and the options.
 - **`-O` beside a choice of calls says that it writes every packet.**
   - Effect: one line on stderr names the choice and `--save-calls`.
+- **sipnab looks for a later call on a media address only after new signaling.**
+  - Was: it looked for each RTP packet of the stream.
+  - Effect: it looks once signaling binds that address again. The output stays the same.
 
 ### Fixed
 

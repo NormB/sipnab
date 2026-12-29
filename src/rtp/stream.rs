@@ -678,6 +678,16 @@ pub struct RtpStream {
     /// [`StreamKey::session`].
     pub(crate) binding_seq_at_start: u64,
 
+    /// Whether another call may have taken one of this stream's sockets since
+    /// the store last asked.
+    ///
+    /// Read and written by the store alone. It sets the mark whenever the
+    /// answer can change: an SDP endpoint on one of the sockets is bound to a
+    /// call it was not bound to, the stream is given a call, or the stores of
+    /// a `--cores` run are merged. It clears the mark when the answer is no, so
+    /// a packet of a call that nobody renegotiated looks up no endpoint.
+    pub(crate) recheck_call: bool,
+
     // ── Private state for jitter/interval tracking ───────────────────
     /// Losses this stream retains, read from the process-wide declaration
     /// when the stream was created.
@@ -1118,6 +1128,7 @@ impl RtpStream {
             srtp_undecrypted_packets: 0,
             srtp_decrypted_packets: 0,
             binding_seq_at_start: 0,
+            recheck_call: false,
             sdp_ptime_ms: None,
             amr_packing: None,
             amr_frame_types_seen: 0,

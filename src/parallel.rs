@@ -5047,6 +5047,26 @@ mod tests {
         Ok(())
     }
 
+    /// The second call binds only ONE of the two media sockets anew: the
+    /// capture missed its answer. Its media is still a stream of its own,
+    /// with the SIP on one worker and the media on the other.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_later_call_that_binds_one_socket_anew_is_its_own_stream_under_cores()
+    -> Result<(), TestError> {
+        use crate::capture::CaptureConfig;
+        let dir = tempfile::tempdir().map_err(|e| format!("temp dir: {e:?}"))?;
+        let rtp_hosts = hosts_on_the_other_worker(SIP_HOSTS)?;
+        let mut frames = two_calls_on_one_flow(SIP_HOSTS, rtp_hosts, Signaling::Udp);
+        // Offer, answer and five RTP packets a call: the second answer.
+        frames.remove(8);
+        let path = write_eth_pcap(dir.path(), "no-answer.pcap", &frames)?;
+        let r = run_offline_parallel_file(&[path], &CaptureConfig::default(), pcfg(2))?;
+        assert_one_stream_per_call(&r, "one socket bound anew");
+        assert_eq!((r.sip_count, r.rtp_count), (3, 10), "each packet once");
+        Ok(())
+    }
+
     /// DEF28-TUNNEL: SIP inside a tunnel shards by the tunnel's host pair,
     /// and its media, outside the tunnel, by its own. The worker that reads
     /// the media must still read the SDP, so the tunneled SIP is copied to

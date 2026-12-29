@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 /// Remaining calls per area: (area, unwrap, expect, panic).
 const EXPECTED: &[(&str, usize, usize, usize)] = &[
-    ("benches", 12, 8, 0),
+    ("benches", 12, 6, 0),
     ("bpf", 0, 0, 0),
     ("build.rs", 0, 2, 2),
     ("build_script", 0, 0, 0),

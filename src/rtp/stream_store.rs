@@ -1092,6 +1092,7 @@ impl StreamStore {
             self.index_call(&key, &to);
             if let Some(stream) = self.streams.get_mut(&key) {
                 stream.associated_dialog = Some(to);
+                stream.recheck_call = true;
                 self.generation += 1;
             }
         }
@@ -1190,20 +1191,37 @@ impl StreamStore {
     ///
     /// Takes the index the caller already looked up, so a packet pays one
     /// hash of its key in `streams`, not one here and another to update it.
-    fn call_changed(&self, index: usize, key: &StreamKey) -> bool {
-        let Some((_, stream)) = self.streams.get_index(index) else {
+    ///
+    /// Looks the endpoints up only when [`RtpStream::recheck_call`] says that
+    /// the answer can have changed, and clears the mark when it is no. The
+    /// answer depends on the stream's call and on the call and the age of the
+    /// endpoints on its two sockets; everything that writes one of them sets
+    /// the mark.
+    fn call_changed(&mut self, index: usize, key: &StreamKey) -> bool {
+        let Some((_, stream)) = self.streams.get_index_mut(index) else {
             return false;
         };
+        // A debug build asks anyway, so that every test finds a write that
+        // changed the answer and left the mark clear.
+        if !stream.recheck_call && !cfg!(debug_assertions) {
+            return false;
+        }
         let endpoints = [key.src, key.dst].into_iter().filter_map(|sock| {
             self.sdp_endpoints
                 .get(&(sock.ip(), sock.port()))
                 .map(|e| (e.call_id.as_str(), e.bound_seq))
         });
-        renegotiated_by_another_call(
+        let changed = renegotiated_by_another_call(
             stream.associated_dialog.as_deref(),
             stream.binding_seq_at_start,
             endpoints,
-        )
+        );
+        debug_assert!(
+            stream.recheck_call || !changed,
+            "another call took a socket of this stream and recheck_call was not set"
+        );
+        stream.recheck_call = changed;
+        changed
     }
 
     /// Monotonic structural-change counter: bumped when the stream SET, a
@@ -2015,6 +2033,7 @@ impl StreamStore {
                 && stream.associated_dialog.is_none()
             {
                 stream.associated_dialog = Some(call_id.to_string());
+                stream.recheck_call = true;
                 self.generation += 1;
                 self.index_call(key, call_id);
             }
@@ -2248,7 +2267,8 @@ impl StreamStore {
     ) {
         // Remember this endpoint so a stream created *later* (the common
         // ordering) resolves codec/clock/dialog at creation — see process_rtp.
-        self.remember_sdp_endpoint(media_addr, media_port, call_id, rtpmap, ptime, provenance);
+        let rebound =
+            self.remember_sdp_endpoint(media_addr, media_port, call_id, rtpmap, ptime, provenance);
 
         // Indexed lookup (SNB-0015): the endpoint index yields exactly the streams
         // whose src or dst is this endpoint — the same set the old full-store scan
@@ -2265,6 +2285,9 @@ impl StreamStore {
                 continue;
             };
             let linked = stream.associated_dialog.is_none();
+            if rebound || linked {
+                stream.recheck_call = true;
+            }
             if linked {
                 stream.associated_dialog = Some(call_id.to_string());
                 // The RTP-before-SDP direction of the same binding
@@ -2324,6 +2347,9 @@ impl StreamStore {
     /// to `max_streams` entries (oldest-out). A repeated offer/answer for the
     /// same endpoint refreshes it; a re-offer that drops the rtpmap or the
     /// `a=ptime` does not clobber a previously-learned one.
+    ///
+    /// Returns whether the endpoint is now bound to a call it was not bound to
+    /// before: seen for the first time, or moved to another Call-ID.
     fn remember_sdp_endpoint(
         &mut self,
         addr: IpAddr,
@@ -2332,17 +2358,18 @@ impl StreamStore {
         rtpmap: &[(u8, String, u32)],
         ptime: Option<u32>,
         provenance: SdpProvenance,
-    ) {
+    ) -> bool {
         let frame = self.learning_frame;
         let len = self.sdp_endpoints.len();
         match self.sdp_endpoints.get_full_mut(&(addr, port)) {
             Some((index, _, existing)) => {
                 self.endpoints_learned.note(index, len, false, frame);
-                if existing.call_id != call_id {
+                let rebound = existing.call_id != call_id;
+                if rebound {
                     self.binding_seq += 1;
                     existing.bound_seq = self.binding_seq;
+                    call_id.clone_into(&mut existing.call_id);
                 }
-                existing.call_id = call_id.to_string();
                 if !rtpmap.is_empty() {
                     existing.rtpmap = rtpmap.to_vec();
                 }
@@ -2361,6 +2388,7 @@ impl StreamStore {
                 if provenance.observed_at.is_some() {
                     existing.provenance.observed_at = provenance.observed_at;
                 }
+                rebound
             }
             None => {
                 // Batched oldest-out eviction (SNB-0015 pattern): `shift_remove_index(0)`
@@ -2393,6 +2421,7 @@ impl StreamStore {
                 );
                 let len = self.sdp_endpoints.len();
                 self.endpoints_learned.note(len - 1, len, true, frame);
+                true
             }
         }
     }
@@ -2945,10 +2974,12 @@ impl StreamStore {
         }
         // Stable: equal positions keep the order the stores were given in.
         streams.sort_by_cached_key(|(_, stream, _)| read_position(stream.first_frame.as_ref()));
-        for (key, stream, provenance) in streams {
+        for (key, mut stream, provenance) in streams {
             if self.streams.contains_key(&key) {
                 continue;
             }
+            // The endpoints below may come from another store than the stream.
+            stream.recheck_call = true;
             self.ensure_capacity();
             self.ssrc_index
                 .entry(key.ssrc)
@@ -7597,6 +7628,74 @@ a=rtpmap:96 H264/90000\r\n";
         );
         assert!(store.remote_report(&second.key).is_some());
         Ok(())
+    }
+
+    /// A second call that takes only ONE of the stream's sockets, after the
+    /// stream has carried packets, splits it on the next packet.
+    #[test]
+    fn another_call_on_either_socket_splits_a_running_stream() -> Result<(), TestError> {
+        let rtpmap = vec![(0u8, "PCMU".to_string(), 8000u32)];
+        for (addr, port) in call_endpoints() {
+            let mut store = StreamStore::new(100);
+            negotiate(&mut store, "call-1");
+            send(&mut store, 0x1122_3344, 5, 0);
+            store.link_endpoint(addr, port, "call-2", &rtpmap);
+            send(&mut store, 0x1122_3344, 7, 8_000);
+            let first = store.streams_for("call-1").next().ok_or("call-1")?;
+            assert_eq!(first.packet_count, 5, "{addr}:{port}");
+            assert_eq!(store.len(), 2, "{addr}:{port}");
+            let live = store.get_live(&first.key).ok_or("a live stream")?;
+            assert_eq!(live.packet_count, 7, "{addr}:{port}");
+        }
+        Ok(())
+    }
+
+    /// The endpoints of a running stream leave the bounded endpoint map, and
+    /// a second call then binds the same sockets: its packets are its own.
+    #[test]
+    fn a_socket_bound_again_after_its_entry_was_evicted_splits_the_stream() -> Result<(), TestError>
+    {
+        let rtpmap = vec![(0u8, "PCMU".to_string(), 8000u32)];
+        let mut store = StreamStore::new(4);
+        negotiate(&mut store, "call-1");
+        send(&mut store, 0x1122_3344, 5, 0);
+        let other = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        for port in 0..4 {
+            store.link_endpoint(other, 40_000 + port, "elsewhere", &rtpmap);
+        }
+        for (addr, port) in call_endpoints() {
+            assert!(
+                store.sdp_endpoint_provenance(addr, port).is_none(),
+                "the fixture evicts {addr}:{port}"
+            );
+        }
+        send(&mut store, 0x1122_3344, 1, 4_000);
+        assert_eq!(store.len(), 1, "an evicted endpoint changes no call");
+        negotiate(&mut store, "call-2");
+        send(&mut store, 0x1122_3344, 7, 8_000);
+        let packets =
+            |call: &str| -> Vec<u64> { store.streams_for(call).map(|s| s.packet_count).collect() };
+        assert_eq!(packets("call-1"), [6], "before the second offer");
+        assert_eq!(packets("call-2"), [7], "after it");
+        Ok(())
+    }
+
+    /// A merge can bring a stream together with an endpoint only another
+    /// store knew: the next packet asks again.
+    #[test]
+    fn a_merged_stream_splits_on_an_endpoint_another_store_learned() {
+        let [(addr, port), _] = call_endpoints();
+        let rtpmap = vec![(0u8, "PCMU".to_string(), 8000u32)];
+        let mut merged = StreamStore::new(100);
+        send(&mut merged, 0x1122_3344, 3, 0);
+        merged.link_to_dialog(addr, port, "call-1");
+        send(&mut merged, 0x1122_3344, 3, 1_000);
+        assert_eq!(merged.len(), 1, "one call so far");
+        let mut other = StreamStore::new(100);
+        other.link_endpoint(addr, port, "call-2", &rtpmap);
+        merged.merge(other);
+        send(&mut merged, 0x1122_3344, 3, 8_000);
+        assert_eq!(merged.len(), 2, "call-2 holds the socket now");
     }
 
     /// The rule in isolation: each condition is necessary, and the two
