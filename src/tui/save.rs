@@ -230,8 +230,8 @@ pub(super) fn save_with_audio(app: &App, path_str: &str) -> String {
         .into_iter()
         .map(|d| (d, by_call.of(&d.call_id).to_vec()))
         .collect();
-    let saved = crate::output::save_calls::save(
-        &crate::output::save_calls::Target {
+    let saved = crate::app::save_calls::save(
+        &crate::app::save_calls::Target {
             path: std::path::Path::new(path_str),
             via: "the TUI save dialog",
             create: crate::new_file::CreateMode::Replace,

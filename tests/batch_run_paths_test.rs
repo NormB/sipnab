@@ -2284,7 +2284,7 @@ fn run_end_invalid_filter_exits_2() -> Result<(), TestError> {
 }
 
 #[test]
-fn run_end_unknown_call_report_id_exits_1_after_the_messages() -> Result<(), TestError> {
+fn run_end_unknown_call_report_id_exits_1_and_says_so_alone() -> Result<(), TestError> {
     let run = sipnab(&["-N", "-I", SIP_CALL, "--call-report", "nosuch@example.com"])?;
     assert_eq!(
         run.code,
@@ -2292,10 +2292,14 @@ fn run_end_unknown_call_report_id_exits_1_after_the_messages() -> Result<(), Tes
         "an unknown --call-report id exits 1\n{}",
         run.dump()
     );
-    assert_eq!(
-        run.stdout.lines().count(),
-        SIP_CALL_LINES,
-        "the messages still print\n{}",
+    assert!(
+        run.stdout.is_empty(),
+        "a report on one call prints no message of the capture\n{}",
+        run.dump()
+    );
+    assert!(
+        run.stderr.contains("'nosuch@example.com' not found"),
+        "stderr names the id\n{}",
         run.dump()
     );
     Ok(())

@@ -77,6 +77,8 @@ const AFTER_OR_WITHOUT_A_DROP: [&str; 28] = [
     "src/app/fleet_member.rs",
     "src/app/relay_poller.rs",
     "src/app/relay_reconciler.rs",
+    // The second read starts when the first is over, or on a key or a tool call.
+    "src/app/save_calls.rs",
     "src/app/servers.rs",
     "src/app/tui_mode.rs",
     "src/app/vcon_enrich.rs",
@@ -89,8 +91,6 @@ const AFTER_OR_WITHOUT_A_DROP: [&str; 28] = [
     "src/mcp/tls_capture.rs",
     "src/names.rs",
     "src/output/prometheus_server.rs",
-    // The second read starts when the first is over, or on a key or a tool call.
-    "src/output/save_calls.rs",
     "src/parallel.rs",
     "src/process_isolation/worker_process.rs",
     "src/relay/fan_out.rs",

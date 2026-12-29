@@ -2965,6 +2965,54 @@ sipnab could not write the file of `--save-calls` whole. `{e:#}` is the full err
 
 **Exit code:** 1.
 
+### `no call was chosen, so '{}' was not written`
+
+The filter chose no call of the capture, so there was nothing to save. `{}` is the file you named. `--save-calls`, the save window and the MCP tool `export_capture` print it.
+
+**What to do:** Run `sipnab -I <FILE> --report` to list the calls, then choose with a filter that one of them passes.
+
+**Exit code:** 1 with `--save-calls`. The save window and the tool show the message and go on.
+
+### `stopped before the end of the capture, so '{}' is not complete`
+
+You stopped sipnab, with Ctrl-C for example, while it copied the packets of the chosen calls. `{}` is the file. It holds the packets copied until then.
+
+**What to do:** Delete the file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `Failed to spawn file reader thread`
+
+To save calls, sipnab reads the capture a second time in a thread of its own, and the system gave it no thread. The rest of the message is the system's reason.
+
+**What to do:** Raise the limit on threads of the user or the container (`ulimit -u`, or `pids.max` of the control group), then save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `the file reader panicked`
+
+The thread that reads the capture a second time ended early. This is a fault in sipnab. The file you named is not complete.
+
+**What to do:** Delete the file. Report the fault with the version (`sipnab --version`) and the messages on stderr.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `writing '{}'`
+
+sipnab could not write the file of the chosen calls. `{}` is the file, and the rest of the message is the reason, such as `No space left on device`.
+
+**What to do:** Make room, or name a file in a directory you can write to. Delete the incomplete file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
+### `reading the capture a second time`
+
+To save calls, sipnab reads the capture again, and this read failed. The rest of the message is the reason: someone moved, cut or replaced the file since the first read.
+
+**What to do:** Put the capture back, delete the incomplete file and save again.
+
+**Exit code:** 1 with `--save-calls`.
+
 ### `--save-calls: {gap}`
 
 sipnab wrote the file, and `{gap}` says what it lacks:

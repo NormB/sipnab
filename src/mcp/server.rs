@@ -11496,8 +11496,8 @@ impl SipnabMcp {
         let saved = tokio::task::spawn_blocking(move || {
             let (dialogs, streams) = (dialogs.read(), streams.read());
             let chosen = crate::sip::dsl::select_dialogs(None, &dialogs, &streams).dialogs;
-            crate::output::save_calls::save(
-                &crate::output::save_calls::Target {
+            crate::app::save_calls::save(
+                &crate::app::save_calls::Target {
                     path: &out,
                     via: "the MCP export_capture tool",
                     create: crate::new_file::CreateMode::NewNoLinks,

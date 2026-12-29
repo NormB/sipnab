@@ -20,7 +20,7 @@
 //! one call's message and begin another's, a TLS record needs keys that open
 //! every call, and a fragment is not a message, so a message from one of those
 //! is rebuilt as one UDP packet
-//! ([`build_synthetic_packet`](super::synthetic::build_synthetic_packet)).
+//! ([`build_synthetic_packet`](crate::output::synthetic::build_synthetic_packet)).
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -510,7 +510,7 @@ fn write_rebuilt(
     saved: &mut Saved,
 ) -> Result<()> {
     for msg in messages {
-        let mut packet = super::synthetic::build_synthetic_packet(msg);
+        let mut packet = crate::output::synthetic::build_synthetic_packet(msg);
         packet.interface = Some(REBUILT.to_string().into());
         let note = match &msg.frame {
             Some(frame) => notes

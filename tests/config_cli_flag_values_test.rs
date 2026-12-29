@@ -171,6 +171,16 @@ static SPECS: &[Spec] = &[
         },
         &[],
     ),
+    // `--save-calls`: a path, written when the run ends. It copies from a
+    // capture file, so it needs one.
+    (
+        "save-calls",
+        Kind::Text {
+            accept: &["/var/tmp/sipnab-cfgcli-x", "x", " ", "0"],
+            reject: &[("", 2)],
+        },
+        &["-I", FIXTURE],
+    ),
     (
         "buffer",
         Kind::Int {

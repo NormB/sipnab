@@ -5421,8 +5421,8 @@ impl BatchRunner {
         let streams = self.stream_store.read();
         let chosen =
             crate::sip::dsl::select_dialogs(self.filter_expr.as_ref(), &dialogs, &streams).dialogs;
-        let saved = crate::output::save_calls::save(
-            &crate::output::save_calls::Target {
+        let saved = crate::app::save_calls::save(
+            &crate::app::save_calls::Target {
                 path: out,
                 via: "--save-calls",
                 create: crate::new_file::CreateMode::Replace,
