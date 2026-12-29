@@ -19,6 +19,8 @@ entry that carries them.
 - **The warning about a version-1 HEP token says what to do.**
   - Effect: the line in the log is shorter and names the remedy.
   - Do: upgrade the sipnab that sends to a build that emits version 2 tokens.
+- **SIP messages are read faster.**
+  - Effect: reading one INVITE takes about 27 % less time on an arm64 machine. What sipnab reads from it is unchanged.
 
 ## [0.6.4] - 2026-12-28
 
