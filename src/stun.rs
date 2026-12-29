@@ -53,6 +53,8 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Mutex;
 
+use crate::lru::LruMap;
+
 /// The magic cookie every RFC 5389 message carries in bytes 4..8. Also what
 /// makes STUN safely detectable inside a stream of arbitrary UDP: the value is
 /// fixed, and it is checked before anything else is believed.
@@ -1688,14 +1690,16 @@ pub const MAX_CHANNELS_PER_ALLOCATION: usize = 16;
 pub const MAX_SSRCS_PER_CHANNEL: usize = 8;
 
 /// Requests seen, keyed by transaction ID, with their answers folded in.
-#[derive(Debug, Default)]
 struct Tracker {
     /// Every transaction in insertion order, so eviction is oldest-first
     /// rather than arbitrary. An answer folds into its entry rather than
     /// removing it: what went unanswered is a QUERY over this table, and
     /// keeping the answered ones is what lets a report say "3 of 40" instead
     /// of listing three failures with no scale.
-    transactions: indexmap::IndexMap<[u8; 12], StunTransaction>,
+    ///
+    /// Read with `peek` and `peek_mut` only, which leave an entry where it
+    /// is, so the least recently used one is the first inserted.
+    transactions: LruMap<[u8; 12], StunTransaction>,
     /// Transactions evicted to stay inside [`MAX_TRANSACTIONS`].
     dropped: u64,
     /// TURN allocations, keyed by the client/server socket pair.
@@ -1714,6 +1718,21 @@ struct Tracker {
     channel_data_frames: u64,
     /// Relayed application bytes across those frames, framing excluded.
     channel_data_bytes: u64,
+}
+
+impl Default for Tracker {
+    fn default() -> Self {
+        Self {
+            transactions: LruMap::new(MAX_TRANSACTIONS),
+            dropped: 0,
+            allocations: indexmap::IndexMap::new(),
+            allocations_dropped: 0,
+            packets: 0,
+            indications: 0,
+            channel_data_frames: 0,
+            channel_data_bytes: 0,
+        }
+    }
 }
 
 /// Process-global, for the same reason the capture-quality counters are: the
@@ -1764,12 +1783,11 @@ pub fn note_message(
     match msg.class {
         StunClass::Request => {
             tracker.touch_allocation(src, dst, timestamp);
-            if let Some(tx) = tracker.transactions.get_mut(&msg.transaction_id) {
+            if let Some(tx) = tracker.transactions.peek_mut(&msg.transaction_id) {
                 tx.request_count += 1;
                 tx.last_request = timestamp;
                 return;
             }
-            tracker.evict_transaction_if_full();
             let tx = StunTransaction {
                 transaction_id: hex_transaction_id(&msg.transaction_id),
                 client: src,
@@ -1794,13 +1812,13 @@ pub fn note_message(
                 priority: msg.priority,
                 fingerprint_valid: msg.fingerprint_valid,
             };
-            tracker.transactions.insert(msg.transaction_id, tx);
+            tracker.insert_transaction(msg.transaction_id, tx);
         }
         StunClass::SuccessResponse | StunClass::ErrorResponse => {
             tracker.touch_allocation(src, dst, timestamp);
             // On a response the server is the source and the client the
             // destination — the mirror of a request.
-            if let Some(tx) = tracker.transactions.get_mut(&msg.transaction_id) {
+            if let Some(tx) = tracker.transactions.peek_mut(&msg.transaction_id) {
                 // An ERROR response is still an ANSWER: the server was
                 // reachable and said no, which is a different fault from
                 // silence and must not be reported as one.
@@ -1833,7 +1851,6 @@ pub fn note_message(
                 // A response whose request predates the capture. Filed as
                 // answered with no request count, so it neither vanishes nor
                 // reads as a failure.
-                tracker.evict_transaction_if_full();
                 let tx = StunTransaction {
                     transaction_id: hex_transaction_id(&msg.transaction_id),
                     client: dst,
@@ -1858,7 +1875,7 @@ pub fn note_message(
                     priority: msg.priority,
                     fingerprint_valid: msg.fingerprint_valid,
                 };
-                tracker.transactions.insert(msg.transaction_id, tx);
+                tracker.insert_transaction(msg.transaction_id, tx);
             }
             tracker.apply_turn_response(msg, src, dst, timestamp);
         }
@@ -2028,12 +2045,13 @@ pub struct RelayPath {
 }
 
 impl Tracker {
-    /// Drop the oldest transaction when the table is at capacity.
-    fn evict_transaction_if_full(&mut self) {
-        if self.transactions.len() >= MAX_TRANSACTIONS {
-            self.transactions.shift_remove_index(0);
+    /// File a transaction the table does not hold, dropping and counting the
+    /// oldest when the table is at capacity.
+    fn insert_transaction(&mut self, id: [u8; 12], tx: StunTransaction) {
+        if self.transactions.len() >= self.transactions.capacity() {
             self.dropped += 1;
         }
+        self.transactions.insert(id, tx);
     }
 
     /// Fold a TURN success response into the allocation table.
@@ -2087,7 +2105,7 @@ impl Tracker {
             METHOD_CHANNEL_BIND => {
                 let bound = self
                     .transactions
-                    .get(&msg.transaction_id)
+                    .peek(&msg.transaction_id)
                     .and_then(|tx| tx.channel_number.map(|c| (c, tx.peer_address)));
                 if let Some((channel, peer)) = bound {
                     self.upsert_allocation(client, server, timestamp, |alloc| {
@@ -2223,10 +2241,11 @@ impl Tracker {
 
 /// Hex-encode a transaction ID for display and JSON.
 fn hex_transaction_id(bytes: &[u8; 12]) -> String {
-    use std::fmt::Write;
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(24);
     for b in bytes {
-        let _ = write!(out, "{b:02x}");
+        out.push(char::from(DIGITS[usize::from(b >> 4)]));
+        out.push(char::from(DIGITS[usize::from(b & 0x0F)]));
     }
     out
 }
@@ -2553,7 +2572,8 @@ pub fn transactions_from(client_ip: IpAddr) -> Vec<StunTransaction> {
     };
     tracker
         .transactions
-        .values()
+        .iter()
+        .map(|(_, t)| t)
         .filter(|t| t.client.ip() == client_ip)
         .cloned()
         .collect()
@@ -2568,7 +2588,11 @@ pub fn report() -> StunReport {
         return StunReport::default();
     };
     StunReport {
-        transactions: tracker.transactions.values().cloned().collect(),
+        transactions: tracker
+            .transactions
+            .iter()
+            .map(|(_, t)| t.clone())
+            .collect(),
         allocations: tracker.allocations.values().cloned().collect(),
         packets: tracker.packets,
         dropped: tracker.dropped,
@@ -2585,7 +2609,10 @@ pub fn auth_challenges() -> u64 {
         return 0;
     };
     guard.as_ref().map_or(0, |t| {
-        t.transactions.values().filter(|x| x.auth_challenge).count() as u64
+        t.transactions
+            .iter()
+            .filter(|(_, x)| x.auth_challenge)
+            .count() as u64
     })
 }
 
@@ -2600,7 +2627,7 @@ pub fn unanswered_requests() -> (Vec<UnansweredRequest>, u64) {
     };
     let mut out: Vec<UnansweredRequest> = Vec::new();
     let mut answered = 0u64;
-    for tx in tracker.transactions.values() {
+    for (_, tx) in tracker.transactions.iter() {
         if !tx.silence_is_a_fault() {
             continue;
         }
@@ -2844,6 +2871,58 @@ mod turn_tests {
         );
         assert_eq!(unanswered[0].method, "Binding");
         reset();
+        Ok(())
+    }
+
+    /// A full table gives up its oldest transactions, one for each new one,
+    /// and counts them. A retransmission or an answer moves nothing: the
+    /// first question asked is still the first to go.
+    #[test]
+    #[serial_test::serial(stun_store)]
+    fn a_full_table_drops_the_first_transaction_asked() -> Result<(), TestError> {
+        const EXTRA: usize = 3;
+        reset();
+        let src: SocketAddr = "192.0.2.10:5060".parse()?;
+        let dst: SocketAddr = "198.51.100.1:3478".parse()?;
+        let id = |n: usize| {
+            let mut id = [0u8; 12];
+            id[4..].copy_from_slice(&(n as u64).to_be_bytes());
+            id
+        };
+        let note = |msg_type: u16, n: usize, from: SocketAddr, to: SocketAddr| {
+            let msg = parse(&message(msg_type, id(n), &[])).ok_or("the message parses")?;
+            note_message(&msg, from, to, ts(n as i64));
+            Ok::<(), TestError>(())
+        };
+        for n in 0..MAX_TRANSACTIONS {
+            note(0x0001, n, src, dst)?;
+        }
+        note(0x0001, 0, src, dst)?;
+        note(0x0101, 1, dst, src)?;
+        assert_eq!(report().dropped, 0, "a known transaction needs no room");
+        for n in 0..EXTRA {
+            note(0x0001, MAX_TRANSACTIONS + n, src, dst)?;
+        }
+
+        let report = report();
+        reset();
+        assert_eq!(report.dropped, EXTRA as u64, "one dropped for each new one");
+        let kept: Vec<&str> = report
+            .transactions
+            .iter()
+            .map(|t| t.transaction_id.as_str())
+            .collect();
+        let expected: Vec<String> = (EXTRA..MAX_TRANSACTIONS + EXTRA)
+            .map(|n| format!("{n:024x}"))
+            .collect();
+        assert!(
+            kept == expected,
+            "the table holds {} transactions from {:?} on, expected {} from {:?} on",
+            kept.len(),
+            kept.first(),
+            expected.len(),
+            expected.first()
+        );
         Ok(())
     }
 

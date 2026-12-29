@@ -9,7 +9,8 @@
 //! - **Sequential scanning** — calls to consecutive number ranges
 //! - **Off-hours** — calls placed outside configured business hours
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
 use std::net::IpAddr;
 
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
@@ -80,8 +81,13 @@ const MAX_SHORT_CALLS_PER_SOURCE: usize = 1024;
 /// Every timestamp here is CAPTURE time — the timestamp the packet carried —
 /// never wall time. See [`FraudDetector::latest_packet`] for why.
 struct CallPattern {
-    /// Recent calls: (capture time of the INVITE, destination number).
-    calls: Vec<(DateTime<Utc>, String)>,
+    /// Capture times of the recent INVITEs, oldest first out.
+    ///
+    /// A heap, because each call drops the expired ones, and they are the
+    /// first of it: a busy trunk holds thousands that have not expired yet.
+    /// Capture time can step back, so arrival order does not say which is
+    /// oldest.
+    calls: BinaryHeap<Reverse<DateTime<Utc>>>,
     /// Calls whose MEASURED duration came in under `SHORT_CALL_SECS`, keyed by
     /// Call-ID: `call_id -> (capture time the call ended, destination)`.
     ///
@@ -127,11 +133,22 @@ impl CallPattern {
     /// An empty pattern first seen at `now`.
     fn new(now: DateTime<Utc>) -> Self {
         Self {
-            calls: Vec::new(),
+            calls: BinaryHeap::new(),
             short_calls: HashMap::new(),
             refused_calls: HashMap::new(),
             baseline_rate: None,
             baseline_sampled_at: now,
+        }
+    }
+
+    /// Drop the calls that are `max_age` or older at `now`.
+    fn drop_expired_calls(&mut self, now: DateTime<Utc>, max_age: TimeDelta) {
+        while self
+            .calls
+            .peek()
+            .is_some_and(|Reverse(t)| now.signed_duration_since(*t) >= max_age)
+        {
+            self.calls.pop();
         }
     }
 
@@ -524,15 +541,13 @@ impl FraudDetector {
         let pattern = self.pattern_for(msg.src_addr, now);
 
         // Record the call
-        pattern.calls.push((now, destination.clone()));
+        pattern.calls.push(Reverse(now));
 
         // Prune calls outside the volume window. Strictly outside: a call
         // exactly VOLUME_WINDOW_SECS old is not one of the calls "in 60s", and
         // the `<=` on a truncated `as_secs()` this replaces made the window 61
         // seconds wide while every alert it produced said 60.
-        pattern
-            .calls
-            .retain(|(t, _)| now.signed_duration_since(*t) < thresholds.volume_window());
+        pattern.drop_expired_calls(now, thresholds.volume_window());
         pattern
             .short_calls
             .retain(|_, (t, _)| now.signed_duration_since(*t) < thresholds.wangiri_window());
@@ -620,9 +635,7 @@ impl FraudDetector {
             return;
         };
         for pattern in self.call_patterns.values_mut() {
-            pattern
-                .calls
-                .retain(|(t, _)| now.signed_duration_since(*t) < max_age);
+            pattern.drop_expired_calls(now, max_age);
             pattern
                 .short_calls
                 .retain(|_, (t, _)| now.signed_duration_since(*t) < max_age);
@@ -1747,6 +1760,31 @@ mod tests {
     /// baseline is one, eight is over five times one and over the minimum.
     fn baseline_then_burst(prefix: &str) -> Vec<String> {
         (0..13).map(|i| format!("{prefix}{i:03}")).collect()
+    }
+
+    proptest::proptest! {
+        /// Whatever order the calls are timestamped in, the ones counted in
+        /// the window are the ones a look at every call would keep.
+        #[test]
+        fn the_calls_kept_are_the_ones_inside_the_window(
+            seconds in proptest::collection::vec(0_i64..300, 1..80),
+        ) {
+            let at = |s: i64| DateTime::UNIX_EPOCH + TimeDelta::seconds(s);
+            let window = TimeDelta::seconds(60);
+            let mut pattern = CallPattern::new(at(0));
+            let mut kept: Vec<DateTime<Utc>> = Vec::new();
+            for now in seconds.into_iter().map(at) {
+                pattern.calls.push(Reverse(now));
+                pattern.drop_expired_calls(now, window);
+                kept.push(now);
+                kept.retain(|t| now.signed_duration_since(*t) < window);
+                kept.sort_unstable();
+                let mut counted: Vec<DateTime<Utc>> =
+                    pattern.calls.iter().map(|Reverse(t)| *t).collect();
+                counted.sort_unstable();
+                proptest::prop_assert_eq!(&counted, &kept);
+            }
+        }
     }
 
     fn burst_calls(numbers: &[String]) -> Vec<Call<'_>> {

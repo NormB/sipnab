@@ -611,17 +611,15 @@ impl<'a> HeaderLines<'a> {
     /// dropped because the per-message cap was reached sets `parse_error`,
     /// so the truncation is visible rather than a silent loss.
     fn flush(&mut self) {
-        if !self.pending.is_empty()
-            && let Some(hdr) = parse_header_line(&self.pending, self.pending_span.take())
-        {
+        let pending = std::mem::take(&mut self.pending);
+        let span = self.pending_span.take();
+        if let Some(hdr) = parse_header_line(&pending, span) {
             if self.headers.len() < self.max_headers {
                 self.headers.push(hdr);
             } else {
                 self.parse_error = true;
             }
         }
-        self.pending = Cow::Borrowed("");
-        self.pending_span = None;
     }
 
     /// One line of header text, read from bytes `start..end` of the message.
@@ -678,6 +676,7 @@ fn parse_headers_and_body(
     start: usize,
 ) -> (Vec<SipHeader>, Option<std::ops::Range<usize>>, bool) {
     let mut lines = HeaderLines::new();
+    let checked = utf8_prefix(data.get(start..).unwrap_or(&[]));
     let mut pos = start;
     let mut found_body_separator = false;
 
@@ -700,10 +699,14 @@ fn parse_headers_and_body(
             found_body_separator = true;
             break;
         }
-        // A line that is not UTF-8 is skipped and flagged.
-        match std::str::from_utf8(&data[line_start..line_end]) {
-            Ok(text) => lines.line(text, line_start, line_end),
-            Err(_) => lines.parse_error = true,
+        // A line outside the checked prefix is checked by itself; one that is
+        // not UTF-8 is skipped and flagged.
+        let text = checked
+            .get(line_start - start..line_end - start)
+            .or_else(|| std::str::from_utf8(&data[line_start..line_end]).ok());
+        match text {
+            Some(text) => lines.line(text, line_start, line_end),
+            None => lines.parse_error = true,
         }
     }
     lines.flush();
@@ -765,6 +768,19 @@ fn parse_headers_and_body(
     (headers, body, parse_error)
 }
 
+/// How much of a message [`utf8_prefix`] checks at once: more than the headers
+/// of an ordinary message take, and a bound on the work spent on a long body.
+const UTF8_WINDOW: usize = 4096;
+
+/// The UTF-8 text `data` begins with, up to [`UTF8_WINDOW`] bytes.
+///
+/// One check over all the headers costs less than one check per line.
+fn utf8_prefix(data: &[u8]) -> &str {
+    let window = &data[..data.len().min(UTF8_WINDOW)];
+    std::str::from_utf8(window)
+        .unwrap_or_else(|e| std::str::from_utf8(&window[..e.valid_up_to()]).unwrap_or_default())
+}
+
 /// The byte range `start..end`, or `None` when it does not fit a `u32`.
 ///
 /// A message that large cannot be addressed by a 32-bit range, and an offset
@@ -785,9 +801,11 @@ fn span_of(start: usize, end: usize) -> Option<Range<u32>> {
 /// rather than recomputed: the unfolded text no longer knows where it came
 /// from, and a second walk to find out is the drift this exists to remove.
 fn parse_header_line(line: &str, line_span: Option<Range<u32>>) -> Option<SipHeader> {
-    let colon_pos = line.find(':')?;
-    let raw_name = line[..colon_pos].trim();
-    let value = line[colon_pos + 1..].trim().to_string();
+    // A name is a few bytes long, so a plain loop finds the colon sooner than
+    // a search built for long text.
+    let colon_pos = line.bytes().position(|b| b == b':')?;
+    let raw_name = trim(&line[..colon_pos]);
+    let value = trim(&line[colon_pos + 1..]).to_string();
 
     if raw_name.is_empty() {
         return None;
@@ -800,6 +818,17 @@ fn parse_header_line(line: &str, line_span: Option<Range<u32>>) -> Option<SipHea
         value,
         line_span,
     })
+}
+
+/// `str::trim`, with a shortcut for the usual header: at most one leading
+/// space, then visible ASCII at both ends. Anything else, Unicode whitespace
+/// included, takes the full path, so the result is always that of `str::trim`.
+fn trim(s: &str) -> &str {
+    let rest = s.strip_prefix(' ').unwrap_or(s);
+    match rest.as_bytes() {
+        [first, .., last] if first.is_ascii_graphic() && last.is_ascii_graphic() => rest,
+        _ => rest.trim(),
+    }
 }
 
 /// Expand a compact header name to its canonical long form.
@@ -834,54 +863,52 @@ pub(crate) fn expand_compact_header(name: &str) -> Cow<'static, str> {
 /// returning the `'static` canonical string so [`SipHeader::name`] can
 /// borrow instead of allocating. Deliberately NOT case-insensitive: a
 /// non-canonical casing must round-trip unchanged.
+///
+/// The length is looked at first, so a name is compared with the few names as
+/// long as it is, not with all of them. A name filed under the wrong length is
+/// never found; `equivalence_tests` checks every entry.
 fn canonical_header_name(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "Via" => "Via",
-        "From" => "From",
-        "To" => "To",
-        "Call-ID" => "Call-ID",
-        "CSeq" => "CSeq",
-        "Contact" => "Contact",
-        "Max-Forwards" => "Max-Forwards",
-        "Content-Length" => "Content-Length",
-        "Content-Type" => "Content-Type",
-        "User-Agent" => "User-Agent",
-        "Allow" => "Allow",
-        "Supported" => "Supported",
-        "Require" => "Require",
-        "Expires" => "Expires",
-        "Route" => "Route",
-        "Record-Route" => "Record-Route",
-        "Authorization" => "Authorization",
-        "WWW-Authenticate" => "WWW-Authenticate",
-        "Proxy-Authorization" => "Proxy-Authorization",
-        "Proxy-Authenticate" => "Proxy-Authenticate",
-        "P-Asserted-Identity" => "P-Asserted-Identity",
-        "Session-Expires" => "Session-Expires",
-        "Min-SE" => "Min-SE",
-        "Refer-To" => "Refer-To",
-        "Referred-By" => "Referred-By",
-        "Event" => "Event",
-        "Subscription-State" => "Subscription-State",
-        "Accept" => "Accept",
-        "Accept-Contact" => "Accept-Contact",
-        "Reject-Contact" => "Reject-Contact",
-        "Request-Disposition" => "Request-Disposition",
-        "Allow-Events" => "Allow-Events",
-        "Server" => "Server",
-        "Subject" => "Subject",
-        "Date" => "Date",
-        "Reason" => "Reason",
-        "Warning" => "Warning",
-        "Privacy" => "Privacy",
-        "Diversion" => "Diversion",
-        "Identity" => "Identity",
-        "Timestamp" => "Timestamp",
-        "Organization" => "Organization",
-        "RSeq" => "RSeq",
-        "RAck" => "RAck",
-        _ => return None,
-    })
+    /// The one of these names that `name` is.
+    macro_rules! known {
+        ($($known:literal),+) => {
+            match name {
+                $($known => Some($known),)+
+                _ => None,
+            }
+        };
+    }
+    match name.len() {
+        2 => known!("To"),
+        3 => known!("Via"),
+        4 => known!("From", "CSeq", "Date", "RSeq", "RAck"),
+        5 => known!("Allow", "Route", "Event"),
+        6 => known!("Min-SE", "Accept", "Server", "Reason"),
+        7 => known!(
+            "Call-ID", "Contact", "Require", "Expires", "Subject", "Warning", "Privacy"
+        ),
+        8 => known!("Refer-To", "Identity"),
+        9 => known!("Supported", "Diversion", "Timestamp"),
+        10 => known!("User-Agent"),
+        11 => known!("Referred-By"),
+        12 => known!(
+            "Max-Forwards",
+            "Content-Type",
+            "Record-Route",
+            "Allow-Events",
+            "Organization"
+        ),
+        13 => known!("Authorization"),
+        14 => known!("Content-Length", "Accept-Contact", "Reject-Contact"),
+        15 => known!("Session-Expires"),
+        16 => known!("WWW-Authenticate"),
+        18 => known!("Proxy-Authenticate", "Subscription-State"),
+        19 => known!(
+            "Proxy-Authorization",
+            "P-Asserted-Identity",
+            "Request-Disposition"
+        ),
+        _ => None,
+    }
 }
 
 /// Find the position of the first `\r\n` in `data`, or `None` if absent.
@@ -901,6 +928,9 @@ pub(super) fn find_crlf(data: &[u8]) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod equivalence_tests;
 
 /// Parity tests pinning the memchr-based `find_crlf` to a scalar reference.
 #[cfg(test)]

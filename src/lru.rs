@@ -47,9 +47,9 @@ struct Entry<K, V> {
 /// one to admit a new key.
 ///
 /// "Used" means inserted, or returned by [`Self::get_mut`] or
-/// [`Self::get_or_insert_with`]. [`Self::peek`] and [`Self::contains_key`]
-/// read without touching, and [`Self::retain`] keeps the order of what it
-/// keeps.
+/// [`Self::get_or_insert_with`]. [`Self::peek`], [`Self::peek_mut`] and
+/// [`Self::contains_key`] do not touch, and [`Self::retain`] keeps the order
+/// of what it keeps.
 pub struct LruMap<K, V> {
     /// Key to slot.
     index: HashMap<K, usize>,
@@ -125,6 +125,17 @@ impl<K: Hash + Eq + Clone, V> LruMap<K, V> {
     {
         let slot = *self.index.get(key)?;
         Some(&self.entries[slot].value)
+    }
+
+    /// The value for `key`, mutably and without touching it. A map whose
+    /// owner never touches an entry evicts in insertion order.
+    pub fn peek_mut<Q>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let slot = *self.index.get(key)?;
+        Some(&mut self.entries[slot].value)
     }
 
     /// The value for `key`, which becomes the most recently used entry.
@@ -377,7 +388,7 @@ mod tests {
         );
     }
 
-    /// `peek` and `contains_key` read without touching.
+    /// `peek`, `peek_mut` and `contains_key` do not touch.
     #[test]
     fn peek_and_contains_key_do_not_touch() {
         let mut map = LruMap::new(3);
@@ -386,7 +397,11 @@ mod tests {
         }
         assert_eq!(map.peek(&1), Some(&"v"));
         assert!(map.contains_key(&1));
-        assert_eq!(order(&map), vec![1, 2, 3], "reads must not reorder");
+        if let Some(value) = map.peek_mut(&1) {
+            *value = "changed";
+        }
+        assert_eq!(map.peek(&1), Some(&"changed"), "the write reached it");
+        assert_eq!(order(&map), vec![1, 2, 3], "a peek must not reorder");
     }
 
     /// `insert` on a present key replaces the value, returns the old one,

@@ -105,6 +105,22 @@ fn to_hold(parsed: &ParsedPacket) -> bytes::Bytes {
 /// Default maximum number of tracked entries (fragments or TCP streams).
 const DEFAULT_MAX_ENTRIES: usize = 10_000;
 
+/// The keys of the `batch` oldest of `entries`, in no particular order.
+///
+/// A selection rather than a sort: a batch is a hundredth of the map, and
+/// the order of the rest is no use to the caller.
+fn oldest<'a, K: Clone + 'a>(
+    entries: impl Iterator<Item = (Instant, &'a K)>,
+    batch: usize,
+) -> Vec<K> {
+    let mut by_age: Vec<(Instant, &K)> = entries.collect();
+    if batch < by_age.len() {
+        by_age.select_nth_unstable_by_key(batch, |&(at, _)| at);
+        by_age.truncate(batch);
+    }
+    by_age.into_iter().map(|(_, key)| key.clone()).collect()
+}
+
 /// Default time-to-live for incomplete entries before eviction.
 ///
 /// `pub` because the only production constructor for a reassembler,
@@ -627,20 +643,14 @@ impl FragmentReassembler {
     }
 
     /// Evict the oldest entries (a batch of cap/100) when the cap is
-    /// reached. One sort per batch is amortized across the next cap/100
+    /// reached. One pass per batch is amortized across the next cap/100
     /// inserts, and one summary line stands for the whole batch, so the
     /// work and the log lines per fragment stay small at capacity. An
     /// eviction for each fragment would need a scan and a line for
     /// each one.
     fn evict_oldest(&mut self) {
         let batch = (self.max_entries / 100).max(1).min(self.entries.len());
-        let mut by_age: Vec<(Instant, FragmentKey)> = self
-            .entries
-            .iter()
-            .map(|(k, e)| (e.created, k.clone()))
-            .collect();
-        by_age.sort_unstable_by_key(|a| a.0);
-        for (_, key) in by_age.into_iter().take(batch) {
+        for key in oldest(self.entries.iter().map(|(k, e)| (e.created, k)), batch) {
             self.discard(&key);
         }
         tracing::warn!(
@@ -1353,13 +1363,7 @@ impl TcpReassembler {
     /// [`FragmentReassembler::evict_oldest`].
     fn evict_oldest(&mut self) {
         let batch = (self.max_entries / 100).max(1).min(self.streams.len());
-        let mut by_age: Vec<(Instant, TcpStreamKey)> = self
-            .streams
-            .iter()
-            .map(|(k, s)| (s.last_seen, k.clone()))
-            .collect();
-        by_age.sort_unstable_by_key(|a| a.0);
-        for (_, key) in by_age.into_iter().take(batch) {
+        for key in oldest(self.streams.iter().map(|(k, s)| (s.last_seen, k)), batch) {
             self.streams.remove(&key);
         }
         tracing::warn!(
@@ -1390,6 +1394,25 @@ mod tests {
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
+
+    proptest::proptest! {
+        /// A batch holds the ages a full sort puts first.
+        #[test]
+        fn the_oldest_batch_is_the_front_of_a_sort(
+            ages in proptest::collection::vec(0_u64..50, 0..60),
+            batch in 0_usize..70,
+        ) {
+            let start = Instant::now();
+            let keys: Vec<usize> = (0..ages.len()).collect();
+            let entries = keys.iter().map(|k| (start + Duration::from_secs(ages[*k]), k));
+            let mut got: Vec<u64> = oldest(entries, batch).into_iter().map(|k| ages[k]).collect();
+            got.sort_unstable();
+            let mut expected = ages;
+            expected.sort_unstable();
+            expected.truncate(batch);
+            proptest::prop_assert_eq!(got, expected);
+        }
+    }
 
     /// Helper to build a fragment ParsedPacket.
     fn make_fragment(
