@@ -43,6 +43,9 @@ entry that carries them.
 - **sipnab looks for a later call on a media address only after new signaling.**
   - Was: it looked for each RTP packet of the stream.
   - Effect: it looks once signaling binds that address again. The output stays the same.
+- **`--cores N` hands a media packet straight to its worker.**
+  - Was: every packet went through the step that copies SDP for all workers.
+  - Effect: the output stays the same.
 
 ### Fixed
 
