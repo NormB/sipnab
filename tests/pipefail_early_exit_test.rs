@@ -717,6 +717,10 @@ const ALLOWED: &[(&str, &str, &str)] = &[];
 /// fails the gate until it is scanned or reviewed here.
 const REVIEWED_PIPEFAIL_MENTIONS: &[(&str, &str)] = &[
     (
+        "scripts/before-pr.py",
+        "it starts bash with GitHub's options and holds no pipe of its own",
+    ),
+    (
         "tests/private_identity_test.rs",
         "doc comments describing the race; it runs check-message-identity.sh, which the gate scans",
     ),

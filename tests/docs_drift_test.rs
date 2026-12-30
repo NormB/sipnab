@@ -84,6 +84,14 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // scripts/before-pr.py pushes the branch, with the record.
+    (
+        "push",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // bench/regression-gate.sh judges the ratio alone on a release pull request.
     (
         "ratio-only",
@@ -157,10 +165,14 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
-    // "Mutation testing" names `cargo mutants --list`.
+    // "Mutation testing" names `cargo mutants --list`; scripts/before-pr.py lists its jobs.
     (
         "list",
         &[
+            "website/content/docs/internals/build-ci-release.md",
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/contributing.md",
+            "CONTRIBUTING.md",
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",
         ],
