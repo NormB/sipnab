@@ -172,6 +172,16 @@ fn media_issues(
         .collect()
 }
 
+/// The headline of the first signaling detection of `dialog`, as the report
+/// writes it.
+#[cfg(feature = "tui")]
+pub(crate) fn first_signaling_issue(dialog: &SipDialog) -> Option<String> {
+    signaling_findings(dialog)
+        .into_iter()
+        .next()
+        .map(|issue| issue.head)
+}
+
 /// One [`SignalingIssue`] per signaling detection.
 ///
 /// Shared rather than written twice: the text and Markdown reports differ only in

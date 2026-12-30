@@ -60,6 +60,7 @@ impl App {
     #[doc(hidden)]
     pub fn elapse_churn_floors_for_test(&mut self) {
         self.displayed.floor.elapse_for_test();
+        self.call_marks.floor.elapse_for_test();
         self.stream_displayed.floor.elapse_for_test();
         self.stats.floor.elapse_for_test();
         self.dashboard_floor.elapse_for_test();

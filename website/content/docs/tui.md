@@ -603,7 +603,11 @@ sipnab -I tests/pcap-samples/sip-problem-call.pcap
 > [ ] 5  INVITE    ivan  judy   192.0.2.50         192.0.2.60         FAILED ⚠   4    +3.000s         1.8s
 ```
 
-- `⚠` beside the state marks a call with a diagnosis.
+- `⚠` beside the state marks a call with a diagnosis. From 0.6.5 on a call
+  with bad audio has the mark too, and so has every call `--problems` lists.
+- The third line at the top says what is wrong with the selected call, for
+  example `⚠ The call failed: 503 Service Unavailable` or
+  `⚠ Loss 64.3 %, bad from 5 %`.
 - Open the call with `Enter`. The ladder tags the message the diagnosis rests
   on. For the busy call it is `486 Busy Here [FAILURE]`.
 - The same diagnosis is in `--report` and `--json-dialogs`, and in the

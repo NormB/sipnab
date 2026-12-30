@@ -161,7 +161,7 @@ if dialog.method != crate::sip::SipMethod::Invite
 They test `dialog.method` as well as the state.
 
 Also affected: `Result: Trying` in the text report
-([`call_report.rs:463-470`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L463-L470)<!-- "let result_str =" -->); a dialog counted
+([`call_report.rs:473-480`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L473-L480)<!-- "let result_str =" -->); a dialog counted
 in none of the three outcome buckets in every machine-readable summary
 ([`api.rs:6233-6235`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6233-L6235)<!-- "DialogState::Failed => failed_count += 1," -->); an empty result set for
 `state == "Canceled"` in the filter DSL

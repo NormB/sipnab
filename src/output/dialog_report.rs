@@ -197,7 +197,7 @@ fn md_rule(n: usize) -> String {
 /// a reason.
 #[must_use]
 pub fn print_problem_reasons(
-    calls: &[(&SipDialog, Vec<String>)],
+    calls: &[(&SipDialog, Vec<crate::sip::problems::Reason>)],
     format: crate::output::ReportFormat,
 ) -> String {
     let md = matches!(format, crate::output::ReportFormat::Markdown);
@@ -219,7 +219,7 @@ pub fn print_problem_reasons(
             terminal_line(&dialog.call_id),
         );
         for reason in reasons {
-            let _ = writeln!(out, "  - {}", terminal_line(reason));
+            let _ = writeln!(out, "  - {}", terminal_line(&reason.to_string()));
         }
     }
     out

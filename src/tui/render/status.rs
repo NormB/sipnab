@@ -427,6 +427,10 @@ pub(in crate::tui) fn render_status_line3(frame: &mut ratatui::Frame, area: Rect
                 Span::raw(detail_hint),
                 Span::styled(search_text, yellow),
                 Span::styled(stream_scope_text(app), yellow),
+                Span::styled(
+                    call_mark_text(app),
+                    band_text(&app.theme, app.theme.warning),
+                ),
             ],
             w,
         )
@@ -509,6 +513,20 @@ fn fit_spans_to_cols(spans: Vec<Span<'static>>, cols: usize) -> Vec<Span<'static
         out.push(Span::styled(kept, span.style));
     }
     out
+}
+
+/// What is wrong with the call selected in the call list, for status line 3:
+/// the sentence behind its `⚠`. Empty for a call without one, and elsewhere.
+fn call_mark_text(app: &App) -> String {
+    if app.current_view != View::CallList {
+        return String::new();
+    }
+    app.displayed
+        .ids
+        .get(app.call_list.selected())
+        .and_then(|id| app.call_marks.by_call.get(id))
+        .and_then(Option::as_deref)
+        .map_or_else(String::new, |fault| format!("    \u{26a0} {fault}"))
 }
 
 /// What a stream list `r` narrowed to a call adds to status line 3: which

@@ -14,7 +14,7 @@
 //! nothing in this file implemented one. It is true now.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
@@ -157,6 +157,28 @@ impl CallListState {
     /// Return the currently selected row index.
     pub fn selected(&self) -> usize {
         self.table_state.selected().unwrap_or(0)
+    }
+
+    /// The rows on screen, of `total`, in a table `height` lines high, with
+    /// the selected row among them.
+    ///
+    /// The selection and the saved scroll offset may be stale from a frame
+    /// rendered before the displayed list shrank (filter/search narrowed,
+    /// dialogs evicted); both are clamped, so the window stays in bounds.
+    pub(in crate::tui) fn window(&self, height: u16, total: usize) -> std::ops::Range<usize> {
+        let rows = usize::from(height.saturating_sub(1)); // the header
+        let last = total.saturating_sub(1);
+        let selected = self.selected().min(last);
+        let offset = self.table_state.offset();
+        let start = if selected < offset {
+            selected
+        } else if selected >= offset + rows {
+            selected.saturating_sub(rows.saturating_sub(1))
+        } else {
+            offset
+        }
+        .min(last);
+        start..(start + rows).min(total)
     }
 
     /// Move selection up by one row.
@@ -414,6 +436,8 @@ pub struct CallListDisplay<'a> {
     /// The capture's clock read with `rows` (`DialogStore::capture_now`),
     /// for the State cell and row color (`SipDialog::state_at`).
     pub capture_now: chrono::DateTime<chrono::Utc>,
+    /// What is wrong with the calls on screen, for the `⚠` beside the state.
+    pub marks: &'a CallMarks,
 }
 
 /// What the call list says while it has no rows, by case: every dialog is
@@ -949,32 +973,17 @@ pub fn render_call_list(
     // Only build Row objects for the visible window. The header takes 1 row,
     // so the visible data rows = area height - 1. We compute the scroll
     // offset from the selected row and only format rows within the window.
-    let visible_rows = table_area.height.saturating_sub(1) as usize; // subtract header
     let total = row_ids.len();
-    // The selection and the saved scroll offset may be stale from a frame
-    // rendered before the displayed list shrank (filter/search narrowed,
-    // dialogs evicted); clamp both so the window slice below stays in
-    // bounds. `total > 0` here — the empty list returned above.
+    // `total > 0` here — the empty list returned above.
     let selected = state.selected().min(total - 1);
-
-    // Compute scroll offset: keep selected row within the visible window
-    let current_offset = state.table_state.offset();
-    let scroll_offset = if selected < current_offset {
-        selected
-    } else if selected >= current_offset + visible_rows {
-        selected.saturating_sub(visible_rows.saturating_sub(1))
-    } else {
-        current_offset
-    }
-    .min(total - 1);
-
-    let visible_end = (scroll_offset + visible_rows).min(total);
+    let window = state.window(table_area.height, total);
+    let scroll_offset = window.start;
     // Resolve only the visible window (a cached id can miss if the dialog
     // was evicted since the tick's sync — the row simply skips one frame).
     // The capture's clock for the State cell (`SipDialog::state_at`), read
     // with the rows, not per frame.
     let capture_now = display.capture_now;
-    let visible_dialogs: Vec<&crate::sip::dialog::SipDialog> = row_ids[scroll_offset..visible_end]
+    let visible_dialogs: Vec<&crate::sip::dialog::SipDialog> = row_ids[window]
         .iter()
         .filter_map(|id| store.get(id))
         .collect();
@@ -1101,7 +1110,8 @@ pub fn render_call_list(
                             .label_ip(dialog.dst_addr, display.name_mode),
                         laid_out_width(&all_widths, 5),
                     ))),
-                    // State, plus a signaling-diagnosis marker when one fired.
+                    // State, plus a marker when something is wrong with the
+                    // call: a reason of `--problems` or a signaling finding.
                     //
                     // The marker shares the State cell rather than taking a
                     // twelfth column: a new column would mean widening
@@ -1109,11 +1119,9 @@ pub fn render_call_list(
                     // width table at three breakpoints, and would move most of
                     // the 51 TUI snapshots — a lot of moving parts for one glyph.
                     //
-                    // It is deliberately just a marker. The call list is a dense
-                    // scan view; which detection fired and the messages behind it
-                    // belong in the call flow, where there is room to name them.
-                    // What a badge on a row owes the reader is "this one is worth
-                    // opening", and the marker says that in two columns.
+                    // It is deliberately just a marker: the call list is a dense
+                    // scan view. Status line 3 says what is wrong with the
+                    // selected call, and the call flow names the messages.
                     //
                     // Width: State is 12, and the badge costs 2. Every state
                     // except `Transferring` (exactly 12) leaves room; a
@@ -1127,7 +1135,8 @@ pub fn render_call_list(
                             state_display_str(state),
                             state_style(state, theme),
                         )];
-                        if signaling_marker(dialog) {
+                        let mark = display.marks.get(dialog.call_id.as_str());
+                        if mark.is_some_and(Option::is_some) {
                             spans.push(Span::styled(
                                 " \u{26a0}",
                                 Style::default().fg(theme.warning),
@@ -1225,15 +1234,28 @@ fn mark_autoscroll(
 
 // ── Column width calculation ───────────────────────────────────────
 
-/// Whether a dialog has any signaling finding worth marking on its row.
+/// What is wrong with the calls on screen, by Call-ID: the sentence of status
+/// line 3, or `None` for a call without the `⚠` mark.
+pub type CallMarks = HashMap<String, Option<String>>;
+
+/// What is wrong with a call, in one sentence, when its row deserves the `⚠`:
+/// the first reason `--problems` lists it for, or else its first signaling
+/// finding.
 ///
-/// Separate from the diagnosis itself so the render path asks one boolean
-/// question and nothing in the hot loop formats a string it will not use. The
-/// call list redraws on every frame over every visible dialog, so this runs
-/// often; the detections are all linear scans of a dialog's own message list,
-/// which is the same order of work the row already does to count messages.
-fn signaling_marker(dialog: &crate::sip::dialog::SipDialog) -> bool {
-    !crate::sip::diagnosis::diagnose_signaling(&dialog.messages).is_empty()
+/// It reads every message and stream of the call, so the render keeps the
+/// answer for the calls on screen instead of asking on each frame.
+pub(in crate::tui) fn call_mark(
+    dialog: &crate::sip::dialog::SipDialog,
+    streams: &[&crate::rtp::stream::RtpStream],
+    capture: crate::rtp::diagnosis::CaptureMedia,
+    thresholds: &crate::sip::dsl::AliasThresholds,
+) -> Option<String> {
+    let media = crate::rtp::diagnosis::diagnose_call(dialog, streams, capture);
+    crate::sip::problems::reasons(dialog, streams, &media, thresholds)
+        .into_iter()
+        .next()
+        .map(|reason| reason.fact)
+        .or_else(|| crate::output::call_report::first_signaling_issue(dialog))
 }
 
 /// The narrowest From/To column that still names who the call is between.
@@ -3072,13 +3094,14 @@ mod tests {
         assert_eq!(reloaded.visible_columns, state.visible_columns);
     }
 
-    /// The row marker fires on a signaling finding and stays off otherwise.
+    /// A call gets a mark for bad audio with the limit it reached, for a
+    /// signaling finding with its headline, and none without a fault.
     ///
-    /// Tested through `signaling_marker` rather than by rendering a frame: what
-    /// this owes verifying is the predicate driving the glyph. The snapshot suite
+    /// Tested through `call_mark` rather than by rendering a frame: what this
+    /// owes verifying is the sentence behind the glyph. The snapshot suite
     /// covers the drawing.
     #[test]
-    fn signaling_marker_tracks_the_diagnosis() -> Result<(), TestError> {
+    fn a_call_mark_names_the_fault() -> Result<(), TestError> {
         use crate::net::TransportProto;
         use crate::sip::parser::parse_sip;
         use std::net::{IpAddr, Ipv4Addr};
@@ -3107,11 +3130,29 @@ mod tests {
              Content-Length: 0\n\n")?;
         let mut dialog = crate::sip::dialog::SipDialog::new(&invite).ok_or("should create")?;
 
+        let mark = |dialog: &crate::sip::dialog::SipDialog,
+                    streams: &[&crate::rtp::stream::RtpStream]| {
+            call_mark(
+                dialog,
+                streams,
+                crate::rtp::diagnosis::CaptureMedia::Observed,
+                &crate::sip::dsl::AliasThresholds::default(),
+            )
+        };
         // A lone INVITE has nothing wrong with it.
-        assert!(
-            !signaling_marker(&dialog),
-            "an unanswered single INVITE must not raise the marker"
-        );
+        assert_eq!(mark(&dialog, &[]), None, "a lone INVITE has no mark");
+
+        // The caller sent it four times and nobody answered: no reason of
+        // `--problems`, but a signaling finding.
+        let mut unanswered = crate::sip::dialog::SipDialog::new(&invite).ok_or("should create")?;
+        for n in 1..4 {
+            let mut again = invite.clone();
+            again.timestamp += chrono::TimeDelta::seconds(n);
+            again.is_retransmission = true;
+            unanswered.messages.push(again);
+        }
+        let text = mark(&unanswered, &[]).ok_or("a mark")?;
+        assert!(text.starts_with("No response to INVITE"), "{text}");
 
         dialog.messages.push(msg("SIP/2.0 503 Service Unavailable\n\
              Via: SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK1\n\
@@ -3120,9 +3161,10 @@ mod tests {
              Call-ID: marker@example.com\n\
              CSeq: 1 INVITE\n\
              Content-Length: 0\n\n")?);
-        assert!(
-            signaling_marker(&dialog),
-            "a 503 outcome must raise the marker"
+        assert_eq!(
+            mark(&dialog, &[]).as_deref(),
+            Some("Final failure: 503 Service Unavailable"),
+            "a refused call is marked with its answer"
         );
         Ok(())
     }

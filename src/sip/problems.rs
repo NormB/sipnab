@@ -46,6 +46,33 @@ enum Term {
     LateMedia,
 }
 
+/// Why a call is listed, for one term of the filter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reason {
+    /// What is wrong, with its figure and the limit it reached.
+    pub fact: String,
+    /// What stands behind it: the stream or header, and the packet. It
+    /// follows `fact` as it is; empty when there is nothing to name.
+    pub source: String,
+}
+
+impl std::fmt::Display for Reason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.fact)?;
+        f.write_str(&self.source)
+    }
+}
+
+impl From<String> for Reason {
+    /// A reason with nothing behind it to name.
+    fn from(fact: String) -> Self {
+        Self {
+            fact,
+            source: String::new(),
+        }
+    }
+}
+
 impl Term {
     /// Every term, in the order of the filter text and of the reasons.
     const ALL: [Self; 12] = [
@@ -83,7 +110,7 @@ impl Term {
 
     /// Why `call` is listed under this term, or `None` when the term is not
     /// true for it.
-    fn reason(self, call: &Call<'_>, t: &AliasThresholds) -> Option<String> {
+    fn reason(self, call: &Call<'_>, t: &AliasThresholds) -> Option<Reason> {
         let Call {
             dialog,
             streams,
@@ -93,27 +120,33 @@ impl Term {
             Self::Failed => (*dialog.state() == DialogState::Failed).then(|| failure(dialog)),
             Self::OneWay => diag.one_way_audio.then(|| {
                 let packets: u64 = streams.iter().map(|s| s.packet_count).sum();
-                match streams.first() {
-                    Some(s) => format!(
-                        "Audio in one direction only: {}, {packets} packets, none came back{}",
-                        path(s),
-                        first_packet(s)
-                    ),
-                    None => "Audio in one direction only".to_string(),
+                Reason {
+                    fact: "Audio in one direction only".to_string(),
+                    source: streams.first().map_or_else(String::new, |s| {
+                        format!(
+                            ": {}, {packets} packets, none came back{}",
+                            path(s),
+                            first_packet(s)
+                        )
+                    }),
                 }
             }),
             Self::Loss => {
                 let s = worst(streams, RtpStream::loss_percent)?;
-                Some(bad_loss(s, t.audio())? + &first_packet(s))
+                let mut reason = bad_loss(s, t.audio())?;
+                reason.source.push_str(&first_packet(s));
+                Some(reason)
             }
             Self::Jitter => {
                 let s = worst(streams, |s| s.jitter)?;
-                Some(bad_jitter(s, t.audio())? + &first_packet(s))
+                let mut reason = bad_jitter(s, t.audio())?;
+                reason.source.push_str(&first_packet(s));
+                Some(reason)
             }
             Self::NatMismatch => diag.nat_mismatch.then(|| {
                 let came = diag.actual_media.as_deref().unwrap_or("another address");
                 let Some(said) = diag.sdp_media.as_deref() else {
-                    return format!("Audio came from {came}, which no SDP names");
+                    return format!("Audio came from {came}, which no SDP names").into();
                 };
                 let offer = dialog.messages.iter().find(|m| {
                     m.carries_sdp()
@@ -122,21 +155,23 @@ impl Term {
                                 .any(|l| l.starts_with("c=") && l.split(' ').any(|w| w == said))
                         })
                 });
-                format!(
-                    "Audio came from {came}, the SDP says {said} in c={}",
-                    packet_of(offer)
-                )
+                Reason {
+                    fact: format!("Audio came from {came}, the SDP says {said} in c="),
+                    source: packet_of(offer),
+                }
             }),
             Self::Retransmits => {
                 let count = dialog.timing.total_retransmits();
                 (count > t.retransmits).then(|| {
                     let repeated = dialog.messages.iter().find(|m| m.is_retransmission);
-                    format!(
-                        "{count} retransmissions, too many above {}: {}{}",
-                        t.retransmits,
-                        retransmitted_methods(dialog),
-                        packet_as(repeated.and_then(|m| m.frame.as_ref()), "first packet")
-                    )
+                    Reason {
+                        fact: format!("{count} retransmissions, too many above {}", t.retransmits),
+                        source: format!(
+                            ": {}{}",
+                            retransmitted_methods(dialog),
+                            packet_as(repeated.and_then(|m| m.frame.as_ref()), "first packet")
+                        ),
+                    }
                 })
             }
             Self::Pdd => {
@@ -146,12 +181,14 @@ impl Term {
                         .messages
                         .iter()
                         .find(|m| Some(m.timestamp) == dialog.timing.ringing_at && !m.is_request);
-                    format!(
-                        "Slow setup: {secs:.1} s to the first {}, slow above {} s{}",
-                        ringing.and_then(|m| m.status_code).unwrap_or(180),
-                        t.pdd_secs,
-                        packet_of(ringing)
-                    )
+                    Reason {
+                        fact: format!(
+                            "Slow setup: {secs:.1} s to the first {}, slow above {} s",
+                            ringing.and_then(|m| m.status_code).unwrap_or(180),
+                            t.pdd_secs
+                        ),
+                        source: packet_of(ringing),
+                    }
                 })
             }
             Self::Codec => diag.codec_asymmetry.as_ref().map(|c| {
@@ -159,35 +196,41 @@ impl Term {
                     "Different codecs: {} one way, {} the other",
                     c.a_codec, c.b_codec
                 )
+                .into()
             }),
             Self::Ptime => diag.ptime_asymmetry.as_ref().map(|p| {
                 format!(
                     "Different packet lengths: {} ms one way, {} ms the other",
                     p.a_ptime_ms, p.b_ptime_ms
                 )
+                .into()
             }),
             Self::PayloadType => diag.payload_type_asymmetry.as_ref().map(|p| {
                 format!(
                     "Different payload types for one codec: {} one way, {} the other",
                     p.a_pt, p.b_pt
                 )
+                .into()
             }),
             Self::Duration => diag.duration_asymmetry.as_ref().map(|d| {
                 format!(
                     "One direction is shorter: {:.1} s and {:.1} s of audio",
                     d.a_duration_sec, d.b_duration_sec
                 )
+                .into()
             }),
             Self::LateMedia => diag.late_media.as_ref().map(|l| {
                 let answer = dialog
                     .messages
                     .iter()
                     .find(|m| Some(m.timestamp) == dialog.timing.answered_at && !m.is_request);
-                format!(
-                    "Audio began {:.1} s after the 200 OK{}",
-                    l.delay_after_200_ok_ms as f64 / 1000.0,
-                    packet_of(answer)
-                )
+                Reason {
+                    fact: format!(
+                        "Audio began {:.1} s after the 200 OK",
+                        l.delay_after_200_ok_ms as f64 / 1000.0
+                    ),
+                    source: packet_of(answer),
+                }
             }),
         }
     }
@@ -218,7 +261,7 @@ fn from_limit(limit: f64) -> String {
     }
 }
 
-/// Why `--problems` lists a call: one sentence for each term of the filter
+/// Why `--problems` lists a call: one reason for each term of the filter
 /// that is true for it, in the order of the filter, or nothing for a call the
 /// filter does not select.
 ///
@@ -230,7 +273,7 @@ pub fn reasons(
     streams: &[&RtpStream],
     diag: &MediaDiagnosis,
     t: &AliasThresholds,
-) -> Vec<String> {
+) -> Vec<Reason> {
     let call = Call {
         dialog,
         streams,
@@ -249,28 +292,29 @@ pub fn audio_faults(stream: &RtpStream, limits: AudioLimits) -> Vec<String> {
     bad_loss(stream, limits)
         .into_iter()
         .chain(bad_jitter(stream, limits))
+        .map(|reason| reason.to_string())
         .collect()
 }
 
 /// The sentence for a loss that is bad.
-fn bad_loss(stream: &RtpStream, limits: AudioLimits) -> Option<String> {
-    Some(format!(
-        "{}: {}, {} of {} packets missing",
-        limits.bad_loss(stream.loss_percent())?,
-        path(stream),
-        stream.lost_packets,
-        stream.packet_count + stream.lost_packets,
-    ))
+fn bad_loss(stream: &RtpStream, limits: AudioLimits) -> Option<Reason> {
+    Some(Reason {
+        fact: limits.bad_loss(stream.loss_percent())?,
+        source: format!(
+            ": {}, {} of {} packets missing",
+            path(stream),
+            stream.lost_packets,
+            stream.packet_count + stream.lost_packets,
+        ),
+    })
 }
 
 /// The sentence for a jitter that is bad.
-fn bad_jitter(stream: &RtpStream, limits: AudioLimits) -> Option<String> {
-    Some(format!(
-        "{}: {}, {} packets",
-        limits.bad_jitter(stream.jitter)?,
-        path(stream),
-        stream.packet_count,
-    ))
+fn bad_jitter(stream: &RtpStream, limits: AudioLimits) -> Option<Reason> {
+    Some(Reason {
+        fact: limits.bad_jitter(stream.jitter)?,
+        source: format!(": {}, {} packets", path(stream), stream.packet_count),
+    })
 }
 
 /// The stream with the highest `value`.
@@ -282,7 +326,7 @@ fn worst<'a>(streams: &[&'a RtpStream], value: fn(&RtpStream) -> f64) -> Option<
 }
 
 /// What a failed call was answered with, and the header that explains it.
-fn failure(dialog: &SipDialog) -> String {
+fn failure(dialog: &SipDialog) -> Reason {
     let what = if dialog.method == super::SipMethod::Invite {
         "The call".to_string()
     } else {
@@ -292,14 +336,15 @@ fn failure(dialog: &SipDialog) -> String {
         .final_status_code()
         .and_then(|code| dialog.messages.iter().find(|m| m.status_code == Some(code)));
     let Some(answer) = answer else {
-        return format!("{what} failed");
+        return format!("{what} failed").into();
     };
-    let mut text = format!("{what} failed: {}", answer.label());
-    if let Some(reason) = answer.header("Reason") {
-        text.push_str(&format!(", Reason: {reason}"));
+    let header = answer
+        .header("Reason")
+        .map_or_else(String::new, |reason| format!(", Reason: {reason}"));
+    Reason {
+        fact: format!("{what} failed: {}", answer.label()),
+        source: header + &packet_of(Some(answer)),
     }
-    text.push_str(&packet_of(Some(answer)));
-    text
 }
 
 /// The methods sent again, the most frequent first: `INVITE 3, BYE 1`.
@@ -379,7 +424,8 @@ mod tests {
         fn reasons_at(&self, t: &AliasThresholds) -> Vec<String> {
             let streams: Vec<_> = self.streams.iter().collect();
             let diag = diagnose_call(&self.dialog, &streams, CaptureMedia::Observed);
-            reasons(&self.dialog, &streams, &diag, t)
+            let found = reasons(&self.dialog, &streams, &diag, t);
+            found.iter().map(ToString::to_string).collect()
         }
 
         /// The reasons at the built-in limits.

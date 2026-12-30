@@ -92,7 +92,8 @@ pub(in crate::tui) struct RenderFeedback {
 /// which the next frame repainted — a visible flicker on busy captures.
 ///
 /// Takes `&mut App` only because the call/stream list tables are ratatui
-/// stateful widgets (their inner offset state updates during render);
+/// stateful widgets (their inner offset state updates during render), and for
+/// the marks of the calls on screen (`App::refresh_call_marks`);
 /// everything else is read-only. State writes are returned as
 /// `RenderFeedback`, never applied here — `App::sync_caches` (pre-draw)
 /// and `App::apply_render_feedback` (post-draw) are the writers.
@@ -154,6 +155,10 @@ pub(in crate::tui) fn render_app(
     ])
     .areas(area);
 
+    if app.current_view == View::CallList {
+        app.refresh_call_marks(ds, ss, main_area.height);
+    }
+
     // Status lines at top — use cached counts
     render_status_line1(frame, status1_area, app);
     render_status_line2(frame, status2_area, app);
@@ -186,6 +191,7 @@ pub(in crate::tui) fn render_app(
                         .displayed
                         .capture_now
                         .unwrap_or_else(|| store.capture_now()),
+                    marks: &app.call_marks.by_call,
                 },
             );
         }

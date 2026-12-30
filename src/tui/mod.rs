@@ -362,6 +362,8 @@ pub struct App {
     cached_dropped_by_method: u64,
     /// Displayed dialog list cache (filter+search+sort, derived per tick).
     displayed: DisplayedCache,
+    /// What is wrong with the calls on screen, for the call list's marks.
+    call_marks: CallMarksCache,
     /// Cached displayed dialog count (updated when lock is available).
     cached_displayed_count: usize,
     /// Displayed stream list cache (search+filter, derived per tick).
@@ -662,6 +664,7 @@ impl App {
             cached_dialog_count: 0,
             cached_dropped_by_method: 0,
             displayed: DisplayedCache::default(),
+            call_marks: CallMarksCache::default(),
             cached_displayed_count: 0,
             save: SaveDialogState::default(),
             file_open: FileOpenState::default(),
@@ -1546,6 +1549,34 @@ impl App {
         self.displayed.floor.mark();
     }
 
+    /// Look at the calls the call list will draw in a table `height` lines
+    /// high, for their marks and for the reason on status line 3. A call is
+    /// looked at once per churn floor.
+    pub(in crate::tui) fn refresh_call_marks(
+        &mut self,
+        dialogs: &DialogStore,
+        streams: &StreamStore,
+        height: u16,
+    ) {
+        if self.call_marks.floor.ready() {
+            self.call_marks.by_call.clear();
+            self.call_marks.floor.mark();
+        }
+        let capture = crate::rtp::diagnosis::CaptureMedia::of_store(streams);
+        let ids = &self.displayed.ids;
+        for id in &ids[self.call_list.window(height, ids.len())] {
+            if self.call_marks.by_call.contains_key(id) {
+                continue;
+            }
+            let Some(dialog) = dialogs.get(id) else {
+                continue;
+            };
+            let audio: Vec<_> = streams.streams_for(id).collect();
+            let mark = call_list::call_mark(dialog, &audio, capture, &self.alias_thresholds);
+            self.call_marks.by_call.insert(id.clone(), mark);
+        }
+    }
+
     /// Autoscroll: sticky-bottom. When enabled and the selection already
     /// sits on the last row, newly arrived dialogs pull it to the new
     /// bottom; a selection elsewhere is never yanked.
@@ -2346,6 +2377,7 @@ impl App {
     /// everything immediately instead of up to a floor later.
     pub(in crate::tui) fn clear_churn_floors(&mut self) {
         self.displayed.floor.clear();
+        self.call_marks.floor.clear();
         self.stream_displayed.floor.clear();
         self.stats.floor.clear();
         self.dashboard_floor.clear();
@@ -3521,6 +3553,68 @@ mod tests {
             1,
             "export must never silently drop RTP segments on transient \
              stream-store lock contention"
+        );
+        Ok(())
+    }
+
+    /// A completed call with bad audio has the mark, and status line 3 says
+    /// what is bad while that call is selected. Packets that go missing move
+    /// no generation, so a stream that turns bad gets its mark at the floor.
+    #[test]
+    fn the_call_list_names_the_bad_audio_of_the_selected_call() -> Result<(), TestError> {
+        use controllers::test_support::{app_with_dialogs, test_stream};
+        use ratatui::{Terminal, backend::TestBackend};
+        let app_with = |lost| -> Result<App, TestError> {
+            let mut app = app_with_dialogs()?;
+            let mut there = test_stream(1, Some("call-2@test"));
+            there.packet_count = 95;
+            there.lost_packets = lost;
+            let mut back = test_stream(2, Some("call-2@test"));
+            back.packet_count = 95;
+            (back.key.src, back.key.dst) = (there.key.dst, there.key.src);
+            {
+                let mut store = app.stream_store.write();
+                store.insert_for_test(there);
+                store.insert_for_test(back);
+            }
+            app.elapse_churn_floors_for_test();
+            Ok(app)
+        };
+        let mut terminal = Terminal::new(TestBackend::new(110, 20))?;
+        let mut lines = |app: &mut App| -> Result<Vec<String>, TestError> {
+            terminal.draw(|frame| app.render(frame))?;
+            let buffer = terminal.backend().buffer();
+            Ok(buffer
+                .content
+                .chunks(usize::from(buffer.area.width))
+                .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+                .collect())
+        };
+        let marked = |lines: &[String]| -> Vec<bool> {
+            lines[4..7].iter().map(|l| l.contains('\u{26a0}')).collect()
+        };
+
+        for (lost, bad) in [(0, false), (5, true)] {
+            assert_eq!(
+                marked(&lines(&mut app_with(lost)?)?),
+                [false, bad, false],
+                "lost {lost}"
+            );
+        }
+
+        let mut app = app_with(5)?;
+        let first = lines(&mut app)?;
+        assert!(
+            first[2].trim_end().ends_with("View filter: none"),
+            "{:?}",
+            first[2]
+        );
+        app.call_list.move_down(3);
+        let second = lines(&mut app)?;
+        assert!(
+            second[2].contains("View filter: none    \u{26a0} Loss 5.0 %, bad from 5 %"),
+            "{:?}",
+            second[2]
         );
         Ok(())
     }

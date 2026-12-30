@@ -26,6 +26,10 @@ entry that carries them.
   - Effect: `<` and `>` sort by packets, jitter, loss, duration or status, the worst first. `Z` reverses the order.
   - Effect: in the call flow the arrow of a stream is green, yellow or red, as its status in the list.
   - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
+- **The call list marks a call with bad audio and says what is wrong.**
+  - Was: `⚠` stood for a signaling fault alone. A completed call with 64 % loss had none.
+  - Effect: every call `--problems` lists has the mark. The third line at the top names the fault of the selected call.
+  - Docs: [Find the calls sipnab diagnosed](docs/tui-walkthrough.md#find-the-calls-sipnab-diagnosed)
 
 ### Changed
 
