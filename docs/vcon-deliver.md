@@ -1004,6 +1004,14 @@ every sipnab TLS client does
 
 ### Register lifecycle statements with a transparency service
 
+**You can never delete what you register.** Turn this on only for a log of
+your own, and not for calls that you may have to delete. It is off by default.
+
+- A statement names the vCon by its uuid, which holds the time the call
+  started, and carries a hash that anyone with the same container can compute.
+- Both stay in the log when you delete the vCon.
+- From 0.6.5 on the forwarder says so once, as a warning, when it starts.
+
 With `--vcon-forward-scitt-url` (or `[vcon_forward] scitt_url`), the
 forwarder registers SCITT lifecycle statements for each container it delivers.
 [Section 5 of draft-howe-vcon-lifecycle-01](https://datatracker.ietf.org/doc/html/draft-howe-vcon-lifecycle-01#section-5)

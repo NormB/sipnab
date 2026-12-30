@@ -41,6 +41,10 @@ entry that carries them.
 
 ### Changed
 
+- **The vCon forwarder warns that a registered statement can never be deleted.**
+  - Was: `--vcon-forward-scitt-url` said nothing about what the log keeps.
+  - Do: register with a log of your own only, and no call that you may have to delete.
+  - Docs: [Register lifecycle statements with a transparency service](docs/vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service)
 - **Loss and jitter are bad from the limit on, everywhere.**
   - Was: the TUI counted a loss of exactly 5 % as bad. `--problems` and `--analyze` did not.
   - Effect: `--problems` now lists a call with exactly 5 % loss or 50 ms jitter. Its filter reads `rtp.loss >= 5.0 OR rtp.jitter >= 50.0`.

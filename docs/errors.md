@@ -5462,6 +5462,14 @@ The issuer of the lifecycle statements is not a URI. `{issuer_from}` names `--vc
 
 **Exit code:** 2.
 
+### `what {} registers can never be deleted: use a log of your own, and register no call that you may have to delete`
+
+You turned on the registration of lifecycle statements with the transparency service at `{}`. A statement holds the vCon's uuid and a hash, and the log keeps both when you delete the vCon. The forwarder says this once, when it starts.
+
+**What to do:** Point `--vcon-forward-scitt-url` or `[vcon_forward] scitt_url` at a log of your own, or remove it to register nothing. See [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service).
+
+**Exit code:** None. This is a warning, and the forwarder continues.
+
 ### `{name}: a lifecycle statement did not register with {}; {record_name} says why`
 
 The forwarder delivered the container `{name}`, and the transparency service at `{}` did not register one of its lifecycle statements: it refused it, or it did not answer. `{record_name}` is the `<name>.scitt` record beside the delivered container, which holds the status and the service's reason. The delivery stands, and sipnab does not retry the statement.

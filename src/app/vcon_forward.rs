@@ -2689,6 +2689,13 @@ fn start(
     match Forwarder::new_confined(settings, confine) {
         Ok(forwarder) => {
             tracing::info!("vCon forwarder watching '{spool}', delivering to {url}");
+            if let Some(scitt) = &forwarder.settings.scitt {
+                tracing::warn!(
+                    "what {} registers can never be deleted: use a log of your own, and \
+                     register no call that you may have to delete",
+                    scitt.url
+                );
+            }
             forwarder.say_refused();
             Some(forwarder)
         }
