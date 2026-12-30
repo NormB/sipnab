@@ -706,7 +706,7 @@ const DIALOG_CELL_COLS: usize = 12;
 /// The Dialog cell: the associated Call-ID, or `-` for an orphan. A Call-ID
 /// wider than the column is cut to its leading characters plus `…`, so a
 /// clipped ID never reads as a complete, different one. Pure.
-fn dialog_cell(call_id: Option<&str>) -> String {
+pub(in crate::tui) fn dialog_cell(call_id: Option<&str>) -> String {
     let Some(id) = call_id else {
         return "-".to_string();
     };

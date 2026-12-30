@@ -53,6 +53,8 @@ pub enum StreamListAction {
     SortNextColumn,
     /// `Z` — reverse the sort direction.
     ReverseSort,
+    /// `c` — open the call list with the selected stream's call selected.
+    GoToCall,
 }
 
 /// Pure key→action mapping for the stream list (keymap-aware); arm order
@@ -88,6 +90,7 @@ pub fn stream_list_action(km: &Keymap, key: KeyEvent) -> Option<StreamListAction
         KeyCode::Char('<') => SortPrevColumn,
         KeyCode::Char('>') => SortNextColumn,
         KeyCode::Char('Z') => ReverseSort,
+        KeyCode::Char('c') => GoToCall,
         KeyCode::Esc => BackToCallList,
         _ => return None,
     })
@@ -172,7 +175,46 @@ fn execute_stream_list_action(app: &mut App, action: StreamListAction) {
         StreamListAction::SortPrevColumn => app.stream_list.step_sort(false),
         StreamListAction::SortNextColumn => app.stream_list.step_sort(true),
         StreamListAction::ReverseSort => app.stream_list.reverse_sort(),
+        StreamListAction::GoToCall => go_to_call(app),
     }
+}
+
+/// Open the call list with the call of the selected stream selected, or say
+/// on the status line why there is no row to select.
+fn go_to_call(app: &mut App) {
+    let Some(key) = get_selected_stream_key(app) else {
+        return;
+    };
+    let call = {
+        let streams = app.stream_store.read();
+        streams.get(&key).and_then(|s| s.associated_dialog.clone())
+    };
+    let Some(call) = call else {
+        app.set_status_error("No call in this capture claims this stream");
+        return;
+    };
+    if let Some(row) = app.displayed.ids.iter().position(|id| *id == call) {
+        app.call_list.select(row);
+        // sngrep mode: a cursor moved by hand switches autoscroll off, which
+        // would take the selection to the newest call.
+        if app.theme.sngrep {
+            app.call_list.autoscroll = false;
+        }
+        app.forget_stream_list_scope();
+        app.current_view = View::CallList;
+        return;
+    }
+    let name = crate::tui::stream_list::dialog_cell(Some(&call));
+    let why = if app.dialog_store.read().get(&call).is_none() {
+        "is no longer in the call list"
+    } else if app.active_filter.is_some() {
+        "is hidden by the view filter (F7)"
+    } else if app.call_list.only_open {
+        "is over, and the call list shows the calls that are not (d)"
+    } else {
+        "is hidden by the search (F9 in the call list clears it)"
+    };
+    app.set_status_error(format!("The call {name} {why}"));
 }
 
 /// Everything the stream detail view can do for a single key press.
@@ -451,6 +493,50 @@ mod tests {
 
         handle_stream_list_key(&mut app, key(KeyCode::Char('>')));
         assert_eq!(order(&mut app), [1, 2, 3, 4], "back to the arrival order");
+        Ok(())
+    }
+
+    /// `c` selects the stream's call in the call list, and says why it cannot
+    /// when no call claims the stream or the call list hides the call.
+    #[test]
+    fn c_goes_from_a_stream_to_its_call() -> Result<(), TestError> {
+        let mut app = app_with_dialogs()?;
+        {
+            let mut store = app.stream_store.write();
+            store.insert_for_test(test_stream(1, Some("call-2@test")));
+            store.insert_for_test(test_stream(2, None));
+        }
+        app.current_view = View::StreamList;
+        app.sync_caches();
+        handle_stream_list_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(app.current_view, View::CallList, "{:?}", app.status_error);
+        let row = app.call_list.selected();
+        assert_eq!(app.displayed.ids[row], "call-2@test", "row {row}");
+
+        app.current_view = View::StreamList;
+        app.stream_list.select(1);
+        handle_stream_list_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(app.current_view, View::StreamList, "it stays");
+        assert_eq!(
+            app.status_error.as_deref(),
+            Some("No call in this capture claims this stream"),
+            "no call"
+        );
+
+        app.active_filter = Some(crate::sip::dsl::FilterExpr::parse("from.user == '1001'")?);
+        app.active_filter_text = "from.user == '1001'".to_string();
+        app.sync_caches();
+        app.stream_list.select(0);
+        // The filter reaches the stream list through the call, so only the
+        // stale row of a tick ago can still name a hidden call.
+        app.stream_displayed.keys = vec![test_stream(1, None).key];
+        handle_stream_list_key(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(app.current_view, View::StreamList, "it stays");
+        assert_eq!(
+            app.status_error.as_deref(),
+            Some("The call call-2@test is hidden by the view filter (F7)"),
+            "a hidden call"
+        );
         Ok(())
     }
 

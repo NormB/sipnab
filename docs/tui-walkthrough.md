@@ -684,6 +684,7 @@ NAT or a SIP-aware router rewrote the media address.
 
 From 0.6.5 on, `<` and `>` sort the list by packets, jitter, loss, duration or
 status, the worst first, and `Z` reverses the order.
+`c` goes to the selected stream's call in the Call List.
 
 From a Call Flow, `r` opens the same view narrowed to that call's streams.
 

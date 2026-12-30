@@ -364,6 +364,7 @@ renders every message of the selection as one scrollable document.
 | < | Sort by the previous column: status, duration, loss, jitter, packets, then the order the streams began in |
 | > | Sort by the next column. A sorted column starts with its highest value or worst status, and the cursor goes to the first row. Status line 1 names the sort (`Sort: Loss ▼`) |
 | Z | Reverse sort direction |
+| c | Go to the call: opens the Call List with the call of the highlighted stream selected. When no call claims the stream, or the list hides the call, the status line says so |
 | Tab | Switch to Call List |
 | a | After `r` from a call flow: switch between that call's streams and every stream. Status line 3 says which the list shows, and how many streams sipnab linked to no call |
 | Esc | Back to the call flow when `r` opened the list from one, otherwise to the Call List |

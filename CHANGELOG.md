@@ -30,6 +30,9 @@ entry that carries them.
   - Was: `⚠` stood for a signaling fault alone. A completed call with 64 % loss had none.
   - Effect: every call `--problems` lists has the mark. The third line at the top names the fault of the selected call.
   - Docs: [Find the calls sipnab diagnosed](docs/tui-walkthrough.md#find-the-calls-sipnab-diagnosed)
+- **`c` in the stream list goes to the call of the stream.**
+  - Effect: the call list opens with that call selected. When the list hides the call, the status line says what hides it.
+  - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
 
 ### Changed
 

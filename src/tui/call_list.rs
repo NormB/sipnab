@@ -181,6 +181,11 @@ impl CallListState {
         start..(start + rows).min(total)
     }
 
+    /// Select row `row`.
+    pub fn select(&mut self, row: usize) {
+        self.table_state.select(Some(row));
+    }
+
     /// Move selection up by one row.
     pub fn move_up(&mut self) {
         let current = self.selected();
