@@ -924,6 +924,12 @@ object. It holds `cause_code`, `cause_text`, `protocol`, `source_header` and
 - The field reference is in [Why the call ended](mcp-tools-core.md#why-the-call-ended).
 - sipnab omits the block, and never sends `null`, when nothing on the wire named a cause.
 
+**Query parameter:**
+
+| Name | Legal values | If omitted |
+|---|---|---|
+| `format` | `json`, or `mermaid` for the call's ladder as a Mermaid `sequenceDiagram` in `text/plain`, the diagram `--export-mermaid` prints (from 0.6.5 on). Anything else is a `400`. | `json` |
+
 **curl:**
 
 ```bash

@@ -33,7 +33,8 @@ documents the machine-readable formats the command line writes.
 | The packets of some calls, with their audio | `-I FILE --problems --save-calls calls.pcapng` | [pcap / pcapng](#pcap-pcapng) |
 | A Wireshark display filter for the capture | `-N --wireshark` | [CLI reference](@/docs/cli.md#output) |
 | Log lines fail2ban reads | `-N --fail2ban` with `--kill-scanner` | [CLI reference](@/docs/cli.md#output) |
-| A call's ladder as a Mermaid diagram, or its audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](@/docs/keybindings.md#save-popup) |
+| A call's ladder as a Mermaid diagram | `--export-mermaid "$CALL_ID"`, from 0.6.5 on | [One call's ladder as a Mermaid diagram](@/docs/cli-examples.md#one-call-s-ladder-as-a-mermaid-diagram) |
+| A call's audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](@/docs/keybindings.md#save-popup) |
 
 `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` keep
 the per-message lines off stdout by themselves, so their output pipes straight

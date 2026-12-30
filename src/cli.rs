@@ -23,7 +23,7 @@ pub mod given;
 pub mod one_shot;
 
 pub use aggregate_args::AggregateArgs;
-pub use call_query_args::CallQueryArgs;
+pub use call_query_args::{CallQueryArgs, EVERY_CALL};
 pub use file_job_args::FileJobArgs;
 pub use gate_args::GateArgs;
 pub use one_shot::OneShot;
@@ -7203,8 +7203,9 @@ impl Cli {
     }
 
     /// Whether this run writes call content other than vCon containers:
-    /// `-O`, `--save-calls`, `--export-audio`, or `--mcp-file-root`, where the MCP tools
-    /// write captures, audio and evidence packages.
+    /// `-O`, `--save-calls`, `--export-audio`, `--export-mermaid-dir`, or
+    /// `--mcp-file-root`, where the MCP tools write captures, audio and
+    /// evidence packages.
     ///
     /// The part of [`Self::persists_content`] a TUI run carries out: the TUI
     /// loop runs no vCon exporter, so its gate counts these and not
@@ -7214,6 +7215,7 @@ impl Cli {
         self.capture_args.output.is_some()
             || self.capture_args.save_calls.is_some()
             || self.call_query_args.export_audio.is_some()
+            || self.call_query_args.export_mermaid_dir.is_some()
             || self.mcp_args.mcp_file_root.is_some()
     }
 
@@ -9533,6 +9535,7 @@ impl Cli {
             || self.call_query_args.call_tree.is_some()
             || self.call_query_args.correlate.is_some()
             || self.call_query_args.compare_dialogs.is_some()
+            || self.call_query_args.export_mermaid.is_some()
     }
 
     /// Why an MCP opt-in cannot be used with the TUI up, if one is set.
@@ -10100,6 +10103,16 @@ impl Cli {
                 "Output flags ({}) require -N/--no-tui mode (or --call-report, or --export-vcon)",
                 output_flags_used.join(", ")
             )));
+        }
+
+        if self.call_query_args.export_mermaid.as_deref() == Some(EVERY_CALL)
+            && self.call_query_args.export_mermaid_dir.is_none()
+        {
+            return Err(crate::Error::CliValidation(
+                "--export-mermaid all writes one file per call: name the directory with \
+                 --export-mermaid-dir <DIR>"
+                    .to_string(),
+            ));
         }
 
         // A vCon export from a build with no exporter in it. Refused HERE, not
@@ -13980,6 +13993,18 @@ mod tests {
             (
                 vec!["sipnab", "-I", "x.pcap", "--export-audio", "a@x"],
                 "--export-audio writes a WAV",
+            ),
+            (
+                vec![
+                    "sipnab",
+                    "-I",
+                    "x.pcap",
+                    "--export-mermaid",
+                    "all",
+                    "--export-mermaid-dir",
+                    "out",
+                ],
+                "--export-mermaid-dir writes the calls' signaling",
             ),
             (
                 vec![

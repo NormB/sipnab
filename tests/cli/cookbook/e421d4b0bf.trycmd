@@ -1,0 +1,22 @@
+```
+$ sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --export-mermaid 1-1966@10.0.2.20 --markdown
+[..]mermaid
+sequenceDiagram
+    autonumber
+    participant p0 as 10.0.2.20:5060
+    participant p1 as 10.0.2.15:5060
+
+    p0->>p1: INVITE (SDP)
+    Note right of p1: +0.000s
+    p1-->>p0: 100 Trying
+    Note right of p0: +0.000s
+    p1-->>p0: 200 OK (SDP)
+    Note right of p0: +0.004s · +telephone-event
+    p0->>p1: ACK
+    Note right of p1: +0.004s
+    p1->>p0: BYE
+    Note right of p0: +8.503s
+    p0-->>p1: 200 OK
+    Note right of p1: +8.504s
+[..]
+```

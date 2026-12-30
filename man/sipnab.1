@@ -1439,6 +1439,12 @@ With \fB\-\-export\-audio\-ssrc\fR: only the stream sent to this socket, as \fBI
 \fB\-\-export\-audio\-session\fR \fIN\fR
 With \fB\-\-export\-audio\-ssrc\fR: only the stream of this session, the \fBsession\fR field of the stream's JSON. 0 is the first stream on an SSRC and socket pair; a later call that reuses both counts up.
 .TP
+\fB\-\-export\-mermaid\fR \fICALL\-ID|all\fR
+Draw one call's ladder as a Mermaid sequence diagram, or with \fBall\fR the ladder of every call the run's filter selects.
+.TP
+\fB\-\-export\-mermaid\-dir\fR \fIDIR\fR
+Write the diagrams of \fB\-\-export\-mermaid\fR into this directory, one \fB<call\-id>.mmd\fR per call, and print the list of files.
+.TP
 \fB\-\-vcon\-validate\fR \fIFILE\fR
 Check a vCon container file against sipnab's vendored schema of the version it names (draft\-ietf\-vcon\-vcon\-core\-04 or \-05), and print the verdict and every finding.
 .TP

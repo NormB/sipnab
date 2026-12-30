@@ -827,6 +827,9 @@ nothing selected, it saves everything.
 
 From a shell, `--save-calls` writes the calls of a filter with their audio:
 [Export one customer's calls as a smaller capture](@/docs/cookbook.md#export-one-customers-calls-as-a-smaller-capture).
+From 0.6.5 on, `--export-mermaid` draws the ladder of a call, or of every call
+a filter selects:
+[One call's ladder as a Mermaid diagram](@/docs/cli-examples.md#one-call-s-ladder-as-a-mermaid-diagram).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -1003,6 +1006,7 @@ every view: read the section for the view you are in.
 - Every arrow and every note is one edge.
 - These all draw through that one generator, so they share the cap:
   - the TUI's HTML export,
+  - `--export-mermaid`,
   - the MCP `render_ladder` tool,
   - the browser analyzer.
 

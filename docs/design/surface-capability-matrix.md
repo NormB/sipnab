@@ -98,9 +98,9 @@ Draw the SIP call-flow ladder for this Call-ID.
 
 | Surface | Detail |
 |---|---|
-| CLI | `--call-report` with `--markdown` |
+| CLI | `--export-mermaid` |
 | TUI | `CallFlow` |
-| REST | decision: a rendered ladder is a drawing for eyes, and a program integrates the structured flow at `/v1/dialogs/{call_id}` instead |
+| REST | `/v1/dialogs/{call_id}/report` with `format=mermaid` |
 | MCP | `render_ladder` |
 
 ### SDP offer/answer timeline

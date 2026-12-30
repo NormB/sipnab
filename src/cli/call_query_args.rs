@@ -13,7 +13,7 @@ use super::one_shot::OneShot;
 use crate::sip::endpoint::Selector;
 
 /// Single-call query flags (`--call-tree`, `--correlate`, `--compare-dialogs`,
-/// `--endpoint-ip`, `--endpoint-user`, `--export-audio`).
+/// `--endpoint-ip`, `--endpoint-user`, `--export-audio`, `--export-mermaid`).
 ///
 /// Split out of [`super::Cli`] so clap's generated parser builds this group
 /// in its own stack frame, like every other group.
@@ -162,7 +162,35 @@ pub struct CallQueryArgs {
         requires = "export_audio"
     )]
     pub export_audio_session: Option<u32>,
+
+    /// Draw one call's ladder as a Mermaid sequence diagram, or with `all`
+    /// the ladder of every call the run's filter selects.
+    ///
+    /// Each arrow carries the time since the first message, the post-dial
+    /// delay, SDP changes and retransmissions. One call goes to stdout, in a
+    /// fenced block under `--markdown`, or with `--json` as one JSON object
+    /// on the last line of stdout. `all` needs `--export-mermaid-dir`. The
+    /// Call-ID must match exactly, and one the run did not track exits with
+    /// status 1. Makes the run headless, as `--call-report` does.
+    #[arg(help_heading = "Queries", long, value_name = "CALL-ID|all")]
+    pub export_mermaid: Option<String>,
+
+    /// Write the diagrams of `--export-mermaid` into this directory, one
+    /// `<call-id>.mmd` per call, and print the list of files.
+    ///
+    /// sipnab makes the directory when it is not there. An existing file is
+    /// never replaced: the run stops there with status 1.
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "DIR",
+        requires = "export_mermaid"
+    )]
+    pub export_mermaid_dir: Option<std::path::PathBuf>,
 }
+
+/// The value of `--export-mermaid` that stands for every selected call.
+pub const EVERY_CALL: &str = "all";
 
 /// Parse `--endpoint-ip` by the rule REST and MCP apply to `ip`.
 fn parse_endpoint_ip(s: &str) -> Result<Selector, String> {
@@ -215,6 +243,12 @@ impl CallQueryArgs {
             OneShot {
                 name: "--export-audio",
                 active: self.export_audio.is_some(),
+                implies_no_tui: true,
+                owns_stdout: true,
+            },
+            OneShot {
+                name: "--export-mermaid",
+                active: self.export_mermaid.is_some(),
                 implies_no_tui: true,
                 owns_stdout: true,
             },

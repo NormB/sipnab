@@ -323,6 +323,7 @@ while the capture itself must go on. It stops every writer of call content:
 - vCon containers (`--export-vcon-when`, `--export-vcon`, `[[vcon.rule]]`),
 - the `-O` pcap,
 - `--export-audio`,
+- `--export-mermaid-dir`,
 - the MCP tools that write into `--mcp-file-root`.
 
 [What the gate covers](api-routes-server.md#get-v1persistence) lists what it does not

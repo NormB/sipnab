@@ -831,7 +831,7 @@
       "call": "stderr_line!(\"{saved}\")",
       "count": 1,
       "carries": [],
-      "why": "Informational, not a failure: the summary of --save-calls, the Display of Saved in src/output/save_calls.rs."
+      "why": "Informational, not a failure: the summary of --save-calls, the Display of Saved in src/app/save_calls.rs."
     }
   ]
 }

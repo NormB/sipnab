@@ -1015,6 +1015,8 @@ out the end-of-run summary on stderr.
 | `--export-audio-src` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent from this socket (`[IPv6]:port` for IPv6). Needs `--export-audio` |
 | `--export-audio-dst` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent to this socket. Needs `--export-audio` |
 | `--export-audio-session` | `<N>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream of this session, the stream's `session` field; 0 is the first stream on an SSRC and socket pair. Needs `--export-audio` |
+| `--export-mermaid` | `<CALL-ID\|all>` | | Unreleased | Draw one call's ladder as a Mermaid sequence diagram on stdout, or with `all` the ladder of every call the filter selects, one file each. `--markdown` puts it in a fenced block. A Call-ID the run did not track exits 1, and `all` without `--export-mermaid-dir` exits 2 |
+| `--export-mermaid-dir` | `<DIR>` | | Unreleased | The directory for one `<call-id>.mmd` file per call. sipnab makes it when it is not there. An existing file exits 1 and stays as it was. Needs `--export-mermaid` |
 | `--vcon-validate` | `<FILE>` | | 0.5.231 | Check a vCon container file against sipnab's vendored schema and print the verdict and every finding. Exits 0 when valid and 3 when invalid, and 1 when sipnab cannot read or check the file. Needs no `-I`. `--json` prints the shape of `POST /v1/vcon/validate`. Needs the `vcon` feature |
 | `--compare-captures` | `<A> <B>` | | 0.5.231 | Compare two capture files: for each dimension, the dialogs per value in A (the baseline) and B, and the change, largest movement first. Needs no `-I`. `--json` prints the shape of `GET /v1/captures/compare`. The same file twice exits 2; a file that yields no dialogs exits 1 |
 | `--compare-dimensions` | `<DIMENSIONS>` | `state,response_code` | 0.5.231 | The dimensions `--compare-captures` diffs, comma-separated, from the `--count-by` set. Any other exits 2. Needs `--compare-captures` |
@@ -1038,6 +1040,7 @@ Each one with its output, and as JSON:
 - <a id="the-other-legs-of-one-call"></a>[The other legs of one call](@/docs/cli-examples.md#the-other-legs-of-one-call)
 - <a id="two-calls-side-by-side"></a>[Two calls side by side](@/docs/cli-examples.md#two-calls-side-by-side)
 - <a id="everything-one-endpoint-did"></a>[Everything one endpoint did](@/docs/cli-examples.md#everything-one-endpoint-did)
+- [One call's ladder as a Mermaid diagram](@/docs/cli-examples.md#one-call-s-ladder-as-a-mermaid-diagram)
 - <a id="one-calls-audio-as-a-wav-file"></a><a id="one-call-s-audio-as-a-wav-file"></a>[One call's audio as a WAV file](@/docs/cli-examples.md#one-call-s-audio-as-a-wav-file)
 - <a id="one-stream-of-a-call-as-a-wav-file"></a>[One stream of a call as a WAV file](@/docs/cli-examples.md#one-stream-of-a-call-as-a-wav-file)
 - <a id="check-a-vcon-file-against-the-schema"></a>[Check a vCon file against the schema](@/docs/cli-examples.md#check-a-vcon-file-against-the-schema)

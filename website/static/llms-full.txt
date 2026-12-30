@@ -5870,6 +5870,16 @@ The report covers:
 - computed timing (PDD, setup time, retransmits),
 - the diagnosis engine's findings.
 
+For a picture of the call in the ticket, draw its ladder as a Mermaid diagram.
+`--markdown` puts it in a block that a Markdown viewer draws:
+
+```bash
+sipnab -N -I capture.pcap --export-mermaid 'abc123@host' --markdown >> ticket.md
+```
+
+[One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram)
+shows one, and how to write a file for every call.
+
 **Tip:** combine with the filter from [Find every failed call, grouped by response code](recipes-calls.md#find-every-failed-call-grouped-by-response-code).
 That bulk-generates reports for every failed call.
 `--json-dialogs` prints one line per call, so each `call_id` appears once:
@@ -9592,6 +9602,12 @@ object. It holds `cause_code`, `cause_text`, `protocol`, `source_header` and
 - The field reference is in [Why the call ended](mcp-tools-core.md#why-the-call-ended).
 - sipnab omits the block, and never sends `null`, when nothing on the wire named a cause.
 
+**Query parameter:**
+
+| Name | Legal values | If omitted |
+|---|---|---|
+| `format` | `json`, or `mermaid` for the call's ladder as a Mermaid `sequenceDiagram` in `text/plain`, the diagram `--export-mermaid` prints (from 0.6.5 on). Anything else is a `400`. | `json` |
+
 **curl:**
 
 ```bash
@@ -12759,6 +12775,7 @@ the run captures:
 - vCon containers: `--export-vcon`, `--export-vcon-when` and every
   `[[vcon.rule]]`.
 - `--export-audio`: sipnab writes no WAV at the end of the run.
+- `--export-mermaid-dir`: sipnab writes no diagram at the end of the run.
 - The MCP tools that write into `--mcp-file-root`: `export_capture`,
   `export_audio`, `build_evidence_package`, `generate_repro` and
   `shutdown_server`'s `save_to`. sipnab refuses each while the gate is off.
@@ -21069,6 +21086,9 @@ nothing selected, it saves everything.
 
 From a shell, `--save-calls` writes the calls of a filter with their audio:
 [Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
+From 0.6.5 on, `--export-mermaid` draws the ladder of a call, or of every call
+a filter selects:
+[One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -21245,6 +21265,7 @@ every view: read the section for the view you are in.
 - Every arrow and every note is one edge.
 - These all draw through that one generator, so they share the cap:
   - the TUI's HTML export,
+  - `--export-mermaid`,
   - the MCP `render_ladder` tool,
   - the browser analyzer.
 
@@ -24083,6 +24104,8 @@ out the end-of-run summary on stderr.
 | `--export-audio-src` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent from this socket (`[IPv6]:port` for IPv6). Needs `--export-audio` |
 | `--export-audio-dst` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent to this socket. Needs `--export-audio` |
 | `--export-audio-session` | `<N>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream of this session, the stream's `session` field; 0 is the first stream on an SSRC and socket pair. Needs `--export-audio` |
+| `--export-mermaid` | `<CALL-ID\|all>` | | Unreleased | Draw one call's ladder as a Mermaid sequence diagram on stdout, or with `all` the ladder of every call the filter selects, one file each. `--markdown` puts it in a fenced block. A Call-ID the run did not track exits 1, and `all` without `--export-mermaid-dir` exits 2 |
+| `--export-mermaid-dir` | `<DIR>` | | Unreleased | The directory for one `<call-id>.mmd` file per call. sipnab makes it when it is not there. An existing file exits 1 and stays as it was. Needs `--export-mermaid` |
 | `--vcon-validate` | `<FILE>` | | 0.5.231 | Check a vCon container file against sipnab's vendored schema and print the verdict and every finding. Exits 0 when valid and 3 when invalid, and 1 when sipnab cannot read or check the file. Needs no `-I`. `--json` prints the shape of `POST /v1/vcon/validate`. Needs the `vcon` feature |
 | `--compare-captures` | `<A> <B>` | | 0.5.231 | Compare two capture files: for each dimension, the dialogs per value in A (the baseline) and B, and the change, largest movement first. Needs no `-I`. `--json` prints the shape of `GET /v1/captures/compare`. The same file twice exits 2; a file that yields no dialogs exits 1 |
 | `--compare-dimensions` | `<DIMENSIONS>` | `state,response_code` | 0.5.231 | The dimensions `--compare-captures` diffs, comma-separated, from the `--count-by` set. Any other exits 2. Needs `--compare-captures` |
@@ -24106,6 +24129,7 @@ Each one with its output, and as JSON:
 - <a id="the-other-legs-of-one-call"></a>[The other legs of one call](cli-examples.md#the-other-legs-of-one-call)
 - <a id="two-calls-side-by-side"></a>[Two calls side by side](cli-examples.md#two-calls-side-by-side)
 - <a id="everything-one-endpoint-did"></a>[Everything one endpoint did](cli-examples.md#everything-one-endpoint-did)
+- [One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram)
 - <a id="one-calls-audio-as-a-wav-file"></a><a id="one-call-s-audio-as-a-wav-file"></a>[One call's audio as a WAV file](cli-examples.md#one-calls-audio-as-a-wav-file)
 - <a id="one-stream-of-a-call-as-a-wav-file"></a>[One stream of a call as a WAV file](cli-examples.md#one-stream-of-a-call-as-a-wav-file)
 - <a id="check-a-vcon-file-against-the-schema"></a>[Check a vCon file against the schema](cli-examples.md#check-a-vcon-file-against-the-schema)
@@ -26342,6 +26366,57 @@ sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-user 10009 --j
 The REST route `GET /v1/endpoints`, given `ip` or `user`, and the MCP tool
 `describe_endpoint` describe the same endpoint.
 
+### One call's ladder as a Mermaid diagram
+
+Draw the messages of one call for a ticket, a wiki or a Markdown page:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --quiet
+```
+
+```text
+sequenceDiagram
+    autonumber
+    participant p0 as 192.0.2.50:5060
+    participant p1 as 192.0.2.60:5060
+
+    p0->>p1: INVITE (SDP)
+    Note right of p1: +0.000s
+    p1-->>p0: 100 Trying
+    Note right of p0: +0.004s
+    p1-->>p0: 503 Service Unavailable
+    Note right of p0: +1.800s
+    p0->>p1: ACK
+    Note right of p1: +1.810s
+```
+
+- Each note gives the time since the first message. The post-dial delay, an SDP
+  change and a retransmission stand there too.
+- A diagram stops at 200 messages and says so in its last note.
+- `--markdown` puts the source in a `mermaid` block, which a Markdown viewer
+  draws.
+
+With `all` and a directory, every call the filter selects gets a file:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid all --export-mermaid-dir diagrams --problems --quiet
+```
+
+- The file name is the Call-ID with every character other than a letter, a
+  digit, `-`, `_` or `.` written as `_`, and `.mmd`.
+- When two Call-IDs give one name, the second file gets a number: `a_b.mmd`,
+  then `a_b-2.mmd`.
+- sipnab never replaces an existing file: the run stops there and exits 1.
+
+One call goes to a file in the same way:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --export-mermaid-dir ticket --quiet
+```
+
+`GET /v1/dialogs/{call_id}/report?format=mermaid` and the MCP tool
+`render_ladder` with `format: "mermaid"` draw the same diagram.
+
 ### One call's audio as a WAV file
 
 Write the decoded audio of one call to a file:
@@ -27583,6 +27658,42 @@ The suite file `{}` holds a rule the evaluator refused when it judged the captur
 **What to do:** Fix the rule `{e}` names. The suite's exit code `2` means no verdict.
 
 **Exit code:** 2.
+
+### `--export-mermaid all writes one file per call: name the directory with --export-mermaid-dir <DIR>`
+
+`--export-mermaid all` draws every call the filter selects, and one stream of text cannot hold several diagrams.
+
+**What to do:** Add `--export-mermaid-dir <DIR>`, or name one call in place of `all`.
+
+**Exit code:** 2.
+
+### `--export-mermaid: this run holds no call to draw`
+
+`--export-mermaid all` found no call: the capture holds none, or `--filter` selects none. sipnab makes no directory and no file.
+
+**What to do:** Run with `--report` and the same filter to see what it selects.
+
+**Exit code:** 1.
+
+### `--export-mermaid: no file written: {}`
+
+An operator switched persistence off over `POST /v1/persistence`, and the run
+reached its end with it still off. `{}` says so in words. The run is not failed
+for it.
+
+**What to do:** Nothing, if you meant writing to be off. To have the files,
+switch persistence back on with `POST /v1/persistence` `{"enabled": true}`
+before the run ends.
+
+### `--export-mermaid: {why}`
+
+sipnab could not make the directory `--export-mermaid-dir` names, or could not
+write a file in it. `{why}` names the path and the reason. A file that exists is
+the usual one: sipnab never replaces it. The files written before it stay.
+
+**What to do:** Name an empty directory, or remove the old files.
+
+**Exit code:** 1.
 
 ### `--export-audio: no file written: {}`
 
@@ -39446,7 +39557,8 @@ documents the machine-readable formats the command line writes.
 | The packets of some calls, with their audio | `-I FILE --problems --save-calls calls.pcapng` | [pcap / pcapng](#pcap--pcapng) |
 | A Wireshark display filter for the capture | `-N --wireshark` | [CLI reference](cli-reference.md#output) |
 | Log lines fail2ban reads | `-N --fail2ban` with `--kill-scanner` | [CLI reference](cli-reference.md#output) |
-| A call's ladder as a Mermaid diagram, or its audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
+| A call's ladder as a Mermaid diagram | `--export-mermaid "$CALL_ID"`, from 0.6.5 on | [One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram) |
+| A call's audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
 
 `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` keep
 the per-message lines off stdout by themselves, so their output pipes straight
@@ -71123,6 +71235,7 @@ while the capture itself must go on. It stops every writer of call content:
 - vCon containers (`--export-vcon-when`, `--export-vcon`, `[[vcon.rule]]`),
 - the `-O` pcap,
 - `--export-audio`,
+- `--export-mermaid-dir`,
 - the MCP tools that write into `--mcp-file-root`.
 
 [What the gate covers](api-routes-server.md#get-v1persistence) lists what it does not
@@ -81904,14 +82017,14 @@ The run may write into these directories, and into no other:
 | Setting | Directory |
 |---|---|
 | `-O`, `--save-calls`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
-| `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
+| `--export-vcon-dir`, `--export-mermaid-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
 | `--fleet-spool-dir`, for a fleet member | The one named |
 | `--journal-dir`, with an action enabled | The one named |
 | `[crash] report_dir` | The one named, when it exists at the start |
 | `--notes` and the config file, in the terminal UI | The one the file is in |
 | Archives opened from the terminal UI, or through a server's file tools | One directory made for the run in the temporary directory |
 
-sipnab creates the vCon, spool and journal directories before the sandbox
+sipnab creates the vCon, diagram, spool and journal directories before the sandbox
 installs, since it can grant only a directory that exists.
 
 In 0.5.303 and earlier the sandbox left out all of these but `-O`,

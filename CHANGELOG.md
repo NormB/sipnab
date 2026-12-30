@@ -33,6 +33,11 @@ entry that carries them.
 - **`c` in the stream list goes to the call of the stream.**
   - Effect: the call list opens with that call selected. When the list hides the call, the status line says what hides it.
   - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
+- **`--export-mermaid CALL-ID` draws a call's ladder as a Mermaid diagram.**
+  - Was: only MCP, the TUI and the browser analyzer drew one.
+  - Do: `--export-mermaid all --export-mermaid-dir DIR` writes one file for each call the filter selects.
+  - Effect: `GET /v1/dialogs/{call_id}/report?format=mermaid` answers with the same diagram.
+  - Docs: [One call's ladder as a Mermaid diagram](docs/cli-examples.md#one-calls-ladder-as-a-mermaid-diagram), [Save what you found](docs/tui-walkthrough.md#save-what-you-found)
 
 ### Changed
 

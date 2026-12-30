@@ -20,6 +20,7 @@
 --endpoint-ip
 --endpoint-user
 --export-audio
+--export-mermaid
 --vcon-validate
 --compare-captures
 --find-in-files

@@ -790,6 +790,57 @@ sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-user 10009 --j
 The REST route `GET /v1/endpoints`, given `ip` or `user`, and the MCP tool
 `describe_endpoint` describe the same endpoint.
 
+### One call's ladder as a Mermaid diagram
+
+Draw the messages of one call for a ticket, a wiki or a Markdown page:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --quiet
+```
+
+```text
+sequenceDiagram
+    autonumber
+    participant p0 as 192.0.2.50:5060
+    participant p1 as 192.0.2.60:5060
+
+    p0->>p1: INVITE (SDP)
+    Note right of p1: +0.000s
+    p1-->>p0: 100 Trying
+    Note right of p0: +0.004s
+    p1-->>p0: 503 Service Unavailable
+    Note right of p0: +1.800s
+    p0->>p1: ACK
+    Note right of p1: +1.810s
+```
+
+- Each note gives the time since the first message. The post-dial delay, an SDP
+  change and a retransmission stand there too.
+- A diagram stops at 200 messages and says so in its last note.
+- `--markdown` puts the source in a `mermaid` block, which a Markdown viewer
+  draws.
+
+With `all` and a directory, every call the filter selects gets a file:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid all --export-mermaid-dir diagrams --problems --quiet
+```
+
+- The file name is the Call-ID with every character other than a letter, a
+  digit, `-`, `_` or `.` written as `_`, and `.mmd`.
+- When two Call-IDs give one name, the second file gets a number: `a_b.mmd`,
+  then `a_b-2.mmd`.
+- sipnab never replaces an existing file: the run stops there and exits 1.
+
+One call goes to a file in the same way:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --export-mermaid-dir ticket --quiet
+```
+
+`GET /v1/dialogs/{call_id}/report?format=mermaid` and the MCP tool
+`render_ladder` with `format: "mermaid"` draw the same diagram.
+
 ### One call's audio as a WAV file
 
 Write the decoded audio of one call to a file:

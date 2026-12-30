@@ -4929,7 +4929,7 @@ pub(crate) fn report_uncompiled(out: &mut dyn std::io::Write, message: &str) -> 
 fn unwritable_output_refusal(cli: &Cli) -> Result<(), PlanError> {
     use crate::capture::writer::{OutputKind, check_output_creatable, describe_output_error};
     let o = &cli.output_args;
-    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 5] = [
+    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 6] = [
         (
             cli.capture_args.save_calls.clone(),
             OutputKind::File,
@@ -4947,6 +4947,11 @@ fn unwritable_output_refusal(cli: &Cli) -> Result<(), PlanError> {
             o.export_vcon_dir.clone(),
             OutputKind::Dir,
             "Could not create the vCon directory",
+        ),
+        (
+            cli.call_query_args.export_mermaid_dir.clone(),
+            OutputKind::Dir,
+            "Could not create --export-mermaid-dir",
         ),
         (
             o.vcon_out.clone(),

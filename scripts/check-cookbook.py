@@ -158,7 +158,7 @@ VCON_SUFFIX = ".vcon.json"
 # "--redact-map './redact-map.json' already exists".
 OUTPUT_FLAGS = frozenset({
     "-O", "--output", "--export-audio-out",
-    "--export-vcon-dir", "--vcon-out", "--redact-map", "--evidence-out",
+    "--export-vcon-dir", "--export-mermaid-dir", "--vcon-out", "--redact-map", "--evidence-out",
     "--run-provenance-file", "--tui-audit-file", "--mcp-audit-file",
     "--save-calls",
 })
@@ -332,7 +332,7 @@ def substitute(
             # A save of no call exits 1 by design, and the page names a user
             # the fixture has not.
             subbed.append("from.user == 'sipp'")
-        elif prev == "--call-report" and a not in call_ids:
+        elif prev in ("--call-report", "--export-mermaid") and a not in (*call_ids, "all"):
             # The page says `abc123@host`, a placeholder by design.
             # A real id from the fixture is what proves the flag.
             subbed.append(call_ids[0])

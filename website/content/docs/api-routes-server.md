@@ -583,6 +583,7 @@ the run captures:
 - vCon containers: `--export-vcon`, `--export-vcon-when` and every
   `[[vcon.rule]]`.
 - `--export-audio`: sipnab writes no WAV at the end of the run.
+- `--export-mermaid-dir`: sipnab writes no diagram at the end of the run.
 - The MCP tools that write into `--mcp-file-root`: `export_capture`,
   `export_audio`, `build_evidence_package`, `generate_repro` and
   `shutdown_server`'s `save_to`. sipnab refuses each while the gate is off.

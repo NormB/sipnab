@@ -806,6 +806,25 @@ static SPECS: &[Spec] = &[
         },
         &["--export-audio", "x"],
     ),
+    // `--export-mermaid`: any Call-ID parses; `all` is refused without
+    // `--export-mermaid-dir`, and an unknown one exits 1 after the run.
+    (
+        "export-mermaid",
+        Kind::Text {
+            accept: &["x", "0"],
+            reject: &[("all", 2)],
+        },
+        &[],
+    ),
+    // `--export-mermaid-dir`: a path; it needs `--export-mermaid`.
+    (
+        "export-mermaid-dir",
+        Kind::Text {
+            accept: &["diagrams"],
+            reject: &[],
+        },
+        &["--export-mermaid", "x"],
+    ),
     // `--vcon-validate`: a path, read when the job runs, before any capture.
     (
         "vcon-validate",
