@@ -1571,7 +1571,8 @@ fn parse_time_bound(s: &str) -> Result<chrono::DateTime<chrono::Utc>, String> {
 /// 2 MiB libtest thread stack.
 #[derive(clap::Args, Debug, Clone)]
 pub struct DiagnosticAliasArgs {
-    /// Show calls with detected problems (retransmits, timeouts, errors).
+    /// Show calls with detected problems (retransmits, timeouts, errors). With
+    /// --report, the report says why each call is listed.
     #[arg(help_heading = "Diagnostic aliases", long)]
     pub problems: bool,
 

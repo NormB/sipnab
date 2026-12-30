@@ -63,6 +63,21 @@ The same selection as a per-call table, which is usually the quickest read:
 sipnab -N -I capture.pcap --problems --report --no-cli-print
 ```
 
+From 0.6.5 on, a list under the table says why each call is there. A completed
+call with bad audio looks healthy in the table, and the list names the fault.
+For [`Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap):
+
+```text
+Why these calls are listed:
+10009 -> 10008, 07:12:58, ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.
+  - Loss 64.3 %, bad from 5 %: RTP 192.168.10.41:64508 -> 192.168.10.40:49848, 369 of 574 packets missing (first packet Asterisk_ZFONE_XLITE.pcap#27)
+  - One direction is shorter: 15.8 s and 11.5 s of audio
+```
+
+- Each line names the figure and the limit it reached.
+- `--show-frame` prints the packet, for example `--show-frame Asterisk_ZFONE_XLITE.pcap#27`.
+- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI and `--analyze` use the same two limits.
+
 The same sweep in JSON, for piping into another tool:
 
 ```bash
@@ -93,7 +108,7 @@ is a sample in the repository. It holds four failed calls. Against it, the first
 
 **What to look for:**
 
-- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
+- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
   - Either spelling flags the same calls.
   - So an empty answer means the capture is probably clean.
 - The end-of-capture summary distinguishes RTP packets from RTP streams: `852 packets captured, 10 SIP messages, 839 RTP packets across 2 streams`.

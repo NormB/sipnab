@@ -548,7 +548,7 @@ with the reason stated above it: *"a HEP sender asserts the inner src/dst
 addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
-([`cli.rs:12925-12930`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12925-L12930)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
+([`cli.rs:12926-12931`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12926-L12931)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
 be opt-in"*).
 
 **The input of a ban decision.** `fail2ban.rs`'s
@@ -692,7 +692,7 @@ Three things changed since [`mcp-tool-roadmap.md`](mcp-tool-roadmap.md) filed
 state — needs the same opt-in treatment as shutdown."*
 
 **The opt-in treatment now exists and is proven.** `shutdown_server` shipped with
-a flag ([`cli.rs:4694-4707`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4694-L4707)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
+a flag ([`cli.rs:4695-4708`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4695-L4708)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
 ([`server.rs:195`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L195)<!-- "allow_shutdown: bool, /// Where" -->), a builder
 ([`server.rs:1145`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1145)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
 ([`server.rs:9864`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9864)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
@@ -746,7 +746,7 @@ documents *"the tool server; cloned per HTTP session"* and
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:666-691`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L666-L691)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
-argument ([`cli.rs:9382-9384`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9382-L9384)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
+argument ([`cli.rs:9383-9385`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9383-L9385)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming
 the old file, in the calling session as well as every other one, unless the
 field moves behind a shared lock. Two agents on one HTTP server would read the

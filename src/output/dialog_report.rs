@@ -192,6 +192,39 @@ fn md_rule(n: usize) -> String {
     format!("|{}\n", "---|".repeat(n))
 }
 
+/// The `--problems` part of the report: who called whom, when, and why each
+/// call is listed, by [`crate::sip::problems::reasons`]. Empty when no call has
+/// a reason.
+#[must_use]
+pub fn print_problem_reasons(
+    calls: &[(&SipDialog, Vec<String>)],
+    format: crate::output::ReportFormat,
+) -> String {
+    let md = matches!(format, crate::output::ReportFormat::Markdown);
+    let mut out = String::new();
+    for (dialog, reasons) in calls.iter().filter(|(_, reasons)| !reasons.is_empty()) {
+        if out.is_empty() {
+            out.push_str("\nWhy these calls are listed:\n");
+            if md {
+                out.push('\n');
+            }
+        }
+        let _ = writeln!(
+            out,
+            "{}{} -> {}, {}, {}",
+            if md { "- " } else { "" },
+            terminal_line(dialog.from_user.as_deref().unwrap_or("-")),
+            terminal_line(dialog.to_user.as_deref().unwrap_or("-")),
+            dialog.created_at.format("%H:%M:%S"),
+            terminal_line(&dialog.call_id),
+        );
+        for reason in reasons {
+            let _ = writeln!(out, "  - {}", terminal_line(reason));
+        }
+    }
+    out
+}
+
 /// As [`print_dialog_report`], in the requested format.
 ///
 /// `--markdown` was accepted alongside `--report` and did NOTHING: the output

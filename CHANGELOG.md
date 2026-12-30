@@ -10,8 +10,19 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **`--problems --report` says why each call is listed.**
+  - Was: a completed call with 64 % loss read `Completed 200`, and nothing named the loss.
+  - Effect: a list under the tables names caller, callee, time and Call-ID, then each reason with its figure and packet.
+  - Docs: [Triage a pcap fast](docs/recipes-calls.md#triage-a-pcap-fast), [Find the calls that went wrong](docs/first-cli-triage.md#find-the-calls-that-went-wrong)
+
 ### Changed
 
+- **Loss and jitter are bad from the limit on, everywhere.**
+  - Was: the TUI counted a loss of exactly 5 % as bad. `--problems` and `--analyze` did not.
+  - Effect: `--problems` now lists a call with exactly 5 % loss or 50 ms jitter. Its filter reads `rtp.loss >= 5.0 OR rtp.jitter >= 50.0`.
+  - Effect: the finding `degraded_audio` names both limits.
 - **The pages of sipnab.com are sorted by task, with examples that run.**
   - Effect: one page lists ten jobs with their first command, and a field finds an error or an option.
   - Effect: every old address still leads to its text.

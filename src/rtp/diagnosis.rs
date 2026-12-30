@@ -813,6 +813,25 @@ pub fn advertised_media_label(media: &MediaContext) -> Option<String> {
     Some(advertised_endpoint_label(media, *first))
 }
 
+/// The whole media diagnosis of one call: [`diagnose_media`] and
+/// [`diagnose_asymmetry`] on what its SDP asked for, at the run's thresholds.
+#[must_use]
+pub fn diagnose_call(
+    dialog: &SipDialog,
+    streams: &[&RtpStream],
+    capture: CaptureMedia,
+) -> MediaDiagnosis {
+    let media = MediaContext::for_dialog(dialog, capture);
+    let mut diag = diagnose_media(streams, &media);
+    diagnose_asymmetry(
+        &mut diag,
+        Some(dialog),
+        streams,
+        &AsymmetryThresholds::default(),
+    );
+    diag
+}
+
 /// Diagnose media path issues for a dialog's associated RTP streams.
 ///
 /// Examines the stream list and the dialog's negotiated media to detect:

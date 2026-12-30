@@ -882,6 +882,15 @@ impl AliasThresholds {
             short_call_secs: fraud.short_call_secs as f64,
         }
     }
+
+    /// The bad limits of loss and jitter, with the one comparison for them.
+    #[must_use]
+    pub fn audio(&self) -> crate::rtp::bands::AudioLimits {
+        crate::rtp::bands::AudioLimits {
+            loss_pct: self.loss_pct,
+            jitter_ms: self.jitter_ms,
+        }
+    }
 }
 
 impl Default for AliasThresholds {
@@ -965,18 +974,7 @@ pub fn expand_alias(alias: &str, t: &AliasThresholds) -> Option<String> {
         return None;
     }
     let expr = match alias {
-        "problems" => format!(
-            "state == 'Failed' OR one_way == true OR rtp.loss > {loss} \
-             OR rtp.jitter > {jitter} OR nat_mismatch == true \
-             OR retransmits > {retx} OR pdd > {pdd} \
-             OR codec_asymmetry == true OR ptime_asymmetry == true \
-             OR payload_asymmetry == true OR duration_asymmetry == true \
-             OR late_media == true",
-            loss = dsl_num(t.loss_pct),
-            jitter = dsl_num(t.jitter_ms),
-            retx = t.retransmits,
-            pdd = dsl_num(t.pdd_secs),
-        ),
+        "problems" => super::problems::filter_text(t),
         "slow-setup" => format!("pdd > {}", dsl_num(t.pdd_secs)),
         "short-calls" => format!(
             "duration < {} AND state == 'Completed'",
@@ -1360,15 +1358,7 @@ impl FilterExpr {
         // suffices and is never consulted. Building the media context reparses
         // the dialog's SDP bodies, so it belongs inside this branch too.
         let diag = if self.needs_diagnosis {
-            let media = diagnosis::MediaContext::for_dialog(dialog, capture);
-            let mut diag = diagnosis::diagnose_media(streams, &media);
-            diagnosis::diagnose_asymmetry(
-                &mut diag,
-                Some(dialog),
-                streams,
-                &diagnosis::AsymmetryThresholds::default(),
-            );
-            diag
+            diagnosis::diagnose_call(dialog, streams, capture)
         } else {
             MediaDiagnosis::default()
         };

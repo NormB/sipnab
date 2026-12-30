@@ -8575,6 +8575,20 @@ fn diagnostic_flags(cli: &Cli) -> [(bool, &'static str); 5] {
     ]
 }
 
+/// Whether the run chose its calls with the `problems` filter: `--problems`,
+/// `--filter problems`, or that name as `[filter] expression` when neither a
+/// diagnostic flag nor `--filter` replaces it.
+pub(crate) fn chooses_problems(cli: &Cli, config: &Config) -> bool {
+    let flagged = diagnostic_flags(cli).iter().any(|(given, _)| *given);
+    let typed = cli.matching_args.filter.as_deref();
+    let typed = match typed {
+        None if !flagged => config.filter.expression.as_deref(),
+        _ => typed,
+    };
+    cli.alias_args.problems
+        || typed.is_some_and(|text| matches!(text.trim(), "problems" | "@problems"))
+}
+
 /// Build a `FilterExpr` from CLI `--filter` flag, diagnostic aliases, or
 /// config fallback.
 ///

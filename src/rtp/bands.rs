@@ -78,6 +78,52 @@ impl Default for QualityBands {
     }
 }
 
+/// Where the loss and the jitter of a stream begin to be bad, and the words
+/// that say so.
+///
+/// The one comparison behind the red of the TUI, `--problems`, `--analyze` and
+/// the reports: a figure at the limit is bad, so an operator who sets 5 means
+/// "5 is bad". No loss and no jitter are never bad, so a limit of 0 means
+/// "any at all".
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioLimits {
+    /// Loss is bad from here on (percent).
+    pub loss_pct: f64,
+    /// Jitter is bad from here on (milliseconds).
+    pub jitter_ms: f64,
+}
+
+impl AudioLimits {
+    /// `Loss 64.3 %, bad from 5 %`, or `None` for a loss that is not bad.
+    #[must_use]
+    pub fn bad_loss(&self, pct: f64) -> Option<String> {
+        is_bad(pct, self.loss_pct).then(|| format!("Loss {pct:.1} %, bad from {} %", self.loss_pct))
+    }
+
+    /// `Jitter 62.0 ms, bad from 50 ms`, or `None` for a jitter that is not
+    /// bad.
+    #[must_use]
+    pub fn bad_jitter(&self, ms: f64) -> Option<String> {
+        is_bad(ms, self.jitter_ms)
+            .then(|| format!("Jitter {ms:.1} ms, bad from {} ms", self.jitter_ms))
+    }
+
+    /// What is bad about a stream with this loss and jitter: a sentence for
+    /// each, or nothing.
+    #[must_use]
+    pub fn faults(&self, loss_pct: f64, jitter_ms: f64) -> Vec<String> {
+        self.bad_loss(loss_pct)
+            .into_iter()
+            .chain(self.bad_jitter(jitter_ms))
+            .collect()
+    }
+}
+
+/// Whether a loss or a jitter is bad at `limit`.
+fn is_bad(value: f64, limit: f64) -> bool {
+    value > 0.0 && value >= limit
+}
+
 /// A verdict about one measured value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Band {
@@ -90,10 +136,19 @@ pub enum Band {
 }
 
 impl QualityBands {
+    /// The bad limits of loss and jitter.
+    #[must_use]
+    pub fn audio(&self) -> AudioLimits {
+        AudioLimits {
+            loss_pct: self.loss_bad_pct,
+            jitter_ms: self.jitter_bad_ms,
+        }
+    }
+
     /// Band a jitter measurement.
     #[must_use]
     pub fn jitter(&self, ms: f64) -> Band {
-        if ms >= self.jitter_bad_ms {
+        if is_bad(ms, self.jitter_bad_ms) {
             Band::Bad
         } else if ms >= self.jitter_warn_ms {
             Band::Warning
@@ -105,7 +160,7 @@ impl QualityBands {
     /// Band a loss percentage.
     #[must_use]
     pub fn loss(&self, pct: f64) -> Band {
-        if pct >= self.loss_bad_pct {
+        if is_bad(pct, self.loss_bad_pct) {
             Band::Bad
         } else if pct >= self.loss_warn_pct {
             Band::Warning
@@ -354,5 +409,36 @@ mod tests {
         };
         assert!(b.validate().is_ok(), "0.0 is a legitimate strict boundary");
         assert_eq!(b.loss(0.0), Band::Warning);
+    }
+
+    /// The words and the color come from one comparison: bad from the limit
+    /// on, never for a stream without loss or jitter.
+    #[test]
+    fn the_words_and_the_band_agree_at_the_limit() {
+        for limit in [5.0, 0.0] {
+            let b = QualityBands {
+                loss_warn_pct: 0.0,
+                loss_bad_pct: limit,
+                ..Default::default()
+            };
+            for pct in [0.0, 0.1, 4.9, 5.0, 64.3] {
+                assert_eq!(
+                    b.audio().bad_loss(pct).is_some(),
+                    b.loss(pct) == Band::Bad,
+                    "{pct} % at a limit of {limit} %"
+                );
+            }
+            assert_eq!(b.audio().bad_loss(0.0), None, "no loss at {limit} %");
+        }
+        let limits = QualityBands::default().audio();
+        assert_eq!(
+            limits.faults(64.28, 50.0),
+            [
+                "Loss 64.3 %, bad from 5 %",
+                "Jitter 50.0 ms, bad from 50 ms"
+            ],
+            "one sentence for each"
+        );
+        assert!(limits.faults(4.9, 49.9).is_empty(), "both under it");
     }
 }

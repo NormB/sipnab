@@ -1703,6 +1703,21 @@ The same selection as a per-call table, which is usually the quickest read:
 sipnab -N -I capture.pcap --problems --report --no-cli-print
 ```
 
+From 0.6.5 on, a list under the table says why each call is there. A completed
+call with bad audio looks healthy in the table, and the list names the fault.
+For [`Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap):
+
+```text
+Why these calls are listed:
+10009 -> 10008, 07:12:58, ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.
+  - Loss 64.3 %, bad from 5 %: RTP 192.168.10.41:64508 -> 192.168.10.40:49848, 369 of 574 packets missing (first packet Asterisk_ZFONE_XLITE.pcap#27)
+  - One direction is shorter: 15.8 s and 11.5 s of audio
+```
+
+- Each line names the figure and the limit it reached.
+- `--show-frame` prints the packet, for example `--show-frame Asterisk_ZFONE_XLITE.pcap#27`.
+- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI and `--analyze` use the same two limits.
+
 The same sweep in JSON, for piping into another tool:
 
 ```bash
@@ -1733,7 +1748,7 @@ is a sample in the repository. It holds four failed calls. Against it, the first
 
 **What to look for:**
 
-- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
+- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
   - Either spelling flags the same calls.
   - So an empty answer means the capture is probably clean.
 - The end-of-capture summary distinguishes RTP packets from RTP streams: `852 packets captured, 10 SIP messages, 839 RTP packets across 2 streams`.
@@ -17469,9 +17484,20 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Four calls failed. The fifth was good, so it is not in the list. Take a Call-ID and ask
+Four calls failed. The fifth was good, so it is not in the list. From 0.6.5 on, the
+lines under the table give the reason for each. Take a Call-ID and ask
 for the report of that call:
 
 ```bash
@@ -17484,7 +17510,7 @@ Then go to the section for it.
 `--problems` looks for more than failed calls: one-way audio, high loss or jitter, NAT
 mismatches, many retransmissions, slow setup, and a difference in codec, packet
 time, payload type or duration between the two directions. It is
-shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
+shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
 
 ### Check that sipnab reads your SIP port
 
@@ -23873,7 +23899,7 @@ A file that `-O` writes still holds every packet: see [Save only some of the pac
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
-| `--problems` | -- | off | 0.3.0 | Show calls matching any diagnostic signal: failed state, one-way audio, RTP loss past `--loss-bad-pct` (5% by default), jitter past `--jitter-bad-ms` (50 ms by default), NAT mismatch, more than 3 retransmits, post-dial delay past `--pdd-threshold` (11 s by default), codec/ptime/payload/duration asymmetry, or late media. Every one of those thresholds tracks the run's own setting, so a network that tuned `[diagnosis]` or `[quality]` to its own SLA gets an alias that agrees with the rest of the run — see [Named Aliases](filter-dsl.md#named-aliases) for the exact expansion. Orphaned RTP is **not** among them: an orphaned stream belongs to no dialog, so it cannot select one. Find it in the "Orphaned Streams" section of `--report`, or `/v1/streams?orphaned=true` |
+| `--problems` | -- | off | 0.3.0 | Show calls matching any diagnostic signal: failed state, one-way audio, RTP loss from `--loss-bad-pct` on (5% by default), jitter from `--jitter-bad-ms` on (50 ms by default), NAT mismatch, more than 3 retransmits, post-dial delay past `--pdd-threshold` (11 s by default), codec/ptime/payload/duration asymmetry, or late media. From 0.6.5 on, `--report` says why it lists each call. Every one of those thresholds tracks the run's own setting, so a network that tuned `[diagnosis]` or `[quality]` to its own SLA gets an alias that agrees with the rest of the run — see [Named Aliases](filter-dsl.md#named-aliases) for the exact expansion. Orphaned RTP is **not** among them: an orphaned stream belongs to no dialog, so it cannot select one. Find it in the "Orphaned Streams" section of `--report`, or `/v1/streams?orphaned=true` |
 | `--slow-setup` | -- | off | 0.3.0 | Show calls whose post-dial delay passes `--pdd-threshold` (11 seconds by default, from `[diagnosis] post_dial_delay_secs`) |
 | `--short-calls` | -- | off | 0.3.0 | Show completed calls shorter than `--fraud-short-call` (3 seconds by default, from `[security] fraud_short_call_secs`) |
 | `--one-way` | -- | off | 0.3.0 | Show calls with potential one-way audio issues |
@@ -37997,7 +38023,7 @@ run's flags and config set.
 
 | Alias | Dedicated CLI Flag | Expansion |
 |-------|--------------------|-----------|
-| `problems` | `--problems` | `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true` |
+| `problems` | `--problems` | `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true` |
 | `slow-setup` | `--slow-setup` | `pdd > 11.0` |
 | `short-calls` | `--short-calls` | `duration < 3.0 AND state == 'Completed'` |
 | `one-way` | `--one-way` | `one_way == true` |
@@ -75502,9 +75528,22 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Then ask for one of them by its Call-ID. The last lines give the reason:
+From 0.6.5 on, the list under the table gives the reason for each call and the
+packet that shows it.
+
+Then ask for one of them by its Call-ID. The last lines say more about the reason:
 
 ```bash
 sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -3
@@ -75879,15 +75918,25 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-The completed call drops out. The four failures remain, each with the
-response code that ended it:
+The completed call drops out. The four failures remain. From 0.6.5 on, the
+list under the table gives the reason for each call and the packet that shows
+it. Print that packet with `--show-frame`:
 
-- busy,
-- declined,
-- not found,
-- unavailable.
+```bash
+sipnab --show-frame sip-problem-call.pcap#19
+```
 
 ## Explain one call
 
