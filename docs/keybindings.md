@@ -361,6 +361,9 @@ renders every message of the selection as one scrollable document.
 | / | Search streams (SSRC, codec, addresses, dialog) **(configurable: `search`)** — while typing, ↑/↓/PgUp/PgDn/Home/End move the highlight in the narrowed list and Enter commits the query and opens the highlighted stream |
 | Enter | Open the Stream Detail view for the selected stream |
 | D | Open the Quality Dashboard (live MOS/jitter/loss) |
+| < | Sort by the previous column: status, duration, loss, jitter, packets, then the order the streams began in |
+| > | Sort by the next column. A sorted column starts with its highest value or worst status, and the cursor goes to the first row. Status line 1 names the sort (`Sort: Loss ▼`) |
+| Z | Reverse sort direction |
 | Tab | Switch to Call List |
 | a | After `r` from a call flow: switch between that call's streams and every stream. Status line 3 says which the list shows, and how many streams sipnab linked to no call |
 | Esc | Back to the call flow when `r` opened the list from one, otherwise to the Call List |

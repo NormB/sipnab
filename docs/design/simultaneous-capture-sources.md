@@ -856,7 +856,7 @@ Things this design could not settle from the code alone.
   repo's standing rule against upgrading a reasoned claim to a measured one.
 - **What should the TUI show for two sources?** `capture_mode`
   ([`src/tui/mod.rs:283`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L283)<!-- "capture_mode: String," -->) is one string rendered by
-  [`src/tui/render/status.rs:168`](https://github.com/NormB/sipnab/blob/main/src/tui/render/status.rs#L168)<!-- "let is_online = app.capture_mode.starts_with("Online");" -->, which branches on an `Online`/`Offline` prefix.
+  [`src/tui/render/status.rs:169`](https://github.com/NormB/sipnab/blob/main/src/tui/render/status.rs#L169)<!-- "let is_online = app.capture_mode.starts_with("Online");" -->, which branches on an `Online`/`Offline` prefix.
   Deferred to stage three rather than guessed at here.
 
 ## 10. SRC2 — comparing the two witnesses

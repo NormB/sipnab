@@ -17,6 +17,7 @@ use crate::tui::ColorMode;
 use crate::tui::SdpDisplayMode;
 use crate::tui::Theme;
 use crate::tui::TimestampMode;
+use crate::tui::stream_list::{StreamHealth, health_style};
 
 use super::FlowDisplayOptions;
 use super::{FormattedMessage, Participant, RtpFlowStream, SelectionState, TS_COL_WIDTH};
@@ -189,8 +190,9 @@ pub enum RowKind {
     /// RTP was not captured.
     RtpBar,
     /// One captured RTP stream: an arrow from the sender's column to the
-    /// receiver's, at the time of the stream's first packet (#495).
-    RtpStream,
+    /// receiver's, at the time of the stream's first packet (#495), in the
+    /// color of the stream's health.
+    RtpStream(StreamHealth),
     /// A synthetic time-proportional spacer row (Scaled mode).
     Spacer,
 }
@@ -612,7 +614,7 @@ fn stream_row(
         ts_class,
         label,
         label_fallbacks,
-        kind: RowKind::RtpStream,
+        kind: RowKind::RtpStream(s.health),
         src_col: media_column(endpoints, s.key.src.ip()),
         dst_col: media_column(endpoints, s.key.dst.ip()),
         pdd_note: None,
@@ -1095,7 +1097,8 @@ pub fn style(rows: &[LayoutRow], opts: &StyleOptions<'_>) -> Vec<FormattedMessag
             };
             let style = match &row.kind {
                 RowKind::Spacer => spacer_style,
-                RowKind::RtpBar | RowKind::RtpStream => Style::default().fg(theme.accent),
+                RowKind::RtpStream(health) if !theme.sngrep => health_style(*health, theme),
+                RowKind::RtpBar | RowKind::RtpStream(_) => Style::default().fg(theme.accent),
                 RowKind::Message {
                     class,
                     cid_idx,
@@ -1138,8 +1141,8 @@ pub fn style(rows: &[LayoutRow], opts: &StyleOptions<'_>) -> Vec<FormattedMessag
                 is_spacer: row.kind == RowKind::Spacer,
                 sdp_badge: row.sdp_badge.clone(),
                 is_retransmission: row.is_retransmission,
-                is_rtp_bar: matches!(row.kind, RowKind::RtpBar | RowKind::RtpStream),
-                is_rtp_stream: row.kind == RowKind::RtpStream,
+                is_rtp_bar: matches!(row.kind, RowKind::RtpBar | RowKind::RtpStream(_)),
+                is_rtp_stream: matches!(row.kind, RowKind::RtpStream(_)),
                 raw_index: row.raw_index,
                 diagnosis_note: row.diagnosis_note.clone(),
                 sngrep_split: false,
@@ -3255,6 +3258,7 @@ mod tests {
             payload_type: 0,
             first_seen,
             packet_count,
+            health: StreamHealth::Good,
         }
     }
 
@@ -3274,6 +3278,37 @@ mod tests {
         rows.iter()
             .map(|m| (m.label.clone(), m.src_col, m.dst_col))
             .collect()
+    }
+
+    /// A stream's arrow has the color its row has in the stream list; sngrep
+    /// mode keeps one color for all of them.
+    #[test]
+    fn a_stream_row_takes_the_color_of_its_health() -> Result<(), TestError> {
+        let mut theme = Theme::default();
+        let mut stream = flow_stream((addr_a(), 20000), (addr_b(), 30000), None, t0(), 1);
+        let msgs = answered_call("color")?;
+        let mut color = |theme: &Theme, health| {
+            stream.health = health;
+            let mut o = opts(theme);
+            o.show_rtp = true;
+            o.rtp_streams = std::slice::from_ref(&stream);
+            let (_, rows) = prepare_messages(&msgs, t0(), None, &o, &HashSet::new());
+            rows.iter().find(|m| m.is_rtp_stream)?.style.fg
+        };
+        for (health, want) in [
+            (StreamHealth::Good, theme.good),
+            (StreamHealth::Warning, theme.warning),
+            (StreamHealth::Bad, theme.bad),
+        ] {
+            assert_eq!(color(&theme, health), Some(want), "{health:?}");
+        }
+        theme.sngrep = true;
+        assert_eq!(
+            color(&theme, StreamHealth::Bad),
+            Some(theme.accent),
+            "the sngrep look has one color for every stream"
+        );
+        Ok(())
     }
 
     /// sngrep's call flow with RTP shown: each stream is its own row at the

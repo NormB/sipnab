@@ -21,6 +21,11 @@ entry that carries them.
   - Effect: "Issues Detected" names each stream with bad loss or jitter. A failed call gets the line `meaning`.
   - Effect: the Markdown form has the same lines, also through the MCP tools `get_dialog_report` and `render_ladder`. The JSON stays as it is.
   - Docs: [Explain one call](docs/first-cli-triage.md#explain-one-call)
+- **The stream list sorts, and the ladder colors each stream by its health.**
+  - Was: the list stood in the order the streams began in. A bad stream looked like a good one in the call flow.
+  - Effect: `<` and `>` sort by packets, jitter, loss, duration or status, the worst first. `Z` reverses the order.
+  - Effect: in the call flow the arrow of a stream is green, yellow or red, as its status in the list.
+  - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
 
 ### Changed
 
@@ -28,6 +33,8 @@ entry that carries them.
   - Was: the TUI counted a loss of exactly 5 % as bad. `--problems` and `--analyze` did not.
   - Effect: `--problems` now lists a call with exactly 5 % loss or 50 ms jitter. Its filter reads `rtp.loss >= 5.0 OR rtp.jitter >= 50.0`.
   - Effect: the finding `degraded_audio` names both limits.
+- **The interval rows of the stream detail show each unit beside its value.**
+  - Was: `+5       s 1.2       ms`. Now: `+5 s        1.2 ms`.
 - **The pages of sipnab.com are sorted by task, with examples that run.**
   - Effect: one page lists ten jobs with their first command, and a field finds an error or an option.
   - Effect: every old address still leads to its text.

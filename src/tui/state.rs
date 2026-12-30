@@ -2151,9 +2151,11 @@ pub(in crate::tui) struct StreamDisplayedKey {
     pub(in crate::tui) filter_text: String,
     /// Search query at derivation.
     pub(in crate::tui) query: String,
+    /// Sort order at derivation, and whether from the highest value down.
+    pub(in crate::tui) sort: (crate::tui::stream_list::StreamSort, bool),
 }
 
-/// Cross-tick cache of the displayed stream list (search + filter):
+/// Cross-tick cache of the displayed stream list (search + filter + sort):
 /// derived in `App::sync_caches`, consumed by the stream-list render and
 /// the navigation clamps — which previously re-filtered the whole store
 /// under a blocking read lock on every keypress.

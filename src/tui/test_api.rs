@@ -500,7 +500,7 @@ impl App {
                 matches!(
                     r.kind,
                     crate::tui::call_flow::prepare::RowKind::RtpBar
-                        | crate::tui::call_flow::prepare::RowKind::RtpStream
+                        | crate::tui::call_flow::prepare::RowKind::RtpStream(_)
                 )
             })
             .map(|r| (r.src_col, r.dst_col, r.label.clone()))

@@ -4,6 +4,7 @@
 //! The three status lines and the context-sensitive
 //! F-key bar.
 
+use crate::tui::stream_list::sort_mark;
 use crate::tui::{
     App, BpfSource, Line, Modifier, Paragraph, Popup, Rect, Span, Style, Theme, View,
 };
@@ -172,6 +173,16 @@ pub(in crate::tui) fn render_status_line1(frame: &mut ratatui::Frame, area: Rect
         band_text(&app.theme, app.theme.bad)
     };
 
+    // The order of the list on screen; every other view stands on the call
+    // list.
+    let (order, descending) = if app.current_view == View::StreamList {
+        let (sort, descending) = app.stream_list.sort();
+        (sort.label(), descending)
+    } else {
+        let list = &app.call_list;
+        (list.sort_column().label(), !list.sort_ascending())
+    };
+
     // Discrete spans, so the styled capture-source segment is placed by
     // rendered width and never by byte offsets into a padded string (a
     // non-ASCII pcap filename would skew those).
@@ -184,15 +195,7 @@ pub(in crate::tui) fn render_status_line1(frame: &mut ratatui::Frame, area: Rect
         // The order of the rows, always named: `<`, `>`, `Z` and `L` change
         // it, and a list sorted by some other column than the number reads
         // as dialogs jumping around.
-        Span::raw(format!(
-            "{L1_GAP}Sort: {} {}",
-            app.call_list.sort_column().label(),
-            if app.call_list.sort_ascending() {
-                "\u{25b2}"
-            } else {
-                "\u{25bc}"
-            }
-        )),
+        Span::raw(format!("{L1_GAP}Sort: {order} {}", sort_mark(descending))),
         // Named only while it hides something, to keep line 1 short.
         Span::raw(if app.call_list.only_open {
             format!("{L1_GAP}Showing: not over")

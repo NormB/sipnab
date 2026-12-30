@@ -660,13 +660,14 @@ fn interval_row<'s>(
     };
 
     Line::from(vec![
-        Span::raw(format!("  +{offset:<8}s ")),
+        // Each value is padded with its unit, to the width of its header.
+        Span::raw(format!("  {:<11}", format!("+{offset} s"))),
         Span::styled(
-            format!("{:<10.1}ms ", qi.jitter_ms),
+            format!("{:<11}", format!("{:.1} ms", qi.jitter_ms)),
             jitter_style(qi.jitter_ms, theme, quality_bands),
         ),
         Span::styled(
-            format!("{:<10.2}% ", qi.loss_pct),
+            format!("{:<11}", format!("{:.2} %", qi.loss_pct)),
             loss_style(qi.loss_pct, theme, quality_bands),
         ),
         Span::raw(format!("{:<10} ", qi.packets)),
@@ -1753,8 +1754,9 @@ mod tests {
 
         let interval_rows: Vec<&String> = rows.iter().filter(|l| l.contains("  +")).collect();
         assert!(
-            !interval_rows.is_empty(),
-            "the interval table must still list the intervals"
+            interval_rows[1].starts_with("  +5 s       2.0 ms     0.00 %     250        n/s"),
+            "each value stands beside its unit, under its header: {}",
+            interval_rows[1]
         );
         for row in &interval_rows {
             assert!(

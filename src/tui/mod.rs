@@ -1650,7 +1650,7 @@ impl App {
         self.stream_displayed.unattributed = 0;
     }
 
-    /// Stream-list rows (search + filter): derived here at most once
+    /// Stream-list rows (search + filter + sort): derived here at most once
     /// per churn floor. The render and every navigation clamp
     /// previously re-filtered the whole stream store — under a
     /// BLOCKING read — on each keypress.
@@ -1669,8 +1669,11 @@ impl App {
         // the next sync rebuilds whatever the churn floor says.
         let scope: Option<Vec<String>> = self.stream_list_effective_scope().map(<[String]>::to_vec);
         let scope = scope.as_deref();
+        let sort = self.stream_list.sort();
         let inputs_fresh = self.stream_displayed.key.as_ref().is_some_and(|k| {
-            k.filter_text == self.active_filter_text && k.query == self.search_query
+            k.filter_text == self.active_filter_text
+                && k.query == self.search_query
+                && k.sort == sort
         });
         let data_fresh = self.stream_displayed.key.as_ref().is_some_and(|k| {
             k.stream_generation == ss.generation() && k.dialog_generation == dialog_generation
@@ -1695,21 +1698,36 @@ impl App {
         } else {
             0
         };
-        self.stream_displayed.keys = stream_list::displayed_streams(
+        let mut rows = stream_list::displayed_streams(
             ss.iter().filter(in_scope),
             Some(store),
             self.active_filter.as_ref(),
             &self.search_query,
             crate::rtp::quality::MosDelay::of_run(self.declared_one_way_delay_ms, &ss),
-        )
-        .iter()
-        .map(|s| s.key.clone())
-        .collect();
+        );
+        stream_list::sort_streams(&mut rows, sort.0, sort.1, &self.quality_bands);
+        let keys: Vec<_> = rows.iter().map(|s| s.key.clone()).collect();
+        let shown = std::mem::replace(&mut self.stream_displayed.keys, keys);
+        // In a list the user sorted, new packets move the rows: the selection
+        // moves with its stream. A changed search, filter or order has its
+        // own rule for the selection.
+        if inputs_fresh
+            && sort != (stream_list::StreamSort::Arrival, false)
+            && let Some(selected) = shown.get(self.stream_list.selected())
+            && let Some(row) = self
+                .stream_displayed
+                .keys
+                .iter()
+                .position(|k| k == selected)
+        {
+            self.stream_list.select(row);
+        }
         self.stream_displayed.key = Some(StreamDisplayedKey {
             stream_generation: ss.generation(),
             dialog_generation,
             filter_text: self.active_filter_text.clone(),
             query: self.search_query.clone(),
+            sort,
         });
         self.stream_displayed.floor.mark();
     }
@@ -1946,7 +1964,7 @@ impl App {
             }
             return Some(self.flow.ladder.media_rev);
         };
-        let streams = Self::rtp_flow_streams_from(&ss, &call_ids);
+        let streams = Self::rtp_flow_streams_from(&ss, &call_ids, &self.quality_bands);
         drop(ss);
         self.flow.ladder.media_churn.mark();
         if !same_scope || streams != self.flow.ladder.rtp_streams {
@@ -2287,7 +2305,7 @@ impl App {
         // write lock. (The ladder render never calls this; it re-styles
         // the streams cached by `sync_caches`.)
         let store = self.stream_store.read();
-        Self::rtp_flow_streams_from(&store, &[call_id.to_string()])
+        Self::rtp_flow_streams_from(&store, &[call_id.to_string()], &self.quality_bands)
     }
 
     /// The RTP streams linked to any of `call_ids`, from an
@@ -2298,6 +2316,7 @@ impl App {
     fn rtp_flow_streams_from(
         store: &StreamStore,
         call_ids: &[String],
+        bands: &crate::rtp::bands::QualityBands,
     ) -> Vec<call_flow::RtpFlowStream> {
         let mut streams: Vec<call_flow::RtpFlowStream> = call_ids
             .iter()
@@ -2308,6 +2327,7 @@ impl App {
                 payload_type: s.payload_type,
                 first_seen: s.first_seen,
                 packet_count: s.packet_count,
+                health: stream_list::classify_stream(s, bands),
             })
             .collect();
         crate::sort::sort_by_dyn(&mut streams, &mut |a, b| {

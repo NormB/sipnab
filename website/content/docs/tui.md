@@ -682,6 +682,9 @@ every media stream with:
 Streams flagged `orphan` have no matching SIP dialog. That is often a sign that
 NAT or a SIP-aware router rewrote the media address.
 
+From 0.6.5 on, `<` and `>` sort the list by packets, jitter, loss, duration or
+status, the worst first, and `Z` reverses the order.
+
 From a Call Flow, `r` opens the same view narrowed to that call's streams.
 
 - `a` switches between that call's streams and every stream.
@@ -732,6 +735,8 @@ ladder.
   messages.
 - The row is an arrow from the sender's column to the receiver's column.
   - A double line (`═`) marks it as media rather than a SIP message.
+  - From 0.6.5 on its color is the one of the Status column in the stream
+    list: green for good, yellow for a warning, red for bad.
 - The label reads like `RTP (PCMA) 250 6000→33912`:
   - the codec, or `PT` and the RTP payload type number when sipnab cannot name
     the codec;

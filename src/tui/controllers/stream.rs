@@ -47,6 +47,12 @@ pub enum StreamListAction {
     /// `D` — open the quality dashboard, remembering the stream list as
     /// the return view.
     OpenDashboard,
+    /// `<` — sort by the previous column.
+    SortPrevColumn,
+    /// `>` — sort by the next column.
+    SortNextColumn,
+    /// `Z` — reverse the sort direction.
+    ReverseSort,
 }
 
 /// Pure key→action mapping for the stream list (keymap-aware); arm order
@@ -79,6 +85,9 @@ pub fn stream_list_action(km: &Keymap, key: KeyEvent) -> Option<StreamListAction
         KeyCode::Char('N') => NameEndpoints,
         KeyCode::Char('D') => OpenDashboard,
         KeyCode::Char('a') => ToggleScope,
+        KeyCode::Char('<') => SortPrevColumn,
+        KeyCode::Char('>') => SortNextColumn,
+        KeyCode::Char('Z') => ReverseSort,
         KeyCode::Esc => BackToCallList,
         _ => return None,
     })
@@ -160,6 +169,9 @@ fn execute_stream_list_action(app: &mut App, action: StreamListAction) {
             app.dashboard_return_view = Some(View::StreamList);
             app.current_view = View::QualityDashboard;
         }
+        StreamListAction::SortPrevColumn => app.stream_list.step_sort(false),
+        StreamListAction::SortNextColumn => app.stream_list.step_sort(true),
+        StreamListAction::ReverseSort => app.stream_list.reverse_sort(),
     }
 }
 
@@ -396,6 +408,50 @@ mod tests {
         let mut ssrcs: Vec<u32> = app.stream_displayed.keys.iter().map(|k| k.ssrc).collect();
         ssrcs.sort_unstable();
         ssrcs
+    }
+
+    /// `<` goes from the arrival order straight to the worst status, the
+    /// selection on the first row; `Z` turns the order round. While the list
+    /// stays sorted, new packets move the rows and the selection stays on its
+    /// stream.
+    #[test]
+    fn the_stream_list_sorts_and_the_selection_stays_on_its_stream() -> Result<(), TestError> {
+        let mut app = App::new_test();
+        app.current_view = View::StreamList;
+        let put = |app: &App, ssrc, lost| {
+            let mut stream = test_stream(ssrc, Some("call@test"));
+            stream.packet_count = 100;
+            stream.lost_packets = lost;
+            app.stream_store.write().insert_for_test(stream);
+        };
+        put(&app, 1, 0);
+        put(&app, 2, 50);
+        put(&app, 3, 3);
+        let order = |app: &mut App| {
+            app.sync_caches();
+            let keys = &app.stream_displayed.keys;
+            keys.iter().map(|k| k.ssrc).collect::<Vec<_>>()
+        };
+        assert_eq!(order(&mut app), [1, 2, 3], "as they began");
+        app.stream_list.select(2);
+
+        handle_stream_list_key(&mut app, key(KeyCode::Char('<')));
+        assert_eq!(order(&mut app), [2, 3, 1], "the worst first");
+        assert_eq!(app.stream_list.selected(), 0, "on the worst");
+        handle_stream_list_key(&mut app, key(KeyCode::Char('Z')));
+        assert_eq!(order(&mut app), [1, 3, 2], "reversed");
+        handle_stream_list_key(&mut app, key(KeyCode::Char('Z')));
+        assert_eq!(order(&mut app), [2, 3, 1], "the worst first");
+
+        put(&app, 4, 90);
+        app.stream_displayed.floor.clear();
+        assert_eq!(order(&mut app), [4, 2, 3, 1], "a worse one came");
+        let selected = get_selected_stream_key(&app).map(|k| k.ssrc);
+        assert_eq!(selected, Some(2), "the selection moved with its stream");
+
+        handle_stream_list_key(&mut app, key(KeyCode::Char('>')));
+        assert_eq!(order(&mut app), [1, 2, 3, 4], "back to the arrival order");
+        Ok(())
     }
 
     /// #482: `r` from a call's flow lists that call's streams, `a` switches
