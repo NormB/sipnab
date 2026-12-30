@@ -77,7 +77,7 @@ fn kinds_of(
 
 /// The words TFPS answers a refused ban or unban with: `local`, `declared`
 /// and `kernel` for `ban`, `not-blocked` for `unban`. Read from
-/// `crates/tfps/src/bin/tfps_ctl.rs` at sippulse/tfps `984577dc`.
+/// `crates/tfps/src/bin/tfps_ctl.rs` at sippulse/tfps v0.5.0.
 const REFUSALS: &[&str] = &["local", "declared", "kernel", "not-blocked"];
 
 /// Values in `obj` whose JSON type the fixtures never give that key.

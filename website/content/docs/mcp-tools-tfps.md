@@ -27,10 +27,9 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` needs more: TFPS's `dropped` subcommand, which sippulse/tfps
-> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
-> release has yet. Against a `tfps_ctl` without it, the tool answers with
-> TFPS's own `unknown command: dropped` and says where the subcommand is.
+> `tfps_dropped` needs TFPS v0.4.0 or later, the first release with the
+> `dropped` subcommand. Against an older `tfps_ctl`, the tool answers with
+> TFPS's own `unknown command: dropped` and names the release to install.
 
 | Tool | Parameters | Returns |
 |---|---|---|
@@ -86,7 +85,7 @@ With TFPS installed (`--tfps-ctl /usr/local/bin/tfps_ctl`, or `tfps_ctl` on
     "peers": 4,
     "last_checkpoint": 1758200500,
     "db": "/var/lib/tfps/tfps.db",
-    "version": "0.3.1"
+    "version": "0.5.0"
   }
 }
 ```
@@ -110,8 +109,8 @@ Every source TFPS holds condemned right now: the address, the rule that
 condemned it, what that rule saw, when the ban began and lapses, and whether
 the firewall holds it or TFPS is observing only.
 
-**No parameters.** `--mcp-max-rows` bounds the page. `total` is how many rows
-TFPS returned, and `truncated` says whether the cap withheld any.
+**No parameters.** `--mcp-max-rows` bounds the page. `total` is how many
+sources TFPS holds, and `truncated` says whether the cap withheld any.
 
 ```jsonc
 // tfps_banned {}
@@ -145,8 +144,10 @@ TFPS returned, and `truncated` says whether the cap withheld any.
 `detail` is the sender's own text — here the `User-Agent` a scanner chose —
 and arrives fenced the way `security_findings` fences its `detail`. Addresses,
 rules and timestamps are verbatim. `reason` is the rule that condemned the
-source. `reason`, `detail` and `first_seen` are `null` for a block no audit
-row explains, such as one an operator made by hand. `first_seen` and
+source, in TFPS's own words: `auth-failed` and `auth-unproven`, for example,
+[count rejected passwords](@/docs/tfps.md#operate-it). It is `manual` for a ban an
+operator made. For a block that TFPS has no record of, it is `null`, as are
+`detail` and `first_seen`. `first_seen` and
 `expires` are Unix seconds, and `expires` is `null` for a ban that does not
 lapse.
 
@@ -160,7 +161,10 @@ sampled drop. `reason` and `detail` say why TFPS blocked the source, as
 `tfps_banned` does, and a manual ban adds `source`, who placed it. TFPS
 writes these rows at its checkpoint, every five minutes.
 
-**No parameters.** Bounded by `--mcp-max-rows` like `tfps_banned`.
+**No parameters.** The sources with the most drops come first, at most
+`--mcp-max-rows` of them. `truncated` says whether TFPS holds more. If it
+does, `total` is absent: TFPS does not say how many. For the whole list, run
+`tfps_ctl dropped --json --limit N` on the TFPS host.
 
 ```jsonc
 // tfps_dropped {}
@@ -203,11 +207,9 @@ sipnab's scanner detector reported.
 |---|---|---|---|
 | `limit?` | integer? | a positive count of rows, newest first. `0` means the default | one page of `--mcp-max-rows` |
 
-A `limit` that fits in a page passes through to TFPS as `--limit N`. `0`,
-absent or more than a page asks TFPS for the page and one row more, which is
-how `truncated` knows TFPS held more. So `total` here is how many TFPS
-returned, at most a page and one row, not the size of the log. For the whole
-log, run `tfps_ctl log --json --limit N` on the TFPS host.
+`truncated` says whether TFPS holds more rows than these. If it does, `total`
+is absent: TFPS does not say how many. For the whole log, run
+`tfps_ctl log --json --limit N` on the TFPS host.
 
 ```jsonc
 // tfps_labels { "limit": 250 }
@@ -264,7 +266,7 @@ file changes:
 | `ip` | string | an IPv4 address that is not `0.0.0.0`, broadcast, loopback or multicast. The TFPS block map is IPv4, and `tfps_ctl` fails outright on an IPv6 address, so sipnab refuses one itself | required. Anything else is `invalid_params` (-32602) before sipnab asks TFPS |
 | `ttl_secs?` | integer? | seconds the ban lasts: 1 to `[action_limits] max_ban_secs` (604800, 7 days, by default) | `[action_limits] default_ban_secs` (3600, an hour, by default) |
 
-The TFPS `ban` command records no free-text reason, so this tool takes none. The
+sipnab gives TFPS no reason for a ban, so TFPS lists it as `manual`. The
 address and the duration reach `tfps_ctl` as arguments and never through a
 shell.
 

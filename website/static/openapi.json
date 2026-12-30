@@ -7926,7 +7926,7 @@
         "type": "object"
       },
       "TfpsDropped": {
-        "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`\nin `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS\nwrites these rows at its checkpoint, every five minutes.",
+        "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape TFPS has given since v0.4.0, its first release with `dropped`.\nTFPS writes these rows at its checkpoint, every five minutes.",
         "properties": {
           "detail": {
             "description": "What that reason saw; for `user-agent` the sender's own text. `null`\nwith `reason`.",
@@ -8069,7 +8069,7 @@
         "type": "object"
       },
       "TfpsListAnswer_TfpsBanned": {
-        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many the peer returned),\n`returned` (how many are here) and `truncated`, the same page shape every\nlist-style tool on the MCP surface answers with.",
+        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many TFPS holds, when that\nis known), `returned` (how many are here) and `truncated`, the same page\nshape every list-style tool on the MCP surface answers with.",
         "properties": {
           "installed": {
             "description": "Whether a `tfps_ctl` was found to ask.",
@@ -8155,7 +8155,7 @@
             ]
           },
           "total": {
-            "description": "Rows the peer returned before the cap. For `tfps_labels` that is at\nmost a page and one row, not the size of the log.",
+            "description": "How many rows TFPS holds. Absent when `tfps_labels` or\n`tfps_dropped` is truncated: TFPS then holds more than `returned`, and\nits answer does not say how many.",
             "minimum": 0,
             "type": [
               "integer",
@@ -8163,7 +8163,7 @@
             ]
           },
           "truncated": {
-            "description": "Whether the cap withheld any.",
+            "description": "Whether TFPS holds rows that are not here.",
             "type": [
               "boolean",
               "null"
@@ -8176,7 +8176,7 @@
         "type": "object"
       },
       "TfpsListAnswer_TfpsDropped": {
-        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many the peer returned),\n`returned` (how many are here) and `truncated`, the same page shape every\nlist-style tool on the MCP surface answers with.",
+        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many TFPS holds, when that\nis known), `returned` (how many are here) and `truncated`, the same page\nshape every list-style tool on the MCP surface answers with.",
         "properties": {
           "installed": {
             "description": "Whether a `tfps_ctl` was found to ask.",
@@ -8200,7 +8200,7 @@
           "rows": {
             "description": "The rows, at most the door's row cap of them.",
             "items": {
-              "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`\nin `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS\nwrites these rows at its checkpoint, every five minutes.",
+              "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape TFPS has given since v0.4.0, its first release with `dropped`.\nTFPS writes these rows at its checkpoint, every five minutes.",
               "properties": {
                 "detail": {
                   "description": "What that reason saw; for `user-agent` the sender's own text. `null`\nwith `reason`.",
@@ -8298,7 +8298,7 @@
             ]
           },
           "total": {
-            "description": "Rows the peer returned before the cap. For `tfps_labels` that is at\nmost a page and one row, not the size of the log.",
+            "description": "How many rows TFPS holds. Absent when `tfps_labels` or\n`tfps_dropped` is truncated: TFPS then holds more than `returned`, and\nits answer does not say how many.",
             "minimum": 0,
             "type": [
               "integer",
@@ -8306,7 +8306,7 @@
             ]
           },
           "truncated": {
-            "description": "Whether the cap withheld any.",
+            "description": "Whether TFPS holds rows that are not here.",
             "type": [
               "boolean",
               "null"
@@ -8319,7 +8319,7 @@
         "type": "object"
       },
       "TfpsListAnswer_TfpsLabel": {
-        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many the peer returned),\n`returned` (how many are here) and `truncated`, the same page shape every\nlist-style tool on the MCP surface answers with.",
+        "description": "A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded\nby the door's row cap.\n\nThe rows sit under `rows`, beside `total` (how many TFPS holds, when that\nis known), `returned` (how many are here) and `truncated`, the same page\nshape every list-style tool on the MCP surface answers with.",
         "properties": {
           "installed": {
             "description": "Whether a `tfps_ctl` was found to ask.",
@@ -8412,7 +8412,7 @@
             ]
           },
           "total": {
-            "description": "Rows the peer returned before the cap. For `tfps_labels` that is at\nmost a page and one row, not the size of the log.",
+            "description": "How many rows TFPS holds. Absent when `tfps_labels` or\n`tfps_dropped` is truncated: TFPS then holds more than `returned`, and\nits answer does not say how many.",
             "minimum": 0,
             "type": [
               "integer",
@@ -8420,7 +8420,7 @@
             ]
           },
           "truncated": {
-            "description": "Whether the cap withheld any.",
+            "description": "Whether TFPS holds rows that are not here.",
             "type": [
               "boolean",
               "null"
@@ -13766,7 +13766,7 @@
     },
     "/v1/tfps/dropped": {
       "get": {
-        "description": "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). Needs a `tfps_ctl` with `dropped`, which only TFPS `master` has; an older one answers `502`. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
+        "description": "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). The most dropped come first. Needs TFPS v0.4.0 or later; an older one answers `502`. Bounded by `--api-max-rows`; `truncated` says whether TFPS holds more, and `total` is there only when it does not.\n\nA machine without TFPS answers `200` with `installed: false`.",
         "operationId": "get_tfps_dropped",
         "responses": {
           "200": {
@@ -13853,7 +13853,7 @@
     },
     "/v1/tfps/labels": {
       "get": {
-        "description": "One row per decision TFPS reached about a source: `blocked`, `would-block` (observing only) or `exempt`, with the rule, what it saw, when, and whether an operator later lifted the block. The same export the label corpus harness scores sipnab's scanner detector against. `limit` passes through to TFPS (`0` is everything); `--api-max-rows` bounds the page.\n\nA machine without TFPS answers `200` with `installed: false`.",
+        "description": "One row per decision TFPS reached about a source: `blocked`, `would-block` (observing only) or `exempt`, with the rule, what it saw, when, and whether an operator later lifted the block. The same export the label corpus harness scores sipnab's scanner detector against. `limit` caps the rows (`0` is one page of `--api-max-rows`, which also bounds a larger limit); `truncated` says whether TFPS holds more, and `total` is there only when it does not.\n\nA machine without TFPS answers `200` with `installed: false`.",
         "operationId": "get_tfps_labels",
         "parameters": [
           {

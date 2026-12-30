@@ -623,7 +623,7 @@ The view only reads; it bans and unbans nothing. Without `tfps_ctl` on the
 | Key | Action |
 |-----|--------|
 | b | Show the banned sources (the view opens on these) |
-| d | Show the drop counters |
+| d | Show the drop counters: the 1,000 sources with the most drops |
 | Up / k, Down / j | Scroll |
 | PgUp / PgDn | Page scroll |
 | Home / End | Jump to top/bottom |

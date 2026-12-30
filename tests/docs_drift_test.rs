@@ -2571,6 +2571,11 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &["docs/tfps.md", "website/content/docs/tfps.md"],
     ),
     // tfps and tfps_ctl's (TFPS, the XDP blocker the TFPS guides install).
+    (
+        "no-enforce-one-way",
+        &["docs/tfps.md", "website/content/docs/tfps.md"],
+    ),
+    // tfps and tfps_ctl's (TFPS, the XDP blocker the TFPS guides install).
     ("ttl", &["docs/tfps.md", "website/content/docs/tfps.md"]),
     // tfps and tfps_ctl's (TFPS, the XDP blocker the TFPS guides install).
     ("why", &["docs/tfps.md", "website/content/docs/tfps.md"]),

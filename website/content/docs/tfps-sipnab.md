@@ -35,15 +35,14 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS built from master: `dropped` is there since 2026-12-06 (commit `18609bcd`), and no TFPS release has it yet. sipnab reads its rows; an older `tfps_ctl` answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `tfps_ctl dropped` | the database, and TFPS v0.4.0 or later. With an older one the route answers `502` |
 
 The [REST API reference](@/docs/api.md) gives every request and response.
 
 ## Before you start
 
 - **TFPS installed and enforcing,** as [Add TFPS to your voice stack](@/docs/tfps.md)
-  leaves it, from a build at `984577dc` or later. Earlier builds do not answer
-  `--json` in the form sipnab reads.
+  leaves it. sipnab needs TFPS v0.3.0 or later, the first release with `--json`.
 - **root on the machine that runs sipnab.** The steps use `sudo`.
 - **On the other system, TFPS:**
   - sipnab on the same machine changes nothing in TFPS until you turn on
@@ -77,21 +76,14 @@ blocks ran over plain HTTP, without the certificate options and `https://`.
 
 sipnab reads `tfps_ctl`'s answers as JSON. It asks with `--json`.
 
-- TFPS gained that option on its master branch, merged 2026-09-18 as
-  [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
 - TFPS v0.3.0 is the first release that has it. v0.2.1 and earlier answer
   `unknown option: --json`.
-- sipnab needs a TFPS built at or after the JSON contract, which landed on
-  2026-09-16 (`e7ee57a`). A `tfps_ctl` that predates the JSON contract can
-  answer `--json` and still not in that form: a build installed on 2026-09-03
-  answered `status`, but its `ban` gave `expires` as a date string, which
-  sipnab cannot read. Build `984577dc` or later.
-- [Add TFPS to your voice stack](@/docs/tfps.md) builds a later commit,
-  `68628398`.
-- If your TFPS is v0.2.1 or earlier, run its
-  [Install TFPS](@/docs/tfps.md#install-tfps) step.
-  - The installer builds from the checkout and upgrades the release in place.
-  - It keeps `/etc/tfps/config.json` and what TFPS has learned.
+- A build from before the releases, made in September 2026, can answer `--json`
+  in another form. sipnab cannot read the `expires` its `ban` gives, a date
+  string.
+- If your TFPS is one of these, run the
+  [Install TFPS](@/docs/tfps.md#install-tfps) step. It upgrades TFPS in place, and
+  keeps `/etc/tfps/config.json` and what TFPS has learned.
 
 Then check:
 
@@ -101,9 +93,8 @@ sudo tfps_ctl status --json
 
 It prints one line of JSON. Its first member is `"enforcement":"active"`, and
 the members after it are `mode`, `interface`, `map`, `blocked_now`, `pairs`,
-`peers`, `last_checkpoint`, `db` and `version`. A build at `984577dc`
-calls itself `0.2.1` in that line, and a build at `68628398` calls itself
-`0.3.1`: each names the last release before its commit.
+`peers`, `last_checkpoint`, `db` and `version`. A TFPS built from source names
+the last release before its commit as its `version`.
 
 ## Install sipnab
 
@@ -217,10 +208,10 @@ Know what you are granting.
   Internet.
 - If you only want to *read* what TFPS decided, skip the capabilities.
   - `labels` works without them, with TFPS older than v0.3.0.
-  - From v0.3.0, including the build at `68628398`, TFPS's unit keeps
+  - From v0.3.0, TFPS's unit keeps
     `/var/lib/tfps` readable by root only (`StateDirectoryMode=0700`). So
-    `labels` cannot open TFPS's database as sipnab's user. That conclusion
-    comes from TFPS's unit file; no run on such a build checked it.
+    `labels` and `dropped` cannot open TFPS's database as sipnab's user, and
+    answer `502`.
   - `status` still answers. It reports enforcement as `inactive`, because it
     cannot see the map.
 - The [different-machine setup](#sipnab-on-a-different-machine) below grants
@@ -458,9 +449,9 @@ The `curl` commands from the same-machine section work unchanged.
 
 ## When something does not work
 
-- **`unknown option: --json`.** The TFPS in use is v0.2.1 or earlier. Build
-  master, as in the "Check that TFPS answers in JSON" step, or install TFPS
-  v0.3.0 or later.
+- **`unknown option: --json`.** The TFPS in use is v0.2.1 or earlier. Install
+  v0.3.0 or later, as in the
+  [Install TFPS](@/docs/tfps.md#install-tfps) step.
 - **``no loaded eBPF map called `blocked` — is tfps running, and are you root?``**
   Either TFPS is not running, or sipnab lacks `CAP_BPF` and `CAP_SYS_ADMIN`.
 - **`reading /etc/tfps/config.json: Permission denied`.** Give the file to the
@@ -487,9 +478,9 @@ The `curl` commands from the same-machine section work unchanged.
   a minute. Wait the seconds it names.
 - **sipnab refuses an MCP `tfps_ban` call with `reason` `scope_refused`.** The
   HTTP token has the `full` scope. Mint one with `--token-scope actions`.
-- **`/v1/tfps/dropped` answers `502`.** Expected with a released TFPS: no
-  release has `dropped`. TFPS master has it since 2026-12-06 (commit
-  `18609bcd`); build `tfps_ctl` from master and sipnab reads its rows.
+- **`/v1/tfps/dropped` answers `502` with `unknown command: dropped`.** The
+  TFPS in use is v0.3.1 or earlier. Install v0.4.0 or later, as in the
+  [Install TFPS](@/docs/tfps.md#install-tfps) step.
 - **A ban answers `502` with `answered something this sipnab cannot read`.**
   - sipnab reads the JSON of
     [`e7ee57a`](https://github.com/sippulse/tfps/commit/e7ee57a) and later,
@@ -501,8 +492,8 @@ The `curl` commands from the same-machine section work unchanged.
     settled.
   - Unban the address with the same token, or with a token with scope
     `admin`. TFPS's answer settles it.
-  - Then build TFPS from master, as in the "Check that TFPS answers in JSON"
-    step.
+  - Then install a TFPS release, as in the
+    [Install TFPS](@/docs/tfps.md#install-tfps) step.
 - **`installed: false`, and the reason says `tfps_ctl` was not found on
   `PATH`.**
   - The service runs without `--tfps-ctl`, and its `PATH` has no `tfps_ctl`.

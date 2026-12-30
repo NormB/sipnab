@@ -320,7 +320,7 @@ fn upstreams_own_goldens_read_through_sipnabs_readers() -> Result<(), TestError>
         (None, None, None, true)
     );
 
-    let log = answered(FakeCtl::echoing(UPSTREAM_LOG)?.explicit().labels(50)?)?;
+    let log = answered(FakeCtl::echoing(UPSTREAM_LOG)?.explicit().labels(50)?)?.rows;
     assert_eq!(
         (
             log[0].reason.as_str(),
@@ -347,7 +347,7 @@ fn upstreams_own_goldens_read_through_sipnabs_readers() -> Result<(), TestError>
         ("ban", true, None, Some(1_756_921_210), "operator")
     );
 
-    let dropped = answered(FakeCtl::echoing(UPSTREAM_DROPPED)?.explicit().dropped()?)?;
+    let dropped = answered(FakeCtl::echoing(UPSTREAM_DROPPED)?.explicit().dropped(50)?)?.rows;
     assert_eq!(
         (
             dropped[0].ip.as_str(),
@@ -491,8 +491,37 @@ fn the_banned_fixture_parses_and_carries_every_agreed_field() -> Result<(), Test
     Ok(())
 }
 
+/// Rows `tfps_ctl` v0.5.0 (the released x86_64 program) printed on 2026-12-30
+/// for a source that failed its passwords without echoing a nonce sent to it.
+/// TFPS v0.4.0 introduced the reason `auth-unproven` for that case. A reason
+/// is TFPS's own word, and sipnab hands on one it has never seen.
+const BANNED_UNPROVEN_050: &str = r#"{"ip":"10.99.0.3","reason":"auth-unproven","detail":"rejected","first_seen":1798637789,"expires":1798641388,"enforced":true}"#;
+const DROPPED_UNPROVEN_050: &str = r#"{"ip":"10.99.0.3","drops":6,"events":6,"first_seen":1798637789,"last_seen":1798637795,"last_port":5060,"last_len":464,"last_proto":"udp","last_line":"REGISTER sip:10.99.0.1 SIP/2.0","reason":"auth-unproven","detail":"rejected"}"#;
+const LABEL_UNPROVEN_050: &str = r#"{"ip":"10.99.0.3","reason":"auth-unproven","detail":"rejected","first_seen":1798637789,"expires":null,"unbanned_at":null,"enforced":true,"disposition":"block"}"#;
+
+#[test]
+fn a_reason_new_in_tfps_0_4_reaches_the_reader_unchanged() -> Result<(), TestError> {
+    let banned: TfpsBanned = serde_json::from_str(BANNED_UNPROVEN_050)?;
+    let dropped: TfpsDropped = serde_json::from_str(DROPPED_UNPROVEN_050)?;
+    let label: TfpsLabel = serde_json::from_str(LABEL_UNPROVEN_050)?;
+    assert_eq!(
+        (
+            banned.reason.as_deref(),
+            dropped.reason.as_deref(),
+            label.reason.as_str()
+        ),
+        (
+            Some("auth-unproven"),
+            Some("auth-unproven"),
+            "auth-unproven"
+        ),
+        "TFPS's word for the reason, in every list that carries one"
+    );
+    Ok(())
+}
+
 /// A `banned --json` row for a hand-placed ban, as sippulse/tfps `68628398`
-/// (the build docs/tfps.md installs) writes it: `BannedDoc` gained an optional
+/// and every release since v0.3.0 write it: `BannedDoc` has an optional
 /// `source` between `detail` and `first_seen`, and `manual_attribution` gives
 /// a ban with no `--reason` the reason `manual` and the detail `no reason
 /// given` (crates/tfps/src/bin/tfps_ctl.rs at that commit, the test
@@ -780,38 +809,43 @@ fn the_flag_wins_over_the_config_file() -> Result<(), TestError> {
 // ── The argument shapes sipnab sends, in tfps_ctl's grammar ─────────
 
 /// Every argv, exactly. `tfps_ctl` parses `--flag value` as two elements and
-/// nothing else, and its export prints everything unless `--limit` is given.
-/// A caller can never receive more than one page, so sipnab never asks TFPS
-/// for more: the caller's `limit` when a page holds it, and otherwise the
-/// page plus one row, which is how `truncated` knows rows were withheld.
-/// Asking for the whole log to show a page cost `tfps_ctl` 179 MB and 12.7 s
-/// on a million-row log (debug build, 2026-09-18). And there is no "every
-/// row" value to send instead: TFPS reads `--limit 0` as zero rows.
+/// nothing else, and answers `log` and `dropped` with 50 rows unless
+/// `--limit` is given. A caller never receives more than one page.
 #[test]
-fn the_labels_request_never_asks_for_more_than_a_page() -> Result<(), TestError> {
-    use sipnab::security::tfps::labels_request;
-    assert_eq!(
-        labels_request(None, 1000),
-        1001,
-        "absent: a page and one row"
-    );
-    assert_eq!(
-        labels_request(Some(0), 1000),
-        1001,
-        "0 is the default, as elsewhere"
-    );
-    assert_eq!(
-        labels_request(Some(250), 1000),
-        250,
-        "a limit a page holds is sent as is"
-    );
-    assert_eq!(labels_request(Some(1000), 1000), 1000, "exactly a page");
-    assert_eq!(
-        labels_request(Some(5000), 1000),
-        1001,
-        "more than a page is a page"
-    );
-    assert_eq!(labels_request(None, 2), 3);
+fn a_callers_limit_never_gets_more_than_a_page() {
+    use sipnab::security::tfps::page_rows;
+    for (limit, rows, why) in [
+        (None, 1000, "absent: a page"),
+        (Some(0), 1000, "0 is the default, as elsewhere"),
+        (Some(250), 250, "a limit a page holds is kept"),
+        (Some(1000), 1000, "exactly a page"),
+        (Some(5000), 1000, "more than a page is a page"),
+        (Some(u64::MAX), 1000, "more than a machine word is a page"),
+    ] {
+        assert_eq!(page_rows(limit, 1000), rows, "{limit:?}: {why}");
+    }
+}
+
+/// The peer stops at the limit it is given and does not say so. One row more
+/// than the page tells the two cases apart, on either side of the edge.
+#[test]
+fn a_page_knows_whether_tfps_holds_more() -> Result<(), TestError> {
+    let rows: Vec<&str> = LABELS.lines().collect();
+    assert_eq!(rows.len(), 3, "the fixture this test counts on");
+    for (page, kept, more) in [(2, 2, true), (3, 3, false), (4, 3, false)] {
+        // `$4` is the value of `--limit`: the argv is pinned below.
+        let fake = FakeCtl::with_body(&format!(
+            "head -n \"$4\" <<'SIPNAB_FIXTURE'\n{LABELS}SIPNAB_FIXTURE"
+        ))?;
+        let Reply::Answered { value, .. } = fake.explicit().labels(page)? else {
+            return Err("an explicit fake is installed".into());
+        };
+        assert_eq!(
+            (value.rows.len(), value.more),
+            (kept, more),
+            "a page of {page} from a log of 3"
+        );
+    }
     Ok(())
 }
 
@@ -825,7 +859,11 @@ fn every_command_has_the_agreed_argv() -> Result<(), TestError> {
     };
     assert_eq!(argv(&TfpsCommand::Status, None), ["status", "--json"]);
     assert_eq!(argv(&TfpsCommand::Banned, None), ["banned", "--json"]);
-    assert_eq!(argv(&TfpsCommand::Dropped, None), ["dropped", "--json"]);
+    assert_eq!(
+        argv(&TfpsCommand::Dropped { limit: 1001 }, None),
+        ["dropped", "--json", "--limit", "1001"],
+        "without --limit TFPS answers 50 rows"
+    );
     assert_eq!(
         argv(&TfpsCommand::Labels { limit: 250 }, None),
         ["log", "--json", "--limit", "250"]
@@ -1074,17 +1112,16 @@ fn a_released_peer_without_json_is_told_where_json_is() -> Result<(), TestError>
     Ok(())
 }
 
-/// `dropped` is in no TFPS release: v0.3.1, the newest tag, answers
-/// `error: unknown command: dropped` and exit 1. sippulse/tfps `master` has it
-/// since commit `18609bcd` (2026-12-06). An operator asking sipnab for kernel
-/// drops from a released TFPS is told where the subcommand is, not only that
-/// this one failed.
+/// TFPS v0.4.0 is the first release with `dropped`: v0.3.1 answers
+/// `error: unknown command: dropped` and exit 1 (both run 2026-12-30). An
+/// operator asking sipnab for kernel drops from an older TFPS is told which
+/// release to install, not only that this one failed.
 #[test]
 fn a_peer_without_dropped_is_told_where_it_is() -> Result<(), TestError> {
     let fake = FakeCtl::with_body("echo 'error: unknown command: dropped' >&2\nexit 1")?;
     let msg = fake
         .explicit()
-        .dropped()
+        .dropped(50)
         .err()
         .ok_or("a tfps_ctl without dropped cannot answer")?
         .to_string();
@@ -1123,8 +1160,8 @@ fn an_ordinary_peer_failure_carries_no_capability_hint() -> Result<(), TestError
 
 /// The `dropped` hint names one missing subcommand, so it is given for that
 /// one alone. A `tfps_ctl` that does not know some other subcommand has a
-/// different gap, and telling its operator that no TFPS reports kernel drops
-/// would send them after the wrong thing.
+/// different gap, and the `dropped` hint would send its operator after the
+/// wrong thing.
 #[test]
 fn another_missing_subcommand_is_not_reported_as_the_dropped_gap() -> Result<(), TestError> {
     let fake = FakeCtl::with_body("echo 'error: unknown command: log' >&2\nexit 1")?;
@@ -1320,11 +1357,17 @@ fn the_typed_readers_reach_every_shape() -> Result<(), TestError> {
     let banned = FakeCtl::echoing(BANNED)?.explicit().banned()?;
     assert!(matches!(banned, Reply::Answered { value, .. } if value.len() == 3));
 
-    let dropped = FakeCtl::echoing(DROPPED)?.explicit().dropped()?;
-    assert!(matches!(dropped, Reply::Answered { value, .. } if value[0].drops == 4200));
+    let dropped = FakeCtl::echoing(DROPPED)?.explicit().dropped(50)?;
+    assert!(
+        matches!(&dropped, Reply::Answered { value, .. } if value.rows[0].drops == 4200),
+        "the kernel's count is read: {dropped:?}"
+    );
 
     let labels = FakeCtl::echoing(LABELS)?.explicit().labels(50)?;
-    assert!(matches!(labels, Reply::Answered { value, .. } if value.len() == 3));
+    assert!(
+        matches!(&labels, Reply::Answered { value, .. } if value.rows.len() == 3),
+        "every row is read: {labels:?}"
+    );
 
     let ban =
         FakeCtl::echoing(first_line(BAN)?)?

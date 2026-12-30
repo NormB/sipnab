@@ -82,6 +82,30 @@ impl Fake {
         Ok(Self { dir })
     }
 
+    /// A peer that holds `held` sources and limits its lists as TFPS does:
+    /// `dropped` and `log` stop at `--limit`, or at 50 rows without one, and
+    /// do not say so; `banned` prints every row.
+    fn holding(held: usize) -> Result<Self, TestError> {
+        let dir = tempfile::tempdir()?;
+        let here = dir.path().display();
+        for (name, fixture) in [("banned", BANNED), ("dropped", DROPPED), ("log", LABELS)] {
+            let row = fixture.lines().next().ok_or("a fixture row")?;
+            std::fs::write(dir.path().join(name), format!("{row}\n").repeat(held))?;
+        }
+        let script = format!(
+            "#!/bin/sh\n\
+             list=$1 limit=50\n\
+             while [ $# -gt 0 ]; do\n\
+             [ \"$1\" = --limit ] && limit=$2\n\
+             shift\n\
+             done\n\
+             [ \"$list\" = banned ] && exec cat \"{here}/banned\"\n\
+             exec head -n \"$limit\" \"{here}/$list\"\n"
+        );
+        executable::write_executable(&dir.path().join("tfps_ctl"), &script)?;
+        Ok(Self { dir })
+    }
+
     fn path(&self) -> PathBuf {
         self.dir.path().join("tfps_ctl")
     }
@@ -94,6 +118,22 @@ impl Fake {
     fn argv_log(&self) -> String {
         std::fs::read_to_string(self.dir.path().join("argv")).unwrap_or_default()
     }
+}
+
+/// The page both doors are held to: over TFPS's own 50, so a list that TFPS
+/// cut short cannot pass for a whole one.
+const PAGE: usize = 60;
+
+/// `returned`, `total` and `truncated` of a list, for `held` rows and a page
+/// of `page`. `total` is `null` when it is absent: TFPS limits the list and
+/// did not say how many it holds.
+fn page_of(held: usize, page: usize) -> serde_json::Value {
+    let total = (held <= page).then_some(held);
+    serde_json::json!([held.min(page), total, held > page])
+}
+
+fn seen(answer: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!([answer["returned"], answer["total"], answer["truncated"]])
 }
 
 // ── MCP, over stdio ──────────────────────────────────────────────────
@@ -152,8 +192,48 @@ fn every_tfps_tool_answers_over_the_mcp_wire_with_the_flag_wired_through() -> Re
     assert_eq!(unban["applied"], true, "{unban}");
 
     let log = fake.argv_log();
-    assert!(log.contains("--limit\n3\n"), "limit passed through: {log}");
+    assert!(
+        log.contains("log\n--json\n--limit\n4\n"),
+        "the limit and one row more reached TFPS: {log}"
+    );
     assert!(log.contains("--ttl\n3600\n"), "ttl passed through: {log}");
+    Ok(())
+}
+
+/// One row below the page, exactly the page, and one above it: a list says it
+/// is whole only when it is.
+#[test]
+fn an_mcp_list_never_calls_a_cut_answer_complete() -> Result<(), TestError> {
+    for held in [PAGE - 1, PAGE, PAGE + 1] {
+        let fake = Fake::holding(held)?;
+        let rows = PAGE.to_string();
+        let mut session = McpSession::start(
+            PCAP,
+            &["--tfps-ctl", &fake.path_str(), "--mcp-max-rows", &rows],
+        )?;
+        for (tool, args, page) in [
+            ("tfps_dropped", serde_json::json!({}), PAGE),
+            ("tfps_labels", serde_json::json!({}), PAGE),
+            (
+                "tfps_labels",
+                serde_json::json!({ "limit": PAGE - 1 }),
+                PAGE - 1,
+            ),
+        ] {
+            let answer = ok_payload(&session.call(tool, args.clone())?)?;
+            assert_eq!(
+                seen(&answer),
+                page_of(held, page),
+                "{tool} {args}: [returned, total, truncated] with {held} rows held"
+            );
+        }
+        let banned = ok_payload(&session.call("tfps_banned", serde_json::json!({}))?)?;
+        assert_eq!(
+            seen(&banned),
+            serde_json::json!([held.min(PAGE), held, held > PAGE]),
+            "tfps_banned prints every row, so its total is known: {held} held"
+        );
+    }
     Ok(())
 }
 
@@ -246,7 +326,11 @@ fn every_tfps_route_answers_over_http_with_the_flag_wired_through() -> Result<()
     assert_eq!(dropped["rows"][0]["events"], 40, "{dropped}");
 
     let labels = srv.get_bearer("/v1/tfps/labels?limit=2", KEY)?.json()?;
-    assert_eq!(labels["total"], 3, "{labels}");
+    assert_eq!(
+        (&labels["returned"], &labels["truncated"]),
+        (&serde_json::json!(2), &serde_json::json!(true)),
+        "two of the three rows, and it says so: {labels}"
+    );
 
     let ban = srv.post_json_bearer(
         "/v1/tfps/ban",
@@ -266,8 +350,48 @@ fn every_tfps_route_answers_over_http_with_the_flag_wired_through() -> Result<()
     assert_eq!(unban.json()?["applied"], true, "{}", unban.body);
 
     let log = fake.argv_log();
-    assert!(log.contains("--limit\n2\n"), "{log}");
+    assert!(
+        log.contains("log\n--json\n--limit\n3\n"),
+        "the limit and one row more reached TFPS: {log}"
+    );
     assert!(log.contains("--ttl\n600\n"), "{log}");
+    Ok(())
+}
+
+/// As `an_mcp_list_never_calls_a_cut_answer_complete`, over HTTP.
+#[test]
+fn a_rest_list_never_calls_a_cut_answer_complete() -> Result<(), TestError> {
+    for held in [PAGE - 1, PAGE, PAGE + 1] {
+        let fake = Fake::holding(held)?;
+        let rows = PAGE.to_string();
+        let srv = ApiServer::spawn(&[
+            "--api-key",
+            KEY,
+            "--tfps-ctl",
+            &fake.path_str(),
+            "--api-max-rows",
+            &rows,
+        ])?;
+        let short = format!("/v1/tfps/labels?limit={}", PAGE - 1);
+        for (route, page) in [
+            ("/v1/tfps/dropped", PAGE),
+            ("/v1/tfps/labels", PAGE),
+            (short.as_str(), PAGE - 1),
+        ] {
+            let answer = srv.get_bearer(route, KEY)?.json()?;
+            assert_eq!(
+                seen(&answer),
+                page_of(held, page),
+                "{route}: [returned, total, truncated] with {held} rows held"
+            );
+        }
+        let banned = srv.get_bearer("/v1/tfps/banned", KEY)?.json()?;
+        assert_eq!(
+            seen(&banned),
+            serde_json::json!([held.min(PAGE), held, held > PAGE]),
+            "/v1/tfps/banned prints every row, so its total is known: {held} held"
+        );
+    }
     Ok(())
 }
 

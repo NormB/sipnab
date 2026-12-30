@@ -670,10 +670,9 @@ Both routes sit behind the same authentication as every other `/v1/` route.
 > - `unknown option: --json` means it has no JSON mode. Against that
 >   `tfps_ctl`, these routes answer with the same error and name what to install.
 >
-> `GET /v1/tfps/dropped` needs TFPS's `dropped` subcommand, which sippulse/tfps
-> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
-> release has yet. Against a `tfps_ctl` without it, the route answers `502`
-> with TFPS's own `unknown command: dropped` and says where the subcommand is.
+> `GET /v1/tfps/dropped` needs TFPS v0.4.0 or later, the first release with the
+> `dropped` subcommand. Against an older `tfps_ctl`, the route answers `502`
+> with TFPS's own `unknown command: dropped` and names the release to install.
 
 ## Stored vCons
 
@@ -1388,15 +1387,17 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 - `rows` holds at most `--api-max-rows` entries.
-- `total` is how many TFPS
-  returned. `truncated` says whether the cap withheld any.
+- `total` is how many sources TFPS holds. `truncated` says whether the cap
+  withheld any.
 - `reason` is the
   rule that condemned the source.
 - `detail` is what it saw. For
   `user-agent`, that is the `User-Agent` the scanner sent, verbatim.
-- `reason`, `detail`
-  and `first_seen` are `null` for a block no audit row explains. One example is a block an
-  operator made by hand.
+- `reason` is in TFPS's own words: `auth-failed` and `auth-unproven`, for
+  example, [count rejected passwords](@/docs/tfps.md#operate-it). It is `manual` for a
+  ban an operator made.
+- For a block that TFPS has no record of, `reason`, `detail` and `first_seen`
+  are `null`.
 - `first_seen` and `expires` are Unix seconds.
   `expires` is `null` for a ban that does not lapse.
 
@@ -1445,7 +1446,12 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
   a manual ban adds `source`, who placed it.
 - TFPS writes these rows at its checkpoint, every five minutes.
 
-Bounded by `--api-max-rows` like `/v1/tfps/banned`.
+The sources with the most drops come first, at most `--api-max-rows` of them.
+
+- `truncated` says whether TFPS holds more.
+- If it does, `total` is absent: TFPS does not say how many.
+- For the whole list, run `tfps_ctl dropped --json --limit N` on the TFPS
+  host.
 
 ### GET /v1/tfps/labels
 
@@ -1453,7 +1459,7 @@ Read the TFPS verdict log: one row per decision it reached about a source.
 
 | Query parameter | Meaning |
 |---|---|
-| `limit` | Rows TFPS returns, newest first, passed through as `--limit N` when a page holds them. `0` or absent is one page of `--api-max-rows`, which also bounds a larger `limit`. |
+| `limit` | Rows in the answer, newest first. `0` or absent is one page of `--api-max-rows`, which also bounds a larger `limit`. |
 
 ```bash
 curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
@@ -1482,11 +1488,9 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 }
 ```
 
-sipnab never asks TFPS for more than a page: the page and one row more.
+`truncated` says whether TFPS holds more rows than these.
 
-- That is how `truncated` knows TFPS held more.
-- So `total` here is how many TFPS
-  returned, at most a page and one row. It is not the size of the log.
+- If it does, `total` is absent: TFPS does not say how many.
 - For the whole log, do one of these:
   - run `tfps_ctl log --json --limit N` on the TFPS host,
   - raise `--api-max-rows` on purpose.
@@ -1556,8 +1560,8 @@ optionally `ttl_secs`.
 - The TFPS block map is IPv4. `tfps_ctl` fails
   outright on an IPv6 address rather than refusing it.
   So sipnab answers `400` for one and never asks.
-- The TFPS `ban` command records no free-text reason.
-  So the body carries none.
+- sipnab gives TFPS no reason for a ban, so the body carries none. TFPS lists
+  the ban as `manual`.
 - Anything else answers `400` and TFPS is never asked. That includes:
   - a missing or malformed `ip`,
   - an unknown key,

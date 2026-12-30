@@ -18,7 +18,11 @@
 
 use std::sync::mpsc::Receiver;
 
-use crate::security::tfps::{Reply, TfpsBanned, TfpsDropped, TfpsError, TfpsLocator};
+use crate::security::tfps::{Reply, TfpsBanned, TfpsDropped, TfpsError, TfpsLocator, TfpsPage};
+
+/// Sources the dropped view lists: more than anyone scrolls through, and few
+/// enough to draw at once.
+const DROPPED_ROWS: usize = 1000;
 
 /// Which TFPS facet the view is showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -112,13 +116,13 @@ pub fn compose_tfps_banned(result: Result<Reply<Vec<TfpsBanned>>, TfpsError>) ->
 
 /// Compose the drop-counter text from a `tfps_ctl dropped` result. Pure.
 #[must_use]
-pub fn compose_tfps_dropped(result: Result<Reply<Vec<TfpsDropped>>, TfpsError>) -> String {
+pub fn compose_tfps_dropped(result: Result<Reply<TfpsPage<TfpsDropped>>, TfpsError>) -> String {
     use std::fmt::Write as _;
 
     let mut out = String::new();
     let _ = writeln!(out, "TFPS — dropped packets");
     let _ = writeln!(out);
-    let rows = match result {
+    let TfpsPage { rows, more } = match result {
         Ok(Reply::NotInstalled { reason }) => {
             let _ = writeln!(out, "  {reason}");
             return out;
@@ -135,7 +139,15 @@ pub fn compose_tfps_dropped(result: Result<Reply<Vec<TfpsDropped>>, TfpsError>) 
         return out;
     }
     let plural = if rows.len() == 1 { "" } else { "s" };
-    let _ = writeln!(out, "  {} source{plural}:", rows.len());
+    if more {
+        let _ = writeln!(
+            out,
+            "  The {} source{plural} with the most drops. TFPS holds more:",
+            rows.len()
+        );
+    } else {
+        let _ = writeln!(out, "  {} source{plural}:", rows.len());
+    }
     for d in &rows {
         let _ = writeln!(out);
         // TFPS's own wording for the same column (`banned --why`).
@@ -181,7 +193,7 @@ pub fn spawn_tfps_ask(locator: TfpsLocator, mode: TfpsMode) -> Receiver<TfpsRepl
         .spawn(move || {
             let text = match mode {
                 TfpsMode::Banned => compose_tfps_banned(locator.banned()),
-                TfpsMode::Dropped => compose_tfps_dropped(locator.dropped()),
+                TfpsMode::Dropped => compose_tfps_dropped(locator.dropped(DROPPED_ROWS)),
             };
             let _ = tx.send(TfpsReply { mode, text });
         });

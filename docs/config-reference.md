@@ -590,9 +590,8 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) needs more: TFPS's `dropped` subcommand, which sippulse/tfps `master`
-> gained on December 6, 2026 (commit `18609bcd`) and which no TFPS release has
-> yet.
+> tool) needs TFPS v0.4.0 or later, the first release with the `dropped`
+> subcommand.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 
