@@ -15,17 +15,15 @@
 //! Unset, each test prints how to run it and passes: CI has no TFPS, and a
 //! test that needs one is opt-in rather than faked. Nothing here needs root
 //! or touches a block map. `status` reads a database that need not exist.
-//! `dropped` fails before it reads anything on a TFPS release, which lacks the
-//! subcommand; built from sippulse/tfps `master` at or after `18609bcd` it reads
-//! the database `SIPNAB_TFPS_DB` names. Run on 2026-12-18 against `cb90c384`
-//! with a database holding four drop rows, it read all four.
+//! `dropped` fails before it reads anything on TFPS v0.3.1 and earlier, which
+//! lack the subcommand; v0.4.0 and later read the database `SIPNAB_TFPS_DB`
+//! names.
 //!
-//! Point it at a `tfps_ctl` that has JSON mode: sippulse/tfps `master` at or
-//! after `984577dc`, the merge of sippulse/tfps#6 that added `--json`. Run on
-//! 2026-09-18 against that commit, both tests passed. Against v0.2.1, the
-//! newest tag, both fail by design: it rejects `--json` before it reads the
-//! subcommand, and the failure message carries the JSON-mode hint instead. By hand, with root and a throwaway pinned map, the same binary
-//! also answered `ban`, `banned`, `unban` and `log` in exactly the keys of
+//! Point it at a `tfps_ctl` that has JSON mode, TFPS v0.3.0 or later. Against
+//! v0.2.1 both tests fail by design: it rejects `--json` before it reads the
+//! subcommand, and the failure message carries the JSON-mode hint instead. By
+//! hand, with root and a throwaway pinned map, a build at `984577dc` also
+//! answered `ban`, `banned`, `unban` and `log` in exactly the keys of
 //! `tests/fixtures/tfps-*-golden.json*`, including all three `ban` refusals
 //! (`local`, `declared`, `kernel`) and `unban`'s `not-blocked`.
 #![cfg(all(unix, feature = "native"))]
@@ -85,10 +83,11 @@ fn a_real_peer_answers_status_in_the_shape_sipnab_reads() -> Result<(), TestErro
 /// Names a TFPS database holding drop rows, for the `dropped` reader.
 const DB_VAR: &str = "SIPNAB_TFPS_DB";
 
-/// A peer from a TFPS release has no `dropped`, and its refusal reaches the
-/// operator with the hint. A peer built from sippulse/tfps `master` at or
-/// after `18609bcd` has it, and answers in the shape sipnab reads when
-/// `SIPNAB_TFPS_DB` names a database with a `drop_log` table.
+/// TFPS v0.3.1 and earlier have no `dropped`, and the refusal reaches the
+/// operator with the hint. v0.4.0 and later have it, and answer in the shape
+/// sipnab reads when `SIPNAB_TFPS_DB` names a database with a `drop_log`
+/// table. A page one row short of what the peer holds knows that rows are
+/// missing.
 #[test]
 fn a_real_peer_asked_for_drops_answers_or_names_the_gap() -> Result<(), TestError> {
     let Some(ctl) = real_ctl("a_real_peer_asked_for_drops_answers_or_names_the_gap")? else {
@@ -96,7 +95,8 @@ fn a_real_peer_asked_for_drops_answers_or_names_the_gap() -> Result<(), TestErro
     };
     let dir = tempfile::tempdir()?;
     let db = std::env::var_os(DB_VAR).map_or_else(|| dir.path().join("no-such.db"), PathBuf::from);
-    match TfpsLocator::new(Some(ctl), Some(db.clone())).dropped() {
+    let locator = TfpsLocator::new(Some(ctl), Some(db.clone()));
+    match locator.dropped(100_000) {
         Ok(Reply::Answered { value, .. }) => {
             assert!(
                 std::env::var_os(DB_VAR).is_some(),
@@ -104,11 +104,24 @@ fn a_real_peer_asked_for_drops_answers_or_names_the_gap() -> Result<(), TestErro
             );
             assert!(
                 value
+                    .rows
                     .iter()
                     .all(|r| !r.ip.is_empty() && r.drops >= r.events),
                 "every row names its source, and the kernel's count is at \
                  least the sample: {value:?}"
             );
+            let held = value.rows.len();
+            assert!(held > 0, "{DB_VAR} names a database without drop rows");
+            for (page, more) in [(held - 1, true), (held, false), (held + 1, false)] {
+                let Reply::Answered { value, .. } = locator.dropped(page)? else {
+                    return Err("the peer answered a moment ago".into());
+                };
+                assert_eq!(
+                    (value.rows.len(), value.more),
+                    (page.min(held), more),
+                    "a page of {page} from a peer that holds {held}"
+                );
+            }
         }
         Ok(Reply::NotInstalled { reason }) => {
             return Err(format!("an explicitly named tfps_ctl was not installed: {reason}").into());

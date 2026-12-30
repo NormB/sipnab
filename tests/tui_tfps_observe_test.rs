@@ -13,7 +13,7 @@
 
 use std::path::PathBuf;
 
-use sipnab::security::tfps::{Reply, TfpsBanned, TfpsDropped};
+use sipnab::security::tfps::{Reply, TfpsBanned, TfpsDropped, TfpsPage};
 use sipnab::tui::tfps_observe::{compose_tfps_banned, compose_tfps_dropped};
 
 /// A banned answer lists each condemned source with the reason it was
@@ -85,27 +85,54 @@ fn banned_reports_not_installed() {
     );
 }
 
+fn a_dropped_source() -> TfpsDropped {
+    TfpsDropped {
+        ip: "10.0.0.7".to_string(),
+        drops: 4200,
+        events: 17,
+        first_seen: 1_767_225_000,
+        last_seen: 1_767_225_600,
+        last_port: 5060,
+        last_len: 300,
+        last_proto: "udp".to_string(),
+        last_line: "OPTIONS sip:100@10.0.0.1 SIP/2.0".to_string(),
+        reason: Some("user-agent".to_string()),
+        detail: Some("friendly-scanner".to_string()),
+        source: None,
+    }
+}
+
+/// A list TFPS holds more of is not presented as the whole.
+#[test]
+fn a_cut_drop_list_says_that_tfps_holds_more() {
+    let text = compose_tfps_dropped(Ok(Reply::Answered {
+        ctl: PathBuf::from("/usr/bin/tfps_ctl"),
+        value: TfpsPage {
+            rows: vec![a_dropped_source()],
+            more: true,
+        },
+    }));
+    assert!(
+        text.contains("The 1 source with the most drops. TFPS holds more:"),
+        "the header says rows are missing:\n{text}"
+    );
+}
+
 /// A dropped answer lists each source with its drop count and last-seen time.
 #[test]
 fn dropped_lists_sources_and_counts() {
     let reply = Reply::Answered {
         ctl: PathBuf::from("/usr/bin/tfps_ctl"),
-        value: vec![TfpsDropped {
-            ip: "10.0.0.7".to_string(),
-            drops: 4200,
-            events: 17,
-            first_seen: 1_767_225_000,
-            last_seen: 1_767_225_600,
-            last_port: 5060,
-            last_len: 300,
-            last_proto: "udp".to_string(),
-            last_line: "OPTIONS sip:100@10.0.0.1 SIP/2.0".to_string(),
-            reason: Some("user-agent".to_string()),
-            detail: Some("friendly-scanner".to_string()),
-            source: None,
-        }],
+        value: TfpsPage {
+            rows: vec![a_dropped_source()],
+            more: false,
+        },
     };
     let text = compose_tfps_dropped(Ok(reply));
+    assert!(
+        text.contains("  1 source:"),
+        "a whole list is counted:\n{text}"
+    );
     assert!(text.contains("10.0.0.7"), "the source is listed:\n{text}");
     assert!(text.contains("4200"), "the drop count renders:\n{text}");
     assert!(
@@ -134,7 +161,10 @@ fn an_empty_ban_list_says_how_to_leave() {
 fn an_empty_drop_list_says_how_to_leave() {
     let text = compose_tfps_dropped(Ok(Reply::Answered {
         ctl: PathBuf::from("/usr/bin/tfps_ctl"),
-        value: Vec::new(),
+        value: TfpsPage {
+            rows: Vec::new(),
+            more: false,
+        },
     }));
     assert!(text.contains("Nothing has been dropped."), "{text}");
     assert!(text.contains("Press Esc to return."), "{text}");

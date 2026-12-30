@@ -21,17 +21,14 @@ use std::path::Path;
 
 /// Subcommands a released `tfps_ctl` accepts.
 ///
-/// Read from sippulse/tfps's default branch:
-/// `git show sippulse/master:crates/tfps/src/bin/tfps_ctl.rs` at `984577dc`,
-/// checked 2026-09-18, and confirmed by running the binary built from it.
-/// Absent from it, and so absent here: `dropped` and `ingest`. `dropped`
-/// reached the default branch later, in `18609bcd` (2026-12-06), but no release
-/// has it (v0.3.1 is the newest tag on 2026-12-18), so it stays off this list
-/// until a release carries it; `ingest` is on neither.
+/// Read from sippulse/tfps's tag v0.5.0, `crates/tfps/src/bin/tfps_ctl.rs`,
+/// on 2026-12-30. `dropped` is there since v0.4.0. Absent from every tag, and
+/// so absent here: `ingest`.
 const RELEASED_SUBCOMMANDS: &[&str] = &[
     "status",
     "stats",
     "banned",
+    "dropped",
     "unban",
     "ban",
     "sources",
@@ -49,7 +46,8 @@ const RELEASED_SUBCOMMANDS: &[&str] = &[
 /// (`sipnab::security::tfps::JSON_MODE_SINCE`), so every page that tells a
 /// reader to use it names that release.
 /// `--a` and `--config` were accepted by v0.2.1 already and had been missing
-/// from this list.
+/// from this list. `--reason` and `--source` of `ban` and `unban` are in
+/// v0.5.0.
 const RELEASED_FLAGS: &[&str] = &[
     "--a",
     "--all",
@@ -63,6 +61,8 @@ const RELEASED_FLAGS: &[&str] = &[
     "--limit",
     "--map",
     "--peer",
+    "--reason",
+    "--source",
     "--ttl",
     "--why",
 ];
@@ -220,19 +220,26 @@ fn no_cli_help_instructs_a_tfps_command_the_released_peer_lacks() {
     );
 }
 
-/// The JSON mode's release: sipnab's hint and every page say which TFPS
-/// release has `tfps_ctl --json`. The hint lives in a module the `native`
-/// feature builds, so these tests build with it.
+/// The releases of the JSON mode and of `dropped`: sipnab's hints and every
+/// page say which TFPS release has `tfps_ctl --json` and `tfps_ctl dropped`.
+/// The hints live in a module the `native` feature builds, so these tests
+/// build with it.
 #[cfg(feature = "native")]
-mod json_mode_release {
+mod peer_releases {
     use super::docs;
 
-    /// Wording that says no TFPS release has the JSON mode, in lower case.
+    /// Wording that says no TFPS release has the JSON mode or `dropped`, in
+    /// lower case.
     ///
-    /// Each was on a docs page, or in sipnab's own hint, on 2026-11-10, ten days
-    /// after TFPS v0.3.0 shipped the mode. A reader on a release that works was
-    /// told to build from `master`.
-    const NO_RELEASE_HAS_JSON: &[&str] = &[
+    /// Each was on a docs page, or in one of sipnab's hints, after the release
+    /// that has it: v0.3.0 for the JSON mode, v0.4.0 for `dropped`. A reader
+    /// for whom a release works was told to build from `master`.
+    const NO_RELEASE_HAS_IT: &[&str] = &[
+        "no tfps release has",
+        "no release has `dropped`",
+        "subcommand no release has",
+        "build tfps from master",
+        "build `tfps_ctl` from master",
         "no tagged release",
         "in no release yet",
         "no release carries it",
@@ -243,10 +250,53 @@ mod json_mode_release {
         "the tfps in use is a release",
     ];
 
-    /// Whether a line of text says no TFPS release has the JSON mode.
-    fn says_no_release_has_json(line: &str) -> bool {
+    /// Whether a line of text says no TFPS release has the JSON mode or
+    /// `dropped`.
+    fn says_no_release_has_it(line: &str) -> bool {
         let line = line.to_lowercase();
-        NO_RELEASE_HAS_JSON.iter().any(|p| line.contains(p))
+        NO_RELEASE_HAS_IT.iter().any(|p| line.contains(p))
+    }
+
+    #[test]
+    fn the_dropped_hint_names_the_release_that_has_it() {
+        use sipnab::security::tfps::{DROPPED_HINT, DROPPED_SINCE};
+        assert!(
+            DROPPED_HINT.contains(&format!("install TFPS {DROPPED_SINCE} or later")),
+            "an operator whose tfps_ctl has no dropped is not told which TFPS \
+             release to install ({DROPPED_SINCE}): {DROPPED_HINT}"
+        );
+        assert!(
+            !says_no_release_has_it(DROPPED_HINT),
+            "the hint still sends the operator to a source build: {DROPPED_HINT}"
+        );
+    }
+
+    /// The pages that say what `dropped` needs name its first release.
+    #[test]
+    fn every_page_on_kernel_drops_names_the_release_with_dropped() {
+        use sipnab::security::tfps::DROPPED_SINCE;
+        let pages: Vec<(String, String)> = docs()
+            .into_iter()
+            .filter(|(path, body)| !path.contains("/design/") && body.contains("v1/tfps/dropped"))
+            .filter(|(_, body)| body.contains("v0.3.0"))
+            .collect();
+        assert!(
+            pages.len() >= 3,
+            "{} pages say what the kernel-drop question needs; the guide, the \
+             config reference and the REST reference all did",
+            pages.len()
+        );
+        let missing: Vec<&str> = pages
+            .iter()
+            .filter(|(_, body)| !body.contains(DROPPED_SINCE))
+            .map(|(path, _)| path.as_str())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "these pages name `/v1/tfps/dropped` and TFPS v0.3.0, which lacks it, \
+             and never {DROPPED_SINCE}:\n{}",
+            missing.join("\n")
+        );
     }
 
     /// The pages that state which TFPS a reader needs: every docs page that names
@@ -267,7 +317,7 @@ mod json_mode_release {
              release accepts it ({JSON_MODE_SINCE}): {JSON_MODE_HINT}"
         );
         assert!(
-            !says_no_release_has_json(JSON_MODE_HINT),
+            !says_no_release_has_it(JSON_MODE_HINT),
             "the hint still says no TFPS release has --json: {JSON_MODE_HINT}"
         );
         assert!(
@@ -310,7 +360,7 @@ mod json_mode_release {
     }
 
     #[test]
-    fn no_document_says_no_tfps_release_has_the_json_mode() {
+    fn no_document_says_a_release_lacks_what_it_has() {
         let mut problems = Vec::new();
         let mut scanned = 0usize;
         for (path, body) in docs() {
@@ -326,14 +376,14 @@ mod json_mode_release {
                     pair[0].trim_start_matches(['>', ' ']),
                     pair[1].trim_start_matches(['>', ' '])
                 );
-                if says_no_release_has_json(pair[0])
-                    || (!says_no_release_has_json(pair[1]) && says_no_release_has_json(&joined))
+                if says_no_release_has_it(pair[0])
+                    || (!says_no_release_has_it(pair[1]) && says_no_release_has_it(&joined))
                 {
                     problems.push(format!("{path}:{}: {}", n + 1, pair[0].trim()));
                 }
             }
             if let Some(last) = lines.last()
-                && says_no_release_has_json(last)
+                && says_no_release_has_it(last)
             {
                 problems.push(format!("{path}:{}: {}", lines.len(), last.trim()));
             }
@@ -344,9 +394,10 @@ mod json_mode_release {
         );
         assert!(
             problems.is_empty(),
-            "these lines say no TFPS release has `tfps_ctl --json`. {} has it; \
-             name that release:\n{}",
+            "these lines say no TFPS release has `tfps_ctl --json` or `dropped`. \
+             {} and {} have them; name that release:\n{}",
             sipnab::security::tfps::JSON_MODE_SINCE,
+            sipnab::security::tfps::DROPPED_SINCE,
             problems.join("\n")
         );
     }
@@ -387,17 +438,20 @@ mod json_mode_release {
             "- The latest release, v0.2.1, has no `--json` option.",
             "- **`unknown option: --json`.** The TFPS in use is a release. Build master.",
             "NO TAGGED RELEASE has it",
+            "> gained on December 6, 2026 and which no TFPS release has yet.",
+            "Expected with a released TFPS: no release has `dropped`.",
+            "`18609bcd`); build `tfps_ctl` from master and sipnab reads its rows.",
         ] {
-            assert!(says_no_release_has_json(stale), "not reported: {stale}");
+            assert!(says_no_release_has_it(stale), "not reported: {stale}");
         }
         for fine in [
             "- TFPS v0.3.0 and later have it. v0.2.1 and earlier reject `--json`.",
             "- TFPS came from a build of master at `984577dc`.",
-            "no TFPS release has dropped yet; sippulse/tfps master has it since 18609bcd",
+            "- TFPS v0.4.0 is the first release with `dropped`.",
             "Ask TFPS to release a source sipnab banned.",
             "",
         ] {
-            assert!(!says_no_release_has_json(fine), "wrongly reported: {fine}");
+            assert!(!says_no_release_has_it(fine), "wrongly reported: {fine}");
         }
     }
 }

@@ -292,15 +292,17 @@ impl SipnabMcp {
         name = "tfps_dropped",
         description = "Per blocked source, what it kept sending: the packets \
                        TFPS's XDP program dropped, the latest request line, \
-                       and why TFPS blocked it. Needs TFPS master's tfps_ctl. \
-                       Bounded by --mcp-max-rows. Answers {installed: false, \
-                       reason} without TFPS.",
+                       and why TFPS blocked it, the most dropped first. Needs \
+                       TFPS v0.4.0 or later. Bounded by --mcp-max-rows; \
+                       truncated says whether TFPS holds more. Answers \
+                       {installed: false, reason} without TFPS.",
         output_schema = schema_for_output::<TfpsListAnswer<TfpsDropped>>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn tfps_dropped(&self) -> Result<CallToolResult, rmcp::ErrorData> {
-        let reply = ask(self.tfps.clone(), TfpsLocator::dropped).await?;
-        let mut page = TfpsListAnswer::bounded(reply, self.row_cap);
+        let rows = self.row_cap;
+        let reply = ask(self.tfps.clone(), move |l| l.dropped(rows)).await?;
+        let mut page = TfpsListAnswer::page(reply);
         fence_rows(&mut page, |r: &mut TfpsDropped| {
             (!r.last_line.is_empty()).then_some(&mut r.last_line)
         });
@@ -333,11 +335,9 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<TfpsLabelsParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
-        // No more than a page is ever asked for; `0` is the default, as on
-        // every other tool on this surface.
-        let limit = crate::security::tfps::labels_request(params.limit, self.row_cap);
-        let reply = ask(self.tfps.clone(), move |l| l.labels(limit)).await?;
-        let mut page = TfpsListAnswer::bounded(reply, self.row_cap);
+        let rows = crate::security::tfps::page_rows(params.limit, self.row_cap);
+        let reply = ask(self.tfps.clone(), move |l| l.labels(rows)).await?;
+        let mut page = TfpsListAnswer::page(reply);
         fence_rows(&mut page, |r: &mut TfpsLabel| Some(&mut r.detail));
         answer(&page, true)
     }
@@ -849,10 +849,10 @@ mod tests {
         Ok(())
     }
 
-    /// `limit` reaches TFPS as `--limit N` when a page holds it; absent,
-    /// `0` or more than a page asks for the page and one row more
-    /// ([`crate::security::tfps::labels_request`]). Proved on the wire: the
-    /// fake records its argv.
+    /// TFPS is asked for one row more than the answer may hold: than `limit`
+    /// when a page holds it, and otherwise than the page
+    /// ([`crate::security::tfps::TfpsPage`]). Proved on the wire: the fake
+    /// records its argv.
     #[tokio::test]
     async fn labels_ask_tfps_for_no_more_than_a_page() -> Result<(), TestError> {
         let fake = Fake::recording(LABELS)?;
@@ -869,7 +869,11 @@ mod tests {
             p["rows"][0]["detail"],
             crate::mcp::shape::fence_field("sipvicious")
         );
-        assert_eq!(fake.argv()?, ["log", "--json", "--limit", "250"]);
+        assert_eq!(
+            fake.argv()?,
+            ["log", "--json", "--limit", "251"],
+            "the caller's limit and one row more"
+        );
 
         for limit in [None, Some(0), Some(5000)] {
             let _ = fake
@@ -896,9 +900,9 @@ mod tests {
                 .await
                 .map_err(|e| format!("labels: {e:?}"))?,
         )?;
-        assert_eq!(p["total"], 3);
-        assert_eq!(p["returned"], 2);
-        assert_eq!(p["truncated"], true);
+        assert_eq!(p.get("total"), None, "TFPS did not say how many: {p}");
+        assert_eq!(p["returned"], 2, "one page: {p}");
+        assert_eq!(p["truncated"], true, "TFPS holds a third row: {p}");
         Ok(())
     }
 

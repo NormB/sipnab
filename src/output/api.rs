@@ -5434,7 +5434,7 @@ async fn get_tfps_banned(
     path = "/v1/tfps/dropped",
     tag = "tfps",
     summary = "Read what TFPS's enforcement dropped",
-    description = "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). Needs a `tfps_ctl` with `dropped`, which only TFPS `master` has; an older one answers `502`. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
+    description = "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). The most dropped come first. Needs TFPS v0.4.0 or later; an older one answers `502`. Bounded by `--api-max-rows`; `truncated` says whether TFPS holds more, and `total` is there only when it does not.\n\nA machine without TFPS answers `200` with `installed: false`.",
     security(("bearer" = [])),
     responses(
         (status = 200, description = "`installed: false` with `reason`, or the bounded page under `rows`.", body = crate::security::tfps::TfpsListAnswer<crate::security::tfps::TfpsDropped>),
@@ -5449,11 +5449,9 @@ async fn get_tfps_dropped(
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, Problem> {
     guard(&state, &headers, addr.ip())?;
-    let reply = ask_tfps(&state, crate::security::tfps::TfpsLocator::dropped).await?;
-    Ok(Json(crate::security::tfps::TfpsListAnswer::bounded(
-        reply,
-        state.max_rows,
-    )))
+    let rows = state.max_rows;
+    let reply = ask_tfps(&state, move |l| l.dropped(rows)).await?;
+    Ok(Json(crate::security::tfps::TfpsListAnswer::page(reply)))
 }
 
 /// `GET /v1/tfps/labels` — TFPS's verdict log.
@@ -5462,7 +5460,7 @@ async fn get_tfps_dropped(
     path = "/v1/tfps/labels",
     tag = "tfps",
     summary = "Read TFPS's verdict log",
-    description = "One row per decision TFPS reached about a source: `blocked`, `would-block` (observing only) or `exempt`, with the rule, what it saw, when, and whether an operator later lifted the block. The same export the label corpus harness scores sipnab's scanner detector against. `limit` passes through to TFPS (`0` is everything); `--api-max-rows` bounds the page.\n\nA machine without TFPS answers `200` with `installed: false`.",
+    description = "One row per decision TFPS reached about a source: `blocked`, `would-block` (observing only) or `exempt`, with the rule, what it saw, when, and whether an operator later lifted the block. The same export the label corpus harness scores sipnab's scanner detector against. `limit` caps the rows (`0` is one page of `--api-max-rows`, which also bounds a larger limit); `truncated` says whether TFPS holds more, and `total` is there only when it does not.\n\nA machine without TFPS answers `200` with `installed: false`.",
     params(TfpsLabelsQuery),
     security(("bearer" = [])),
     responses(
@@ -5479,14 +5477,9 @@ async fn get_tfps_labels(
     Query(query): Query<TfpsLabelsQuery>,
 ) -> Result<impl IntoResponse, Problem> {
     guard(&state, &headers, addr.ip())?;
-    // No more than a page is ever asked for; `0` is the default, as on the
-    // MCP door.
-    let limit = crate::security::tfps::labels_request(query.limit, state.max_rows);
-    let reply = ask_tfps(&state, move |l| l.labels(limit)).await?;
-    Ok(Json(crate::security::tfps::TfpsListAnswer::bounded(
-        reply,
-        state.max_rows,
-    )))
+    let rows = crate::security::tfps::page_rows(query.limit, state.max_rows);
+    let reply = ask_tfps(&state, move |l| l.labels(rows)).await?;
+    Ok(Json(crate::security::tfps::TfpsListAnswer::page(reply)))
 }
 
 /// `POST /v1/tfps/ban` — relay an operator's decision to condemn a source.
@@ -17967,7 +17960,7 @@ mod tests {
         for (query, sent) in [
             ("", "log --json --limit 3"),
             ("?limit=0", "log --json --limit 3"),
-            ("?limit=1", "log --json --limit 1"),
+            ("?limit=1", "log --json --limit 2"),
             ("?limit=99", "log --json --limit 3"),
         ] {
             let mut state = state_with_tfps(&dir)?;
@@ -18001,9 +17994,9 @@ mod tests {
                 .map_err(|e| format!("oneshot: {e:?}"))?,
         )
         .await?;
-        assert_eq!(v["total"], 3);
-        assert_eq!(v["returned"], 2);
-        assert_eq!(v["truncated"], true);
+        assert_eq!(v.get("total"), None, "TFPS did not say how many: {v}");
+        assert_eq!(v["returned"], 2, "one page: {v}");
+        assert_eq!(v["truncated"], true, "TFPS holds a third row: {v}");
         Ok(())
     }
 

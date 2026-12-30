@@ -42,10 +42,11 @@ Two terms used below:
 ## Before you start
 
 - **The machine that receives SIP from the Internet,** and an account on it
-  that can use `sudo`.
+  that can use `sudo`. Its processor is x86_64, which the TFPS release is
+  built for.
 - **Linux 5.15 or newer, built with BTF.** The Check the kernel step has the
   two commands that show it.
-- **Internet access from that machine,** for the packages and the source the
+- **Internet access from that machine,** for the packages and the release the
   Install TFPS step downloads.
 - **No other system changes.** TFPS needs nothing from your SIP server, and
   the phones and carriers keep their settings.
@@ -53,7 +54,14 @@ Two terms used below:
 ## Tested on
 
 Every block on this page, and every command in the table of the "Operate it"
-step, ran as written, in order, on 2026-09-28.
+step, ran in order on 2026-12-30 with TFPS v0.5.0. The machine was a clean
+Debian 13 container with systemd and a network of its own (x86_64, kernel
+6.12.122). A second network played the attacker.
+
+The container had no Internet. So its packages were there before, and the
+downloads of the Install TFPS step came from a copy.
+
+An earlier version of this page ran on 2026-09-28.
 
 - The machines were clean x86_64 virtual machines with 2 cores and 3 GB of
   memory:
@@ -62,8 +70,6 @@ step, ran as written, in order, on 2026-09-28.
 - A second machine played the attacker.
 - TFPS came from a build of master at
   [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
-  - The [Install TFPS](#install-tfps) step now builds a later commit,
-    `68628398`. The steps were not run again at that commit.
 - On Debian 13, causing each fault under
   [When something does not work](#when-something-does-not-work) produced what it
   describes.
@@ -88,51 +94,33 @@ it.
 
 ## Install TFPS
 
-Build TFPS from its master branch, at
-[`68628398`](https://github.com/sippulse/tfps/commit/68628398).
+Install TFPS from its release
+[v0.5.0](https://github.com/sippulse/tfps/releases/tag/v0.5.0). What the
+releases can do:
 
-- On the SIP server's own machine, a build at `68628398` sees the SIP
-  server's answers. So it blocks a source after five rejected passwords in
-  ten minutes.
-- v0.3.1, the newest release, does not see those answers. On the SIP
-  server's own machine its failed-password rule never fires.
-- [Let sipnab see and control TFPS](@/docs/tfps-sipnab.md) needs the `--json`
-  option of `tfps_ctl`. TFPS v0.2.1 and earlier have no `--json` option.
-- The steps below ran on a build at `984577dc`. They were not run again at
-  `68628398` or on a release.
+| From release | TFPS |
+|---|---|
+| v0.3.0 | answers sipnab: `tfps_ctl` has `--json` |
+| v0.4.0 | sees the answers of a SIP server on its own machine. So it blocks a source after five rejected passwords in ten minutes. It also lists what blocked sources kept sending: `tfps_ctl dropped` |
+| v0.5.0 | detects attacks in SIP over TCP, as it does over UDP |
 
-The installer compiles the XDP program on this machine.
-
-- It installs `clang`, `bpftool` and the libbpf headers the program
-  includes.
-- Installers older than v0.3.0 did not install those headers.
-- The first line installs them anyway, with `git`:
+The release holds the programs ready to run. The installer compiles the XDP
+program for this machine's kernel, and installs `clang`, `bpftool` and the
+libbpf headers for that when they are missing:
 
 ```bash
 # Run all of these, in order.
-sudo apt-get install -y git libbpf-dev
-sudo git clone https://github.com/sippulse/tfps.git /usr/local/src/tfps
-sudo git -C /usr/local/src/tfps checkout 68628398
-cd /usr/local/src/tfps
-sudo TMPDIR=/var/tmp sh packaging/install.sh
+sudo apt-get install -y curl
+curl -fsSLO https://github.com/sippulse/tfps/releases/download/v0.5.0/tfps-x86_64-linux-musl.tar.gz
+curl -fsSLO https://github.com/sippulse/tfps/releases/download/v0.5.0/tfps-x86_64-linux-musl.tar.gz.sha256
+sha256sum -c tfps-x86_64-linux-musl.tar.gz.sha256
+tar -xzf tfps-x86_64-linux-musl.tar.gz
+sudo TFPS_TARBALL="$PWD/tfps-x86_64-linux-musl.tar.gz" sh tfps-x86_64-linux-musl/packaging/install.sh
 ```
 
-Without `libbpf-dev`, an installer older than v0.3.0 stops at `fatal error:
-'bpf/bpf_helpers.h' file not found`.
-
-The build does these things:
-
-- downloads a temporary Rust toolchain,
-- compiles,
-- installs,
-- removes the toolchain again.
-
-It needs about 1.5 GB of free memory.
-
-- `TMPDIR=/var/tmp` matters on Debian 13. There, `/tmp` is a RAM disk sized to
-  half the memory.
-- On a 2 GB machine the toolchain does not fit there. The build fails with `No
-  space left on device`.
+On another processor, build TFPS from source, as its
+[installation page](https://github.com/sippulse/tfps/blob/v0.5.0/INSTALL.md)
+says.
 
 It ends with `tfps is running`. What it installed:
 
@@ -207,14 +195,16 @@ sudo journalctl -u tfps -n 30 | grep -A4 ignoreip | tail -5
 - You may have OpenSIPS and Kamailio on one machine, with Kamailio on 5062 as
   [OpenSIPS and Kamailio on one machine](@/docs/kamailio.md#opensips-and-kamailio-on-one-machine)
   sets it up. Then list both: `"ports": [5060, 5062]`.
-- TFPS detects attacks only in SIP it can read, which means UDP.
-  - It cannot read encrypted SIP.
-  - It does not reassemble SIP over TCP.
+- TFPS detects attacks only in SIP it can read: over UDP and, from v0.5.0,
+  over TCP. It cannot read encrypted SIP.
 - A source it has blocked, though, loses every listed port, TCP and TLS
   included.
 - TFPS's README lists these limits under "What it does not do".
 
 `block_ttl` is how long a block lasts, in seconds.
+
+TFPS does not start when `config.json` holds a mistake, such as a key it does
+not know. The journal names it.
 
 Do not list the address of a firewall that forwards SIP to this machine. If the
 firewall rewrites the source address, fix the forward instead.
@@ -288,6 +278,16 @@ blocks needs root.
 | `sudo tfps_ctl ban 192.0.2.10 --ttl 600` | block a source by hand for 600 seconds; `--ttl 0` is forever |
 | `sudo tfps_ctl log --limit 20` | the audit log of blocks, newest first |
 
+`REASON` is the rule that blocked the source. Two rules count rejected
+passwords:
+
+- `auth-failed`: the source sent back a challenge from your server. So it
+  receives the answers, and its address is its own.
+- `auth-unproven`, from v0.4.0: the source never did. It may not read the
+  answers, or somebody may forge its address. The daemon's `--no-enforce-one-way`
+  option reports such sources and those of other forgeable signs, and does not
+  block them.
+
 Blocks live in the kernel.
 
 - They last while `tfps` runs.
@@ -326,14 +326,17 @@ To start blocking, remove the drop-in and restart:
 sudo rm /etc/systemd/system/tfps.service.d/observe.conf
 sudo systemctl daemon-reload
 sudo systemctl restart tfps
+sleep 2
 sudo tfps_ctl status
 ```
 
-**Upgrade** by checking out the newer commit in `/usr/local/src/tfps`, building
-it, and running the installer again, as in the install steps above.
+**Upgrade** by running the install steps above again, with the newer release in
+both addresses.
 
 - It replaces the binaries, the XDP program and the unit.
 - It keeps `/etc/tfps/config.json` and `/var/lib/tfps`.
+- Coming from v0.4.0 or earlier? List carriers that reach you over TCP in
+  `ignoreip` first. Older releases did not judge SIP over TCP.
 
 **Uninstall.** Stopping the service removes the XDP program, so no block
 outlives it:
@@ -355,8 +358,8 @@ sudo rm -rf /var/lib/tfps /etc/tfps
 
 ## When something does not work
 
-- **`fatal error: 'bpf/bpf_helpers.h' file not found`.** Install `libbpf-dev`
-  and run the installer again.
+- **`fatal error: 'bpf/bpf_helpers.h' file not found`.** The installer is older
+  than v0.3.0. Use the one of the release in [Install TFPS](#install-tfps).
 - **`no /sys/kernel/btf/vmlinux`.** The kernel has no BTF or is older than 5.15.
   Use a distribution kernel.
 - **Nothing is ever blocked.**

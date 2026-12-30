@@ -67,9 +67,10 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Most bytes of standard output sipnab reads back from one invocation.
 ///
-/// No list sipnab asks for is anywhere near this: `tfps_labels` asks for at
-/// most a page and one row ([`labels_request`]). A peer that streams
-/// past it is reported rather than read into memory without bound.
+/// No list sipnab asks for is anywhere near this: `tfps_labels` and
+/// `tfps_dropped` ask for at most a page and one row ([`TfpsPage`]). A peer
+/// that streams past it is reported rather than read into memory without
+/// bound.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// The answer every TFPS surface gives when the peer is not installed.
@@ -236,24 +237,50 @@ impl TfpsLocator {
         self.ask(&TfpsCommand::Banned, parse_lines)
     }
 
-    /// `tfps_ctl dropped --json`: what the enforcement has dropped, per source.
+    /// `tfps_ctl dropped --json --limit N`: what the enforcement has dropped,
+    /// per source, the most dropped first. At most `page` rows.
     ///
     /// # Errors
     ///
     /// As [`Self::status`].
-    pub fn dropped(&self) -> Result<Reply<Vec<TfpsDropped>>, TfpsError> {
-        self.ask(&TfpsCommand::Dropped, parse_lines)
+    pub fn dropped(&self, page: usize) -> Result<Reply<TfpsPage<TfpsDropped>>, TfpsError> {
+        self.ask_page(|limit| TfpsCommand::Dropped { limit }, page)
     }
 
     /// `tfps_ctl log --json --limit N`: the audit log the label harness
-    /// scores against, newest first. The surfaces choose `limit` with
-    /// [`labels_request`], so no more than a page is ever asked for.
+    /// scores against, newest first. At most `page` rows, which the surfaces
+    /// choose with [`page_rows`].
     ///
     /// # Errors
     ///
     /// As [`Self::status`].
-    pub fn labels(&self, limit: u64) -> Result<Reply<Vec<TfpsLabel>>, TfpsError> {
-        self.ask(&TfpsCommand::Labels { limit }, parse_lines)
+    pub fn labels(&self, page: usize) -> Result<Reply<TfpsPage<TfpsLabel>>, TfpsError> {
+        self.ask_page(|limit| TfpsCommand::Labels { limit }, page)
+    }
+
+    /// Ask a list command that TFPS limits for `page` rows and one more, and
+    /// keep `page` of them. The extra row is the only way to know that TFPS
+    /// holds more: its answer does not say so.
+    fn ask_page<T: for<'de> Deserialize<'de>>(
+        &self,
+        command: fn(u64) -> TfpsCommand,
+        page: usize,
+    ) -> Result<Reply<TfpsPage<T>>, TfpsError> {
+        let limit = u64::try_from(page).unwrap_or(u64::MAX).saturating_add(1);
+        Ok(match self.ask(&command(limit), parse_lines)? {
+            Reply::NotInstalled { reason } => Reply::NotInstalled { reason },
+            Reply::Answered {
+                ctl,
+                value: mut rows,
+            } => {
+                let more = rows.len() > page;
+                rows.truncate(page);
+                Reply::Answered {
+                    ctl,
+                    value: TfpsPage { rows, more },
+                }
+            }
+        })
     }
 
     /// `tfps_ctl ban <ip> --json [--ttl N]`.
@@ -349,14 +376,18 @@ pub enum TfpsCommand {
     Status,
     /// `banned --json`.
     Banned,
-    /// `dropped --json`.
-    Dropped,
-    /// `log --json --limit N`. Always a limit: see [`labels_request`].
+    /// `dropped --json --limit N`. Always a limit: see [`TfpsPage`].
+    Dropped {
+        /// Rows TFPS may return, the most dropped first.
+        limit: u64,
+    },
+    /// `log --json --limit N`. Always a limit: see [`TfpsPage`].
     Labels {
         /// Rows TFPS may return, newest first.
         limit: u64,
     },
-    /// `ban <ip> --json [--ttl N]`. TFPS's `ban` takes no reason.
+    /// `ban <ip> --json [--ttl N]`. sipnab sends no `--reason`, so TFPS
+    /// lists the ban with the reason `manual`.
     Ban {
         /// The source to condemn.
         ip: IpAddr,
@@ -378,7 +409,7 @@ impl TfpsCommand {
         match self {
             Self::Status => "status",
             Self::Banned => "banned",
-            Self::Dropped => "dropped",
+            Self::Dropped { .. } => "dropped",
             Self::Labels { .. } => "log",
             Self::Ban { .. } => "ban",
             Self::Unban { .. } => "unban",
@@ -407,8 +438,8 @@ impl TfpsCommand {
     pub fn argv(&self, db: Option<&Path>) -> Vec<OsString> {
         let mut out: Vec<OsString> = vec![self.subcommand().into(), "--json".into()];
         match self {
-            Self::Status | Self::Banned | Self::Dropped => {}
-            Self::Labels { limit } => {
+            Self::Status | Self::Banned => {}
+            Self::Dropped { limit } | Self::Labels { limit } => {
                 out.push("--limit".into());
                 out.push(limit.to_string().into());
             }
@@ -541,27 +572,34 @@ pub fn tfps_address(s: &str) -> Result<IpAddr, String> {
     }
 }
 
-/// The `--limit` sipnab sends `tfps_ctl log` for a caller's `limit`.
-///
-/// A caller never receives more than one page (`cap`: `--api-max-rows` or
-/// `--mcp-max-rows`), so TFPS is never asked for more. A `limit` a page
-/// holds is sent as is. Absent, `0` (the default, as on every list surface)
-/// or more than a page asks for the page and one row: that one row is how
-/// the answer's `truncated` knows rows were withheld.
-///
-/// Always an explicit limit, because TFPS has no value for "every row":
-/// `tfps_ctl log --json` without `--limit` answers its default of 50 rows,
-/// `--limit 0` answers none and `-1` is refused (sippulse/tfps `984577dc`,
-/// run 2026-09-18). And never the whole log: `tfps_ctl` collects every row
-/// before it prints one, which on a million-row log took 179 MB and 12.7 s
-/// (debug build) to fill a page of 1,000.
+/// The rows a caller's `limit` gets, at most `cap` (`--api-max-rows` or
+/// `--mcp-max-rows`). Absent and `0` are the default, a full page, as on
+/// every list surface.
 #[must_use]
-pub fn labels_request(limit: Option<u64>, cap: usize) -> u64 {
-    let page = u64::try_from(cap).unwrap_or(u64::MAX);
-    match limit {
-        Some(n) if n > 0 && n <= page => n,
-        _ => page.saturating_add(1),
+pub fn page_rows(limit: Option<u64>, cap: usize) -> usize {
+    match limit.and_then(|n| usize::try_from(n).ok()) {
+        Some(n) if n > 0 && n <= cap => n,
+        _ => cap,
     }
+}
+
+/// The first rows of a list TFPS limits, and whether TFPS holds more.
+///
+/// TFPS answers `log` and `dropped` with 50 rows unless it gets `--limit`,
+/// and nothing in the answer says that rows were left out. So sipnab always
+/// sends a limit, and always one row more than it shows: that row is `more`.
+///
+/// TFPS has no value for "every row": `--limit 0` answers none and `-1` is
+/// refused (sippulse/tfps `984577dc`, run 2026-09-18). And sipnab never asks
+/// for the whole log: `tfps_ctl` collects every row before it prints one,
+/// which on a million-row log took 179 MB and 12.7 s (debug build) to fill a
+/// page of 1,000.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TfpsPage<T> {
+    /// The rows, at most as many as were asked for.
+    pub rows: Vec<T>,
+    /// Whether TFPS holds rows beyond these.
+    pub more: bool,
 }
 
 /// The first TFPS release whose `tfps_ctl` has the JSON mode sipnab asks in.
@@ -586,14 +624,20 @@ pub const JSON_MODE_HINT: &str = "this tfps_ctl has no JSON mode: TFPS gained --
     sippulse/tfps#6, and v0.3.0 is the first release with it (v0.2.1 and earlier reject \
     it); install TFPS v0.3.0 or later, https://github.com/sippulse/tfps";
 
-/// What an operator is told when `tfps_ctl` has no `dropped` subcommand.
+/// The first TFPS release whose `tfps_ctl` has the `dropped` subcommand.
 ///
-/// sippulse/tfps `master` gained `dropped` in commit `18609bcd` (2026-12-06,
-/// merged as sippulse/tfps#15). No release has it: v0.3.1, the newest tag on
-/// 2026-12-18, answers `error: unknown command: dropped` and exit 1.
-pub const DROPPED_HINT: &str = "this tfps_ctl has no dropped subcommand: sippulse/tfps \
-    master gained it on 2026-12-06 (commit 18609bcd), and no TFPS release has it yet \
-    (v0.3.1 and earlier lack it); build TFPS from master, https://github.com/sippulse/tfps";
+/// sippulse/tfps#15 added it (commit `18609bcd`, 2026-12-06). Checked
+/// 2026-12-30 with the released programs: v0.4.0 answers, and v0.3.1 says
+/// `error: unknown command: dropped` and exits 1. [`DROPPED_HINT`] and the
+/// docs name this value; `tests/peer_release_honesty_test.rs` holds them to
+/// it.
+pub const DROPPED_SINCE: &str = "v0.4.0";
+
+/// What an operator is told when `tfps_ctl` has no `dropped` subcommand:
+/// [`DROPPED_SINCE`] is the first release with it.
+pub const DROPPED_HINT: &str = "this tfps_ctl has no dropped subcommand: v0.4.0 is the first \
+    TFPS release with it (v0.3.1 and earlier lack it); install TFPS v0.4.0 or later, \
+    https://github.com/sippulse/tfps";
 
 /// The hint for a peer that refused a question because it lacks the
 /// capability sipnab asked for, or `None` for any other failure.
@@ -1019,9 +1063,8 @@ pub struct TfpsBanned {
 
 /// One row of `tfps_ctl dropped --json`: what a blocked source kept sending.
 ///
-/// The shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`
-/// in `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS
-/// writes these rows at its checkpoint, every five minutes.
+/// The shape TFPS has given since v0.4.0, its first release with `dropped`.
+/// TFPS writes these rows at its checkpoint, every five minutes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
@@ -1162,9 +1205,9 @@ impl From<Reply<TfpsStatus>> for TfpsStatusAnswer {
 /// A list answer -- `tfps_banned`, `tfps_dropped`, `tfps_labels` -- bounded
 /// by the door's row cap.
 ///
-/// The rows sit under `rows`, beside `total` (how many the peer returned),
-/// `returned` (how many are here) and `truncated`, the same page shape every
-/// list-style tool on the MCP surface answers with.
+/// The rows sit under `rows`, beside `total` (how many TFPS holds, when that
+/// is known), `returned` (how many are here) and `truncated`, the same page
+/// shape every list-style tool on the MCP surface answers with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
@@ -1181,20 +1224,60 @@ pub struct TfpsListAnswer<T> {
     /// The rows, at most the door's row cap of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<T>>,
-    /// Rows the peer returned before the cap. For `tfps_labels` that is at
-    /// most a page and one row, not the size of the log.
+    /// How many rows TFPS holds. Absent when `tfps_labels` or
+    /// `tfps_dropped` is truncated: TFPS then holds more than `returned`, and
+    /// its answer does not say how many.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<usize>,
     /// Rows in `rows`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub returned: Option<usize>,
-    /// Whether the cap withheld any.
+    /// Whether TFPS holds rows that are not here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub truncated: Option<bool>,
 }
 
 impl<T> TfpsListAnswer<T> {
-    /// Bound `reply`'s rows to `cap`.
+    /// The answer of a list TFPS limits: `total` only when these are all.
+    #[must_use]
+    pub fn page(reply: Reply<TfpsPage<T>>) -> Self {
+        match reply {
+            Reply::NotInstalled { reason } => Self::not_installed(reason),
+            Reply::Answered { ctl, value } => {
+                let total = (!value.more).then_some(value.rows.len());
+                Self::answered(&ctl, value.rows, total)
+            }
+        }
+    }
+
+    /// The answer without a peer: why there is none, and nothing else.
+    fn not_installed(reason: String) -> Self {
+        Self {
+            installed: false,
+            reason: Some(reason),
+            tfps_ctl: None,
+            rows: None,
+            total: None,
+            returned: None,
+            truncated: None,
+        }
+    }
+
+    /// `rows` of the `total` TFPS holds; `None` is more than these.
+    fn answered(ctl: &Path, rows: Vec<T>, total: Option<usize>) -> Self {
+        Self {
+            installed: true,
+            reason: None,
+            tfps_ctl: Some(ctl.display().to_string()),
+            total,
+            returned: Some(rows.len()),
+            truncated: Some(total != Some(rows.len())),
+            rows: Some(rows),
+        }
+    }
+
+    /// Bound `reply`'s rows to `cap`. For a list TFPS prints whole, such as
+    /// `banned`, so `total` is always known.
     ///
     /// # Arguments
     ///
@@ -1203,27 +1286,11 @@ impl<T> TfpsListAnswer<T> {
     #[must_use]
     pub fn bounded(reply: Reply<Vec<T>>, cap: usize) -> Self {
         match reply {
-            Reply::NotInstalled { reason } => Self {
-                installed: false,
-                reason: Some(reason),
-                tfps_ctl: None,
-                rows: None,
-                total: None,
-                returned: None,
-                truncated: None,
-            },
+            Reply::NotInstalled { reason } => Self::not_installed(reason),
             Reply::Answered { ctl, mut value } => {
                 let total = value.len();
                 value.truncate(cap);
-                Self {
-                    installed: true,
-                    reason: None,
-                    tfps_ctl: Some(ctl.display().to_string()),
-                    total: Some(total),
-                    returned: Some(value.len()),
-                    truncated: Some(value.len() < total),
-                    rows: Some(value),
-                }
+                Self::answered(&ctl, value, Some(total))
             }
         }
     }

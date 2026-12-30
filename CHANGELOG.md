@@ -8,6 +8,25 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The TFPS pages and the message for an old TFPS name the release to install.**
+  - Was: they sent you to a source build for `tfps_ctl dropped`. TFPS v0.4.0 has it.
+  - Effect: the guide installs release v0.5.0 with its checksum. That release also judges SIP over TCP.
+  - Do: before you upgrade TFPS to v0.5.0, list carriers that reach you over TCP in `ignoreip`.
+  - Docs: [Install TFPS](docs/tfps.md#install-tfps), [Operate it](docs/tfps.md#operate-it)
+
+### Fixed
+
+- **The list of sources TFPS dropped is no longer cut at 50 and called complete.**
+  - Was: with TFPS v0.4.0 or v0.5.0, `tfps_dropped` answered 50 rows, `total: 50` and `truncated: false`, whatever TFPS held.
+  - Was: `tfps_labels` with a `limit` said `truncated: false` when the log held more.
+  - Effect: both lists, over MCP and REST, say `truncated: true` when TFPS holds more, and then carry no `total`.
+  - Effect: the TFPS view of the terminal interface lists up to 1,000 sources and says when TFPS holds more.
+  - Docs: [`tfps_dropped`](docs/mcp-tools-tfps.md#tfps_dropped), [GET /v1/tfps/dropped](docs/api-routes-server.md#get-v1tfpsdropped)
+
 ## [0.6.5] - 2026-12-29
 
 ### Added

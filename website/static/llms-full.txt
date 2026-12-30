@@ -12862,10 +12862,9 @@ Both routes sit behind the same authentication as every other `/v1/` route.
 > - `unknown option: --json` means it has no JSON mode. Against that
 >   `tfps_ctl`, these routes answer with the same error and name what to install.
 >
-> `GET /v1/tfps/dropped` needs TFPS's `dropped` subcommand, which sippulse/tfps
-> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
-> release has yet. Against a `tfps_ctl` without it, the route answers `502`
-> with TFPS's own `unknown command: dropped` and says where the subcommand is.
+> `GET /v1/tfps/dropped` needs TFPS v0.4.0 or later, the first release with the
+> `dropped` subcommand. Against an older `tfps_ctl`, the route answers `502`
+> with TFPS's own `unknown command: dropped` and names the release to install.
 
 ## Stored vCons
 
@@ -13580,15 +13579,17 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 - `rows` holds at most `--api-max-rows` entries.
-- `total` is how many TFPS
-  returned. `truncated` says whether the cap withheld any.
+- `total` is how many sources TFPS holds. `truncated` says whether the cap
+  withheld any.
 - `reason` is the
   rule that condemned the source.
 - `detail` is what it saw. For
   `user-agent`, that is the `User-Agent` the scanner sent, verbatim.
-- `reason`, `detail`
-  and `first_seen` are `null` for a block no audit row explains. One example is a block an
-  operator made by hand.
+- `reason` is in TFPS's own words: `auth-failed` and `auth-unproven`, for
+  example, [count rejected passwords](tfps.md#operate-it). It is `manual` for a
+  ban an operator made.
+- For a block that TFPS has no record of, `reason`, `detail` and `first_seen`
+  are `null`.
 - `first_seen` and `expires` are Unix seconds.
   `expires` is `null` for a ban that does not lapse.
 
@@ -13637,7 +13638,12 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
   a manual ban adds `source`, who placed it.
 - TFPS writes these rows at its checkpoint, every five minutes.
 
-Bounded by `--api-max-rows` like `/v1/tfps/banned`.
+The sources with the most drops come first, at most `--api-max-rows` of them.
+
+- `truncated` says whether TFPS holds more.
+- If it does, `total` is absent: TFPS does not say how many.
+- For the whole list, run `tfps_ctl dropped --json --limit N` on the TFPS
+  host.
 
 ### GET /v1/tfps/labels
 
@@ -13645,7 +13651,7 @@ Read the TFPS verdict log: one row per decision it reached about a source.
 
 | Query parameter | Meaning |
 |---|---|
-| `limit` | Rows TFPS returns, newest first, passed through as `--limit N` when a page holds them. `0` or absent is one page of `--api-max-rows`, which also bounds a larger `limit`. |
+| `limit` | Rows in the answer, newest first. `0` or absent is one page of `--api-max-rows`, which also bounds a larger `limit`. |
 
 ```bash
 curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
@@ -13674,11 +13680,9 @@ curl --cacert tls/ca.pem -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 }
 ```
 
-sipnab never asks TFPS for more than a page: the page and one row more.
+`truncated` says whether TFPS holds more rows than these.
 
-- That is how `truncated` knows TFPS held more.
-- So `total` here is how many TFPS
-  returned, at most a page and one row. It is not the size of the log.
+- If it does, `total` is absent: TFPS does not say how many.
 - For the whole log, do one of these:
   - run `tfps_ctl log --json --limit N` on the TFPS host,
   - raise `--api-max-rows` on purpose.
@@ -13748,8 +13752,8 @@ optionally `ttl_secs`.
 - The TFPS block map is IPv4. `tfps_ctl` fails
   outright on an IPv6 address rather than refusing it.
   So sipnab answers `400` for one and never asks.
-- The TFPS `ban` command records no free-text reason.
-  So the body carries none.
+- sipnab gives TFPS no reason for a ban, so the body carries none. TFPS lists
+  the ban as `manual`.
 - Anything else answers `400` and TFPS is never asked. That includes:
   - a missing or malformed `ip`,
   - an unknown key,
@@ -21896,7 +21900,7 @@ The view only reads; it bans and unbans nothing. Without `tfps_ctl` on the
 | Key | Action |
 |-----|--------|
 | b | Show the banned sources (the view opens on these) |
-| d | Show the drop counters |
+| d | Show the drop counters: the 1,000 sources with the most drops |
 | Up / k, Down / j | Scroll |
 | PgUp / PgDn | Page scroll |
 | Home / End | Jump to top/bottom |
@@ -41871,9 +41875,8 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) needs more: TFPS's `dropped` subcommand, which sippulse/tfps `master`
-> gained on December 6, 2026 (commit `18609bcd`) and which no TFPS release has
-> yet.
+> tool) needs TFPS v0.4.0 or later, the first release with the `dropped`
+> subcommand.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 
@@ -51834,11 +51837,11 @@ resource.
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
-| tfps | 7 | 5,681 | 17,404 |
+| tfps | 7 | 5,743 | 17,562 |
 | server | 8 | 5,992 | 40,464 |
 | vcon | 7 | 10,645 | 36,138 |
 | tls | 3 | 2,281 | 4,387 |
-| full | 82 | 93,631 | 348,542 |
+| full | 82 | 93,693 | 348,700 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -58863,10 +58866,9 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` needs more: TFPS's `dropped` subcommand, which sippulse/tfps
-> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
-> release has yet. Against a `tfps_ctl` without it, the tool answers with
-> TFPS's own `unknown command: dropped` and says where the subcommand is.
+> `tfps_dropped` needs TFPS v0.4.0 or later, the first release with the
+> `dropped` subcommand. Against an older `tfps_ctl`, the tool answers with
+> TFPS's own `unknown command: dropped` and names the release to install.
 
 | Tool | Parameters | Returns |
 |---|---|---|
@@ -58922,7 +58924,7 @@ With TFPS installed (`--tfps-ctl /usr/local/bin/tfps_ctl`, or `tfps_ctl` on
     "peers": 4,
     "last_checkpoint": 1758200500,
     "db": "/var/lib/tfps/tfps.db",
-    "version": "0.3.1"
+    "version": "0.5.0"
   }
 }
 ```
@@ -58946,8 +58948,8 @@ Every source TFPS holds condemned right now: the address, the rule that
 condemned it, what that rule saw, when the ban began and lapses, and whether
 the firewall holds it or TFPS is observing only.
 
-**No parameters.** `--mcp-max-rows` bounds the page. `total` is how many rows
-TFPS returned, and `truncated` says whether the cap withheld any.
+**No parameters.** `--mcp-max-rows` bounds the page. `total` is how many
+sources TFPS holds, and `truncated` says whether the cap withheld any.
 
 ```jsonc
 // tfps_banned {}
@@ -58981,8 +58983,10 @@ TFPS returned, and `truncated` says whether the cap withheld any.
 `detail` is the sender's own text — here the `User-Agent` a scanner chose —
 and arrives fenced the way `security_findings` fences its `detail`. Addresses,
 rules and timestamps are verbatim. `reason` is the rule that condemned the
-source. `reason`, `detail` and `first_seen` are `null` for a block no audit
-row explains, such as one an operator made by hand. `first_seen` and
+source, in TFPS's own words: `auth-failed` and `auth-unproven`, for example,
+[count rejected passwords](tfps.md#operate-it). It is `manual` for a ban an
+operator made. For a block that TFPS has no record of, it is `null`, as are
+`detail` and `first_seen`. `first_seen` and
 `expires` are Unix seconds, and `expires` is `null` for a ban that does not
 lapse.
 
@@ -58996,7 +59000,10 @@ sampled drop. `reason` and `detail` say why TFPS blocked the source, as
 `tfps_banned` does, and a manual ban adds `source`, who placed it. TFPS
 writes these rows at its checkpoint, every five minutes.
 
-**No parameters.** Bounded by `--mcp-max-rows` like `tfps_banned`.
+**No parameters.** The sources with the most drops come first, at most
+`--mcp-max-rows` of them. `truncated` says whether TFPS holds more. If it
+does, `total` is absent: TFPS does not say how many. For the whole list, run
+`tfps_ctl dropped --json --limit N` on the TFPS host.
 
 ```jsonc
 // tfps_dropped {}
@@ -59039,11 +59046,9 @@ sipnab's scanner detector reported.
 |---|---|---|---|
 | `limit?` | integer? | a positive count of rows, newest first. `0` means the default | one page of `--mcp-max-rows` |
 
-A `limit` that fits in a page passes through to TFPS as `--limit N`. `0`,
-absent or more than a page asks TFPS for the page and one row more, which is
-how `truncated` knows TFPS held more. So `total` here is how many TFPS
-returned, at most a page and one row, not the size of the log. For the whole
-log, run `tfps_ctl log --json --limit N` on the TFPS host.
+`truncated` says whether TFPS holds more rows than these. If it does, `total`
+is absent: TFPS does not say how many. For the whole log, run
+`tfps_ctl log --json --limit N` on the TFPS host.
 
 ```jsonc
 // tfps_labels { "limit": 250 }
@@ -59100,7 +59105,7 @@ file changes:
 | `ip` | string | an IPv4 address that is not `0.0.0.0`, broadcast, loopback or multicast. The TFPS block map is IPv4, and `tfps_ctl` fails outright on an IPv6 address, so sipnab refuses one itself | required. Anything else is `invalid_params` (-32602) before sipnab asks TFPS |
 | `ttl_secs?` | integer? | seconds the ban lasts: 1 to `[action_limits] max_ban_secs` (604800, 7 days, by default) | `[action_limits] default_ban_secs` (3600, an hour, by default) |
 
-The TFPS `ban` command records no free-text reason, so this tool takes none. The
+sipnab gives TFPS no reason for a ban, so TFPS lists it as `manual`. The
 address and the duration reach `tfps_ctl` as arguments and never through a
 shell.
 
@@ -82644,10 +82649,11 @@ Two terms used below:
 ## Before you start
 
 - **The machine that receives SIP from the Internet,** and an account on it
-  that can use `sudo`.
+  that can use `sudo`. Its processor is x86_64, which the TFPS release is
+  built for.
 - **Linux 5.15 or newer, built with BTF.** The Check the kernel step has the
   two commands that show it.
-- **Internet access from that machine,** for the packages and the source the
+- **Internet access from that machine,** for the packages and the release the
   Install TFPS step downloads.
 - **No other system changes.** TFPS needs nothing from your SIP server, and
   the phones and carriers keep their settings.
@@ -82655,7 +82661,14 @@ Two terms used below:
 ## Tested on
 
 Every block on this page, and every command in the table of the "Operate it"
-step, ran as written, in order, on 2026-09-28.
+step, ran in order on 2026-12-30 with TFPS v0.5.0. The machine was a clean
+Debian 13 container with systemd and a network of its own (x86_64, kernel
+6.12.122). A second network played the attacker.
+
+The container had no Internet. So its packages were there before, and the
+downloads of the Install TFPS step came from a copy.
+
+An earlier version of this page ran on 2026-09-28.
 
 - The machines were clean x86_64 virtual machines with 2 cores and 3 GB of
   memory:
@@ -82664,8 +82677,6 @@ step, ran as written, in order, on 2026-09-28.
 - A second machine played the attacker.
 - TFPS came from a build of master at
   [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
-  - The [Install TFPS](#install-tfps) step now builds a later commit,
-    `68628398`. The steps were not run again at that commit.
 - On Debian 13, causing each fault under
   [When something does not work](#when-something-does-not-work) produced what it
   describes.
@@ -82690,51 +82701,33 @@ it.
 
 ## Install TFPS
 
-Build TFPS from its master branch, at
-[`68628398`](https://github.com/sippulse/tfps/commit/68628398).
+Install TFPS from its release
+[v0.5.0](https://github.com/sippulse/tfps/releases/tag/v0.5.0). What the
+releases can do:
 
-- On the SIP server's own machine, a build at `68628398` sees the SIP
-  server's answers. So it blocks a source after five rejected passwords in
-  ten minutes.
-- v0.3.1, the newest release, does not see those answers. On the SIP
-  server's own machine its failed-password rule never fires.
-- [Let sipnab see and control TFPS](tfps-sipnab.md) needs the `--json`
-  option of `tfps_ctl`. TFPS v0.2.1 and earlier have no `--json` option.
-- The steps below ran on a build at `984577dc`. They were not run again at
-  `68628398` or on a release.
+| From release | TFPS |
+|---|---|
+| v0.3.0 | answers sipnab: `tfps_ctl` has `--json` |
+| v0.4.0 | sees the answers of a SIP server on its own machine. So it blocks a source after five rejected passwords in ten minutes. It also lists what blocked sources kept sending: `tfps_ctl dropped` |
+| v0.5.0 | detects attacks in SIP over TCP, as it does over UDP |
 
-The installer compiles the XDP program on this machine.
-
-- It installs `clang`, `bpftool` and the libbpf headers the program
-  includes.
-- Installers older than v0.3.0 did not install those headers.
-- The first line installs them anyway, with `git`:
+The release holds the programs ready to run. The installer compiles the XDP
+program for this machine's kernel, and installs `clang`, `bpftool` and the
+libbpf headers for that when they are missing:
 
 ```bash
 # Run all of these, in order.
-sudo apt-get install -y git libbpf-dev
-sudo git clone https://github.com/sippulse/tfps.git /usr/local/src/tfps
-sudo git -C /usr/local/src/tfps checkout 68628398
-cd /usr/local/src/tfps
-sudo TMPDIR=/var/tmp sh packaging/install.sh
+sudo apt-get install -y curl
+curl -fsSLO https://github.com/sippulse/tfps/releases/download/v0.5.0/tfps-x86_64-linux-musl.tar.gz
+curl -fsSLO https://github.com/sippulse/tfps/releases/download/v0.5.0/tfps-x86_64-linux-musl.tar.gz.sha256
+sha256sum -c tfps-x86_64-linux-musl.tar.gz.sha256
+tar -xzf tfps-x86_64-linux-musl.tar.gz
+sudo TFPS_TARBALL="$PWD/tfps-x86_64-linux-musl.tar.gz" sh tfps-x86_64-linux-musl/packaging/install.sh
 ```
 
-Without `libbpf-dev`, an installer older than v0.3.0 stops at `fatal error:
-'bpf/bpf_helpers.h' file not found`.
-
-The build does these things:
-
-- downloads a temporary Rust toolchain,
-- compiles,
-- installs,
-- removes the toolchain again.
-
-It needs about 1.5 GB of free memory.
-
-- `TMPDIR=/var/tmp` matters on Debian 13. There, `/tmp` is a RAM disk sized to
-  half the memory.
-- On a 2 GB machine the toolchain does not fit there. The build fails with `No
-  space left on device`.
+On another processor, build TFPS from source, as its
+[installation page](https://github.com/sippulse/tfps/blob/v0.5.0/INSTALL.md)
+says.
 
 It ends with `tfps is running`. What it installed:
 
@@ -82809,14 +82802,16 @@ sudo journalctl -u tfps -n 30 | grep -A4 ignoreip | tail -5
 - You may have OpenSIPS and Kamailio on one machine, with Kamailio on 5062 as
   [OpenSIPS and Kamailio on one machine](kamailio.md#opensips-and-kamailio-on-one-machine)
   sets it up. Then list both: `"ports": [5060, 5062]`.
-- TFPS detects attacks only in SIP it can read, which means UDP.
-  - It cannot read encrypted SIP.
-  - It does not reassemble SIP over TCP.
+- TFPS detects attacks only in SIP it can read: over UDP and, from v0.5.0,
+  over TCP. It cannot read encrypted SIP.
 - A source it has blocked, though, loses every listed port, TCP and TLS
   included.
 - TFPS's README lists these limits under "What it does not do".
 
 `block_ttl` is how long a block lasts, in seconds.
+
+TFPS does not start when `config.json` holds a mistake, such as a key it does
+not know. The journal names it.
 
 Do not list the address of a firewall that forwards SIP to this machine. If the
 firewall rewrites the source address, fix the forward instead.
@@ -82890,6 +82885,16 @@ blocks needs root.
 | `sudo tfps_ctl ban 192.0.2.10 --ttl 600` | block a source by hand for 600 seconds; `--ttl 0` is forever |
 | `sudo tfps_ctl log --limit 20` | the audit log of blocks, newest first |
 
+`REASON` is the rule that blocked the source. Two rules count rejected
+passwords:
+
+- `auth-failed`: the source sent back a challenge from your server. So it
+  receives the answers, and its address is its own.
+- `auth-unproven`, from v0.4.0: the source never did. It may not read the
+  answers, or somebody may forge its address. The daemon's `--no-enforce-one-way`
+  option reports such sources and those of other forgeable signs, and does not
+  block them.
+
 Blocks live in the kernel.
 
 - They last while `tfps` runs.
@@ -82928,14 +82933,17 @@ To start blocking, remove the drop-in and restart:
 sudo rm /etc/systemd/system/tfps.service.d/observe.conf
 sudo systemctl daemon-reload
 sudo systemctl restart tfps
+sleep 2
 sudo tfps_ctl status
 ```
 
-**Upgrade** by checking out the newer commit in `/usr/local/src/tfps`, building
-it, and running the installer again, as in the install steps above.
+**Upgrade** by running the install steps above again, with the newer release in
+both addresses.
 
 - It replaces the binaries, the XDP program and the unit.
 - It keeps `/etc/tfps/config.json` and `/var/lib/tfps`.
+- Coming from v0.4.0 or earlier? List carriers that reach you over TCP in
+  `ignoreip` first. Older releases did not judge SIP over TCP.
 
 **Uninstall.** Stopping the service removes the XDP program, so no block
 outlives it:
@@ -82957,8 +82965,8 @@ sudo rm -rf /var/lib/tfps /etc/tfps
 
 ## When something does not work
 
-- **`fatal error: 'bpf/bpf_helpers.h' file not found`.** Install `libbpf-dev`
-  and run the installer again.
+- **`fatal error: 'bpf/bpf_helpers.h' file not found`.** The installer is older
+  than v0.3.0. Use the one of the release in [Install TFPS](#install-tfps).
 - **`no /sys/kernel/btf/vmlinux`.** The kernel has no BTF or is older than 5.15.
   Use a distribution kernel.
 - **Nothing is ever blocked.**
@@ -83004,15 +83012,14 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS built from master: `dropped` is there since 2026-12-06 (commit `18609bcd`), and no TFPS release has it yet. sipnab reads its rows; an older `tfps_ctl` answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `tfps_ctl dropped` | the database, and TFPS v0.4.0 or later. With an older one the route answers `502` |
 
 The [REST API reference](rest-api.md) gives every request and response.
 
 ## Before you start
 
 - **TFPS installed and enforcing,** as [Add TFPS to your voice stack](tfps.md)
-  leaves it, from a build at `984577dc` or later. Earlier builds do not answer
-  `--json` in the form sipnab reads.
+  leaves it. sipnab needs TFPS v0.3.0 or later, the first release with `--json`.
 - **root on the machine that runs sipnab.** The steps use `sudo`.
 - **On the other system, TFPS:**
   - sipnab on the same machine changes nothing in TFPS until you turn on
@@ -83046,21 +83053,14 @@ blocks ran over plain HTTP, without the certificate options and `https://`.
 
 sipnab reads `tfps_ctl`'s answers as JSON. It asks with `--json`.
 
-- TFPS gained that option on its master branch, merged 2026-09-18 as
-  [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
 - TFPS v0.3.0 is the first release that has it. v0.2.1 and earlier answer
   `unknown option: --json`.
-- sipnab needs a TFPS built at or after the JSON contract, which landed on
-  2026-09-16 (`e7ee57a`). A `tfps_ctl` that predates the JSON contract can
-  answer `--json` and still not in that form: a build installed on 2026-09-03
-  answered `status`, but its `ban` gave `expires` as a date string, which
-  sipnab cannot read. Build `984577dc` or later.
-- [Add TFPS to your voice stack](tfps.md) builds a later commit,
-  `68628398`.
-- If your TFPS is v0.2.1 or earlier, run its
-  [Install TFPS](tfps.md#install-tfps) step.
-  - The installer builds from the checkout and upgrades the release in place.
-  - It keeps `/etc/tfps/config.json` and what TFPS has learned.
+- A build from before the releases, made in September 2026, can answer `--json`
+  in another form. sipnab cannot read the `expires` its `ban` gives, a date
+  string.
+- If your TFPS is one of these, run the
+  [Install TFPS](tfps.md#install-tfps) step. It upgrades TFPS in place, and
+  keeps `/etc/tfps/config.json` and what TFPS has learned.
 
 Then check:
 
@@ -83070,9 +83070,8 @@ sudo tfps_ctl status --json
 
 It prints one line of JSON. Its first member is `"enforcement":"active"`, and
 the members after it are `mode`, `interface`, `map`, `blocked_now`, `pairs`,
-`peers`, `last_checkpoint`, `db` and `version`. A build at `984577dc`
-calls itself `0.2.1` in that line, and a build at `68628398` calls itself
-`0.3.1`: each names the last release before its commit.
+`peers`, `last_checkpoint`, `db` and `version`. A TFPS built from source names
+the last release before its commit as its `version`.
 
 ## Install sipnab
 
@@ -83186,10 +83185,10 @@ Know what you are granting.
   Internet.
 - If you only want to *read* what TFPS decided, skip the capabilities.
   - `labels` works without them, with TFPS older than v0.3.0.
-  - From v0.3.0, including the build at `68628398`, TFPS's unit keeps
+  - From v0.3.0, TFPS's unit keeps
     `/var/lib/tfps` readable by root only (`StateDirectoryMode=0700`). So
-    `labels` cannot open TFPS's database as sipnab's user. That conclusion
-    comes from TFPS's unit file; no run on such a build checked it.
+    `labels` and `dropped` cannot open TFPS's database as sipnab's user, and
+    answer `502`.
   - `status` still answers. It reports enforcement as `inactive`, because it
     cannot see the map.
 - The [different-machine setup](#sipnab-on-a-different-machine) below grants
@@ -83427,9 +83426,9 @@ The `curl` commands from the same-machine section work unchanged.
 
 ## When something does not work
 
-- **`unknown option: --json`.** The TFPS in use is v0.2.1 or earlier. Build
-  master, as in the "Check that TFPS answers in JSON" step, or install TFPS
-  v0.3.0 or later.
+- **`unknown option: --json`.** The TFPS in use is v0.2.1 or earlier. Install
+  v0.3.0 or later, as in the
+  [Install TFPS](tfps.md#install-tfps) step.
 - **``no loaded eBPF map called `blocked` — is tfps running, and are you root?``**
   Either TFPS is not running, or sipnab lacks `CAP_BPF` and `CAP_SYS_ADMIN`.
 - **`reading /etc/tfps/config.json: Permission denied`.** Give the file to the
@@ -83456,9 +83455,9 @@ The `curl` commands from the same-machine section work unchanged.
   a minute. Wait the seconds it names.
 - **sipnab refuses an MCP `tfps_ban` call with `reason` `scope_refused`.** The
   HTTP token has the `full` scope. Mint one with `--token-scope actions`.
-- **`/v1/tfps/dropped` answers `502`.** Expected with a released TFPS: no
-  release has `dropped`. TFPS master has it since 2026-12-06 (commit
-  `18609bcd`); build `tfps_ctl` from master and sipnab reads its rows.
+- **`/v1/tfps/dropped` answers `502` with `unknown command: dropped`.** The
+  TFPS in use is v0.3.1 or earlier. Install v0.4.0 or later, as in the
+  [Install TFPS](tfps.md#install-tfps) step.
 - **A ban answers `502` with `answered something this sipnab cannot read`.**
   - sipnab reads the JSON of
     [`e7ee57a`](https://github.com/sippulse/tfps/commit/e7ee57a) and later,
@@ -83470,8 +83469,8 @@ The `curl` commands from the same-machine section work unchanged.
     settled.
   - Unban the address with the same token, or with a token with scope
     `admin`. TFPS's answer settles it.
-  - Then build TFPS from master, as in the "Check that TFPS answers in JSON"
-    step.
+  - Then install a TFPS release, as in the
+    [Install TFPS](tfps.md#install-tfps) step.
 - **`installed: false`, and the reason says `tfps_ctl` was not found on
   `PATH`.**
   - The service runs without `--tfps-ctl`, and its `PATH` has no `tfps_ctl`.
@@ -114649,7 +114648,9 @@ the second line of `sipnab --version` and REST `GET /v1/capabilities`.
 
 `tfps_ctl --json` arrived in sippulse/tfps#6, merged into `master` on
 2026-09-18 (commit `984577dc`). v0.2.1 rejects `--json`. v0.3.0, published
-on 2026-10-31, is the first tag with it. [`tests/peer_release_honesty_test.rs`](../../tests/peer_release_honesty_test.rs) and
+on 2026-10-31, is the first tag with it. `tfps_ctl dropped` arrived in
+sippulse/tfps#15 (commit `18609bcd`, 2026-12-06), and v0.4.0 is the first tag
+with it. [`tests/peer_release_honesty_test.rs`](../../tests/peer_release_honesty_test.rs) and
 [`tests/tfps_contract_test.rs`](../../tests/tfps_contract_test.rs) record the same facts.
 
 ## Notes for [tls bundle](../mcp-tools-tls.md)
