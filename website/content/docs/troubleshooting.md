@@ -254,6 +254,7 @@ sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
 ```text
 Signaling Issues:
   - Final failure: 408 Request Timeout
+    meaning: The server could not produce a response in time. The callee may be unreachable or unresponsive.
     evidence: #2 408 Request Timeout
   - ICMP port unreachable: 192.0.2.10:5060 unreachable (2 times), reported by 198.51.100.1
     evidence: #0 OPTIONS, #1 OPTIONS

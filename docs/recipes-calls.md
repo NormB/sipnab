@@ -75,7 +75,7 @@ Why these calls are listed:
 
 - Each line names the figure and the limit it reached.
 - `--show-frame` prints the packet, for example `--show-frame Asterisk_ZFONE_XLITE.pcap#27`.
-- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI and `--analyze` use the same two limits.
+- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI, `--analyze` and `--call-report` use the same two limits.
 
 The same sweep in JSON, for piping into another tool:
 

@@ -1716,7 +1716,7 @@ Why these calls are listed:
 
 - Each line names the figure and the limit it reached.
 - `--show-frame` prints the packet, for example `--show-frame Asterisk_ZFONE_XLITE.pcap#27`.
-- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI and `--analyze` use the same two limits.
+- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI, `--analyze` and `--call-report` use the same two limits.
 
 The same sweep in JSON, for piping into another tool:
 
@@ -17673,6 +17673,7 @@ sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
 ```text
 Signaling Issues:
   - Final failure: 408 Request Timeout
+    meaning: The server could not produce a response in time. The callee may be unreachable or unresponsive.
     evidence: #2 408 Request Timeout
   - ICMP port unreachable: 192.0.2.10:5060 unreachable (2 times), reported by 198.51.100.1
     evidence: #0 OPTIONS, #1 OPTIONS
@@ -75347,11 +75348,13 @@ Issues Detected: None in the media; see the signaling issues below
 
 Signaling Issues:
   - Final failure: 503 Service Unavailable
+    meaning: The server is overloaded or under maintenance. Check Retry-After header. May also indicate no available routes to the destination.
     evidence: #2 503 Service Unavailable
 ```
 
 Read the end first. **`Final failure: 503 Service Unavailable` is the reason:**
-the server that Ivan called said that it cannot take the call now.
+the server that Ivan called said that it cannot take the call now. From 0.6.5 on,
+the line `meaning` says what such an answer usually means.
 
 `SIP Transactions` shows how it went. Ivan's phone sent the call (`INVITE`). After
 4 milliseconds the server answered `100`, "I am working on it". After 1.8 seconds
@@ -75546,12 +75549,13 @@ packet that shows it.
 Then ask for one of them by its Call-ID. The last lines say more about the reason:
 
 ```bash
-sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -3
+sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -4
 ```
 
 ```text
 Signaling Issues:
   - Final failure: 404 Not Found
+    meaning: The user does not exist at the domain. Verify the Request-URI and check registration status.
     evidence: #2 404 Not Found
 ```
 
@@ -75995,7 +75999,8 @@ Try the same command on `sip-problem-call.pcap` with
 `CALL_ID='busy-3a2b1c@192.0.2.30'`.
 
 - Its report ends with `Final failure: 486 Busy Here` under `Signaling Issues`.
-- It names the message that says so.
+- From 0.6.5 on, the line `meaning` says what that answer usually means.
+- The line `evidence` names the message that says so.
 
 ## Hand the answer to another tool
 

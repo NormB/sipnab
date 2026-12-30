@@ -94,12 +94,13 @@ packet that shows it.
 Then ask for one of them by its Call-ID. The last lines say more about the reason:
 
 ```bash
-sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -3
+sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -4
 ```
 
 ```text
 Signaling Issues:
   - Final failure: 404 Not Found
+    meaning: The user does not exist at the domain. Verify the Request-URI and check registration status.
     evidence: #2 404 Not Found
 ```
 

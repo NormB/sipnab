@@ -9,10 +9,11 @@
 
 use std::fmt::Write;
 
+use crate::rtp::bands::AudioLimits;
 use crate::rtp::diagnosis::MediaDiagnosis;
 use crate::rtp::stream::RtpStream;
 use crate::sip::diagnosis::{
-    AbandonedKind, AuthLoopKind, RegistrationFailureKind, diagnose_signaling,
+    AbandonedKind, AuthLoopKind, RegistrationFailureKind, SignalingDiagnosis, diagnose_signaling,
     registration_rejection_headline,
 };
 use crate::sip::dialog::{DialogState, SipDialog};
@@ -48,6 +49,8 @@ pub enum ReportFormat {
 ///   issues section.
 /// * `format` — Text, JSON (delegates to `super::json::dialog_to_json`),
 ///   or Markdown.
+/// * `delay` — The one-way delay the MOS figures rest on.
+/// * `limits` — Where loss and jitter begin to be bad, the run's own.
 ///
 /// # Returns
 ///
@@ -58,14 +61,17 @@ pub fn generate_call_report(
     diagnosis: &MediaDiagnosis,
     format: ReportFormat,
     delay: crate::rtp::quality::MosDelay<'_>,
+    limits: AudioLimits,
 ) -> String {
     // The text forms quote captured headers, and are read on a terminal.
     let text = match format {
         ReportFormat::Json => {
             return super::json::dialog_to_json(dialog, streams, diagnosis, delay);
         }
-        ReportFormat::Text => generate_text_report(dialog, streams, diagnosis, delay),
-        ReportFormat::Markdown => generate_markdown_report(dialog, streams, diagnosis, delay),
+        ReportFormat::Text => generate_text_report(dialog, streams, diagnosis, delay, limits),
+        ReportFormat::Markdown => {
+            generate_markdown_report(dialog, streams, diagnosis, delay, limits)
+        }
     };
     crate::text::terminal_block(&text).into_owned()
 }
@@ -135,14 +141,44 @@ impl StreamQuality {
 /// signaling, listed in the section after it.
 const NO_MEDIA_ISSUES: &str = "None in the media; see the signaling issues below";
 
-/// One `(headline, evidence)` pair per signaling detection, ready for either
-/// output format.
+/// One signaling detection, ready for either output format.
+struct SignalingIssue {
+    /// What happened.
+    head: String,
+    /// What the answer that ended the call usually means, when it has a text.
+    meaning: Option<&'static str>,
+    /// The messages it was read from.
+    evidence: String,
+}
+
+/// What a final answer of `code` usually means: the text
+/// `explain_response_code` gives, without the code and reason it opens with.
+fn meaning_of(code: u16) -> Option<&'static str> {
+    let text = crate::sip::explain_response_code(code)?;
+    Some(text.split_once(" \u{2014} ").map_or(text, |(_, rest)| rest))
+}
+
+/// What is wrong with the media: bad loss and jitter of each stream, then the
+/// hints of the diagnosis.
+fn media_issues(
+    streams: &[&RtpStream],
+    diagnosis: &MediaDiagnosis,
+    limits: AudioLimits,
+) -> Vec<String> {
+    streams
+        .iter()
+        .flat_map(|s| crate::sip::problems::audio_faults(s, limits))
+        .chain(diagnosis.hints.iter().cloned())
+        .collect()
+}
+
+/// One [`SignalingIssue`] per signaling detection.
 ///
 /// Shared rather than written twice: the text and Markdown reports differ only in
 /// their bullet syntax, and two copies of the evidence formatting would be two
 /// places for "which messages" to drift out of agreement — which is exactly the
 /// class of defect the rest of this release was spent removing.
-fn signaling_findings(dialog: &SipDialog) -> Vec<(String, String)> {
+fn signaling_findings(dialog: &SipDialog) -> Vec<SignalingIssue> {
     let diag = diagnose_signaling(&dialog.messages);
     let mut out = Vec::new();
 
@@ -156,8 +192,26 @@ fn signaling_findings(dialog: &SipDialog) -> Vec<(String, String)> {
         if let Some(w) = &f.warning {
             head.push_str(&format!(" [Warning: {w}]"));
         }
-        out.push((head, evidence_label(dialog, &f.evidence)));
+        out.push(SignalingIssue {
+            head,
+            meaning: meaning_of(f.code),
+            evidence: evidence_label(dialog, &f.evidence),
+        });
     }
+
+    let others = other_findings(dialog, &diag);
+    out.extend(others.into_iter().map(|(head, evidence)| SignalingIssue {
+        head,
+        meaning: None,
+        evidence,
+    }));
+    out
+}
+
+/// One `(headline, evidence)` pair for each signaling detection after the
+/// final failure.
+fn other_findings(dialog: &SipDialog, diag: &SignalingDiagnosis) -> Vec<(String, String)> {
+    let mut out = Vec::new();
 
     if let Some(a) = &diag.auth_loop {
         let shape = match a.kind {
@@ -374,6 +428,7 @@ fn generate_text_report(
     streams: &[&RtpStream],
     diagnosis: &MediaDiagnosis,
     delay: crate::rtp::quality::MosDelay<'_>,
+    limits: AudioLimits,
 ) -> String {
     let mut out = String::with_capacity(2048);
 
@@ -515,7 +570,8 @@ fn generate_text_report(
     // signaling failed does not get it for its media alone.
     let signaling = signaling_findings(dialog);
     let _ = writeln!(out);
-    if diagnosis.hints.is_empty() {
+    let media = media_issues(streams, diagnosis, limits);
+    if media.is_empty() {
         let _ = writeln!(
             out,
             "Issues Detected: {}",
@@ -527,8 +583,8 @@ fn generate_text_report(
         );
     } else {
         let _ = writeln!(out, "Issues Detected:");
-        for hint in &diagnosis.hints {
-            let _ = writeln!(out, "  - {hint}");
+        for issue in &media {
+            let _ = writeln!(out, "  - {issue}");
         }
     }
 
@@ -540,9 +596,12 @@ fn generate_text_report(
     if !signaling.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(out, "Signaling Issues:");
-        for (head, evidence) in &signaling {
-            let _ = writeln!(out, "  - {head}");
-            let _ = writeln!(out, "    evidence: {evidence}");
+        for issue in &signaling {
+            let _ = writeln!(out, "  - {}", issue.head);
+            if let Some(meaning) = issue.meaning {
+                let _ = writeln!(out, "    meaning: {meaning}");
+            }
+            let _ = writeln!(out, "    evidence: {}", issue.evidence);
         }
     }
 
@@ -558,6 +617,7 @@ fn generate_markdown_report(
     streams: &[&RtpStream],
     diagnosis: &MediaDiagnosis,
     delay: crate::rtp::quality::MosDelay<'_>,
+    limits: AudioLimits,
 ) -> String {
     let mut out = String::with_capacity(2048);
 
@@ -681,7 +741,8 @@ fn generate_markdown_report(
     let signaling = signaling_findings(dialog);
     let _ = writeln!(out, "## Issues");
     let _ = writeln!(out);
-    if diagnosis.hints.is_empty() {
+    let media = media_issues(streams, diagnosis, limits);
+    if media.is_empty() {
         let _ = writeln!(
             out,
             "{}.",
@@ -692,8 +753,8 @@ fn generate_markdown_report(
             }
         );
     } else {
-        for hint in &diagnosis.hints {
-            let _ = writeln!(out, "- {hint}");
+        for issue in &media {
+            let _ = writeln!(out, "- {issue}");
         }
     }
 
@@ -702,9 +763,12 @@ fn generate_markdown_report(
         let _ = writeln!(out);
         let _ = writeln!(out, "## Signaling");
         let _ = writeln!(out);
-        for (head, evidence) in &signaling {
-            let _ = writeln!(out, "- **{head}**");
-            let _ = writeln!(out, "  - evidence: {evidence}");
+        for issue in &signaling {
+            let _ = writeln!(out, "- **{}**", issue.head);
+            if let Some(meaning) = issue.meaning {
+                let _ = writeln!(out, "  - meaning: {meaning}");
+            }
+            let _ = writeln!(out, "  - evidence: {}", issue.evidence);
         }
     }
 
@@ -931,6 +995,7 @@ mod tests {
             &MediaDiagnosis::default(),
             format,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         ))
     }
 
@@ -1005,6 +1070,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         assert!(report.contains("Call Report:"), "should have title");
@@ -1045,6 +1111,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             !without.contains("Frame:"),
@@ -1068,6 +1135,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             with.contains("Frame:      capture.pcap#4212@0123456789abcdef"),
@@ -1091,6 +1159,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Json,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         let parsed: serde_json::Value =
@@ -1113,6 +1182,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Markdown,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         assert!(report.contains("# Call Report:"), "should have h1");
@@ -1146,6 +1216,7 @@ mod tests {
             &diagnosis,
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         assert!(
@@ -1285,6 +1356,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             report.contains("Network out of order"),
@@ -1312,6 +1384,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Markdown,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             report.contains("Network out of order"),
@@ -1335,6 +1408,7 @@ mod tests {
                 &MediaDiagnosis::default(),
                 format,
                 crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
             );
             assert!(
                 !report.contains("Cause"),
@@ -1361,6 +1435,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Markdown,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         let row = report
             .lines()
@@ -1399,11 +1474,67 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(report.contains("User busy"), "{report}");
         assert!(
             report.contains("X-Asterisk-HangupCauseCode"),
             "the report must say which header asserted this:\n{report}"
+        );
+        Ok(())
+    }
+
+    /// A stream with bad loss or jitter is an issue, with the limit it
+    /// reached, in both forms; a figure under the limit is none.
+    #[test]
+    fn bad_audio_is_an_issue_from_the_limit_on() -> Result<(), TestError> {
+        let dialog = make_dialog_with_messages()?;
+        let report = |lost: u64, jitter: f64, format| {
+            let mut stream = make_stream();
+            stream.packet_count = 95;
+            stream.lost_packets = lost;
+            stream.jitter = jitter;
+            generate_call_report(
+                &dialog,
+                &[&stream],
+                &MediaDiagnosis::default(),
+                format,
+                crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
+            )
+        };
+        let fine = report(4, 49.9, ReportFormat::Text);
+        assert!(fine.contains("Issues Detected: None\n"), "{fine}");
+        let fine = report(4, 49.9, ReportFormat::Markdown);
+        assert!(fine.contains("No issues detected."), "{fine}");
+
+        for (format, bullet) in [(ReportFormat::Text, "  - "), (ReportFormat::Markdown, "- ")] {
+            let bad = report(5, 50.0, format);
+            for issue in [
+                "Loss 5.0 %, bad from 5 %: RTP ",
+                "Jitter 50.0 ms, bad from 50 ms: RTP ",
+            ] {
+                assert!(bad.contains(&format!("\n{bullet}{issue}")), "{bad}");
+            }
+            assert!(bad.contains("5 of 100 packets missing"), "{bad}");
+        }
+        Ok(())
+    }
+
+    /// The meaning stands without the code and reason the line above it
+    /// already names, and a code nobody explains has no such line.
+    #[test]
+    fn the_meaning_of_an_answer_does_not_repeat_the_answer() -> Result<(), TestError> {
+        for code in 300..700 {
+            if let Some(meaning) = meaning_of(code) {
+                assert!(!meaning.starts_with(&code.to_string()), "{code}: {meaning}");
+                assert!(meaning.starts_with(char::is_uppercase), "{code}: {meaning}");
+            }
+        }
+        assert_eq!(
+            meaning_of(699),
+            None,
+            "a code without a text has no meaning"
         );
         Ok(())
     }
@@ -1419,6 +1550,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         assert!(
@@ -1435,10 +1567,15 @@ mod tests {
             report.contains("no circuit available"),
             "Reason header should reach the report:\n{report}"
         );
-        // Evidence names the message, not a bare index.
+        // What the answer means, and the message it stands in by name, not by
+        // a bare index.
         assert!(
-            report.contains("evidence: #1 503 Service Unavailable"),
-            "evidence should label the message:\n{report}"
+            report.contains(
+                "\n    meaning: The server is overloaded or under maintenance. Check Retry-After \
+                 header. May also indicate no available routes to the destination.\n    \
+                 evidence: #1 503 Service Unavailable"
+            ),
+            "{report}"
         );
         Ok(())
     }
@@ -1454,6 +1591,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Markdown,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
 
         assert!(
@@ -1462,6 +1600,10 @@ mod tests {
         );
         assert!(!report.contains("No issues detected"), "{report}");
         assert!(report.contains("**Final failure: 503 Service Unavailable"));
+        assert!(
+            report.contains("\n  - meaning: The server is overloaded"),
+            "{report}"
+        );
         assert!(report.contains("- evidence: #1 503 Service Unavailable"));
         Ok(())
     }
@@ -1480,6 +1622,7 @@ mod tests {
                 &MediaDiagnosis::default(),
                 format,
                 crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
             );
             assert!(
                 !report.contains("Signaling Issues:") && !report.contains("## Signaling"),
@@ -1571,6 +1714,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             report.contains("OUTCOME UNKNOWN"),
@@ -1594,6 +1738,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Markdown,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(report.contains("## Signaling"), "got:\n{report}");
         assert!(report.contains("OUTCOME UNKNOWN"), "got:\n{report}");
@@ -1677,6 +1822,7 @@ mod tests {
                 &MediaDiagnosis::default(),
                 format,
                 crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
             );
             assert!(
                 report.contains(&expected),
@@ -1700,6 +1846,7 @@ mod tests {
             &MediaDiagnosis::default(),
             ReportFormat::Text,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         );
         assert!(
             !report.to_lowercase().contains("offline"),
@@ -1775,6 +1922,7 @@ mod tests {
                 &MediaDiagnosis::default(),
                 format,
                 crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
             );
             assert!(
                 report.contains(expected),
@@ -1800,6 +1948,7 @@ mod tests {
                 &MediaDiagnosis::default(),
                 format,
                 crate::rtp::quality::MosDelay::unknown(),
+                crate::rtp::bands::QualityBands::default().audio(),
             );
             assert!(
                 !report.contains("SIPREC"),
@@ -1864,6 +2013,7 @@ mod latest_message_tests {
             &MediaDiagnosis::default(),
             format,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         ))
     }
 
@@ -1920,6 +2070,7 @@ mod earliest_message_tests {
             &MediaDiagnosis::default(),
             format,
             crate::rtp::quality::MosDelay::unknown(),
+            crate::rtp::bands::QualityBands::default().audio(),
         ))
     }
 

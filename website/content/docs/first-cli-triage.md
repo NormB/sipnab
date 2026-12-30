@@ -216,7 +216,8 @@ Try the same command on `sip-problem-call.pcap` with
 `CALL_ID='busy-3a2b1c@192.0.2.30'`.
 
 - Its report ends with `Final failure: 486 Busy Here` under `Signaling Issues`.
-- It names the message that says so.
+- From 0.6.5 on, the line `meaning` says what that answer usually means.
+- The line `evidence` names the message that says so.
 
 ## Hand the answer to another tool
 

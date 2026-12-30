@@ -8287,6 +8287,7 @@ impl EndOfRunReports<'_> {
             &diagnosis,
             format,
             crate::rtp::quality::MosDelay::from_capture(stream_store),
+            self.cli.alias_thresholds(self.config).audio(),
         );
         if matches!(format, ReportFormat::Json) {
             out!("{report}");

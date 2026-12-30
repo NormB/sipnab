@@ -13,6 +13,7 @@ use super::dialog::{DialogState, SipDialog};
 use super::dsl::AliasThresholds;
 use super::message::SipMessage;
 use crate::capture::packet::FrameRef;
+use crate::rtp::bands::AudioLimits;
 use crate::rtp::diagnosis::MediaDiagnosis;
 use crate::rtp::stream::RtpStream;
 
@@ -103,24 +104,11 @@ impl Term {
             }),
             Self::Loss => {
                 let s = worst(streams, RtpStream::loss_percent)?;
-                Some(format!(
-                    "{}: {}, {} of {} packets missing{}",
-                    t.audio().bad_loss(s.loss_percent())?,
-                    path(s),
-                    s.lost_packets,
-                    s.packet_count + s.lost_packets,
-                    first_packet(s)
-                ))
+                Some(bad_loss(s, t.audio())? + &first_packet(s))
             }
             Self::Jitter => {
                 let s = worst(streams, |s| s.jitter)?;
-                Some(format!(
-                    "{}: {}, {} packets{}",
-                    t.audio().bad_jitter(s.jitter)?,
-                    path(s),
-                    s.packet_count,
-                    first_packet(s)
-                ))
+                Some(bad_jitter(s, t.audio())? + &first_packet(s))
             }
             Self::NatMismatch => diag.nat_mismatch.then(|| {
                 let came = diag.actual_media.as_deref().unwrap_or("another address");
@@ -252,6 +240,37 @@ pub fn reasons(
         .iter()
         .filter_map(|term| term.reason(&call, t))
         .collect()
+}
+
+/// What is bad about the audio of `stream`: a sentence for its loss and one
+/// for its jitter, each only from its limit on.
+#[must_use]
+pub fn audio_faults(stream: &RtpStream, limits: AudioLimits) -> Vec<String> {
+    bad_loss(stream, limits)
+        .into_iter()
+        .chain(bad_jitter(stream, limits))
+        .collect()
+}
+
+/// The sentence for a loss that is bad.
+fn bad_loss(stream: &RtpStream, limits: AudioLimits) -> Option<String> {
+    Some(format!(
+        "{}: {}, {} of {} packets missing",
+        limits.bad_loss(stream.loss_percent())?,
+        path(stream),
+        stream.lost_packets,
+        stream.packet_count + stream.lost_packets,
+    ))
+}
+
+/// The sentence for a jitter that is bad.
+fn bad_jitter(stream: &RtpStream, limits: AudioLimits) -> Option<String> {
+    Some(format!(
+        "{}: {}, {} packets",
+        limits.bad_jitter(stream.jitter)?,
+        path(stream),
+        stream.packet_count,
+    ))
 }
 
 /// The stream with the highest `value`.

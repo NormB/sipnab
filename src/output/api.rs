@@ -4701,6 +4701,7 @@ async fn get_dialog_report(
         &diagnosis,
         output::ReportFormat::Json,
         quality::MosDelay::from_capture(&ss),
+        state.alias_thresholds.audio(),
     );
     let capture_identity = capture_etag(capture.as_deref(), &ds, &ss);
     drop(ss);

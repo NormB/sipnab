@@ -15,7 +15,12 @@ entry that carries them.
 - **`--problems --report` says why each call is listed.**
   - Was: a completed call with 64 % loss read `Completed 200`, and nothing named the loss.
   - Effect: a list under the tables names caller, callee, time and Call-ID, then each reason with its figure and packet.
-  - Docs: [Triage a pcap fast](docs/recipes-calls.md#triage-a-pcap-fast), [Find the calls that went wrong](docs/first-cli-triage.md#find-the-calls-that-went-wrong)
+  - Docs: [Triage a pcap fast](docs/examples.md#triage-a-pcap-fast), [Find the calls that went wrong](docs/first-cli-triage.md#find-the-calls-that-went-wrong)
+- **`--call-report` names bad audio and explains the final answer.**
+  - Was: a stream with 64 % loss stood only in the stream lines, and `503` stood without a word on it.
+  - Effect: "Issues Detected" names each stream with bad loss or jitter. A failed call gets the line `meaning`.
+  - Effect: the Markdown form has the same lines, also through the MCP tools `get_dialog_report` and `render_ladder`. The JSON stays as it is.
+  - Docs: [Explain one call](docs/first-cli-triage.md#explain-one-call)
 
 ### Changed
 

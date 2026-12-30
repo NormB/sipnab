@@ -16,5 +16,6 @@ Media Streams:
   RTP 192.168.10.41->192.168.10.2 PCMU SSRC=0xbee0f2ed pkts=2 jitter=0ms loss=0.0% mos=4.36 R=90.8
 
 Issues Detected:
+  - Loss 64.3 %, bad from 5 %: RTP 192.168.10.41:64508 -> 192.168.10.40:49848, 369 of 574 packets missing
   - Duration asymmetry: A leg lasted 15.8s, B leg 11.5s (Δ 4.4s) — one side may have hung up or dropped media early.
 
