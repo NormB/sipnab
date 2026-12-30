@@ -4677,14 +4677,14 @@ pub struct McpArgs {
 
     /// Deprecated, and has no effect: sipnab never sends an MCP sampling
     /// request. Still accepted, so a command line that carries it keeps
-    /// working; the run warns at startup. Removed in 0.6.0.
+    /// working; the run warns at startup. Removed in 0.7.0.
     ///
     /// It once set an hourly budget for asking the connected client's model to
     /// narrate alerts. The loop that would have sent those requests was never
     /// armed: SEP-2577 deprecates MCP sampling, and the MCP library sipnab
     /// builds on marks the sampling request deprecated, for removal. So no
     /// value of this flag, `0` included, sends any observation to a model.
-    /// Remove it from service files and scripts before upgrading to 0.6.0.
+    /// Remove it from service files and scripts before upgrading to 0.7.0.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-sampling-budget",
@@ -8596,7 +8596,7 @@ impl Cli {
             .map(|_| {
                 "--mcp-sampling-budget is deprecated and has no effect: sipnab never sends \
                  an MCP sampling request, because SEP-2577 deprecates MCP sampling. No \
-                 observation goes to the client's model. Drop the flag before 0.6.0, \
+                 observation goes to the client's model. Drop the flag before 0.7.0, \
                  which removes it"
                     .to_string()
             })
@@ -11395,7 +11395,7 @@ mod tests {
         line
     }
 
-    /// `--mcp-sampling-budget` is deprecated, not removed: a 0.5.x upgrade
+    /// `--mcp-sampling-budget` is deprecated, not removed: a 0.6.x upgrade
     /// must not stop a service whose command line still carries it. The
     /// parser accepts it with any budget, `0` included.
     #[test]
@@ -11426,7 +11426,7 @@ mod tests {
                 1,
                 "one warning for the one deprecated flag, budget {budget}: {warnings:?}"
             );
-            for needle in ["--mcp-sampling-budget", "no effect", "SEP-2577", "0.6.0"] {
+            for needle in ["--mcp-sampling-budget", "no effect", "SEP-2577", "0.7.0"] {
                 assert!(
                     warnings[0].contains(needle),
                     "the warning names `{needle}`: {}",
@@ -11461,7 +11461,7 @@ mod tests {
     }
 
     /// `--mcp-sampling-budget`'s help says the flag is deprecated, has no
-    /// effect and is removed in 0.6.0, and makes no promise of narration.
+    /// effect and is removed in 0.7.0, and makes no promise of narration.
     #[test]
     fn the_sampling_budget_help_names_its_removal() -> Result<(), TestError> {
         use clap::CommandFactory;
@@ -11472,7 +11472,7 @@ mod tests {
             .ok_or("no --mcp-sampling-budget argument")?;
         for help in [arg.get_help(), arg.get_long_help()] {
             let help = help.map(ToString::to_string).unwrap_or_default();
-            for needle in ["Deprecated", "no effect", "0.6.0"] {
+            for needle in ["Deprecated", "no effect", "0.7.0"] {
                 assert!(help.contains(needle), "the help names `{needle}`:\n{help}");
             }
             assert!(

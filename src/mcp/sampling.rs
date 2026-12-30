@@ -14,13 +14,13 @@
 //! removed in a future release"). So the governor had no caller outside its
 //! tests, and the flag that set its budget reached nothing an operator could
 //! observe. The governor is gone; the flag is still accepted, and warns that
-//! it has no effect and that 0.6.0 removes it (`Cli::deprecated_flag_warnings`).
+//! it has no effect and that 0.7.0 removes it (`Cli::deprecated_flag_warnings`).
 //!
 //! What stays is the part that is not specific to sampling: how this codebase
 //! forwards attacker-written capture text to any model, should a later
 //! surface do so. Nothing in sipnab calls it today.
 //!
-//! **Deprecated since 0.5.283, removed in 0.6.0.** Removing a public module
+//! **Deprecated since 0.5.283, removed in 0.7.0.** Removing a public module
 //! breaks a library caller's build, so it waits for the next minor release;
 //! until then a caller that names it gets a deprecation warning.
 //!

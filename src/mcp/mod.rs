@@ -67,7 +67,7 @@ pub use crate::mcp_profile as profile;
 pub mod progress;
 pub mod prompts;
 pub mod reference;
-#[deprecated(since = "0.5.283", note = "removed in 0.6.0; nothing calls it")]
+#[deprecated(since = "0.5.283", note = "removed in 0.7.0; nothing calls it")]
 pub mod sampling;
 #[cfg(test)]
 #[expect(deprecated, reason = "the tests of the deprecated `sampling` module")]

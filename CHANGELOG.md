@@ -45,6 +45,9 @@ entry that carries them.
   - Was: the TUI counted a loss of exactly 5 % as bad. `--problems` and `--analyze` did not.
   - Effect: `--problems` now lists a call with exactly 5 % loss or 50 ms jitter. Its filter reads `rtp.loss >= 5.0 OR rtp.jitter >= 50.0`.
   - Effect: the finding `degraded_audio` names both limits.
+- **`--mcp-sampling-budget` goes in 0.7.0.**
+  - Was: the help and the startup warning named 0.6.0, and 0.6.0 kept the flag.
+  - Do: delete it from service files and scripts. It has no effect.
 - **The interval rows of the stream detail show each unit beside its value.**
   - Was: `+5       s 1.2       ms`. Now: `+5 s        1.2 ms`.
 - **The pages of sipnab.com are sorted by task, with examples that run.**
