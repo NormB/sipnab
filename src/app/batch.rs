@@ -8107,6 +8107,9 @@ impl EndOfRunReports<'_> {
         // Each part on its own: the vCon section can be JSON, which a change
         // to its text would break.
         let mut report = crate::text::answer_text(&tables).into_owned();
+        if crate::app::bootstrap::chooses_problems(self.cli, self.config) {
+            report.push_str(&crate::text::answer_text(&self.problem_reasons(&selection)));
+        }
         report.push_str(&vcon_containers_section(self.cli, self.read.dialogs));
         // A report drawn from a partial read must say so IN the report. The
         // exit status carries the same fact, but a reader looking at this
@@ -8120,6 +8123,22 @@ impl EndOfRunReports<'_> {
         // pipe stays fine — `sipnab --report | head` must not fail — but a real
         // write error makes the report incomplete, which is a failed report.
         write_stdout(&report)
+    }
+
+    /// Why `--problems` listed each call of `selection`.
+    fn problem_reasons(&self, selection: &crate::sip::dsl::DialogSelection<'_>) -> String {
+        let limits = self.cli.alias_thresholds(self.config);
+        let capture = crate::rtp::diagnosis::CaptureMedia::of_store(self.read.streams);
+        let calls: Vec<_> = selection
+            .dialogs
+            .iter()
+            .map(|(dialog, streams)| {
+                let diag = crate::rtp::diagnosis::diagnose_call(dialog, streams, capture);
+                let reasons = crate::sip::problems::reasons(dialog, streams, &diag, &limits);
+                (*dialog, reasons)
+            })
+            .collect();
+        output::print_problem_reasons(&calls, table_report_format(self.cli))
     }
 
     /// --json-dialogs: one NDJSON object per dialog
@@ -8268,6 +8287,7 @@ impl EndOfRunReports<'_> {
             &diagnosis,
             format,
             crate::rtp::quality::MosDelay::from_capture(stream_store),
+            self.cli.alias_thresholds(self.config).audio(),
         );
         if matches!(format, ReportFormat::Json) {
             out!("{report}");

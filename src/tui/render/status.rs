@@ -4,6 +4,7 @@
 //! The three status lines and the context-sensitive
 //! F-key bar.
 
+use crate::tui::stream_list::sort_mark;
 use crate::tui::{
     App, BpfSource, Line, Modifier, Paragraph, Popup, Rect, Span, Style, Theme, View,
 };
@@ -172,6 +173,16 @@ pub(in crate::tui) fn render_status_line1(frame: &mut ratatui::Frame, area: Rect
         band_text(&app.theme, app.theme.bad)
     };
 
+    // The order of the list on screen; every other view stands on the call
+    // list.
+    let (order, descending) = if app.current_view == View::StreamList {
+        let (sort, descending) = app.stream_list.sort();
+        (sort.label(), descending)
+    } else {
+        let list = &app.call_list;
+        (list.sort_column().label(), !list.sort_ascending())
+    };
+
     // Discrete spans, so the styled capture-source segment is placed by
     // rendered width and never by byte offsets into a padded string (a
     // non-ASCII pcap filename would skew those).
@@ -184,15 +195,7 @@ pub(in crate::tui) fn render_status_line1(frame: &mut ratatui::Frame, area: Rect
         // The order of the rows, always named: `<`, `>`, `Z` and `L` change
         // it, and a list sorted by some other column than the number reads
         // as dialogs jumping around.
-        Span::raw(format!(
-            "{L1_GAP}Sort: {} {}",
-            app.call_list.sort_column().label(),
-            if app.call_list.sort_ascending() {
-                "\u{25b2}"
-            } else {
-                "\u{25bc}"
-            }
-        )),
+        Span::raw(format!("{L1_GAP}Sort: {order} {}", sort_mark(descending))),
         // Named only while it hides something, to keep line 1 short.
         Span::raw(if app.call_list.only_open {
             format!("{L1_GAP}Showing: not over")
@@ -424,6 +427,10 @@ pub(in crate::tui) fn render_status_line3(frame: &mut ratatui::Frame, area: Rect
                 Span::raw(detail_hint),
                 Span::styled(search_text, yellow),
                 Span::styled(stream_scope_text(app), yellow),
+                Span::styled(
+                    call_mark_text(app),
+                    band_text(&app.theme, app.theme.warning),
+                ),
             ],
             w,
         )
@@ -506,6 +513,20 @@ fn fit_spans_to_cols(spans: Vec<Span<'static>>, cols: usize) -> Vec<Span<'static
         out.push(Span::styled(kept, span.style));
     }
     out
+}
+
+/// What is wrong with the call selected in the call list, for status line 3:
+/// the sentence behind its `⚠`. Empty for a call without one, and elsewhere.
+fn call_mark_text(app: &App) -> String {
+    if app.current_view != View::CallList {
+        return String::new();
+    }
+    app.displayed
+        .ids
+        .get(app.call_list.selected())
+        .and_then(|id| app.call_marks.by_call.get(id))
+        .and_then(Option::as_deref)
+        .map_or_else(String::new, |fault| format!("    \u{26a0} {fault}"))
 }
 
 /// What a stream list `r` narrowed to a call adds to status line 3: which

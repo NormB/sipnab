@@ -6163,6 +6163,7 @@ impl SipnabMcp {
                 &diag,
                 format,
                 crate::rtp::quality::MosDelay::from_capture(&ss),
+                self.alias_thresholds.audio(),
             );
             let capture_identity = state.identity.etag(ds.generation(), ss.generation());
             drop(ss);
@@ -6604,6 +6605,7 @@ impl SipnabMcp {
                 &diag,
                 format,
                 crate::rtp::quality::MosDelay::from_capture(&ss),
+                self.alias_thresholds.audio(),
             );
             drop(ss);
             drop(ds);

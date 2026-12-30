@@ -261,7 +261,7 @@ Terms used on this page:
   - [Choose an output format](/docs/output-formats/#yang-export-yang-analyze)
 - **Save from the terminal UI in several formats.** PCAP, PCAP-NG, PCAP+RTP (with the audio), TXT, JSON, NDJSON, CSV, Mermaid/HTML, Markdown, WAV, SIPp XML and RTP JSON. Use the save dialog (`F2`). [Look up a key binding](/docs/keybindings/)
 - **Save only the calls you choose.** `--save-calls` writes the packets of the calls that a filter chose, signaling and audio, and no other packet. [Export one customer's calls](/docs/recipes-share/#export-one-customer-s-calls-as-a-smaller-capture)
-- **Mermaid sequence diagrams.** In a call's ladder, `E` copies the call as a Mermaid diagram. [Look up a key binding](/docs/keybindings/)
+- **Mermaid sequence diagrams.** In a call's ladder, `E` copies the call as a Mermaid diagram. From 0.6.5 on, `--export-mermaid` draws it without the terminal UI. [Look up a key binding](/docs/keybindings/)
 - **Group output.** `--group-by` groups messages by `call-id`, `from`, `to`, `method`, `src` or `dst`. [Look up a command-line flag](/docs/cli/#output)
 - **vCon export.**
   - `--export-vcon <call-id>` writes one dialog as a vCon. A vCon is a JSON container for one conversation, defined by IETF drafts.

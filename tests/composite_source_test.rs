@@ -952,6 +952,7 @@ impl Mixed {
             &sipnab::rtp::diagnosis::MediaDiagnosis::default(),
             sipnab::output::ReportFormat::Text,
             sipnab::rtp::quality::MosDelay::unknown(),
+            sipnab::rtp::bands::QualityBands::default().audio(),
         ))
     }
 

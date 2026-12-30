@@ -49,10 +49,10 @@ const WAIVED: &[(&str, &str)] = &[
     // Deprecated and without effect: sipnab never sends an MCP sampling
     // request (SEP-2577), and the run warns that the flag does nothing. An
     // example would teach an invocation the run argues against, for a flag
-    // 0.6.0 removes. Drop this entry with the flag.
+    // 0.7.0 removes. Drop this entry with the flag.
     (
         "mcp-sampling-budget",
-        "deprecated and has no effect; the run warns, and 0.6.0 removes it",
+        "deprecated and has no effect; the run warns, and 0.7.0 removes it",
     ),
 ];
 

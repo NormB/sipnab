@@ -822,6 +822,24 @@
           "value": "<SSRC>",
           "values": null
         },
+        "--export-mermaid": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID|all>",
+          "values": null
+        },
+        "--export-mermaid-dir": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
         "--export-vcon": {
           "default": null,
           "env": null,

@@ -4929,7 +4929,7 @@ pub(crate) fn report_uncompiled(out: &mut dyn std::io::Write, message: &str) -> 
 fn unwritable_output_refusal(cli: &Cli) -> Result<(), PlanError> {
     use crate::capture::writer::{OutputKind, check_output_creatable, describe_output_error};
     let o = &cli.output_args;
-    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 5] = [
+    let outputs: [(Option<std::path::PathBuf>, OutputKind, &str); 6] = [
         (
             cli.capture_args.save_calls.clone(),
             OutputKind::File,
@@ -4947,6 +4947,11 @@ fn unwritable_output_refusal(cli: &Cli) -> Result<(), PlanError> {
             o.export_vcon_dir.clone(),
             OutputKind::Dir,
             "Could not create the vCon directory",
+        ),
+        (
+            cli.call_query_args.export_mermaid_dir.clone(),
+            OutputKind::Dir,
+            "Could not create --export-mermaid-dir",
         ),
         (
             o.vcon_out.clone(),
@@ -8573,6 +8578,20 @@ fn diagnostic_flags(cli: &Cli) -> [(bool, &'static str); 5] {
         (cli.alias_args.one_way, "one-way"),
         (cli.alias_args.nat_issues, "nat-issues"),
     ]
+}
+
+/// Whether the run chose its calls with the `problems` filter: `--problems`,
+/// `--filter problems`, or that name as `[filter] expression` when neither a
+/// diagnostic flag nor `--filter` replaces it.
+pub(crate) fn chooses_problems(cli: &Cli, config: &Config) -> bool {
+    let flagged = diagnostic_flags(cli).iter().any(|(given, _)| *given);
+    let typed = cli.matching_args.filter.as_deref();
+    let typed = match typed {
+        None if !flagged => config.filter.expression.as_deref(),
+        _ => typed,
+    };
+    cli.alias_args.problems
+        || typed.is_some_and(|text| matches!(text.trim(), "problems" | "@problems"))
 }
 
 /// Build a `FilterExpr` from CLI `--filter` flag, diagnostic aliases, or

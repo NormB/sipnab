@@ -62,14 +62,14 @@ The run may write into these directories, and into no other:
 | Setting | Directory |
 |---|---|
 | `-O`, `--save-calls`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
-| `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
+| `--export-vcon-dir`, `--export-mermaid-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
 | `--fleet-spool-dir`, for a fleet member | The one named |
 | `--journal-dir`, with an action enabled | The one named |
 | `[crash] report_dir` | The one named, when it exists at the start |
 | `--notes` and the config file, in the terminal UI | The one the file is in |
 | Archives opened from the terminal UI, or through a server's file tools | One directory made for the run in the temporary directory |
 
-sipnab creates the vCon, spool and journal directories before the sandbox
+sipnab creates the vCon, diagram, spool and journal directories before the sandbox
 installs, since it can grant only a directory that exists.
 
 In 0.5.303 and earlier the sandbox left out all of these but `-O`,

@@ -131,15 +131,25 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-The completed call drops out. The four failures remain, each with the
-response code that ended it:
+The completed call drops out. The four failures remain. From 0.6.5 on, the
+list under the table gives the reason for each call and the packet that shows
+it. Print that packet with `--show-frame`:
 
-- busy,
-- declined,
-- not found,
-- unavailable.
+```bash
+sipnab --show-frame sip-problem-call.pcap#19
+```
 
 ## Explain one call
 
@@ -198,7 +208,8 @@ Try the same command on `sip-problem-call.pcap` with
 `CALL_ID='busy-3a2b1c@192.0.2.30'`.
 
 - Its report ends with `Final failure: 486 Busy Here` under `Signaling Issues`.
-- It names the message that says so.
+- From 0.6.5 on, the line `meaning` says what that answer usually means.
+- The line `evidence` names the message that says so.
 
 ## Hand the answer to another tool
 

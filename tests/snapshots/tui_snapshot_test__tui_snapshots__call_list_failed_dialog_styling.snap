@@ -5,7 +5,7 @@ expression: output
 ---
  Live capture: any    Dialogs: 1 shown of 1    Sort: # ▲    Autoscroll: on
  Capture filter (BPF): none
- View filter: none
+ View filter: none    ⚠ The call failed: 503 Service Unavailable
   # ▲    Method    From      To         State      Msgs +Prev    PDD    Duration
 > [ ] 1  INVITE    1003      1004       FAILED ⚠   2    +0.000s         1.0s
 

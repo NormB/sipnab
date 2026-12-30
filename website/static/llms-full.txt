@@ -1703,6 +1703,21 @@ The same selection as a per-call table, which is usually the quickest read:
 sipnab -N -I capture.pcap --problems --report --no-cli-print
 ```
 
+From 0.6.5 on, a list under the table says why each call is there. A completed
+call with bad audio looks healthy in the table, and the list names the fault.
+For [`Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap):
+
+```text
+Why these calls are listed:
+10009 -> 10008, 07:12:58, ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.
+  - Loss 64.3 %, bad from 5 %: RTP 192.168.10.41:64508 -> 192.168.10.40:49848, 369 of 574 packets missing (first packet Asterisk_ZFONE_XLITE.pcap#27)
+  - One direction is shorter: 15.8 s and 11.5 s of audio
+```
+
+- Each line names the figure and the limit it reached.
+- `--show-frame` prints the packet, for example `--show-frame Asterisk_ZFONE_XLITE.pcap#27`.
+- `--loss-bad-pct` and `--jitter-bad-ms` set where bad audio begins. The TUI, `--analyze` and `--call-report` use the same two limits.
+
 The same sweep in JSON, for piping into another tool:
 
 ```bash
@@ -1733,7 +1748,7 @@ is a sample in the repository. It holds four failed calls. Against it, the first
 
 **What to look for:**
 
-- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
+- The `--problems` **flag** and the **DSL alias** reached with `--filter problems` expand to one and the same expression: `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`.
   - Either spelling flags the same calls.
   - So an empty answer means the capture is probably clean.
 - The end-of-capture summary distinguishes RTP packets from RTP streams: `852 packets captured, 10 SIP messages, 839 RTP packets across 2 streams`.
@@ -5855,6 +5870,16 @@ The report covers:
 - computed timing (PDD, setup time, retransmits),
 - the diagnosis engine's findings.
 
+For a picture of the call in the ticket, draw its ladder as a Mermaid diagram.
+`--markdown` puts it in a block that a Markdown viewer draws:
+
+```bash
+sipnab -N -I capture.pcap --export-mermaid 'abc123@host' --markdown >> ticket.md
+```
+
+[One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram)
+shows one, and how to write a file for every call.
+
 **Tip:** combine with the filter from [Find every failed call, grouped by response code](recipes-calls.md#find-every-failed-call-grouped-by-response-code).
 That bulk-generates reports for every failed call.
 `--json-dialogs` prints one line per call, so each `call_id` appears once:
@@ -9577,6 +9602,12 @@ object. It holds `cause_code`, `cause_text`, `protocol`, `source_header` and
 - The field reference is in [Why the call ended](mcp-tools-core.md#why-the-call-ended).
 - sipnab omits the block, and never sends `null`, when nothing on the wire named a cause.
 
+**Query parameter:**
+
+| Name | Legal values | If omitted |
+|---|---|---|
+| `format` | `json`, or `mermaid` for the call's ladder as a Mermaid `sequenceDiagram` in `text/plain`, the diagram `--export-mermaid` prints (from 0.6.5 on). Anything else is a `400`. | `json` |
+
 **curl:**
 
 ```bash
@@ -12744,6 +12775,7 @@ the run captures:
 - vCon containers: `--export-vcon`, `--export-vcon-when` and every
   `[[vcon.rule]]`.
 - `--export-audio`: sipnab writes no WAV at the end of the run.
+- `--export-mermaid-dir`: sipnab writes no diagram at the end of the run.
 - The MCP tools that write into `--mcp-file-root`: `export_capture`,
   `export_audio`, `build_evidence_package`, `generate_repro` and
   `shutdown_server`'s `save_to`. sipnab refuses each while the gate is off.
@@ -14854,7 +14886,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.3 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.4 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14877,7 +14909,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.3` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.4` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -15110,7 +15142,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.6.3) | Plugin | `Recommends` |
+| Artifact (0.6.4) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -15150,11 +15182,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.6.3 for the
+it first, in the same shell, to the release you want, e.g. 0.6.4 for the
 latest:
 
 ```bash
-VERSION=0.6.3
+VERSION=0.6.4
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -15295,13 +15327,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.6.3, as in
+you want, e.g. 0.6.4, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.6.3
+   VERSION=0.6.4
    ```
 
 - Download the package:
@@ -15422,25 +15454,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.3-1.x86_64.rpm
+sudo dnf install ./sipnab-0.6.4-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.6.3-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.4-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.3-1.aarch64.rpm
+sudo dnf install ./sipnab-0.6.4-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.6.3-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.4-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15931,14 +15963,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.3
+docker pull ghcr.io/normb/sipnab:0.6.4
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.6.3` | That release |
+| `0.6.4` | That release |
 | `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15975,7 +16007,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.6.3 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.6.4 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15988,11 +16020,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.6.3 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.6.4 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.6.3` that is
-`.github/workflows/docker.yml@refs/tags/v0.6.3`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.6.4` that is
+`.github/workflows/docker.yml@refs/tags/v0.6.4`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -16194,7 +16226,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.6.4 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.6.5 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -16418,7 +16450,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.3
+docker pull ghcr.io/normb/sipnab:0.6.4
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -17469,9 +17501,20 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Four calls failed. The fifth was good, so it is not in the list. Take a Call-ID and ask
+Four calls failed. The fifth was good, so it is not in the list. From 0.6.5 on, the
+lines under the table give the reason for each. Take a Call-ID and ask
 for the report of that call:
 
 ```bash
@@ -17484,7 +17527,7 @@ Then go to the section for it.
 `--problems` looks for more than failed calls: one-way audio, high loss or jitter, NAT
 mismatches, many retransmissions, slow setup, and a difference in codec, packet
 time, payload type or duration between the two directions. It is
-shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
+shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
 
 ### Check that sipnab reads your SIP port
 
@@ -17647,6 +17690,7 @@ sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
 ```text
 Signaling Issues:
   - Final failure: 408 Request Timeout
+    meaning: The server could not produce a response in time. The callee may be unreachable or unresponsive.
     evidence: #2 408 Request Timeout
   - ICMP port unreachable: 192.0.2.10:5060 unreachable (2 times), reported by 198.51.100.1
     evidence: #0 OPTIONS, #1 OPTIONS
@@ -20818,7 +20862,11 @@ sipnab -I tests/pcap-samples/sip-problem-call.pcap
 > [ ] 5  INVITE    ivan  judy   192.0.2.50         192.0.2.60         FAILED ⚠   4    +3.000s         1.8s
 ```
 
-- `⚠` beside the state marks a call with a diagnosis.
+- `⚠` beside the state marks a call with a diagnosis. From 0.6.5 on a call
+  with bad audio has the mark too, and so has every call `--problems` lists.
+- The third line at the top says what is wrong with the selected call, for
+  example `⚠ The call failed: 503 Service Unavailable` or
+  `⚠ Loss 64.3 %, bad from 5 %`.
 - Open the call with `Enter`. The ladder tags the message the diagnosis rests
   on. For the busy call it is `486 Busy Here [FAILURE]`.
 - The same diagnosis is in `--report` and `--json-dialogs`, and in the
@@ -20897,6 +20945,10 @@ every media stream with:
 Streams flagged `orphan` have no matching SIP dialog. That is often a sign that
 NAT or a SIP-aware router rewrote the media address.
 
+From 0.6.5 on, `<` and `>` sort the list by packets, jitter, loss, duration or
+status, the worst first, and `Z` reverses the order.
+`c` goes to the selected stream's call in the Call List.
+
 From a Call Flow, `r` opens the same view narrowed to that call's streams.
 
 - `a` switches between that call's streams and every stream.
@@ -20947,6 +20999,8 @@ ladder.
   messages.
 - The row is an arrow from the sender's column to the receiver's column.
   - A double line (`═`) marks it as media rather than a SIP message.
+  - From 0.6.5 on its color is the one of the Status column in the stream
+    list: green for good, yellow for a warning, red for bad.
 - The label reads like `RTP (PCMA) 250 6000→33912`:
   - the codec, or `PT` and the RTP payload type number when sipnab cannot name
     the codec;
@@ -21032,6 +21086,9 @@ nothing selected, it saves everything.
 
 From a shell, `--save-calls` writes the calls of a filter with their audio:
 [Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
+From 0.6.5 on, `--export-mermaid` draws the ladder of a call, or of every call
+a filter selects:
+[One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -21208,6 +21265,7 @@ every view: read the section for the view you are in.
 - Every arrow and every note is one edge.
 - These all draw through that one generator, so they share the cap:
   - the TUI's HTML export,
+  - `--export-mermaid`,
   - the MCP `render_ladder` tool,
   - the browser analyzer.
 
@@ -21580,6 +21638,10 @@ renders every message of the selection as one scrollable document.
 | / | Search streams (SSRC, codec, addresses, dialog) **(configurable: `search`)** — while typing, ↑/↓/PgUp/PgDn/Home/End move the highlight in the narrowed list and Enter commits the query and opens the highlighted stream |
 | Enter | Open the Stream Detail view for the selected stream |
 | D | Open the Quality Dashboard (live MOS/jitter/loss) |
+| < | Sort by the previous column: status, duration, loss, jitter, packets, then the order the streams began in |
+| > | Sort by the next column. A sorted column starts with its highest value or worst status, and the cursor goes to the first row. Status line 1 names the sort (`Sort: Loss ▼`) |
+| Z | Reverse sort direction |
+| c | Go to the call: opens the Call List with the call of the highlighted stream selected. When no call claims the stream, or the list hides the call, the status line says so |
 | Tab | Switch to Call List |
 | a | After `r` from a call flow: switch between that call's streams and every stream. Status line 3 says which the list shows, and how many streams sipnab linked to no call |
 | Esc | Back to the call flow when `r` opened the list from one, otherwise to the Call List |
@@ -23873,7 +23935,7 @@ A file that `-O` writes still holds every packet: see [Save only some of the pac
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
-| `--problems` | -- | off | 0.3.0 | Show calls matching any diagnostic signal: failed state, one-way audio, RTP loss past `--loss-bad-pct` (5% by default), jitter past `--jitter-bad-ms` (50 ms by default), NAT mismatch, more than 3 retransmits, post-dial delay past `--pdd-threshold` (11 s by default), codec/ptime/payload/duration asymmetry, or late media. Every one of those thresholds tracks the run's own setting, so a network that tuned `[diagnosis]` or `[quality]` to its own SLA gets an alias that agrees with the rest of the run — see [Named Aliases](filter-dsl.md#named-aliases) for the exact expansion. Orphaned RTP is **not** among them: an orphaned stream belongs to no dialog, so it cannot select one. Find it in the "Orphaned Streams" section of `--report`, or `/v1/streams?orphaned=true` |
+| `--problems` | -- | off | 0.3.0 | Show calls matching any diagnostic signal: failed state, one-way audio, RTP loss from `--loss-bad-pct` on (5% by default), jitter from `--jitter-bad-ms` on (50 ms by default), NAT mismatch, more than 3 retransmits, post-dial delay past `--pdd-threshold` (11 s by default), codec/ptime/payload/duration asymmetry, or late media. From 0.6.5 on, `--report` says why it lists each call. Every one of those thresholds tracks the run's own setting, so a network that tuned `[diagnosis]` or `[quality]` to its own SLA gets an alias that agrees with the rest of the run — see [Named Aliases](filter-dsl.md#named-aliases) for the exact expansion. Orphaned RTP is **not** among them: an orphaned stream belongs to no dialog, so it cannot select one. Find it in the "Orphaned Streams" section of `--report`, or `/v1/streams?orphaned=true` |
 | `--slow-setup` | -- | off | 0.3.0 | Show calls whose post-dial delay passes `--pdd-threshold` (11 seconds by default, from `[diagnosis] post_dial_delay_secs`) |
 | `--short-calls` | -- | off | 0.3.0 | Show completed calls shorter than `--fraud-short-call` (3 seconds by default, from `[security] fraud_short_call_secs`) |
 | `--one-way` | -- | off | 0.3.0 | Show calls with potential one-way audio issues |
@@ -24042,6 +24104,8 @@ out the end-of-run summary on stderr.
 | `--export-audio-src` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent from this socket (`[IPv6]:port` for IPv6). Needs `--export-audio` |
 | `--export-audio-dst` | `<IP:PORT>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream sent to this socket. Needs `--export-audio` |
 | `--export-audio-session` | `<N>` | | 0.5.282 | With `--export-audio-ssrc`: only the stream of this session, the stream's `session` field; 0 is the first stream on an SSRC and socket pair. Needs `--export-audio` |
+| `--export-mermaid` | `<CALL-ID\|all>` | | 0.6.5 | Draw one call's ladder as a Mermaid sequence diagram on stdout, or with `all` the ladder of every call the filter selects, one file each. `--markdown` puts it in a fenced block. A Call-ID the run did not track exits 1, and `all` without `--export-mermaid-dir` exits 2 |
+| `--export-mermaid-dir` | `<DIR>` | | 0.6.5 | The directory for one `<call-id>.mmd` file per call. sipnab makes it when it is not there. An existing file exits 1 and stays as it was. Needs `--export-mermaid` |
 | `--vcon-validate` | `<FILE>` | | 0.5.231 | Check a vCon container file against sipnab's vendored schema and print the verdict and every finding. Exits 0 when valid and 3 when invalid, and 1 when sipnab cannot read or check the file. Needs no `-I`. `--json` prints the shape of `POST /v1/vcon/validate`. Needs the `vcon` feature |
 | `--compare-captures` | `<A> <B>` | | 0.5.231 | Compare two capture files: for each dimension, the dialogs per value in A (the baseline) and B, and the change, largest movement first. Needs no `-I`. `--json` prints the shape of `GET /v1/captures/compare`. The same file twice exits 2; a file that yields no dialogs exits 1 |
 | `--compare-dimensions` | `<DIMENSIONS>` | `state,response_code` | 0.5.231 | The dimensions `--compare-captures` diffs, comma-separated, from the `--count-by` set. Any other exits 2. Needs `--compare-captures` |
@@ -24065,6 +24129,7 @@ Each one with its output, and as JSON:
 - <a id="the-other-legs-of-one-call"></a>[The other legs of one call](cli-examples.md#the-other-legs-of-one-call)
 - <a id="two-calls-side-by-side"></a>[Two calls side by side](cli-examples.md#two-calls-side-by-side)
 - <a id="everything-one-endpoint-did"></a>[Everything one endpoint did](cli-examples.md#everything-one-endpoint-did)
+- [One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram)
 - <a id="one-calls-audio-as-a-wav-file"></a><a id="one-call-s-audio-as-a-wav-file"></a>[One call's audio as a WAV file](cli-examples.md#one-calls-audio-as-a-wav-file)
 - <a id="one-stream-of-a-call-as-a-wav-file"></a>[One stream of a call as a WAV file](cli-examples.md#one-stream-of-a-call-as-a-wav-file)
 - <a id="check-a-vcon-file-against-the-schema"></a>[Check a vCon file against the schema](cli-examples.md#check-a-vcon-file-against-the-schema)
@@ -24882,7 +24947,7 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
 | `--mcp-sweep-max-running` | `<N>` | `4` | 0.5.208 | MCP `find_in_captures` sweeps one server runs at once, from `1` to `64`. Each running sweep is an operating system thread reading capture files. sipnab refuses a start past this many with a message that reports the bound and names this flag, rather than queueing it. Config: `[limits] mcp_sweep_max_running` |
 | `--mcp-sweep-max-held-results` | `<N>` | `16` | 0.5.208 | Finished MCP `find_in_captures` results one server holds for collection, from `1` to `256`. Past this many, sipnab drops the result of the earliest-started sweep first. Config: `[limits] mcp_sweep_max_held_results` |
 | `--mcp-sweep-result-retention-secs` | `<SECS>` | `600` | 0.5.208 | Seconds a finished MCP `find_in_captures` result waits for its poll, from `1` to `43200` (twelve hours), counted from the moment the sweep finished. After it, the job id is unknown. Config: `[limits] mcp_sweep_result_retention_secs` |
-| `--mcp-sampling-budget` | `<PER_HOUR>` | off | 0.5.130 | Deprecated, and has no effect: sipnab never sends an MCP sampling request. [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577) deprecates MCP sampling, and the loop that would have asked the client's model to narrate alerts was never armed. The flag is still accepted, so a command line that carries it keeps working, and the run warns at startup. No value, `0` included, sends any observation to a model. Removed in 0.6.0: delete it from service files and scripts before that upgrade. Feature: `mcp` |
+| `--mcp-sampling-budget` | `<PER_HOUR>` | off | 0.5.130 | Deprecated, and has no effect: sipnab never sends an MCP sampling request. [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577) deprecates MCP sampling, and the loop that would have asked the client's model to narrate alerts was never armed. The flag is still accepted, so a command line that carries it keeps working, and the run warns at startup. No value, `0` included, sends any observation to a model. Removed in 0.7.0: delete it from service files and scripts before that upgrade. Feature: `mcp` |
 | `--mcp-rate-limit-per-peer` | `<N>` | `100` | 0.5.87 | Maximum tool calls one peer may make per second (`0` = unlimited). `--mcp-max-concurrent` caps calls *in flight*; this caps their *arrival rate*. A call over the cap gets the same retry-shortly error, never a queue slot. A peer is the source IP over HTTP (the address, not the socket, so reconnecting mints no fresh allowance) and the pipe itself over stdio. Shares its per-peer accounting with `--hep-rate-limit-per-peer`. Feature: `mcp` |
 | `--mcp-allowed-host` | `<HOST>` | -- | 0.3.2 | Additional `Host` header values the HTTP MCP server accepts (repeatable). DNS-rebind protection accepts `localhost`, `127.0.0.1`, `::1` and the address `--mcp-bind` binds, on any port, and any IP address when it binds `0.0.0.0` or `::`: the same rule as [`--api-allowed-host`](#network-listeners). Add the public hostname when clients connect by that name. Use `*` to disable host checking entirely (not recommended; pair the resulting open binding with a network-level source-IP allowlist). Feature: `mcp-http` |
 | `--mcp-resource-url` | `<URL>` | -- | 0.5.141 | Public URL clients reach this MCP server at, published as the OAuth 2.0 protected-resource identifier ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html)). Setting it turns on discovery: the `401` challenge gains a `resource_metadata` parameter and sipnab serves the metadata document unauthenticated at the path [RFC 9728 section 3.1](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1) derives from this value, so `https://sipnab.example.com/mcp` publishes at `/.well-known/oauth-protected-resource/mcp`. Leave it unset and the challenge still appears — only the metadata half is off. sipnab does not derive it from the request: behind a TLS-terminating proxy that would name `http://` for a resource the client reached over `https://`, which [RFC 9728 section 3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3) makes a conformant client discard. Discovery only: sipnab issues and validates no OAuth tokens, so the document advertises no `authorization_servers`, and the bearer tokens it accepts are still its own. Must be absolute, `http` or `https`, with no userinfo, query or fragment; a rejected value is a startup error. Feature: `mcp-http` |
@@ -25109,7 +25174,7 @@ The law regulates capturing or recording calls: see
 | `--vcon-forward-backoff-cap` | `<SECS>` | `300` | 0.5.206 | The longest a container waits between tries, 1 to 4294967295, and no shorter than `--vcon-forward-backoff-first`. Config: `[vcon_forward] backoff_cap` |
 | `--vcon-forward-max-response-head` | `<BYTES>` | `65536` | 0.5.206 | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer, and the container waits for a retry. Config: `[vcon_forward] max_response_head` |
 | `--vcon-forward-max-error-body` | `<BYTES>` | `8192` | 0.5.206 | The most bytes of a store's answer to a refused container that its `<name>.error.json` record keeps, 1 to 4294967295. Config: `[vcon_forward] max_error_body` |
-| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url` |
+| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url`. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
 | `--vcon-forward-scitt-auth-file` | `<FILE>` | -- | 0.5.219 | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it (`chmod 600` it). The store's credential never goes to the transparency service, and this one never goes to the store. Config: `[vcon_forward] scitt_auth_file` |
 | `--vcon-forward-scitt-ca` | `<FILE>` | host bundle | 0.5.219 | Trust only the CA certificates in this PEM file for an `https://` transparency service. Config: `[vcon_forward] scitt_ca` |
 | `--vcon-forward-scitt-sign-key` | `<FILE>` | -- | 0.5.219 | The PEM private key that signs the statements: an ML-DSA key, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87 (COSE `alg` -48, -49, -50), which are post-quantum (FIPS 204); an RSA key signs RS256 (`alg` -257), an EC P-256 key ES256 (`alg` -7). The same kinds of key an encrypting `[[vcon.rule]]` names in `sign_key`. Refused when other users can read it (`chmod 600` it), with exit `2`; the same file named by `[vcon_forward] scitt_sign_key` exits `1`. Config: `[vcon_forward] scitt_sign_key` |
@@ -26300,6 +26365,57 @@ sipnab -I tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap --endpoint-user 10009 --j
 
 The REST route `GET /v1/endpoints`, given `ip` or `user`, and the MCP tool
 `describe_endpoint` describe the same endpoint.
+
+### One call's ladder as a Mermaid diagram
+
+Draw the messages of one call for a ticket, a wiki or a Markdown page:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --quiet
+```
+
+```text
+sequenceDiagram
+    autonumber
+    participant p0 as 192.0.2.50:5060
+    participant p1 as 192.0.2.60:5060
+
+    p0->>p1: INVITE (SDP)
+    Note right of p1: +0.000s
+    p1-->>p0: 100 Trying
+    Note right of p0: +0.004s
+    p1-->>p0: 503 Service Unavailable
+    Note right of p0: +1.800s
+    p0->>p1: ACK
+    Note right of p1: +1.810s
+```
+
+- Each note gives the time since the first message. The post-dial delay, an SDP
+  change and a retransmission stand there too.
+- A diagram stops at 200 messages and says so in its last note.
+- `--markdown` puts the source in a `mermaid` block, which a Markdown viewer
+  draws.
+
+With `all` and a directory, every call the filter selects gets a file:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid all --export-mermaid-dir diagrams --problems --quiet
+```
+
+- The file name is the Call-ID with every character other than a letter, a
+  digit, `-`, `_` or `.` written as `_`, and `.mmd`.
+- When two Call-IDs give one name, the second file gets a number: `a_b.mmd`,
+  then `a_b-2.mmd`.
+- sipnab never replaces an existing file: the run stops there and exits 1.
+
+One call goes to a file in the same way:
+
+```sh
+sipnab -I tests/pcap-samples/sip-problem-call.pcap --export-mermaid unavail-4e5f60@192.0.2.50 --export-mermaid-dir ticket --quiet
+```
+
+`GET /v1/dialogs/{call_id}/report?format=mermaid` and the MCP tool
+`render_ladder` with `format: "mermaid"` draw the same diagram.
 
 ### One call's audio as a WAV file
 
@@ -27542,6 +27658,42 @@ The suite file `{}` holds a rule the evaluator refused when it judged the captur
 **What to do:** Fix the rule `{e}` names. The suite's exit code `2` means no verdict.
 
 **Exit code:** 2.
+
+### `--export-mermaid all writes one file per call: name the directory with --export-mermaid-dir <DIR>`
+
+`--export-mermaid all` draws every call the filter selects, and one stream of text cannot hold several diagrams.
+
+**What to do:** Add `--export-mermaid-dir <DIR>`, or name one call in place of `all`.
+
+**Exit code:** 2.
+
+### `--export-mermaid: this run holds no call to draw`
+
+`--export-mermaid all` found no call: the capture holds none, or `--filter` selects none. sipnab makes no directory and no file.
+
+**What to do:** Run with `--report` and the same filter to see what it selects.
+
+**Exit code:** 1.
+
+### `--export-mermaid: no file written: {}`
+
+An operator switched persistence off over `POST /v1/persistence`, and the run
+reached its end with it still off. `{}` says so in words. The run is not failed
+for it.
+
+**What to do:** Nothing, if you meant writing to be off. To have the files,
+switch persistence back on with `POST /v1/persistence` `{"enabled": true}`
+before the run ends.
+
+### `--export-mermaid: {why}`
+
+sipnab could not make the directory `--export-mermaid-dir` names, or could not
+write a file in it. `{why}` names the path and the reason. A file that exists is
+the usual one: sipnab never replaces it. The files written before it stay.
+
+**What to do:** Name an empty directory, or remove the old files.
+
+**Exit code:** 1.
 
 ### `--export-audio: no file written: {}`
 
@@ -32451,6 +32603,14 @@ The issuer of the lifecycle statements is not a URI. `{issuer_from}` names `--vc
 **What to do:** Give a URI with a scheme, such as `https://pbx.example.com/sipnab` or `urn:example:pbx-1`, with no spaces.
 
 **Exit code:** 2.
+
+### `what {} registers can never be deleted: use a log of your own, and register no call that you may have to delete`
+
+You turned on the registration of lifecycle statements with the transparency service at `{}`. A statement holds the vCon's uuid and a hash, and the log keeps both when you delete the vCon. The forwarder says this once, when it starts.
+
+**What to do:** Point `--vcon-forward-scitt-url` or `[vcon_forward] scitt_url` at a log of your own, or remove it to register nothing. See [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service).
+
+**Exit code:** None. This is a warning, and the forwarder continues.
 
 ### `{name}: a lifecycle statement did not register with {}; {record_name} says why`
 
@@ -37997,7 +38157,7 @@ run's flags and config set.
 
 | Alias | Dedicated CLI Flag | Expansion |
 |-------|--------------------|-----------|
-| `problems` | `--problems` | `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true` |
+| `problems` | `--problems` | `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true` |
 | `slow-setup` | `--slow-setup` | `pdd > 11.0` |
 | `short-calls` | `--short-calls` | `duration < 3.0 AND state == 'Completed'` |
 | `one-way` | `--one-way` | `one_way == true` |
@@ -39405,7 +39565,8 @@ documents the machine-readable formats the command line writes.
 | The packets of some calls, with their audio | `-I FILE --problems --save-calls calls.pcapng` | [pcap / pcapng](#pcap--pcapng) |
 | A Wireshark display filter for the capture | `-N --wireshark` | [CLI reference](cli-reference.md#output) |
 | Log lines fail2ban reads | `-N --fail2ban` with `--kill-scanner` | [CLI reference](cli-reference.md#output) |
-| A call's ladder as a Mermaid diagram, or its audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
+| A call's ladder as a Mermaid diagram | `--export-mermaid "$CALL_ID"`, from 0.6.5 on | [One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram) |
+| A call's audio as WAV | the save dialog in the terminal UI (`F2`) | [Save popup](keybindings.md#save-popup) |
 
 `--json-dialogs`, `--json-stun`, `--json-analyze` and `--yang-analyze` keep
 the per-message lines off stdout by themselves, so their output pipes straight
@@ -42316,7 +42477,7 @@ The vCon forwarder's settings (`sipnab --vcon-forward <SPOOL_DIR>`, see
 | `backoff_cap` | integer | `300` | The longest wait between tries, in seconds, 1 to 4294967295. `--vcon-forward-backoff-cap` overrides it |
 | `max_response_head` | integer | `65536` | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer and retries the container. `--vcon-forward-max-response-head` overrides it |
 | `max_error_body` | integer | `8192` | The most bytes of a refusal's body a `<name>.error.json` record keeps, 1 to 4294967295. `--vcon-forward-max-error-body` overrides it |
-| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key` and `scitt_issuer`, and before 0.6.0 `scitt_sign_cert`. `--vcon-forward-scitt-url` overrides it |
+| `scitt_url` | string | -- | The SCITT transparency service the forwarder registers lifecycle statements with, `vcon_created` and `vcon_sent`, by POSTing each to `<scitt_url>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `timeout`, and only on the scheme, host and port of this URL. Unset, it registers nothing. Needs `scitt_sign_key` and `scitt_issuer`, and before 0.6.0 `scitt_sign_cert`. `--vcon-forward-scitt-url` overrides it. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
 | `scitt_auth_file` | path | -- | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it. `--vcon-forward-scitt-auth-file` overrides it |
 | `scitt_ca` | path | host bundle | The only CA (PEM) trusted for an `https://` transparency service. `--vcon-forward-scitt-ca` overrides it |
 | `scitt_sign_key` | path | -- | The PEM private key that signs the statements: ML-DSA, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87, RSA signs RS256, EC P-256 signs ES256. Refused when other users can read it: a refusal from this key exits `1`, from the flag `2`. `--vcon-forward-scitt-sign-key` overrides it |
@@ -43459,7 +43620,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.6.4 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.5 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -44206,7 +44367,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.4"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.5"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -44902,7 +45063,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.6.4",
+  "version": "0.6.5",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -45860,7 +46021,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.4"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.5"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -59698,7 +59859,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.6.4",
+  "version": "0.6.5",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -71082,6 +71243,7 @@ while the capture itself must go on. It stops every writer of call content:
 - vCon containers (`--export-vcon-when`, `--export-vcon`, `[[vcon.rule]]`),
 - the `-O` pcap,
 - `--export-audio`,
+- `--export-mermaid-dir`,
 - the MCP tools that write into `--mcp-file-root`.
 
 [What the gate covers](api-routes-server.md#get-v1persistence) lists what it does not
@@ -71761,6 +71923,14 @@ every sipnab TLS client does
 - **It sends one container at a time**, in name order, one connection each.
 
 ### Register lifecycle statements with a transparency service
+
+**You can never delete what you register.** Turn this on only for a log of
+your own, and not for calls that you may have to delete. It is off by default.
+
+- A statement names the vCon by its uuid, which holds the time the call
+  started, and carries a hash that anyone with the same container can compute.
+- Both stay in the log when you delete the vCon.
+- From 0.6.5 on the forwarder says so once, as a warning, when it starts.
 
 With `--vcon-forward-scitt-url` (or `[vcon_forward] scitt_url`), the
 forwarder registers SCITT lifecycle statements for each container it delivers.
@@ -75321,11 +75491,13 @@ Issues Detected: None in the media; see the signaling issues below
 
 Signaling Issues:
   - Final failure: 503 Service Unavailable
+    meaning: The server is overloaded or under maintenance. Check Retry-After header. May also indicate no available routes to the destination.
     evidence: #2 503 Service Unavailable
 ```
 
 Read the end first. **`Final failure: 503 Service Unavailable` is the reason:**
-the server that Ivan called said that it cannot take the call now.
+the server that Ivan called said that it cannot take the call now. From 0.6.5 on,
+the line `meaning` says what such an answer usually means.
 
 `SIP Transactions` shows how it went. Ivan's phone sent the call (`INVITE`). After
 4 milliseconds the server answered `100`, "I am working on it". After 1.8 seconds
@@ -75502,17 +75674,31 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Then ask for one of them by its Call-ID. The last lines give the reason:
+From 0.6.5 on, the list under the table gives the reason for each call and the
+packet that shows it.
+
+Then ask for one of them by its Call-ID. The last lines say more about the reason:
 
 ```bash
-sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -3
+sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -4
 ```
 
 ```text
 Signaling Issues:
   - Final failure: 404 Not Found
+    meaning: The user does not exist at the domain. Verify the Request-URI and check registration status.
     evidence: #2 404 Not Found
 ```
 
@@ -75879,15 +76065,25 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-The completed call drops out. The four failures remain, each with the
-response code that ended it:
+The completed call drops out. The four failures remain. From 0.6.5 on, the
+list under the table gives the reason for each call and the packet that shows
+it. Print that packet with `--show-frame`:
 
-- busy,
-- declined,
-- not found,
-- unavailable.
+```bash
+sipnab --show-frame sip-problem-call.pcap#19
+```
 
 ## Explain one call
 
@@ -75946,7 +76142,8 @@ Try the same command on `sip-problem-call.pcap` with
 `CALL_ID='busy-3a2b1c@192.0.2.30'`.
 
 - Its report ends with `Final failure: 486 Busy Here` under `Signaling Issues`.
-- It names the message that says so.
+- From 0.6.5 on, the line `meaning` says what that answer usually means.
+- The line `evidence` names the message that says so.
 
 ## Hand the answer to another tool
 
@@ -81836,14 +82033,14 @@ The run may write into these directories, and into no other:
 | Setting | Directory |
 |---|---|
 | `-O`, `--save-calls`, `--vcon-out`, `--redact-map`, `--evidence-out`, `--mcp-audit-file`, `--tui-audit-file`, `--export-audio-out` | The one the file is in |
-| `--export-vcon-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
+| `--export-vcon-dir`, `--export-mermaid-dir`, each `[[vcon.rule]]` `dir`, `--mcp-file-root` | The one named |
 | `--fleet-spool-dir`, for a fleet member | The one named |
 | `--journal-dir`, with an action enabled | The one named |
 | `[crash] report_dir` | The one named, when it exists at the start |
 | `--notes` and the config file, in the terminal UI | The one the file is in |
 | Archives opened from the terminal UI, or through a server's file tools | One directory made for the run in the temporary directory |
 
-sipnab creates the vCon, spool and journal directories before the sandbox
+sipnab creates the vCon, diagram, spool and journal directories before the sandbox
 installs, since it can grant only a directory that exists.
 
 In 0.5.303 and earlier the sandbox left out all of these but `-O`,
@@ -109423,6 +109620,7 @@ Each successful run gets a row here.
 | 0.6.1 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-26 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.2 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-27 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.3 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-28 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.4 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-29 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

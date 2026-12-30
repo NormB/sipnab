@@ -91,8 +91,15 @@ fn compare(page: &str) -> Result<usize, TestError> {
         }
         let out = run(command, dir.path())?;
         if let Some(text) = shown {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            // `wc` pads its count with spaces on the left on macOS and not on Linux.
+            let printed: &str = if command.ends_with("| wc -l") {
+                stdout.trim()
+            } else {
+                &stdout
+            };
             assert_eq!(
-                trimmed(&String::from_utf8_lossy(&out.stdout)),
+                trimmed(printed),
                 trimmed(text),
                 "{page} shows another output for `{command}`; standard error:\n{}",
                 String::from_utf8_lossy(&out.stderr)

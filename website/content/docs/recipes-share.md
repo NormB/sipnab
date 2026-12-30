@@ -48,6 +48,16 @@ The report covers:
 - computed timing (PDD, setup time, retransmits),
 - the diagnosis engine's findings.
 
+For a picture of the call in the ticket, draw its ladder as a Mermaid diagram.
+`--markdown` puts it in a block that a Markdown viewer draws:
+
+```bash
+sipnab -N -I capture.pcap --export-mermaid 'abc123@host' --markdown >> ticket.md
+```
+
+[One call's ladder as a Mermaid diagram](@/docs/cli-examples.md#one-call-s-ladder-as-a-mermaid-diagram)
+shows one, and how to write a file for every call.
+
 **Tip:** combine with the filter from [Find every failed call, grouped by response code](@/docs/recipes-calls.md#find-every-failed-call-grouped-by-response-code).
 That bulk-generates reports for every failed call.
 `--json-dialogs` prints one line per call, so each `call_id` appears once:

@@ -31,6 +31,7 @@ pub mod message;
 pub mod method;
 pub mod named_filters;
 pub mod parser;
+pub mod problems;
 pub mod response_codes;
 pub mod sdp;
 pub mod sdp_origin;

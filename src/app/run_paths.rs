@@ -123,6 +123,11 @@ pub fn written(cli: &Cli, config: &Config) -> Vec<Written> {
         output.export_vcon_dir.as_deref(),
         Create::Shared,
     );
+    dir(
+        "--export-mermaid-dir",
+        cli.call_query_args.export_mermaid_dir.as_deref(),
+        Create::Shared,
+    );
     for rule in &config.vcon.rule {
         dir("[[vcon.rule]] dir", rule.dir.as_deref(), Create::Shared);
     }
@@ -425,6 +430,7 @@ mod tests {
         "CALL-ID",
         "CALL-ID-A",
         "CALL-ID-B",
+        "CALL-ID|all",
         "CALLS",
         "CHANNEL",
         "CMD",
@@ -525,6 +531,12 @@ mod tests {
             "/w/spool",
             "/w/spool",
             &["-N", "--export-vcon-when", "true"],
+        ),
+        (
+            "export-mermaid-dir",
+            "/w/drawn",
+            "/w/drawn",
+            &["-N", "--export-mermaid", "a@b"],
         ),
         ("mcp-file-root", "/w/root", "/w/root", &["-N", "--mcp"]),
         (

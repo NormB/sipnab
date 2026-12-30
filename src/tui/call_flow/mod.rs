@@ -56,6 +56,9 @@ pub struct RtpFlowStream {
     pub first_seen: DateTime<Utc>,
     /// RTP packets counted so far.
     pub packet_count: u64,
+    /// The stream's health, which gives its arrow the color the Status column
+    /// of the stream list has.
+    pub health: super::stream_list::StreamHealth,
 }
 
 /// Display options for call flow rendering.

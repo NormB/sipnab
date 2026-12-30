@@ -2823,6 +2823,7 @@ mod tests {
             payload_type: 0,
             first_seen: t0 + TimeDelta::seconds(2),
             packet_count: n,
+            health: crate::tui::stream_list::StreamHealth::Good,
         };
         let a = SocketAddr::new(ip_a(), 8014);
         let b = SocketAddr::new(ip_b(), 55068);

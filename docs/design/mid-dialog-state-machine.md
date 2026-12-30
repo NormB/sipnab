@@ -161,9 +161,9 @@ if dialog.method != crate::sip::SipMethod::Invite
 They test `dialog.method` as well as the state.
 
 Also affected: `Result: Trying` in the text report
-([`call_report.rs:408-415`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L408-L415)<!-- "let result_str =" -->); a dialog counted
+([`call_report.rs:473-480`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L473-L480)<!-- "let result_str =" -->); a dialog counted
 in none of the three outcome buckets in every machine-readable summary
-([`api.rs:6232-6234`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6232-L6234)<!-- "DialogState::Failed => failed_count += 1," -->); an empty result set for
+([`api.rs:6277-6279`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6277-L6279)<!-- "DialogState::Failed => failed_count += 1," -->); an empty result set for
 `state == "Canceled"` in the filter DSL
 ([`dsl.rs:1374-1378`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dsl.rs#L1374-L1378)); and an ended call rendering amber
 "in setup" indefinitely in the TUI, where `Trying` shares an arm with `Ringing`

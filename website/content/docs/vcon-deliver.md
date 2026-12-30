@@ -324,6 +324,7 @@ while the capture itself must go on. It stops every writer of call content:
 - vCon containers (`--export-vcon-when`, `--export-vcon`, `[[vcon.rule]]`),
 - the `-O` pcap,
 - `--export-audio`,
+- `--export-mermaid-dir`,
 - the MCP tools that write into `--mcp-file-root`.
 
 [What the gate covers](@/docs/api-routes-server.md#get-v1-persistence) lists what it does not
@@ -1003,6 +1004,14 @@ every sipnab TLS client does
 - **It sends one container at a time**, in name order, one connection each.
 
 ### Register lifecycle statements with a transparency service
+
+**You can never delete what you register.** Turn this on only for a log of
+your own, and not for calls that you may have to delete. It is off by default.
+
+- A statement names the vCon by its uuid, which holds the time the call
+  started, and carries a hash that anyone with the same container can compute.
+- Both stay in the log when you delete the vCon.
+- From 0.6.5 on the forwarder says so once, as a warning, when it starts.
 
 With `--vcon-forward-scitt-url` (or `[vcon_forward] scitt_url`), the
 forwarder registers SCITT lifecycle statements for each container it delivers.

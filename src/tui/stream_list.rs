@@ -75,12 +75,117 @@ pub fn classify_stream(
     }
 }
 
+// ── Sort order ──────────────────────────────────────────────────────
+
+/// What the stream list is sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StreamSort {
+    /// The order the streams began in; no column shows it.
+    #[default]
+    Arrival,
+    /// RTP packets received.
+    Packets,
+    /// Jitter.
+    Jitter,
+    /// Share of lost packets.
+    Loss,
+    /// Time from the first packet to the last.
+    Duration,
+    /// Health, the worst last; equal health by loss, then by jitter.
+    Status,
+}
+
+impl StreamSort {
+    /// Every order, as `<` and `>` step through them.
+    pub const ALL: [Self; 6] = [
+        Self::Arrival,
+        Self::Packets,
+        Self::Jitter,
+        Self::Loss,
+        Self::Duration,
+        Self::Status,
+    ];
+
+    /// The header of the column, or `arrival` for the order without one.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Arrival => "arrival",
+            Self::Packets => "Pkts",
+            Self::Jitter => "Jitter",
+            Self::Loss => "Loss",
+            Self::Duration => "Duration",
+            Self::Status => "Status",
+        }
+    }
+
+    /// How `a` and `b` compare, the smaller or healthier first.
+    fn compare(
+        self,
+        a: &RtpStream,
+        b: &RtpStream,
+        bands: &crate::rtp::bands::QualityBands,
+    ) -> std::cmp::Ordering {
+        let loss = || a.loss_percent().total_cmp(&b.loss_percent());
+        let jitter = || a.jitter.total_cmp(&b.jitter);
+        match self {
+            Self::Arrival => std::cmp::Ordering::Equal,
+            Self::Packets => a.packet_count.cmp(&b.packet_count),
+            Self::Jitter => jitter(),
+            Self::Loss => loss(),
+            Self::Duration => (a.last_seen - a.first_seen).cmp(&(b.last_seen - b.first_seen)),
+            Self::Status => {
+                let rank = |s: &RtpStream| match classify_stream(s, bands) {
+                    StreamHealth::Good => 0u8,
+                    StreamHealth::Orphaned => 1,
+                    StreamHealth::Warning => 2,
+                    StreamHealth::Bad => 3,
+                };
+                rank(a).cmp(&rank(b)).then_with(loss).then_with(jitter)
+            }
+        }
+    }
+}
+
+/// The mark of a sort direction.
+pub(in crate::tui) fn sort_mark(descending: bool) -> char {
+    if descending { '\u{25bc}' } else { '\u{25b2}' }
+}
+
+/// Put `streams`, which arrive in the order they began, into `order`.
+/// Streams that compare equal keep the order they began in.
+pub fn sort_streams(
+    streams: &mut [&RtpStream],
+    order: StreamSort,
+    descending: bool,
+    bands: &crate::rtp::bands::QualityBands,
+) {
+    if order == StreamSort::Arrival {
+        if descending {
+            streams.reverse();
+        }
+        return;
+    }
+    crate::sort::sort_by_dyn(streams, &mut |a, b| {
+        let ordering = order.compare(a, b, bands);
+        if descending {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    });
+}
+
 // ── Stream list state ───────────────────────────────────────────────
 
 /// Persistent state for the stream list view.
 pub struct StreamListState {
     /// ratatui table widget state.
     table_state: TableState,
+    /// What the rows are sorted by.
+    sort: StreamSort,
+    /// Whether the highest value, the worst health or the latest stream
+    /// comes first.
+    descending: bool,
 }
 
 impl StreamListState {
@@ -88,12 +193,46 @@ impl StreamListState {
     pub fn new() -> Self {
         let mut table_state = TableState::default();
         table_state.select(Some(0));
-        Self { table_state }
+        Self {
+            table_state,
+            sort: StreamSort::default(),
+            descending: false,
+        }
+    }
+
+    /// What the rows are sorted by, and whether from the highest value down.
+    pub fn sort(&self) -> (StreamSort, bool) {
+        (self.sort, self.descending)
+    }
+
+    /// Sort by the next order of [`StreamSort::ALL`], or by the one before
+    /// it, wrapping at either end. A column starts with its highest value or
+    /// worst health, the arrival order with the first stream.
+    pub fn step_sort(&mut self, forward: bool) {
+        let n = StreamSort::ALL.len();
+        let at = StreamSort::ALL
+            .iter()
+            .position(|s| *s == self.sort)
+            .unwrap_or(0);
+        self.sort = StreamSort::ALL[(at + if forward { 1 } else { n - 1 }) % n];
+        self.descending = self.sort != StreamSort::Arrival;
+        self.move_to_top();
+    }
+
+    /// Reverse the sort direction.
+    pub fn reverse_sort(&mut self) {
+        self.descending = !self.descending;
+        self.move_to_top();
     }
 
     /// Return the currently selected row index.
     pub fn selected(&self) -> usize {
         self.table_state.selected().unwrap_or(0)
+    }
+
+    /// Select row `row`.
+    pub fn select(&mut self, row: usize) {
+        self.table_state.select(Some(row));
     }
 
     /// Move selection up by one row.
@@ -392,18 +531,32 @@ pub fn render_stream_list(
     // list's rule, so the two tables cannot disagree.
     let header_style = super::call_list::header_band_style(theme.header);
 
+    // The sorted column carries the mark of its direction. `Duration` and
+    // `Status` have no room for a blank before it.
+    let (sort, descending) = state.sort();
+    let sortable = |column: StreamSort| {
+        if column != sort {
+            return Cell::from(column.label());
+        }
+        let gap = match column {
+            StreamSort::Duration | StreamSort::Status => "",
+            _ => " ",
+        };
+        let mark = sort_mark(descending);
+        Cell::from(format!("{}{gap}{mark}", column.label()))
+    };
     let header = Row::new(vec![
         Cell::from("SSRC"),
         Cell::from("Codec"),
         Cell::from("Source"),
         Cell::from("Destination"),
-        Cell::from("Pkts"),
-        Cell::from("Jitter"),
-        Cell::from("Loss"),
-        Cell::from("Duration"),
+        sortable(StreamSort::Packets),
+        sortable(StreamSort::Jitter),
+        sortable(StreamSort::Loss),
+        sortable(StreamSort::Duration),
         Cell::from("Dialog"),
         Cell::from("SDP"),
-        Cell::from("Status"),
+        sortable(StreamSort::Status),
     ])
     .style(header_style)
     .bottom_margin(0);
@@ -553,7 +706,7 @@ const DIALOG_CELL_COLS: usize = 12;
 /// The Dialog cell: the associated Call-ID, or `-` for an orphan. A Call-ID
 /// wider than the column is cut to its leading characters plus `…`, so a
 /// clipped ID never reads as a complete, different one. Pure.
-fn dialog_cell(call_id: Option<&str>) -> String {
+pub(in crate::tui) fn dialog_cell(call_id: Option<&str>) -> String {
     let Some(id) = call_id else {
         return "-".to_string();
     };
@@ -573,7 +726,7 @@ fn ssrc_cell(ssrc: u32) -> String {
 
 /// Return a style for the health status label: good/warning/bad/muted per
 /// health, with warning and bad additionally bold. Pure.
-fn health_style(health: StreamHealth, theme: &super::Theme) -> Style {
+pub(in crate::tui) fn health_style(health: StreamHealth, theme: &super::Theme) -> Style {
     match health {
         StreamHealth::Good => Style::default().fg(theme.good),
         StreamHealth::Warning => Style::default()
@@ -743,6 +896,46 @@ mod tests {
         let a = mk_stream(0xAABBCCDD, 20000, Some("PCMU"), None);
         assert!(stream_matches_search(&a, "0xaabb"));
         assert!(stream_matches_search(&a, "aabb"));
+    }
+
+    /// Every sorted order starts with the worst or highest, reversing it
+    /// starts with the best, and equal streams keep the order they began in.
+    #[test]
+    fn a_sorted_column_starts_with_the_worst_stream() {
+        let bands = crate::rtp::bands::QualityBands::default();
+        let stream = |ssrc, lost, jitter, seconds| {
+            let mut s = mk_stream(ssrc, 20000, None, Some("call@test"));
+            s.packet_count = 100 - lost;
+            s.lost_packets = lost;
+            s.jitter = jitter;
+            s.last_seen = s.first_seen + chrono::TimeDelta::seconds(seconds);
+            s
+        };
+        let fine = stream(1, 0, 1.0, 30);
+        let lossy = stream(2, 60, 2.0, 10);
+        let shaky = stream(3, 0, 80.0, 20);
+        let twin = stream(4, 0, 1.0, 30);
+        let order = |sort, descending| {
+            let mut rows = vec![&fine, &lossy, &shaky, &twin];
+            sort_streams(&mut rows, sort, descending, &bands);
+            rows.iter().map(|s| s.key.ssrc).collect::<Vec<_>>()
+        };
+        for (sort, descending, want) in [
+            (StreamSort::Arrival, false, [1, 2, 3, 4]),
+            (StreamSort::Arrival, true, [4, 3, 2, 1]),
+            (StreamSort::Packets, true, [1, 3, 4, 2]),
+            (StreamSort::Jitter, true, [3, 2, 1, 4]),
+            (StreamSort::Loss, true, [2, 1, 3, 4]),
+            (StreamSort::Loss, false, [1, 3, 4, 2]),
+            (StreamSort::Duration, true, [1, 4, 3, 2]),
+            (StreamSort::Status, true, [2, 3, 1, 4]),
+        ] {
+            assert_eq!(
+                order(sort, descending),
+                want,
+                "{sort:?}, descending: {descending}"
+            );
+        }
     }
 
     /// Search narrows by the fields the table shows (codec, SSRC hex,

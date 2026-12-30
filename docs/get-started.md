@@ -125,11 +125,13 @@ Issues Detected: None in the media; see the signaling issues below
 
 Signaling Issues:
   - Final failure: 503 Service Unavailable
+    meaning: The server is overloaded or under maintenance. Check Retry-After header. May also indicate no available routes to the destination.
     evidence: #2 503 Service Unavailable
 ```
 
 Read the end first. **`Final failure: 503 Service Unavailable` is the reason:**
-the server that Ivan called said that it cannot take the call now.
+the server that Ivan called said that it cannot take the call now. From 0.6.5 on,
+the line `meaning` says what such an answer usually means.
 
 `SIP Transactions` shows how it went. Ivan's phone sent the call (`INVITE`). After
 4 milliseconds the server answered `100`, "I am working on it". After 1.8 seconds

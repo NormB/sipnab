@@ -11,4 +11,9 @@ SSRC         PT   Codec    Clock  Source                Destination           Pk
 0x343da99b   0    PCMU     8000   10.0.2.15:27942       10.0.2.20:6000        425     0      0.0%    0ms      8s     64     
 0x343ffa34   8    PCMA     8000   10.0.2.15:28102       10.0.2.20:6000        414     0      0.0%    0ms      8s     64     
 
+Why these calls are listed:
+sipp -> test, 14:52:59, 1-1966@10.0.2.20
+  - Audio in one direction only: RTP 10.0.2.15:27942 -> 10.0.2.20:6000, 425 packets, none came back (first packet tests/pcap-samples/sip-rtp-g711.pcap#5)
+sipp -> test, 14:53:08, 1-1968@10.0.2.20
+  - Audio in one direction only: RTP 10.0.2.15:28102 -> 10.0.2.20:6000, 414 packets, none came back (first packet tests/pcap-samples/sip-rtp-g711.pcap#438)
 ```

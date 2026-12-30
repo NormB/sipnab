@@ -208,6 +208,9 @@ RTP STREAMS (Tab):
   /                Search streams (arrows work while typing; Enter opens)
   Enter            Stream detail
   D                Quality dashboard (live MOS/jitter/loss)
+  < / >            Change sort column, worst first (status line shows Sort:)
+  Z                Reverse sort direction
+  c                Go to the stream's call in the call list
   Tab              Switch to the call list
   F1               Help
   F7               Filter

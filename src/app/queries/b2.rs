@@ -6,7 +6,8 @@
 //! function and hands the answer to [`QueryContext::answer`].
 
 use super::{QueryContext, call_not_found};
-use crate::output::query::{DEFAULT_ROWS, audio, compare, correlated, endpoint, tree};
+use crate::cli::EVERY_CALL;
+use crate::output::query::{DEFAULT_ROWS, audio, compare, correlated, endpoint, mermaid, tree};
 
 /// Render batch B2's queries that this command line asked for.
 ///
@@ -20,6 +21,55 @@ pub(super) fn render(ctx: &QueryContext<'_>) -> bool {
         && render_compare_dialogs(ctx)
         && render_endpoint(ctx)
         && render_export_audio(ctx)
+        && render_export_mermaid(ctx)
+}
+
+/// `--export-mermaid`: the ladder of one named call, or of every call the
+/// run's filter selects, as Mermaid source on stdout or as files. The named
+/// call is read whatever the filter admits. An unknown Call-ID, a filter that
+/// selects no call, or a file that exists fails the run.
+fn render_export_mermaid(ctx: &QueryContext<'_>) -> bool {
+    let args = &ctx.cli.call_query_args;
+    let Some(wanted) = args.export_mermaid.as_deref() else {
+        return true;
+    };
+    let dialogs: Vec<_> = if wanted == EVERY_CALL {
+        let selected = ctx.selection().dialogs;
+        selected.into_iter().map(|(dialog, _)| dialog).collect()
+    } else if let Some(dialog) = ctx.dialogs.get(wanted) {
+        vec![dialog]
+    } else {
+        call_not_found(wanted, ctx.dialogs);
+        return false;
+    };
+    let Some(first) = dialogs.first() else {
+        stderr_line!("--export-mermaid: this run holds no call to draw");
+        return false;
+    };
+    let Some(dir) = args.export_mermaid_dir.as_deref() else {
+        let answer = mermaid::diagram(first);
+        return ctx.answer("--export-mermaid", &answer, |format| {
+            mermaid::render(&answer, format)
+        });
+    };
+    // A closed persistence gate writes no file, and is not a failure, as for
+    // `--export-audio`.
+    if !crate::output::persistence::permits(ctx.gate) {
+        stderr_line!(
+            "--export-mermaid: no file written: {}",
+            crate::output::persistence::WITHHELD
+        );
+        return true;
+    }
+    match mermaid::write_all(&dialogs, dir) {
+        Ok(answer) => ctx.answer("--export-mermaid", &answer, |format| {
+            mermaid::render_written(&answer, format)
+        }),
+        Err(why) => {
+            stderr_line!("--export-mermaid: {why}");
+            false
+        }
+    }
 }
 
 /// `--export-audio`: one call's decoded audio written to a WAV, the decode

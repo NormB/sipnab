@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.4" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.5" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -292,7 +292,7 @@ Keep only dialogs whose first message is BEFORE this RFC 3339 instant; a dialog 
 .SS Diagnostic aliases
 .TP
 \fB\-\-problems\fR
-Show calls with detected problems (retransmits, timeouts, errors).
+Show calls with detected problems (retransmits, timeouts, errors). With \-\-report, the report says why each call is listed.
 .TP
 \fB\-\-slow\-setup\fR
 Show calls whose post\-dial delay is over 11 seconds by default. Change it with \-\-pdd\-threshold or \fB[diagnosis] post_dial_delay_secs\fR.
@@ -951,7 +951,7 @@ Directory the MCP file tools may read from and write to.
 Mebibytes of raw frames to retain so a LIVE pointer can be followed.
 .TP
 \fB\-\-mcp\-sampling\-budget\fR \fIPER_HOUR\fR
-Deprecated, and has no effect: sipnab never sends an MCP sampling request. Still accepted, so a command line that carries it keeps working; the run warns at startup. Removed in 0.6.0.
+Deprecated, and has no effect: sipnab never sends an MCP sampling request. Still accepted, so a command line that carries it keeps working; the run warns at startup. Removed in 0.7.0.
 .TP
 \fB\-\-mcp\-allow\-shutdown\fR
 Allow the \fBshutdown_server\fR MCP tool to stop this process.
@@ -1438,6 +1438,12 @@ With \fB\-\-export\-audio\-ssrc\fR: only the stream sent to this socket, as \fBI
 .TP
 \fB\-\-export\-audio\-session\fR \fIN\fR
 With \fB\-\-export\-audio\-ssrc\fR: only the stream of this session, the \fBsession\fR field of the stream's JSON. 0 is the first stream on an SSRC and socket pair; a later call that reuses both counts up.
+.TP
+\fB\-\-export\-mermaid\fR \fICALL\-ID|all\fR
+Draw one call's ladder as a Mermaid sequence diagram, or with \fBall\fR the ladder of every call the run's filter selects.
+.TP
+\fB\-\-export\-mermaid\-dir\fR \fIDIR\fR
+Write the diagrams of \fB\-\-export\-mermaid\fR into this directory, one \fB<call\-id>.mmd\fR per call, and print the list of files.
 .TP
 \fB\-\-vcon\-validate\fR \fIFILE\fR
 Check a vCon container file against sipnab's vendored schema of the version it names (draft\-ietf\-vcon\-vcon\-core\-04 or \-05), and print the verdict and every finding.

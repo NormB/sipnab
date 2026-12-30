@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! `sipnab::mcp::sampling` is deprecated through 0.5.x and removed in 0.6.0.
+//! `sipnab::mcp::sampling` is deprecated through 0.6.x and removed in 0.7.0.
 //!
 //! # The defect
 //!
@@ -11,7 +11,7 @@
 //! caller's build warns rather than fails.
 //!
 //! These tests hold both halves: the module still answers a library caller,
-//! and it carries the deprecation that tells the caller it goes in 0.6.0.
+//! and it carries the deprecation that tells the caller it goes in 0.7.0.
 
 #![cfg(feature = "mcp")]
 
@@ -24,7 +24,7 @@ type TestError = Box<dyn std::error::Error>;
 /// The deprecation attribute, exactly as `src/mcp/mod.rs` must carry it on
 /// the line before `pub mod sampling;`.
 const DEPRECATION: &str =
-    r#"#[deprecated(since = "0.5.283", note = "removed in 0.6.0; nothing calls it")]"#;
+    r#"#[deprecated(since = "0.5.283", note = "removed in 0.7.0; nothing calls it")]"#;
 
 /// A library caller can still name the module and use it.
 #[test]
@@ -55,7 +55,7 @@ fn the_sampling_module_still_serves_a_library_caller() {
 /// `src/mcp/mod.rs` marks the module deprecated, since 0.5.283, naming the
 /// release that removes it.
 #[test]
-fn the_sampling_module_is_marked_deprecated_until_0_6_0() -> Result<(), TestError> {
+fn the_sampling_module_is_marked_deprecated_until_0_7_0() -> Result<(), TestError> {
     let module = std::fs::read_to_string(repo().join("src/mcp/mod.rs"))?;
     let lines: Vec<&str> = module.lines().map(str::trim).collect();
     let at = lines

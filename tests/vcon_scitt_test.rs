@@ -842,6 +842,12 @@ fn the_binary_registers_by_key_and_by_flag() -> Result<(), TestError> {
     };
     let (err, code) = sipnab(&base(&[]))?;
     assert_eq!(code, Some(0), "{err}");
+    let kept = "registers can never be deleted";
+    assert_eq!(
+        err.matches(kept).count(),
+        1,
+        "said once at the start: {err}"
+    );
     let posts = scrapi.requests();
     assert_eq!(posts.len(), 2, "{err}");
     assert!(posts.iter().all(|p| p.target == "/by-key/entries"));
@@ -864,6 +870,16 @@ fn the_binary_registers_by_key_and_by_flag() -> Result<(), TestError> {
     };
     assert!(claims.iter().any(|(k, v)| k.as_integer() == Some(1.into())
         && v == &Cbor::Text("https://flag.example/".into())));
+
+    let plain = std::fs::read_to_string(&config)?
+        .lines()
+        .filter(|line| !line.starts_with("scitt_"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&config, plain)?;
+    let (err, code) = sipnab(&base(&[]))?;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!err.contains(kept), "no log, no warning: {err}");
     Ok(())
 }
 

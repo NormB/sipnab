@@ -599,7 +599,11 @@ sipnab -I tests/pcap-samples/sip-problem-call.pcap
 > [ ] 5  INVITE    ivan  judy   192.0.2.50         192.0.2.60         FAILED ⚠   4    +3.000s         1.8s
 ```
 
-- `⚠` beside the state marks a call with a diagnosis.
+- `⚠` beside the state marks a call with a diagnosis. From 0.6.5 on a call
+  with bad audio has the mark too, and so has every call `--problems` lists.
+- The third line at the top says what is wrong with the selected call, for
+  example `⚠ The call failed: 503 Service Unavailable` or
+  `⚠ Loss 64.3 %, bad from 5 %`.
 - Open the call with `Enter`. The ladder tags the message the diagnosis rests
   on. For the busy call it is `486 Busy Here [FAILURE]`.
 - The same diagnosis is in `--report` and `--json-dialogs`, and in the
@@ -678,6 +682,10 @@ every media stream with:
 Streams flagged `orphan` have no matching SIP dialog. That is often a sign that
 NAT or a SIP-aware router rewrote the media address.
 
+From 0.6.5 on, `<` and `>` sort the list by packets, jitter, loss, duration or
+status, the worst first, and `Z` reverses the order.
+`c` goes to the selected stream's call in the Call List.
+
 From a Call Flow, `r` opens the same view narrowed to that call's streams.
 
 - `a` switches between that call's streams and every stream.
@@ -728,6 +736,8 @@ ladder.
   messages.
 - The row is an arrow from the sender's column to the receiver's column.
   - A double line (`═`) marks it as media rather than a SIP message.
+  - From 0.6.5 on its color is the one of the Status column in the stream
+    list: green for good, yellow for a warning, red for bad.
 - The label reads like `RTP (PCMA) 250 6000→33912`:
   - the codec, or `PT` and the RTP payload type number when sipnab cannot name
     the codec;
@@ -813,6 +823,9 @@ nothing selected, it saves everything.
 
 From a shell, `--save-calls` writes the calls of a filter with their audio:
 [Export one customer's calls as a smaller capture](examples.md#export-one-customers-calls-as-a-smaller-capture).
+From 0.6.5 on, `--export-mermaid` draws the ladder of a call, or of every call
+a filter selects:
+[One call's ladder as a Mermaid diagram](cli-examples.md#one-calls-ladder-as-a-mermaid-diagram).
 
 **sipnab saves a CSV cell that would start a spreadsheet formula as text.**
 
@@ -989,6 +1002,7 @@ every view: read the section for the view you are in.
 - Every arrow and every note is one edge.
 - These all draw through that one generator, so they share the cap:
   - the TUI's HTML export,
+  - `--export-mermaid`,
   - the MCP `render_ladder` tool,
   - the browser analyzer.
 

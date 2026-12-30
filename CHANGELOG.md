@@ -8,10 +8,52 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.6.5] - 2026-12-29
+
+### Added
+
+- **`--problems --report` says why each call is listed.**
+  - Was: a completed call with 64 % loss read `Completed 200`, and nothing named the loss.
+  - Effect: a list under the tables names caller, callee, time and Call-ID, then each reason with its figure and packet.
+  - Docs: [Triage a pcap fast](docs/examples.md#triage-a-pcap-fast), [Find the calls that went wrong](docs/first-cli-triage.md#find-the-calls-that-went-wrong)
+- **`--call-report` names bad audio and explains the final answer.**
+  - Was: a stream with 64 % loss stood only in the stream lines, and `503` stood without a word on it.
+  - Effect: "Issues Detected" names each stream with bad loss or jitter. A failed call gets the line `meaning`.
+  - Effect: the Markdown form has the same lines, also through the MCP tools `get_dialog_report` and `render_ladder`. The JSON stays as it is.
+  - Docs: [Explain one call](docs/first-cli-triage.md#explain-one-call)
+- **The stream list sorts, and the ladder colors each stream by its health.**
+  - Was: the list stood in the order the streams began in. A bad stream looked like a good one in the call flow.
+  - Effect: `<` and `>` sort by packets, jitter, loss, duration or status, the worst first. `Z` reverses the order.
+  - Effect: in the call flow the arrow of a stream is green, yellow or red, as its status in the list.
+  - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
+- **The call list marks a call with bad audio and says what is wrong.**
+  - Was: `⚠` stood for a signaling fault alone. A completed call with 64 % loss had none.
+  - Effect: every call `--problems` lists has the mark. The third line at the top names the fault of the selected call.
+  - Docs: [Find the calls sipnab diagnosed](docs/tui-walkthrough.md#find-the-calls-sipnab-diagnosed)
+- **`c` in the stream list goes to the call of the stream.**
+  - Effect: the call list opens with that call selected. When the list hides the call, the status line says what hides it.
+  - Docs: [Inspect RTP quality](docs/tui-walkthrough.md#inspect-rtp-quality), [RTP streams](docs/keybindings.md#rtp-streams)
+- **`--export-mermaid CALL-ID` draws a call's ladder as a Mermaid diagram.**
+  - Was: only MCP, the TUI and the browser analyzer drew one.
+  - Do: `--export-mermaid all --export-mermaid-dir DIR` writes one file for each call the filter selects.
+  - Effect: `GET /v1/dialogs/{call_id}/report?format=mermaid` answers with the same diagram.
+  - Docs: [One call's ladder as a Mermaid diagram](docs/cli-examples.md#one-calls-ladder-as-a-mermaid-diagram), [Save what you found](docs/tui-walkthrough.md#save-what-you-found)
 
 ### Changed
 
+- **The vCon forwarder warns that a registered statement can never be deleted.**
+  - Was: `--vcon-forward-scitt-url` said nothing about what the log keeps.
+  - Do: register with a log of your own only, and no call that you may have to delete.
+  - Docs: [Register lifecycle statements with a transparency service](docs/vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service)
+- **Loss and jitter are bad from the limit on, everywhere.**
+  - Was: the TUI counted a loss of exactly 5 % as bad. `--problems` and `--analyze` did not.
+  - Effect: `--problems` now lists a call with exactly 5 % loss or 50 ms jitter. Its filter reads `rtp.loss >= 5.0 OR rtp.jitter >= 50.0`.
+  - Effect: the finding `degraded_audio` names both limits.
+- **`--mcp-sampling-budget` goes in 0.7.0.**
+  - Was: the help and the startup warning named 0.6.0, and 0.6.0 kept the flag.
+  - Do: delete it from service files and scripts. It has no effect.
+- **The interval rows of the stream detail show each unit beside its value.**
+  - Was: `+5       s 1.2       ms`. Now: `+5 s        1.2 ms`.
 - **The pages of sipnab.com are sorted by task, with examples that run.**
   - Effect: one page lists ten jobs with their first command, and a field finds an error or an option.
   - Effect: every old address still leads to its text.

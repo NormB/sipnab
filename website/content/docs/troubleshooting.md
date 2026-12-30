@@ -65,9 +65,20 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Four calls failed. The fifth was good, so it is not in the list. Take a Call-ID and ask
+Four calls failed. The fifth was good, so it is not in the list. From 0.6.5 on, the
+lines under the table give the reason for each. Take a Call-ID and ask
 for the report of that call:
 
 ```bash
@@ -80,7 +91,7 @@ Then go to the section for it.
 `--problems` looks for more than failed calls: one-way audio, high loss or jitter, NAT
 mismatches, many retransmissions, slow setup, and a difference in codec, packet
 time, payload type or duration between the two directions. It is
-shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss > 5.0 OR rtp.jitter > 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
+shorthand for the full Filter-DSL expression `state == 'Failed' OR one_way == true OR rtp.loss >= 5.0 OR rtp.jitter >= 50.0 OR nat_mismatch == true OR retransmits > 3 OR pdd > 11.0 OR codec_asymmetry == true OR ptime_asymmetry == true OR payload_asymmetry == true OR duration_asymmetry == true OR late_media == true`, with the default thresholds.
 
 ### Check that sipnab reads your SIP port
 
@@ -243,6 +254,7 @@ sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
 ```text
 Signaling Issues:
   - Final failure: 408 Request Timeout
+    meaning: The server could not produce a response in time. The callee may be unreachable or unresponsive.
     evidence: #2 408 Request Timeout
   - ICMP port unreachable: 192.0.2.10:5060 unreachable (2 times), reported by 198.51.100.1
     evidence: #0 OPTIONS, #1 OPTIONS

@@ -60,6 +60,7 @@ impl App {
     #[doc(hidden)]
     pub fn elapse_churn_floors_for_test(&mut self) {
         self.displayed.floor.elapse_for_test();
+        self.call_marks.floor.elapse_for_test();
         self.stream_displayed.floor.elapse_for_test();
         self.stats.floor.elapse_for_test();
         self.dashboard_floor.elapse_for_test();
@@ -500,7 +501,7 @@ impl App {
                 matches!(
                     r.kind,
                     crate::tui::call_flow::prepare::RowKind::RtpBar
-                        | crate::tui::call_flow::prepare::RowKind::RtpStream
+                        | crate::tui::call_flow::prepare::RowKind::RtpStream(_)
                 )
             })
             .map(|r| (r.src_col, r.dst_col, r.label.clone()))

@@ -248,6 +248,14 @@ pub fn write_dialog_audio(
 /// `audio`, never a nameless file.
 #[must_use]
 pub fn wav_filename_stem(call_id: &str) -> String {
+    call_file_stem(call_id, "audio")
+}
+
+/// `call_id` as the stem of a file name: every character other than a letter,
+/// a digit, `-`, `_` or `.` written as `_`, no dot at either end, and
+/// `nameless` when nothing is left.
+#[must_use]
+pub fn call_file_stem(call_id: &str, nameless: &str) -> String {
     let stem: String = call_id
         .chars()
         .map(|c| {
@@ -260,7 +268,7 @@ pub fn wav_filename_stem(call_id: &str) -> String {
         .collect();
     let trimmed = stem.trim_matches('.');
     if trimmed.is_empty() {
-        "audio".to_string()
+        nameless.to_string()
     } else {
         trimmed.to_string()
     }

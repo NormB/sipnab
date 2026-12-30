@@ -80,17 +80,31 @@ busy-3a2b1c@192.0.2.30           carol          dave           Failed       486 
 decline-7c6d5e@198.51.100.30     erin           frank          Failed       603    1s         4      -        -
 notfound-1b2c3d@203.0.113.30     grace          heidi          Failed       404    1s         4      -        -
 unavail-4e5f60@192.0.2.50        ivan           judy           Failed       503    1s         4      -        -
+
+Why these calls are listed:
+carol -> dave, 22:13:23, busy-3a2b1c@192.0.2.30
+  - The call failed: 486 Busy Here (packet sip-problem-call.pcap#7)
+erin -> frank, 22:13:26, decline-7c6d5e@198.51.100.30
+  - The call failed: 603 Decline (packet sip-problem-call.pcap#11)
+grace -> heidi, 22:13:29, notfound-1b2c3d@203.0.113.30
+  - The call failed: 404 Not Found (packet sip-problem-call.pcap#15)
+ivan -> judy, 22:13:32, unavail-4e5f60@192.0.2.50
+  - The call failed: 503 Service Unavailable (packet sip-problem-call.pcap#19)
 ```
 
-Then ask for one of them by its Call-ID. The last lines give the reason:
+From 0.6.5 on, the list under the table gives the reason for each call and the
+packet that shows it.
+
+Then ask for one of them by its Call-ID. The last lines say more about the reason:
 
 ```bash
-sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -3
+sipnab -N -q -I sip-problem-call.pcap --call-report 'notfound-1b2c3d@203.0.113.30' --no-cli-print | tail -4
 ```
 
 ```text
 Signaling Issues:
   - Final failure: 404 Not Found
+    meaning: The user does not exist at the domain. Verify the Request-URI and check registration status.
     evidence: #2 404 Not Found
 ```
 

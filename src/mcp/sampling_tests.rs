@@ -7,7 +7,7 @@
 //! itself deprecated, and the test harness that lists it then warns on every
 //! build. Here they name the module through one `#[expect(deprecated)]` on
 //! this file's `mod` line in `src/mcp/mod.rs`. They go with the module in
-//! 0.6.0.
+//! 0.7.0.
 
 use super::sampling::{Field, MAX_FIELD_BYTES, MAX_FIELDS, render, sanitize};
 

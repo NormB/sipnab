@@ -2105,6 +2105,19 @@ pub(in crate::tui) struct DisplayedCache {
     pub(in crate::tui) floor: ChurnFloor,
 }
 
+/// What is wrong with the calls the call list has on screen.
+///
+/// The render fills it, because only the render knows which rows fit. It asks
+/// again at the churn floor rather than at a store generation: packets that
+/// go missing in a stream do not move a generation.
+#[derive(Debug, Default)]
+pub(in crate::tui) struct CallMarksCache {
+    /// The sentence for each call looked at, `None` for a call without fault.
+    pub(in crate::tui) by_call: crate::tui::call_list::CallMarks,
+    /// When `by_call` may be dropped and asked again.
+    pub(in crate::tui) floor: ChurnFloor,
+}
+
 /// Rate limiter for generation-driven cache rebuilds: `ready()` is true
 /// when at least [`CHURN_REBUILD_MIN`] has passed since the last `mark()`
 /// (or nothing was ever marked, so first derivations are immediate).
@@ -2151,9 +2164,11 @@ pub(in crate::tui) struct StreamDisplayedKey {
     pub(in crate::tui) filter_text: String,
     /// Search query at derivation.
     pub(in crate::tui) query: String,
+    /// Sort order at derivation, and whether from the highest value down.
+    pub(in crate::tui) sort: (crate::tui::stream_list::StreamSort, bool),
 }
 
-/// Cross-tick cache of the displayed stream list (search + filter):
+/// Cross-tick cache of the displayed stream list (search + filter + sort):
 /// derived in `App::sync_caches`, consumed by the stream-list render and
 /// the navigation clamps — which previously re-filtered the whole store
 /// under a blocking read lock on every keypress.

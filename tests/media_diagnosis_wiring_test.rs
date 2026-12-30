@@ -861,6 +861,7 @@ fn the_text_call_report_carries_the_port_evidence() -> Result<(), TestError> {
         &diagnosis,
         sipnab::output::ReportFormat::Text,
         sipnab::rtp::quality::MosDelay::unknown(),
+        sipnab::rtp::bands::QualityBands::default().audio(),
     );
 
     assert!(

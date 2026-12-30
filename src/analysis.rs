@@ -1419,7 +1419,13 @@ pub fn analyze_with(
             &thresholds,
         );
         collect_media(&mut acc, dialog, dialog_streams, &diag);
-        collect_degraded_audio(&mut acc, dialog, dialog_streams, &facts.limits, &delay);
+        collect_degraded_audio(
+            &mut acc,
+            dialog,
+            dialog_streams,
+            facts.limits.audio(),
+            &delay,
+        );
         collect_signaling(&mut acc, dialog, &cseqs);
     }
 
@@ -1599,18 +1605,18 @@ fn collect_media(
     }
 }
 
-/// Record a dialog with a stream past the loss or the jitter limit of
-/// `--problems`: the same comparison its `rtp.loss` and `rtp.jitter` make.
+/// Record a dialog with a stream whose loss or jitter is bad, by the
+/// comparison `--problems` makes ([`crate::rtp::bands::AudioLimits`]).
 fn collect_degraded_audio(
     acc: &mut Accumulator,
     dialog: &SipDialog,
     streams: &[&crate::rtp::stream::RtpStream],
-    limits: &crate::sip::dsl::AliasThresholds,
+    limits: crate::rtp::bands::AudioLimits,
     delay: &crate::rtp::quality::MosDelay<'_>,
 ) {
     let bad: Vec<_> = streams
         .iter()
-        .filter(|s| s.loss_percent() > limits.loss_pct || s.jitter > limits.jitter_ms)
+        .filter(|s| !limits.faults(s.loss_percent(), s.jitter).is_empty())
         .collect();
     let Some(worst) = bad.iter().max_by(|a, b| {
         (a.loss_percent(), a.jitter)
@@ -1629,6 +1635,10 @@ fn collect_degraded_audio(
     if crate::rtp::quality::mos_is_grounded(worst.codec.as_deref()) {
         note.push_str(&format!(", MOS {:.2}", delay.score(worst)));
     }
+    note.push_str(&format!(
+        "; bad from {} % loss or {} ms jitter",
+        limits.loss_pct, limits.jitter_ms
+    ));
     acc.add(
         FindingKind::DegradedAudio,
         Evidence::for_dialog(dialog)

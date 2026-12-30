@@ -843,6 +843,16 @@ pub struct AggregateParams {
     pub top_n: Option<usize>,
 }
 
+/// Query parameters for the `GET /v1/dialogs/{call_id}/report` endpoint.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DialogReportParams {
+    /// `json` (the default) for the report, or `mermaid` for the call's
+    /// ladder as a Mermaid `sequenceDiagram`, answered as `text/plain`: the
+    /// diagram `--export-mermaid` prints. Anything else is a 400.
+    pub format: Option<String>,
+}
+
 /// Query parameters for the `GET /v1/report` endpoint.
 #[derive(Debug, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -4632,7 +4642,8 @@ async fn get_dialog(
     Ok(Json(with_capture_identity(parsed, capture_identity)))
 }
 
-/// `GET /v1/dialogs/:call_id/report` — get a call report in JSON format.
+/// `GET /v1/dialogs/:call_id/report` — get a call report in JSON format, or
+/// the call's ladder as Mermaid source.
 ///
 /// # Arguments
 ///
@@ -4640,10 +4651,12 @@ async fn get_dialog(
 /// * `addr` — Client socket address used for rate limiting.
 /// * `headers` — Request headers (auth).
 /// * `call_id` — Call-ID path segment identifying the dialog.
+/// * `params` — optional `format`: `json` (the default) or `mermaid`.
 ///
 /// # Returns
 ///
-/// 200 with the JSON-format `generate_call_report` output; 404 when the
+/// 200 with the JSON-format `generate_call_report` output, or for `mermaid`
+/// the diagram as `text/plain`; 400 for any other `format`; 404 when the
 /// Call-ID is unknown; 500 if the report is not valid JSON; 401/503 from
 /// the guard.
 ///
@@ -4656,13 +4669,18 @@ async fn get_dialog(
     path = "/v1/dialogs/{call_id}/report",
     tag = "dialogs",
     summary = "Get a call report",
-    description = "The per-call analysis report — the object `--call-report --json` writes, so a report fetched here and one produced offline are comparable, plus the `capture_identity` naming the capture this server answered from.",
-    params(("call_id" = String, Path, description = "Call-ID of the dialog, percent-encoded.")),
+    description = "The per-call analysis report — the object `--call-report --json` writes, so a report fetched here and one produced offline are comparable, plus the `capture_identity` naming the capture this server answered from. With `format=mermaid`, the call's ladder as Mermaid source instead.",
+    params(("call_id" = String, Path, description = "Call-ID of the dialog, percent-encoded."), DialogReportParams),
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The per-call analysis report — the object \
                                       `--call-report --json` writes, plus \
-                                      `capture_identity`.", body = schema::CallReport),
+                                      `capture_identity`. For `format=mermaid`, \
+                                      the diagram `--export-mermaid` prints.", content(
+            (schema::CallReport = "application/json"),
+            (String = "text/plain"),
+        )),
+        (status = 400, description = "A `format` other than `json` or `mermaid`.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 404, description = "No dialog carries that Call-ID in this capture.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 500, description = "The report would not serialize.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -4674,8 +4692,34 @@ async fn get_dialog_report(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(call_id): Path<String>,
-) -> Result<impl IntoResponse, Problem> {
+    Query(params): Query<DialogReportParams>,
+) -> Result<axum::response::Response, Problem> {
     guard(&state, &headers, addr.ip())?;
+
+    match params.format.as_deref() {
+        None | Some("json") => {}
+        Some("mermaid") => {
+            let ds = state.dialog_store.read();
+            let dialog = ds
+                .get(&call_id)
+                .ok_or(Problem::new(StatusCode::NOT_FOUND))?;
+            let drawn = crate::output::query::mermaid::diagram(dialog);
+            return Ok((
+                [(
+                    axum::http::header::CONTENT_TYPE,
+                    "text/plain; charset=utf-8",
+                )],
+                drawn.mermaid,
+            )
+                .into_response());
+        }
+        Some(other) => {
+            return Err(Problem::detailed(
+                StatusCode::BAD_REQUEST,
+                format!("unknown format '{other}': expected json or mermaid"),
+            ));
+        }
+    }
 
     // Capture lock, then dialogs, then streams, held together: the report and
     // the identity stamped on it describe one capture.
@@ -4701,6 +4745,7 @@ async fn get_dialog_report(
         &diagnosis,
         output::ReportFormat::Json,
         quality::MosDelay::from_capture(&ss),
+        state.alias_thresholds.audio(),
     );
     let capture_identity = capture_etag(capture.as_deref(), &ds, &ss);
     drop(ss);
@@ -4709,7 +4754,7 @@ async fn get_dialog_report(
 
     let parsed: Value =
         serde_json::from_str(&report).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(with_capture_identity(parsed, capture_identity)))
+    Ok(Json(with_capture_identity(parsed, capture_identity)).into_response())
 }
 
 /// `GET /v1/dialogs/:call_id/vcon` — one observed dialog as a vCon container.

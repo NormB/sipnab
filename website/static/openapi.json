@@ -11038,7 +11038,7 @@
     },
     "/v1/dialogs/{call_id}/report": {
       "get": {
-        "description": "The per-call analysis report — the object `--call-report --json` writes, so a report fetched here and one produced offline are comparable, plus the `capture_identity` naming the capture this server answered from.",
+        "description": "The per-call analysis report — the object `--call-report --json` writes, so a report fetched here and one produced offline are comparable, plus the `capture_identity` naming the capture this server answered from. With `format=mermaid`, the call's ladder as Mermaid source instead.",
         "operationId": "get_dialog_report",
         "parameters": [
           {
@@ -11046,6 +11046,15 @@
             "in": "path",
             "name": "call_id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`json` (the default) for the report, or `mermaid` for the call's\nladder as a Mermaid `sequenceDiagram`, answered as `text/plain`: the\ndiagram `--export-mermaid` prints. Anything else is a 400.",
+            "in": "query",
+            "name": "format",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -11058,9 +11067,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/CallReport"
                 }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "The per-call analysis report — the object `--call-report --json` writes, plus `capture_identity`."
+            "description": "The per-call analysis report — the object `--call-report --json` writes, plus `capture_identity`. For `format=mermaid`, the diagram `--export-mermaid` prints."
           },
           "400": {
             "content": {
@@ -11070,7 +11084,7 @@
                 }
               }
             },
-            "description": "A query parameter of the wrong type, or an archive password in the URL."
+            "description": "A `format` other than `json` or `mermaid`."
           },
           "401": {
             "content": {

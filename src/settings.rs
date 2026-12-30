@@ -275,6 +275,8 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("export-audio-src", Link::PerRun),
     ("export-audio-dst", Link::PerRun),
     ("export-audio-session", Link::PerRun),
+    ("export-mermaid", Link::PerRun),
+    ("export-mermaid-dir", Link::PerRun),
     ("export-vcon", Link::PerRun),
     ("export-vcon-dir", Link::Input),
     ("export-vcon-when", Link::Pending),

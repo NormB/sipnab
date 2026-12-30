@@ -517,6 +517,42 @@ The suite file `{}` holds a rule the evaluator refused when it judged the captur
 
 **Exit code:** 2.
 
+### `--export-mermaid all writes one file per call: name the directory with --export-mermaid-dir <DIR>`
+
+`--export-mermaid all` draws every call the filter selects, and one stream of text cannot hold several diagrams.
+
+**What to do:** Add `--export-mermaid-dir <DIR>`, or name one call in place of `all`.
+
+**Exit code:** 2.
+
+### `--export-mermaid: this run holds no call to draw`
+
+`--export-mermaid all` found no call: the capture holds none, or `--filter` selects none. sipnab makes no directory and no file.
+
+**What to do:** Run with `--report` and the same filter to see what it selects.
+
+**Exit code:** 1.
+
+### `--export-mermaid: no file written: {}`
+
+An operator switched persistence off over `POST /v1/persistence`, and the run
+reached its end with it still off. `{}` says so in words. The run is not failed
+for it.
+
+**What to do:** Nothing, if you meant writing to be off. To have the files,
+switch persistence back on with `POST /v1/persistence` `{"enabled": true}`
+before the run ends.
+
+### `--export-mermaid: {why}`
+
+sipnab could not make the directory `--export-mermaid-dir` names, or could not
+write a file in it. `{why}` names the path and the reason. A file that exists is
+the usual one: sipnab never replaces it. The files written before it stay.
+
+**What to do:** Name an empty directory, or remove the old files.
+
+**Exit code:** 1.
+
 ### `--export-audio: no file written: {}`
 
 An operator switched persistence off over `POST /v1/persistence`, and the run
@@ -5425,6 +5461,14 @@ The issuer of the lifecycle statements is not a URI. `{issuer_from}` names `--vc
 **What to do:** Give a URI with a scheme, such as `https://pbx.example.com/sipnab` or `urn:example:pbx-1`, with no spaces.
 
 **Exit code:** 2.
+
+### `what {} registers can never be deleted: use a log of your own, and register no call that you may have to delete`
+
+You turned on the registration of lifecycle statements with the transparency service at `{}`. A statement holds the vCon's uuid and a hash, and the log keeps both when you delete the vCon. The forwarder says this once, when it starts.
+
+**What to do:** Point `--vcon-forward-scitt-url` or `[vcon_forward] scitt_url` at a log of your own, or remove it to register nothing. See [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service).
+
+**Exit code:** None. This is a warning, and the forwarder continues.
 
 ### `{name}: a lifecycle statement did not register with {}; {record_name} says why`
 

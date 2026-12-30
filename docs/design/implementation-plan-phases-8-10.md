@@ -1671,9 +1671,9 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 
 | MCP tool | Wraps |
 |---|---|
-| `list_dialogs` | `DialogStore::iter` ([`src/sip/dialog_store.rs:2424`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2424)<!-- "pub fn iter(&self) -> impl Iterator<Item = &SipDialog> {" -->) + `FilterExpr::matches_dialog` ([`src/sip/dsl.rs:1350`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L1350)<!-- "/// `true` when the dialog" -->) + `expand_alias` ([`src/sip/dsl.rs:958`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L958)<!-- "pub fn expand_alias(alias:" -->) |
+| `list_dialogs` | `DialogStore::iter` ([`src/sip/dialog_store.rs:2424`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2424)<!-- "pub fn iter(&self) -> impl Iterator<Item = &SipDialog> {" -->) + `FilterExpr::matches_dialog` ([`src/sip/dsl.rs:1348`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L1348)<!-- "/// `true` when the dialog" -->) + `expand_alias` ([`src/sip/dsl.rs:967`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L967)<!-- "pub fn expand_alias(alias:" -->) |
 | `get_dialog` | `DialogStore::get` ([`src/sip/dialog_store.rs:2377`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2377)<!-- "pub fn get(&self," -->) + iterate `dialog.messages` + `output::json::message_to_json` |
-| `get_dialog_report` | `output::generate_call_report` ([`src/output/call_report.rs:55`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L55)<!-- "pub fn generate_call_report(" -->) with `ReportFormat::Json/Markdown/Text` |
+| `get_dialog_report` | `output::generate_call_report` ([`src/output/call_report.rs:58`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L58)<!-- "pub fn generate_call_report(" -->) with `ReportFormat::Json/Markdown/Text` |
 | `get_message` | `output::json::message_to_json` ([`src/output/json.rs:775`](https://github.com/NormB/sipnab/blob/main/src/output/json.rs#L775)<!-- "pub fn message_to_json(msg: &SipMessage) -> String {" -->) |
 | `render_ladder` | `output::generate_call_report` with `ReportFormat::Markdown` (v0.4); rich SVG ladder deferred |
 | `rtp_stats` | `StreamStore::iter` ([`src/rtp/stream_store.rs:2761`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2761)<!-- "pub fn iter(&self)" -->) + `rtp::diagnosis::diagnose_media` + `output::json::stream_to_json` |
@@ -1682,17 +1682,17 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | `tail_dialogs` | `DialogStore::iter` filtered by `updated_at > cursor` |
 | `security_findings` | `security::AlertEngine` history (extend with ring buffer) |
 | `snapshot_pcap` | `capture::PcapWriter` + filter on captured packets |
-| `stats` | Mirrors `GET /v1/stats` from `output::api::get_stats` ([`src/output/api.rs:6193`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6193)<!-- "async fn get_stats(" -->) |
+| `stats` | Mirrors `GET /v1/stats` from `output::api::get_stats` ([`src/output/api.rs:6238`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L6238)<!-- "async fn get_stats(" -->) |
 
 | Phase 8 infra | Reuses |
 |---|---|
-| Bind address parsing | `output::api::parse_bind_addr` ([`src/output/api.rs:1292`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L1292)<!-- "pub fn parse_bind_addr(addr:" -->) |
+| Bind address parsing | `output::api::parse_bind_addr` ([`src/output/api.rs:1302`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L1302)<!-- "pub fn parse_bind_addr(addr:" -->) |
 | Bearer auth | `output::api::check_auth` + `constant_time_eq` ([`src/output/api.rs:288`](https://github.com/NormB/sipnab/blob/4eadcc9d8d9a2a8b6db252ec3d9a3a8008f0e15f/src/output/api.rs#L288), `:309`) |
 | Rate limiting | `output::api::RateLimiter` ([`src/output/api.rs:629`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L629)<!-- "pub struct RateLimiter {" -->) |
 | Shared store mirroring | `mirror_to_shared_stores` — **gone**; no such function exists today |
 | Server thread + tokio runtime | `start_api_server` — **gone**; see [`src/app/servers.rs`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs) |
 | Privilege drop ordering | Existing capture-ready rendezvous + `privilege::drop_privileges` (`src/main.rs:387–442`) |
-| WebSocket / SSE Router mounting | Extend `output::api::build_router` ([`src/output/api.rs:1134`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L1134)<!-- "pub fn build_router(state:" -->) with new routes; reuse the existing `guard()` middleware |
+| WebSocket / SSE Router mounting | Extend `output::api::build_router` ([`src/output/api.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs#L1144)<!-- "pub fn build_router(state:" -->) with new routes; reuse the existing `guard()` middleware |
 
 | Phase 8.4 sink | Wraps |
 |---|---|
@@ -1737,7 +1737,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | `late_media` | Compares first RTP packet timestamp against dialog's 200 OK timestamp (already tracked in `dialog.timing`) |
 | `one_sided_silence` | New analysis on decoded PCM samples from `audio_export`; energy threshold computation |
 | All six tags | Extend existing `MediaDiagnosis` struct in [`src/rtp/diagnosis.rs:240`](https://github.com/NormB/sipnab/blob/main/src/rtp/diagnosis.rs#L240)<!-- "pub struct MediaDiagnosis {" --> (additive — backwards compatible JSON) |
-| Six new diagnostic aliases | Extend `expand_alias` in [`src/sip/dsl.rs:958`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L958)<!-- "pub fn expand_alias(alias:" --> |
+| Six new diagnostic aliases | Extend `expand_alias` in [`src/sip/dsl.rs:967`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L967)<!-- "pub fn expand_alias(alias:" --> |
 | TUI badges | Extend existing badge column in [`src/tui/call_list.rs`](https://github.com/NormB/sipnab/blob/main/src/tui/call_list.rs) |
 | MCP `find_problems` integration | No code change — it consumes `expand_alias` already (Phase 8.3) |
 

@@ -412,7 +412,7 @@ pub fn filter_rows(
                 !only_media && (!sdp_only || r.raw_index.is_some_and(&has_sdp))
             }
             RowKind::Spacer => false,
-            RowKind::RtpBar | RowKind::RtpStream => true,
+            RowKind::RtpBar | RowKind::RtpStream(_) => true,
         })
         .collect()
 }
@@ -1715,7 +1715,12 @@ mod tests {
             row(msg(), Some(0), 0, 1),
             row(RowKind::Spacer, None, 0, 0),
             row(msg(), Some(1), 1, 0),
-            row(RowKind::RtpStream, None, 0, 1),
+            row(
+                RowKind::RtpStream(crate::tui::stream_list::StreamHealth::Good),
+                None,
+                0,
+                1,
+            ),
         ];
         let has_sdp = |i: usize| i == 0;
         let d = filter_rows(rows.clone(), true, false, has_sdp);
@@ -1724,7 +1729,7 @@ mod tests {
         let m = filter_rows(rows.clone(), false, true, has_sdp);
         assert_eq!(m.len(), 1, "M keeps only the media: {m:?}");
         assert!(
-            matches!(m[0].kind, RowKind::RtpStream),
+            matches!(m[0].kind, RowKind::RtpStream(_)),
             "M keeps the RTP stream row"
         );
         assert_eq!(
