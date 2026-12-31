@@ -174,10 +174,11 @@ fi
 python3 scripts/bench-quiet.py
 QUIET_RC=$?
 
-# One 4-core figure, median-of-5 after a warmup, in whole pkts/s.
+# One 4-core figure, median-of-5 after a warmup, in whole pkts/s. It comes from
+# the seconds: the speed is printed in steps of 0.01M, 3% of SIP alone.
 measure() {
     bench/scaling.sh "$1" "$CORPUS" "$PACKETS" --cores 4 --runs 5 2>&1 \
-        | awk '$1=="4"{ v=$2; sub(/M$/,"",v); printf "%d", v*1000000 }'
+        | awk -v packets="$PACKETS" '$1=="4" && $3>0 { printf "%d", packets/$3 }'
 }
 
 broken() {
