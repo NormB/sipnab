@@ -10,9 +10,10 @@ name: macOS
 # - every night and by hand (`gh workflow run macos.yml --ref main`); a red run
 #   opens an issue, and scripts/scheduled-runs.py names it and refuses no tag;
 # - from release.yml, after the Linux files are published, when no record says
-#   that the tests passed on a Mac of our own (scripts/mac-record.py). The macOS
-#   files of a release are published only when the tests passed on its tree in
-#   one of the two places.
+#   that the tests passed on a Mac of our own (scripts/mac-record.py), and no run
+#   by hand passed on the tagged commit (`gh workflow run macos.yml --ref
+#   release/X.Y.Z`). The macOS files of a release are published only when the
+#   tests passed on its tree in one of the three places.
 #
 # What each job runs is scripts/mac-check.sh, the script that runs there too.
 on:

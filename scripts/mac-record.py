@@ -21,21 +21,27 @@ repository can write a status. It says `success` or `failure`, and its text
 holds the tree, the time, the macOS version and how many tests did not run.
 
 `state` is what release.yml asks before it publishes a release's macOS files.
-It prints `passed`, `failed` or `none`, and writes `macos=...` to GITHUB_OUTPUT.
+It prints `passed`, `failed`, `github` or `none`, and writes `macos=...` to
+GITHUB_OUTPUT.
 THE RULE (`state_of`): the status on the commit itself decides; without one, the
 status on the head of the merged pull request with the same tree
-(scripts/tag-push-proof.py's head rule). After the Linux release:
+(scripts/tag-push-proof.py's head rule). Unless that says `failed`, a run of
+macos.yml that passed on the commit itself makes it `github` (`tested_on_github`).
+After the Linux release:
 
 - `none` starts all the macOS tests on GitHub, and so does an answer that cannot
   be read;
 - `passed` starts only the tests that need root, which no record covers
   (`scripts/mac-check.sh root`), on the tagged tree;
-- `failed` starts nothing.
+- `github` starts nothing, and the macOS files are published: that run was all
+  the macOS tests, the ones that need root too;
+- `failed` starts nothing, and no macOS file is published.
 
 `state --refuse-failed` is asked before a tag publishes anything (release.yml,
 docker.yml), and once more before the upload to crates.io, which cannot be taken
 back: exit 1 for `failed`, and when the commit's statuses cannot be read. A
-record that is missing stops nothing. scripts/release-train.py asks the same of
+record that is missing stops nothing. It does not ask for the run of macos.yml,
+which cannot refuse a tag. scripts/release-train.py asks the same of
 the pull request before it lands it.
 
 Exit 0 when it did what it was asked, and for `run` when the tests passed; 1
@@ -64,6 +70,12 @@ _spec.loader.exec_module(_proof)
 STATUS = _proof.MACOS_STATUS
 RERUN = f"gh run rerun {os.environ.get('GITHUB_RUN_ID', '<run>')} --failed"
 WORDS = {"success": "passed", "failure": "failed", "error": "failed"}
+WORKFLOW = ".github/workflows/macos.yml"
+# How a run counts: started in this repository, by someone who may push to it.
+EVENTS = ("push", "workflow_dispatch")
+# The jobs of WORKFLOW that test. A run can end green with one of them skipped.
+JOBS = frozenset({"Check (macos-26)", "Test (macos-26, shard 1)", "Test (macos-26, shard 2)",
+                  "Symbol split (aarch64-apple-darwin)"})
 
 
 def runner(argv, **kwargs):
@@ -150,6 +162,36 @@ def state(repo: str, commit: str, gh) -> str:
     return state_of(own, heads, {h: _proof.read_checks(repo, h, gh) for _n, h, same_tree in heads if same_tree})
 
 
+def tested_on_github(repo: str, commit: str, gh) -> bool:
+    """Whether the newest run of WORKFLOW on COMMIT itself passed, with every
+    job of JOBS. Anything else is False, and so is an answer that cannot be
+    read: then all the tests run."""
+    rc, out = gh(
+        f"repos/{repo}/actions/workflows/{WORKFLOW.rsplit('/', 1)[1]}/runs?head_sha={commit}&per_page=100",
+        ".workflow_runs[] | [.id, .head_sha, .path, .repository.full_name, .head_repository.full_name, "
+        ".event, .status, .conclusion] | map(tostring) | @tsv",
+        True,
+    )
+    rows = [line.split("\t") for line in out.splitlines() if line.strip()] if rc == 0 else []
+    if not rows or any(len(row) != 8 or not row[0].isdigit() for row in rows):
+        return False
+    number, *facts = max(rows, key=lambda row: int(row[0]))
+    if facts not in [[commit, WORKFLOW, repo, repo, event, "completed", "success"] for event in EVENTS]:
+        return False
+    rc, out = gh(
+        f"repos/{repo}/actions/runs/{number}/jobs?filter=latest&per_page=100",
+        ".jobs[] | [.name, .head_sha, .conclusion] | map(tostring) | @tsv",
+        True,
+    )
+    if rc != 0:
+        return False
+    ends = {}
+    for line in out.splitlines():
+        name, _, end = line.partition("\t")
+        ends.setdefault(name, set()).add(end)
+    return all(ends.get(name) == {f"{commit}\tsuccess"} for name in JOBS)
+
+
 def main(argv=None, run=runner, gh=None) -> int:
     p = argparse.ArgumentParser(prog="mac-record.py")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -180,6 +222,8 @@ def main(argv=None, run=runner, gh=None) -> int:
                   "not fail. " + RERUN)
             return 1
         said = state(a.repo, a.sha, gh)
+        if not a.refuse_failed and said != "failed" and tested_on_github(a.repo, a.sha, gh):
+            said = "github"
         print(said)
         output = os.environ.get("GITHUB_OUTPUT")
         if output:
