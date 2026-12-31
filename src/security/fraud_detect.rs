@@ -10,11 +10,12 @@
 //! - **Off-hours** — calls placed outside configured business hours
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::BinaryHeap;
 use std::net::IpAddr;
 
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 
+use super::recent_calls::{RefusedCalls, ShortCalls};
 use crate::lru::LruMap;
 use crate::sip::SipMessage;
 use crate::sip::dialog::{DialogState, SipDialog};
@@ -89,7 +90,7 @@ struct CallPattern {
     /// oldest.
     calls: BinaryHeap<Reverse<DateTime<Utc>>>,
     /// Calls whose MEASURED duration came in under `SHORT_CALL_SECS`, keyed by
-    /// Call-ID: `call_id -> (capture time the call ended, destination)`.
+    /// Call-ID, with the capture time the call ended and its destination.
     ///
     /// Keyed rather than counted for two reasons. A dialog reaches a terminal
     /// state once but keeps receiving messages afterwards — the `200 OK` to a
@@ -97,9 +98,9 @@ struct CallPattern {
     /// count the same call again. And wangiri is a claim about calls to one
     /// PREFIX, which a bare counter cannot support: the count that went into
     /// the alert text has to come from the short calls themselves.
-    short_calls: HashMap<String, (DateTime<Utc>, String)>,
-    /// Calls the network REFUSED, keyed by Call-ID:
-    /// `call_id -> (capture time the call failed, destination)`.
+    short_calls: ShortCalls,
+    /// Calls the network REFUSED, keyed by Call-ID, with the capture time the
+    /// call failed and its destination.
     ///
     /// A run of consecutive numbers is only a scan when the numbers are not
     /// there. A DID block is contiguous by definition, so a carrier delivering
@@ -107,7 +108,7 @@ struct CallPattern {
     /// whatever became of it reported 39 sequential scans over an ordinary
     /// eleven-second trunk capture. Keyed for the same reason as
     /// [`Self::short_calls`]: a terminal dialog keeps receiving messages.
-    refused_calls: HashMap<String, (DateTime<Utc>, String)>,
+    refused_calls: RefusedCalls,
     /// This source's ordinary call rate, in calls per configured volume
     /// window: a rolling average over the windows it has completed.
     ///
@@ -130,12 +131,12 @@ struct CallPattern {
 }
 
 impl CallPattern {
-    /// An empty pattern first seen at `now`.
-    fn new(now: DateTime<Utc>) -> Self {
+    /// An empty pattern first seen at `now`, for these `thresholds`.
+    fn new(now: DateTime<Utc>, thresholds: &FraudThresholds) -> Self {
         Self {
             calls: BinaryHeap::new(),
-            short_calls: HashMap::new(),
-            refused_calls: HashMap::new(),
+            short_calls: ShortCalls::default(),
+            refused_calls: RefusedCalls::new(thresholds.sequential_calls),
             baseline_rate: None,
             baseline_sampled_at: now,
         }
@@ -367,8 +368,9 @@ impl FraudDetector {
     /// past MAX_PATTERN_ENTRIES evicts the least recently used one, in
     /// constant time.
     fn pattern_for(&mut self, src: IpAddr, now: DateTime<Utc>) -> &mut CallPattern {
+        let thresholds = &self.thresholds;
         self.call_patterns
-            .get_or_insert_with(src, || CallPattern::new(now))
+            .get_or_insert_with(src, || CallPattern::new(now, thresholds))
     }
 
     /// Record a finished call whose measured duration was short, and report
@@ -431,23 +433,18 @@ impl FraudDetector {
         }
         let destination = dialog.to_user.clone().unwrap_or_default();
 
-        let plan = self.dial_plan.clone();
-
         let pattern = self.pattern_for(src, now);
-        pattern
-            .short_calls
-            .retain(|_, (t, _)| now.signed_duration_since(*t) < thresholds.wangiri_window());
-        if pattern.short_calls.contains_key(call_id) {
+        pattern.short_calls.expire(now, thresholds.wangiri_window());
+        if pattern.short_calls.contains(call_id) {
             return None; // already counted: a later message of a finished call
         }
         if pattern.short_calls.len() >= MAX_SHORT_CALLS_PER_SOURCE {
             return None;
         }
-        pattern
-            .short_calls
-            .insert(call_id.to_string(), (now, destination));
+        pattern.short_calls.insert(call_id, now, destination);
 
-        check_wangiri(src, pattern, now, &thresholds, &plan)
+        let found = busiest_wangiri_prefix(pattern, &thresholds)?;
+        Some(self.wangiri_alert(src, found))
     }
 
     /// Record a call the network refused, and report sequential scanning if
@@ -477,25 +474,53 @@ impl FraudDetector {
         let call_id = dialog.call_id.as_str();
         let src = dialog.src_addr;
         let now = msg.timestamp;
-        let thresholds = self.thresholds;
-        let destination = dialog.to_user.clone().unwrap_or_default();
-        let resolved = super::destination::destination_of(&destination, &self.dial_plan)
-            .map(|c| c.iso.to_string());
+        let destination = dialog.to_user.as_deref().unwrap_or_default();
 
         let pattern = self.pattern_for(src, now);
-        pattern.refused_calls.retain(|_, (t, _)| {
-            now.signed_duration_since(*t) < TimeDelta::seconds(SEQUENTIAL_WINDOW_SECS as i64)
-        });
-        if pattern.refused_calls.contains_key(call_id)
+        pattern
+            .refused_calls
+            .expire(now, TimeDelta::seconds(SEQUENTIAL_WINDOW_SECS as i64));
+        if pattern.refused_calls.contains(call_id)
             || pattern.refused_calls.len() >= MAX_SHORT_CALLS_PER_SOURCE
         {
             return None;
         }
         pattern
             .refused_calls
-            .insert(call_id.to_string(), (now, destination));
+            .insert(call_id, now, destination.to_string());
 
-        check_sequential(src, pattern, thresholds.sequential_calls, resolved)
+        // The run is taken over the calls the network REFUSED, not over every
+        // call in the window. A hunt group, a DID block and a dial-plan walk
+        // all produce the same consecutive numbers; only the walk's numbers
+        // are not there.
+        let (last, run_length) = pattern.refused_calls.first_run()?;
+        Some(FraudAlert {
+            src_ip: src,
+            alert_type: FraudType::SequentialScanning,
+            detail: format!(
+                "sequential dialing detected: {run_length} consecutive numbers ending at {last}"
+            ),
+            destination: self.country_of(destination),
+        })
+    }
+
+    /// The country `dialed` goes to under this site's dial plan, as ISO 3166-1
+    /// alpha-2.
+    fn country_of(&self, dialed: &str) -> Option<String> {
+        super::destination::destination_of(dialed, &self.dial_plan).map(|c| c.iso.to_string())
+    }
+
+    /// The alert for a source whose short calls to one prefix are too many.
+    fn wangiri_alert(&self, src_ip: IpAddr, found: WangiriPrefix) -> FraudAlert {
+        FraudAlert {
+            src_ip,
+            alert_type: FraudType::Wangiri,
+            detail: format!(
+                "{} short calls to prefix '{}' in {}s",
+                found.calls, found.prefix, self.thresholds.wangiri_window_secs
+            ),
+            destination: found.number.and_then(|n| self.country_of(&n)),
+        }
     }
 
     /// Check a SIP message and its associated dialog for fraud indicators.
@@ -529,15 +554,17 @@ impl FraudDetector {
         }
 
         let destination = msg.to_user().unwrap_or_default();
-        let resolved = super::destination::destination_of(&destination, &self.dial_plan)
-            .map(|c| c.iso.to_string());
-        let on_watch = resolved
-            .as_deref()
-            .is_some_and(|iso| self.watch_destinations.iter().any(|w| w == iso));
+        // Resolved here only for a watch list; otherwise by the alert that
+        // carries it.
+        let watched = if self.watch_destinations.is_empty() {
+            None
+        } else {
+            self.country_of(&destination)
+                .filter(|iso| self.watch_destinations.contains(iso))
+        };
         let now = msg.timestamp;
         let business_hours = self.business_hours;
         let thresholds = self.thresholds;
-        let plan = self.dial_plan.clone();
         let pattern = self.pattern_for(msg.src_addr, now);
 
         // Record the call
@@ -548,24 +575,20 @@ impl FraudDetector {
         // the `<=` on a truncated `as_secs()` this replaces made the window 61
         // seconds wide while every alert it produced said 60.
         pattern.drop_expired_calls(now, thresholds.volume_window());
-        pattern
-            .short_calls
-            .retain(|_, (t, _)| now.signed_duration_since(*t) < thresholds.wangiri_window());
+        pattern.short_calls.expire(now, thresholds.wangiri_window());
 
         // Whatever this call turns out to raise, the baseline moves first.
         pattern.sample_baseline(now, thresholds.volume_window());
         // An explicit watch outranks every heuristic: the operator named this
         // destination, so the verdict needs no pattern at all.
-        // `on_watch` was decided before `pattern` borrowed `self`; filtering on it
-        // here keeps that borrow out of this block.
-        if let Some(iso) = resolved.as_deref().filter(|_| on_watch) {
+        if let Some(iso) = watched {
             return Some(FraudAlert {
                 src_ip: msg.src_addr,
                 alert_type: FraudType::Destination,
                 detail: format!(
                     "INVITE to {destination} resolves to {iso}, on the destination watch list"
                 ),
-                destination: resolved.clone(),
+                destination: Some(iso),
             });
         }
 
@@ -586,7 +609,7 @@ impl FraudDetector {
                         "call at {}:00 outside business hours ({start}:00-{end}:00)",
                         hour
                     ),
-                    destination: resolved.clone(),
+                    destination: self.country_of(&destination),
                 });
             }
         }
@@ -608,13 +631,14 @@ impl FraudDetector {
                         "{current_count} calls in {}s (baseline: {baseline:.1}/window)",
                         thresholds.volume_window_secs
                     ),
-                    destination: resolved.clone(),
+                    destination: self.country_of(&destination),
                 });
             }
         }
 
         // Wangiri detection: short calls to same prefix
-        check_wangiri(msg.src_addr, pattern, now, &thresholds, &plan)
+        let found = busiest_wangiri_prefix(pattern, &thresholds)?;
+        Some(self.wangiri_alert(msg.src_addr, found))
     }
 
     /// Remove call pattern entries whose calls are older than `max_age` **in
@@ -636,12 +660,8 @@ impl FraudDetector {
         };
         for pattern in self.call_patterns.values_mut() {
             pattern.drop_expired_calls(now, max_age);
-            pattern
-                .short_calls
-                .retain(|_, (t, _)| now.signed_duration_since(*t) < max_age);
-            pattern
-                .refused_calls
-                .retain(|_, (t, _)| now.signed_duration_since(*t) < max_age);
+            pattern.short_calls.expire(now, max_age);
+            pattern.refused_calls.expire(now, max_age);
         }
         // Drop sources with nothing left to remember.
         self.call_patterns.retain(|_, p| {
@@ -650,131 +670,37 @@ impl FraudDetector {
     }
 }
 
-/// Check for wangiri pattern: multiple short calls to the same number prefix.
-///
-/// The tally walks `short_calls` — the calls whose measured duration came in
-/// under `SHORT_CALL_SECS`. It used to walk `calls`, every call in the window
-/// whatever its duration, gated only on a *count* of short calls that could
-/// have come from anywhere: so a source with three short calls to three
-/// different destinations had its ordinary conversations counted too, and the
-/// prefix the alert named could be one where nothing short had ever happened.
-/// The alert says "N short calls to prefix P", and now N and P come from the
-/// short calls themselves.
-///
-/// `now` is capture time — the timestamp of the message being analyzed.
-///
-/// Iteration order over the prefix map is unspecified, so the alert names the
-/// prefix with the most short calls (ties broken by the prefix itself). Two
-/// prefixes over the threshold in the same window otherwise produced a
-/// different alert run to run over identical input.
-fn check_wangiri(
-    src_ip: IpAddr,
-    pattern: &CallPattern,
-    now: DateTime<Utc>,
-    thresholds: &FraudThresholds,
-    plan: &super::destination::DialPlan,
-) -> Option<FraudAlert> {
-    let wangiri_calls = thresholds.wangiri_calls;
-    if (pattern.short_calls.len() as u32) < wangiri_calls {
-        return None;
-    }
-
-    // Group recent short calls by prefix (first 6 characters of the number).
-    let mut prefix_counts: HashMap<&str, u32> = HashMap::new();
-    for (t, dest) in pattern.short_calls.values() {
-        if now.signed_duration_since(*t) >= thresholds.wangiri_window() {
-            continue;
-        }
-        // Slice on a character boundary: a destination is normally digits, but
-        // it comes off the wire and `[..6]` on a multi-byte character panics.
-        let prefix = dest
-            .char_indices()
-            .nth(6)
-            .map_or(dest.as_str(), |(i, _)| &dest[..i]);
-        if !prefix.is_empty() {
-            *prefix_counts.entry(prefix).or_insert(0) += 1;
-        }
-    }
-
-    let (prefix, count) = prefix_counts
-        .iter()
-        .max_by_key(|(prefix, count)| (**count, std::cmp::Reverse(**prefix)))?;
-    if *count < wangiri_calls {
-        return None;
-    }
-    Some(FraudAlert {
-        src_ip,
-        alert_type: FraudType::Wangiri,
-        detail: format!(
-            "{count} short calls to prefix '{prefix}' in {}s",
-            thresholds.wangiri_window_secs
-        ),
-        // The prefix alone is too short to resolve; any full number in the
-        // group it won carries the calling code the prefix was cut from.
-        destination: pattern
-            .short_calls
-            .values()
-            .find(|(_, dest)| dest.starts_with(*prefix))
-            .and_then(|(_, dest)| super::destination::destination_of(dest, plan))
-            .map(|c| c.iso.to_string()),
-    })
+/// A number prefix that got too many short calls from one source.
+struct WangiriPrefix {
+    /// The first 6 characters of the numbers.
+    prefix: String,
+    /// How many short calls went to it.
+    calls: u32,
+    /// A full number of the group. The prefix alone is too short to resolve;
+    /// the number carries the calling code the prefix was cut from.
+    number: Option<String>,
 }
 
-/// Check for sequential number scanning (N, N+1, N+2, ...).
+/// Check for wangiri pattern: multiple short calls to the same number prefix.
 ///
-/// The run is taken over the calls the network REFUSED, not over every call in
-/// the window. A hunt group, a DID block and a dial-plan walk all produce the
-/// same consecutive numbers; only the walk's numbers are not there.
-fn check_sequential(
-    src_ip: IpAddr,
+/// The tally is over `short_calls` — the calls whose measured duration came in
+/// under `SHORT_CALL_SECS`, already pruned to the wangiri window. It used to
+/// be over `calls`, every call in the window whatever its duration, gated only
+/// on a *count* of short calls that could have come from anywhere: so a source
+/// with three short calls to three different destinations had its ordinary
+/// conversations counted too, and the prefix the alert named could be one
+/// where nothing short had ever happened. The alert says "N short calls to
+/// prefix P", and now N and P come from the short calls themselves.
+fn busiest_wangiri_prefix(
     pattern: &CallPattern,
-    sequential_calls: usize,
-    destination: Option<String>,
-) -> Option<FraudAlert> {
-    if pattern.refused_calls.len() < sequential_calls {
-        return None;
-    }
-
-    // Extract numeric destinations and sort
-    let mut numbers: Vec<u64> = pattern
-        .refused_calls
-        .values()
-        .filter_map(|(_, dest)| {
-            // Strip any leading '+' and parse as integer
-            let cleaned: String = dest.chars().filter(|c| c.is_ascii_digit()).collect();
-            cleaned.parse::<u64>().ok()
-        })
-        .collect();
-
-    numbers.sort_unstable();
-    numbers.dedup();
-
-    if numbers.len() < sequential_calls {
-        return None;
-    }
-
-    // Look for runs of sequential numbers
-    let mut run_length = 1_usize;
-    for window in numbers.windows(2) {
-        if window[1] == window[0] + 1 {
-            run_length += 1;
-            if run_length >= sequential_calls {
-                return Some(FraudAlert {
-                    src_ip,
-                    alert_type: FraudType::SequentialScanning,
-                    detail: format!(
-                        "sequential dialing detected: {run_length} consecutive numbers ending at {}",
-                        window[1]
-                    ),
-                    destination,
-                });
-            }
-        } else {
-            run_length = 1;
-        }
-    }
-
-    None
+    thresholds: &FraudThresholds,
+) -> Option<WangiriPrefix> {
+    let (prefix, calls) = pattern.short_calls.busiest_prefix()?;
+    (calls >= thresholds.wangiri_calls).then(|| WangiriPrefix {
+        prefix: prefix.to_string(),
+        calls,
+        number: pattern.short_calls.number_under(prefix).map(str::to_string),
+    })
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
@@ -1771,7 +1697,7 @@ mod tests {
         ) {
             let at = |s: i64| DateTime::UNIX_EPOCH + TimeDelta::seconds(s);
             let window = TimeDelta::seconds(60);
-            let mut pattern = CallPattern::new(at(0));
+            let mut pattern = CallPattern::new(at(0), &FraudThresholds::BUILT_IN);
             let mut kept: Vec<DateTime<Utc>> = Vec::new();
             for now in seconds.into_iter().map(at) {
                 pattern.calls.push(Reverse(now));
@@ -1852,7 +1778,7 @@ mod latest_message_tests {
         Ok(detector
             .call_patterns
             .peek(&src)
-            .is_some_and(|p| p.short_calls.contains_key("fraud@example.com")))
+            .is_some_and(|p| p.short_calls.contains("fraud@example.com")))
     }
 
     /// Under a 2 s limit the call is not short: it ran 2.505 s to its newest

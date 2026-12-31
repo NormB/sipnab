@@ -144,9 +144,9 @@ growing with uptime; the invisibility to `active_call_count` stands. See
 And two security detectors are **silently off** for every such call.
 `record_if_short_call` — wangiri detection — takes an early `return None` unless
 the dialog is `Completed | Canceled`
-([`fraud_detect.rs:413-421`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L413-L421)<!-- "fn record_if_short_call(&mut" -->), and
+([`fraud_detect.rs:415-423`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L415-L423)<!-- "fn record_if_short_call(&mut" -->), and
 `record_if_refused_call` — the sequential-scan signal — unless it is `Failed`
-([`:473`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L473)<!-- "dialog.state() != &DialogState::Failed" -->). A wrong state does not merely
+([`:470`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L470)<!-- "dialog.state() != &DialogState::Failed" -->). A wrong state does not merely
 mislabel a row; it turns off two detectors with no error anywhere.
 
 **Both gates have a second clause that
@@ -540,8 +540,8 @@ machine sees the messages."*
   dashboard. It belongs in the release notes, not in a footnote.
 - **The two fraud detectors stay off, and that is a defect this change does not
   close.** Both gates open with `dialog.method != SipMethod::Invite`
-  ([`fraud_detect.rs:413-414`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L413-L414)<!-- "fn record_if_short_call(" -->,
-  [`:473`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L473)<!-- "dialog.state() != &DialogState::Failed" -->).
+  ([`fraud_detect.rs:415-416`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L415-L416)<!-- "fn record_if_short_call(" -->,
+  [`:470`](https://github.com/NormB/sipnab/blob/main/src/security/fraud_detect.rs#L470)<!-- "dialog.state() != &DialogState::Failed" -->).
   [Section 3, "The central design decision: the dispatch key is wrong"](#3-the-central-design-decision-the-dispatch-key-is-wrong)
   deliberately leaves
   `dialog.method` reading `BYE` or `CANCEL` on a mid-dialog-seeded call, so those

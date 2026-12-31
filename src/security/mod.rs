@@ -25,6 +25,7 @@ pub mod findings;
 pub mod fraud_detect;
 pub mod hook_env;
 pub mod kill_packet;
+mod recent_calls;
 // Every originating capability is native: HEP export and the live RTP fork.
 #[cfg(feature = "native")]
 pub mod operator_destination;
