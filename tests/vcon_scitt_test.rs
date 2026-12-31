@@ -3,7 +3,7 @@
 
 //! SCITT lifecycle statements: the vCon forwarder registers `vcon_created`
 //! and `vcon_sent` (draft-howe-vcon-lifecycle-01 section 5) with a SCRAPI
-//! transparency service (draft-ietf-scitt-scrapi-11 section 2.3) when it
+//! transparency service (RFC 10103 section 2.3) when it
 //! delivers a container.
 //!
 //! The store and the transparency service are both fakes this file runs on
@@ -1047,7 +1047,7 @@ fn by_registration(requests: &[Recorded]) -> Vec<Vec<Recorded>> {
 }
 
 /// A 202 is followed by GETs on its `Location`
-/// ([draft-ietf-scitt-scrapi-11 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4)):
+/// ([RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)):
 /// a 204 (section 2.4.2) or a 202 means the registration is still running,
 /// and a 200 (section 2.4.1) carries the receipt, which the record keeps as
 /// it keeps a 201's. The wait after a `Retry-After` is at least that long
@@ -1287,7 +1287,7 @@ fn a_location_on_another_origin_is_never_polled() -> Result<(), TestError> {
 }
 
 /// A 404 while polling is a registration that failed
-/// ([section 2.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4.3)):
+/// ([section 2.4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4.3)):
 /// the record carries the problem's title and detail as the error, and the
 /// delivery stands.
 #[test]

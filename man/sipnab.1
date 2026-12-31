@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.6" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.6.7" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -1275,7 +1275,7 @@ The client certificate (PEM chain, the forwarder's own first) to present to an \
 The private key (PEM) of \-\-vcon\-forward\-client\-cert: an ECDSA, Ed25519, RSA or ML\-DSA key. Refused when every user can read or write it. Overrides \fB[vcon_forward] client_key\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-url\fR \fIURL\fR
-Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (draft\-ietf\-scitt\-scrapi). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. A statement holds the hash of what it says, not the text. Needs \-\-vcon\-forward\-scitt\-sign\-key and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
+Register SCITT lifecycle statements (draft\-howe\-vcon\-lifecycle\-01) with the transparency service at this URL: \fBvcon_created\fR and \fBvcon_sent\fR for each container delivered, each a signed statement POSTed to \fB<URL>/entries\fR (RFC 10103). A 202's \fBLocation\fR is polled for the receipt within \-\-vcon\-forward\-timeout, only on this URL's scheme, host and port. A statement holds the hash of what it says, not the text. Needs \-\-vcon\-forward\-scitt\-sign\-key and \-\-vcon\-forward\-scitt\-issuer. Overrides \fB[vcon_forward] scitt_url\fR.
 .TP
 \fB\-\-vcon\-forward\-scitt\-auth\-file\fR \fIFILE\fR
 File holding the one header that authenticates to the transparency service, as \fBHeader\-Name: value\fR on one line. Refused when other users can read it: chmod 600. Overrides \fB[vcon_forward] scitt_auth_file\fR.

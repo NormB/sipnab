@@ -1065,11 +1065,11 @@ Give the public key to the operator of the service, who has to admit it.
   plan to use, and read `<name>.scitt` as described below.
 
 **The statement.** The lifecycle draft names the events and defines no
-statement format. sipnab follows the SCITT drafts that define one:
+statement format. sipnab follows the SCITT documents that define one:
 
 - Each statement is a COSE_Sign1 Signed Statement, POSTed to
   `<scitt_url>/entries` as `application/cose`, as
-  [section 2.3 of draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.3)
+  [RFC 10103 section 2.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3)
   defines.
 - The protected header carries what
   [section 6 of draft-ietf-scitt-architecture-22](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-architecture-22#section-6)
@@ -1129,7 +1129,7 @@ JSON object whose hash the statement holds, as a string:
 - `201`: the receipt, base64url, as the service returned it, and its
   `Location`.
 - `202`: the `Location` of the receipt. sipnab polls it for the receipt, as
-  [section 2.4 of the SCRAPI draft](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4)
+  [RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)
   describes. `poll_status` is the status of the last poll.
   - Each poll is a `GET` with `Accept: application/cose` and the
     `scitt_auth_file` header.
@@ -1138,10 +1138,10 @@ JSON object whose hash the statement holds, as a string:
   - `429` or a `5xx`: sipnab polls again; `poll_error` holds the answer
     until a later poll replaces it.
   - Any other `4xx`, such as the `404` of a registration that failed
-    ([section 2.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4.3)):
+    ([section 2.4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4.3)):
     `error` holds its problem, and polling ends.
 - Before each poll sipnab waits for the last answer's `Retry-After`, as a
-  minimum ([section 5.1](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-5.1)).
+  minimum ([section 5.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.1)).
   Without one, it waits 125 to 250 milliseconds, then twice as long after
   each poll ("exponential backoff with jitter"), for at most 16
   polls.
@@ -1173,7 +1173,7 @@ delivery stands.
 - The other events of section 5, such as `vcon_received` and
   `vcon_consent_revoked`, describe acts sipnab does not perform.
 
-**What the drafts leave open, and sipnab chose.**
+**What these documents leave open, and sipnab chose.**
 
 - The lifecycle draft defines no payload, no subject and no content type.
   sipnab's choices are the ones listed under the statement.
@@ -1181,8 +1181,8 @@ delivery stands.
   refuse an algorithm. The service then answers with `400`, and
   `<name>.scitt` records it. scitt-server admits `ML-DSA-65` and `ML-DSA-87`
   by default, and neither RS256 nor `ML-DSA-44`.
-- Authentication is out of the SCRAPI draft's scope
-  ([section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-4.3)).
+- RFC 10103 leaves authentication out of its scope
+  ([section 4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-4.3)).
   `scitt_auth_file` sends one header line, as the store's `auth_file` does.
 
 ## Fetch a stored vCon

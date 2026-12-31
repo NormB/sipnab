@@ -8,7 +8,13 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.6.7] - 2026-12-31
+
+### Changed
+
+- **The pages and the help for SCITT statements cite [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html).**
+  - Was: they cited draft 11 of it. What sipnab sends and expects is the same.
+  - Docs: [Register lifecycle statements with a transparency service](docs/vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service)
 
 ### Fixed
 
@@ -16,6 +22,7 @@ entry that carries them.
   - Was: to keep keys out of swap, sipnab locked its memory, and the kernel then filled all that was only reserved.
   - Was: a classic pcap file read with keys stayed in memory as a whole.
   - Effect: a page is locked when it is first used, so keys still cannot reach swap.
+  - Effect: on arm64, 1,400 SIP messages over TLS take 29 MB instead of 1,094 MB, and 140,000 take 384 MB instead of 1,154 MB.
   - Docs: [Threat model](docs/threat-model.md)
 
 ## [0.6.6] - 2026-12-30

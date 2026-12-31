@@ -14890,7 +14890,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.5 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.6 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14913,7 +14913,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.5` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.6` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -15146,7 +15146,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.6.5) | Plugin | `Recommends` |
+| Artifact (0.6.6) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -15186,11 +15186,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.6.5 for the
+it first, in the same shell, to the release you want, e.g. 0.6.6 for the
 latest:
 
 ```bash
-VERSION=0.6.5
+VERSION=0.6.6
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -15331,13 +15331,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.6.5, as in
+you want, e.g. 0.6.6, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.6.5
+   VERSION=0.6.6
    ```
 
 - Download the package:
@@ -15458,25 +15458,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.5-1.x86_64.rpm
+sudo dnf install ./sipnab-0.6.6-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.6.5-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.6-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.5-1.aarch64.rpm
+sudo dnf install ./sipnab-0.6.6-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.6.5-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.6-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15967,14 +15967,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.5
+docker pull ghcr.io/normb/sipnab:0.6.6
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.6.5` | That release |
+| `0.6.6` | That release |
 | `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -16011,7 +16011,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.6.5 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.6.6 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -16024,11 +16024,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.6.5 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.6.6 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.6.5` that is
-`.github/workflows/docker.yml@refs/tags/v0.6.5`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.6.6` that is
+`.github/workflows/docker.yml@refs/tags/v0.6.6`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -16230,7 +16230,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.6.6 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.6.7 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -16454,7 +16454,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.5
+docker pull ghcr.io/normb/sipnab:0.6.6
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -25178,7 +25178,7 @@ The law regulates capturing or recording calls: see
 | `--vcon-forward-backoff-cap` | `<SECS>` | `300` | 0.5.206 | The longest a container waits between tries, 1 to 4294967295, and no shorter than `--vcon-forward-backoff-first`. Config: `[vcon_forward] backoff_cap` |
 | `--vcon-forward-max-response-head` | `<BYTES>` | `65536` | 0.5.206 | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer, and the container waits for a retry. Config: `[vcon_forward] max_response_head` |
 | `--vcon-forward-max-error-body` | `<BYTES>` | `8192` | 0.5.206 | The most bytes of a store's answer to a refused container that its `<name>.error.json` record keeps, 1 to 4294967295. Config: `[vcon_forward] max_error_body` |
-| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url`. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
+| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL ([RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url`. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
 | `--vcon-forward-scitt-auth-file` | `<FILE>` | -- | 0.5.219 | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it (`chmod 600` it). The store's credential never goes to the transparency service, and this one never goes to the store. Config: `[vcon_forward] scitt_auth_file` |
 | `--vcon-forward-scitt-ca` | `<FILE>` | host bundle | 0.5.219 | Trust only the CA certificates in this PEM file for an `https://` transparency service. Config: `[vcon_forward] scitt_ca` |
 | `--vcon-forward-scitt-sign-key` | `<FILE>` | -- | 0.5.219 | The PEM private key that signs the statements: an ML-DSA key, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87 (COSE `alg` -48, -49, -50), which are post-quantum (FIPS 204); an RSA key signs RS256 (`alg` -257), an EC P-256 key ES256 (`alg` -7). The same kinds of key an encrypting `[[vcon.rule]]` names in `sign_key`. Refused when other users can read it (`chmod 600` it), with exit `2`; the same file named by `[vcon_forward] scitt_sign_key` exits `1`. Config: `[vcon_forward] scitt_sign_key` |
@@ -43623,7 +43623,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.6.6 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.7 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -44370,7 +44370,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.6"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.7"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -45066,7 +45066,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.6.6",
+  "version": "0.6.7",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -46024,7 +46024,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.6"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.7"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -59864,7 +59864,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.6.6",
+  "version": "0.6.7",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -71990,11 +71990,11 @@ Give the public key to the operator of the service, who has to admit it.
   plan to use, and read `<name>.scitt` as described below.
 
 **The statement.** The lifecycle draft names the events and defines no
-statement format. sipnab follows the SCITT drafts that define one:
+statement format. sipnab follows the SCITT documents that define one:
 
 - Each statement is a COSE_Sign1 Signed Statement, POSTed to
   `<scitt_url>/entries` as `application/cose`, as
-  [section 2.3 of draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.3)
+  [RFC 10103 section 2.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3)
   defines.
 - The protected header carries what
   [section 6 of draft-ietf-scitt-architecture-22](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-architecture-22#section-6)
@@ -72054,7 +72054,7 @@ JSON object whose hash the statement holds, as a string:
 - `201`: the receipt, base64url, as the service returned it, and its
   `Location`.
 - `202`: the `Location` of the receipt. sipnab polls it for the receipt, as
-  [section 2.4 of the SCRAPI draft](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4)
+  [RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)
   describes. `poll_status` is the status of the last poll.
   - Each poll is a `GET` with `Accept: application/cose` and the
     `scitt_auth_file` header.
@@ -72063,10 +72063,10 @@ JSON object whose hash the statement holds, as a string:
   - `429` or a `5xx`: sipnab polls again; `poll_error` holds the answer
     until a later poll replaces it.
   - Any other `4xx`, such as the `404` of a registration that failed
-    ([section 2.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4.3)):
+    ([section 2.4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4.3)):
     `error` holds its problem, and polling ends.
 - Before each poll sipnab waits for the last answer's `Retry-After`, as a
-  minimum ([section 5.1](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-5.1)).
+  minimum ([section 5.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.1)).
   Without one, it waits 125 to 250 milliseconds, then twice as long after
   each poll ("exponential backoff with jitter"), for at most 16
   polls.
@@ -72098,7 +72098,7 @@ delivery stands.
 - The other events of section 5, such as `vcon_received` and
   `vcon_consent_revoked`, describe acts sipnab does not perform.
 
-**What the drafts leave open, and sipnab chose.**
+**What these documents leave open, and sipnab chose.**
 
 - The lifecycle draft defines no payload, no subject and no content type.
   sipnab's choices are the ones listed under the statement.
@@ -72106,8 +72106,8 @@ delivery stands.
   refuse an algorithm. The service then answers with `400`, and
   `<name>.scitt` records it. scitt-server admits `ML-DSA-65` and `ML-DSA-87`
   by default, and neither RS256 nor `ML-DSA-44`.
-- Authentication is out of the SCRAPI draft's scope
-  ([section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-4.3)).
+- RFC 10103 leaves authentication out of its scope
+  ([section 4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-4.3)).
   `scitt_auth_file` sends one header line, as the store's `auth_file` does.
 
 ## Fetch a stored vCon
@@ -103444,7 +103444,7 @@ It also runs on a pull request, and on a push to `main`, that changes a file tho
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 72 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
+- Most of this crate's 73 `unsafe` blocks are calls into C: libc, libpcap, the library that walks the stack, and the audio plugin.
 - They concentrate in the uprobe ring ([`perf.rs`](../../src/capture/uprobe/perf.rs)),
   the crash report ([`frames.rs`](../../src/crash/frames.rs)) and the audio plugin
   ([`playback.rs`](../../src/rtp/playback.rs)).
@@ -109651,6 +109651,7 @@ Each successful run gets a row here.
 | 0.6.3 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-28 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.4 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-29 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.5 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.122+deb13-amd64 | 2026-12-31 | attached, 1 library plus `tcp_sendmsg` |
+| 0.6.6 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-31 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

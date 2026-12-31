@@ -375,9 +375,18 @@ impl MappedPcap {
         // A run with decryption keys locks its memory, and the kernel does not
         // take a locked page back. The capture is on disk already, so there is
         // nothing to keep out of swap. Here and not where the file is mapped,
-        // because the lock can be set after that.
-        #[cfg(unix)]
-        let _ = self.whole.unlock();
+        // because the lock can be set after that. Only these pages, and not the
+        // whole mapping: while the lock is being set, the kernel reads all of a
+        // mapping that was unlocked meanwhile into memory.
+        //
+        // SAFETY: the range is part of the live mapping `whole`: `upto` is at
+        // most the cursor, and both ends are multiples of the page size.
+        // Unlocking changes no byte of it. Best-effort, as the hint below.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            let start = self.whole.as_ptr().add(self.released);
+            let _ = rustix::mm::munlock(start.cast_mut().cast(), len);
+        }
         // SAFETY: `MADV_DONTNEED` is unsafe in general because a later read of
         // the freed range can observe different bytes than before. Here the
         // mapping is a READ-ONLY file mapping, so a re-faulted page is re-read

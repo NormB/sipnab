@@ -5991,7 +5991,7 @@ pub struct VconForwardArgs {
     /// Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01)
     /// with the transparency service at this URL: `vcon_created` and
     /// `vcon_sent` for each container delivered, each a signed statement
-    /// POSTed to `<URL>/entries` (draft-ietf-scitt-scrapi). A 202's
+    /// POSTed to `<URL>/entries` (RFC 10103). A 202's
     /// `Location` is polled for the receipt within --vcon-forward-timeout,
     /// only on this URL's scheme, host and port. A statement holds the hash of
     /// what it says, not the text. Needs --vcon-forward-scitt-sign-key and
