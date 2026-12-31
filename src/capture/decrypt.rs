@@ -245,6 +245,64 @@ struct TlsSessionKey {
     client_random: [u8; 32],
 }
 
+/// Which sessions a connection is likely to use, tried before any other.
+///
+/// Hellos are not authenticated: anyone who can put packets before the capture
+/// can send one. So a hello never hides the session that opened a record here,
+/// and one that contradicts another hides nothing at all.
+#[derive(Clone, Default)]
+struct KnownSession {
+    /// The session that opened the connection's last record.
+    opened: Option<TlsSessionKey>,
+    /// The session whose two hellos were seen since then.
+    hello: Option<TlsSessionKey>,
+    /// How many more records may fail to open before other sessions are tried.
+    ///
+    /// In TLS 1.3 the rest of the handshake travels as ApplicationData under
+    /// keys that open nothing else. Each such record used to be tried under
+    /// every session, which spent the run's lock-on budget on records nothing
+    /// opens.
+    flight_left: u8,
+}
+
+impl KnownSession {
+    /// Note the two hellos of session `key`. `flight` says that handshake
+    /// records follow that no session opens, and that nothing seen on the
+    /// connection speaks for another session.
+    fn note_hello(&mut self, key: TlsSessionKey, flight: bool) {
+        match &self.hello {
+            // Said again, by a HelloRetryRequest or by a repeated packet. The
+            // count goes on, or repeating it would hide a connection forever.
+            Some(known) if *known == key => return,
+            Some(_) => self.flight_left = 0,
+            None => self.flight_left = if flight { HELLO_FLIGHT_RECORDS } else { 0 },
+        }
+        self.hello = Some(key);
+    }
+
+    /// Note that session `key` opened a record. That settles which session the
+    /// connection uses, so a hello seen before it counts no longer.
+    fn note_opened(&mut self, key: &TlsSessionKey) {
+        if self.opened.as_ref() != Some(key) || self.hello.is_some() {
+            *self = Self {
+                opened: Some(key.clone()),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// Whether session `key` is one of the two.
+    fn names(&self, key: &TlsSessionKey) -> bool {
+        self.opened.as_ref() == Some(key) || self.hello.as_ref() == Some(key)
+    }
+}
+
+/// Records that follow the two hellos of TLS 1.3 and are still its handshake:
+/// EncryptedExtensions, CertificateRequest, Certificate, CertificateVerify and
+/// Finished from the server, Certificate, CertificateVerify and Finished from
+/// the client.
+const HELLO_FLIGHT_RECORDS: u8 = 8;
+
 /// TLS record-layer version for a session — selects the AEAD record framing.
 ///
 /// TLS 1.2 GCM ([RFC 5246 section 6.2.3.3](https://www.rfc-editor.org/rfc/rfc5246.html#section-6.2.3.3), RFC 5288): a 4-byte fixed (implicit) IV plus
@@ -747,12 +805,9 @@ pub struct TlsDecryptor {
     keylog: KeylogStore,
     /// Active sessions indexed by client random.
     sessions: HashMap<TlsSessionKey, TlsSession>,
-    /// The session that last opened a record of each connection
-    /// (`conn_key`), so the next record of it is tried under that session
-    /// first. Only an order to try them in: when that session is gone or
-    /// does not open the record, the rest are tried as they are for the
-    /// first record of a connection.
-    last_opened: LruMap<(SocketAddr, SocketAddr), TlsSessionKey>,
+    /// The sessions each connection (`conn_key`) is likely to use, tried
+    /// before any other.
+    known_sessions: LruMap<(SocketAddr, SocketAddr), KnownSession>,
     /// Crypto backend for actual decryption operations.
     crypto: Box<dyn CryptoBackend>,
     /// Number of records successfully decrypted (for logging).
@@ -935,7 +990,7 @@ impl TlsDecryptor {
         Ok(Self {
             keylog: KeylogStore::from_startup(keylog_entries, MAX_KEYLOG_ENTRIES),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto,
             decrypted_count: 0,
             app_data_records: 0,
@@ -1318,8 +1373,12 @@ impl TlsDecryptor {
             "Observed ServerHello: cipher=0x{:04X}",
             info.cipher_suite_code.unwrap_or(0)
         );
-        if let Some(cr) = self.pair_pending_client_random(conn) {
+        if let Some((cr, alone)) = self.pair_pending_client_random(conn) {
             info.client_random = Some(cr);
+            let tls13 = info.cipher_suite_code.is_some_and(|code| code >> 8 == 0x13);
+            self.known_sessions
+                .get_or_insert_with(conn, KnownSession::default)
+                .note_hello(TlsSessionKey { client_random: cr }, tls13 && alone);
         }
         // Mark who this ServerHello can key, and drop no session.
         //
@@ -1389,12 +1448,20 @@ impl TlsDecryptor {
     /// ServerHello to its own handshake's client_random. Cross-connection
     /// interleavings like CH1(A), CH2(B), SH2(B), SH1(A) must never
     /// cross-pair.
-    fn pair_pending_client_random(&mut self, conn: (SocketAddr, SocketAddr)) -> Option<[u8; 32]> {
+    ///
+    /// Also returns whether no other client random was waiting. If one was,
+    /// the ServerHello may answer that one: a ClientHello whose answer was
+    /// lost stays in the queue when its port is used again.
+    fn pair_pending_client_random(
+        &mut self,
+        conn: (SocketAddr, SocketAddr),
+    ) -> Option<([u8; 32], bool)> {
         let queue = self.pending_client_randoms.get_mut(&conn)?;
         let paired = if queue.is_empty() {
             None
         } else {
-            Some(queue.remove(0))
+            let cr = queue.remove(0);
+            Some((cr, queue.iter().all(|other| *other == cr)))
         };
         if queue.is_empty() {
             self.pending_client_randoms.shift_remove(&conn);
@@ -1635,7 +1702,7 @@ impl TlsDecryptor {
         // directly, so no key clone and no redundant map lookups remain.
         let Self {
             sessions,
-            last_opened,
+            known_sessions,
             crypto,
             decrypted_count,
             lockon_budget,
@@ -1662,28 +1729,47 @@ impl TlsDecryptor {
             session.last_used = Self::next_tick(session_tick);
             Some((session.cipher_suite, opened))
         };
-        // The session that opened this connection's last record first: the
-        // records of a connection belong to one session until its address and
-        // port are used again, so it is nearly always the right one.
+        // The sessions this connection is likely to use first: its records
+        // belong to one session until its address and port are used again, so
+        // it is nearly always the right one.
         let conn = conn_key(src, dst);
         let several = sessions.len() > 1;
-        let last = several.then(|| last_opened.get_mut(&conn).cloned());
-        let mut found = last.flatten().and_then(|key| {
-            let (cipher, opened) = open(sessions.get_mut(&key)?)?;
-            Some((key, cipher, opened))
+        let mut known = if several {
+            known_sessions.get_mut(&conn)
+        } else {
+            None
+        };
+        let mut found = known.as_deref().and_then(|known| {
+            let hello = known.hello.as_ref();
+            let opened = known.opened.as_ref().filter(|key| hello != Some(*key));
+            hello.into_iter().chain(opened).find_map(|key| {
+                let (cipher, opened) = open(sessions.get_mut(key)?)?;
+                Some((key.clone(), cipher, opened))
+            })
         });
-        if found.is_none() {
-            // Not a second time under the one just tried.
-            let last = several.then(|| last_opened.peek(&conn)).flatten();
+        let handshaking = match known.as_deref_mut() {
+            Some(known) if found.is_none() && known.flight_left > 0 => {
+                known.flight_left -= 1;
+                true
+            }
+            _ => false,
+        };
+        if found.is_none() && !handshaking {
+            // Not a second time under the ones just tried.
             found = sessions
                 .iter_mut()
-                .filter(|(key, _)| Some(*key) != last)
+                .filter(|(key, _)| known.as_deref().is_none_or(|k| !k.names(key)))
                 .find_map(|(key, session)| {
                     let (cipher, opened) = open(session)?;
                     Some((key.clone(), cipher, opened))
                 });
-            if several && let Some((key, ..)) = &found {
-                last_opened.insert(conn, key.clone());
+        }
+        if several && let Some((key, ..)) = &found {
+            match known {
+                Some(known) => known.note_opened(key),
+                None => known_sessions
+                    .get_or_insert_with(conn, KnownSession::default)
+                    .note_opened(key),
             }
         }
         if let Some((key, cipher, opened)) = found {
@@ -3338,7 +3424,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -3422,7 +3508,7 @@ mod tests {
                 },
             ]),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: crate::analysis_crypto::default_backend(),
             decrypted_count: 0,
             keylog_path: None,
@@ -3473,7 +3559,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(Vec::new()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -3526,7 +3612,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(plaintext),
             }),
@@ -3597,7 +3683,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(plaintext),
             }),
@@ -3665,7 +3751,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: Some(vec![0x42]),
             }),
@@ -4054,6 +4140,215 @@ mod tests {
             (Some(vec![2; 40]), 1),
             "and is now session 2's"
         );
+        Ok(())
+    }
+
+    /// Sessions of TLS 1.3 for the tests of which session a record is tried
+    /// under: what each seals, and how many times a key was tried.
+    #[cfg(feature = "tls")]
+    struct Trunks {
+        /// The decryptor under test, holding the keys of every session.
+        d: TlsDecryptor,
+        /// Counts every key tried.
+        opens: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    #[cfg(feature = "tls")]
+    impl Trunks {
+        /// The keys of sessions `1..=sessions` loaded before any packet.
+        fn new(sessions: u8) -> Self {
+            let opens = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let mut d = decryptor_with(Box::new(CountingCrypto(opens.clone())));
+            for b in 1..=sessions {
+                for side in ["CLIENT", "SERVER"] {
+                    d.keylog.push(KeyLogEntry {
+                        label: format!("{side}_TRAFFIC_SECRET_0"),
+                        client_random: vec![b; 32],
+                        secret: Self::secret(b, side),
+                    });
+                }
+            }
+            d.ensure_sessions_populated();
+            Self { d, opens }
+        }
+
+        /// The traffic secret of one side of session `b`.
+        fn secret(b: u8, side: &str) -> Vec<u8> {
+            crate::test_material::bytes_for(&format!("decrypt-trunks-{side}-{b}"), 32)
+        }
+
+        /// The client endpoint of connection `n`; all have one address, as
+        /// behind a NAT.
+        fn client(n: u8) -> SocketAddr {
+            SocketAddr::new([10, 0, 0, 1].into(), 53_000 + u16::from(n))
+        }
+
+        /// The two hellos of session `b`, each between the endpoints given.
+        fn hellos(
+            &mut self,
+            b: u8,
+            client: (SocketAddr, SocketAddr),
+            server: (SocketAddr, SocketAddr),
+        ) {
+            self.d
+                .process_record(&client_hello_record(&[b; 32]), client.0, client.1);
+            self.d.process_record(
+                &handshake_record(server_hello_with_random(0x1301, 0, &[0x70; 32])),
+                server.0,
+                server.1,
+            );
+        }
+
+        /// Record `seq` of one side of session `b`, read from `src` to `dst`:
+        /// whether it opened, and how many times a key was tried.
+        fn read(
+            &mut self,
+            (b, side, seq): (u8, &str, u64),
+            src: SocketAddr,
+            dst: SocketAddr,
+        ) -> Result<(bool, u64), TestError> {
+            let (key, iv) = derive_key_iv(
+                &crate::analysis_crypto::AwsLcCryptoBackend,
+                &Self::secret(b, side),
+                CipherSuite::Aes128Gcm,
+            )?;
+            let record = seal_tls13_record(&key, &iv, seq, &[b; 40])?;
+            let before = self.opens.load(std::sync::atomic::Ordering::Relaxed);
+            let read = self.d.try_decrypt_at(&record, src, dst, chrono::Utc::now());
+            let tried = self.opens.load(std::sync::atomic::Ordering::Relaxed) - before;
+            if let Some(plaintext) = &read {
+                assert_eq!(plaintext, &[b; 40], "session {b} read as sealed");
+            }
+            Ok((read.is_some(), tried))
+        }
+    }
+
+    /// With the hellos of every connection seen, no record is tried under the
+    /// session of another: neither the rest of the handshake, which nothing
+    /// opens, nor the first records after it. So the budget for connections
+    /// the capture joined late stays whole.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn a_connection_whose_hellos_were_seen_costs_the_other_sessions_nothing()
+    -> Result<(), TestError> {
+        const SESSIONS: u8 = 40;
+        let mut t = Trunks::new(SESSIONS);
+        let server = server_sock()?;
+        // Under both keys of one session, sequences 0 to 16.
+        let one_session = 2 * (SEQ_RESYNC_WINDOW + 1);
+        for b in 1..=SESSIONS {
+            let client = Trunks::client(b);
+            t.hellos(b, (client, server), (server, client));
+            for n in 0..5 {
+                // Sealed under the secret of no session, as a handshake is.
+                let (opened, tried) = t.read((200, "SERVER", n), server, client)?;
+                assert!(!opened, "no session has the key of record {n} of {b}");
+                assert_eq!(tried, one_session, "handshake record {n} of {b}");
+            }
+            assert!(t.read((b, "CLIENT", 0), client, server)?.0, "client of {b}");
+            assert!(t.read((b, "SERVER", 0), server, client)?.0, "server of {b}");
+        }
+        let floor = LOCKON_TRIAL_BUDGET - 6 * one_session;
+        assert!(t.d.lockon_budget.left >= floor, "the budget stays whole");
+        Ok(())
+    }
+
+    /// What a pair of hellos says about a connection does not hide the session
+    /// it really uses, whoever sent them and whatever was lost.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn seen_hellos_do_not_hide_the_session_a_connection_uses() -> Result<(), TestError> {
+        let (x, y, server) = (Trunks::client(1), Trunks::client(2), server_sock()?);
+        let on = |c: SocketAddr| ((c, server), (server, c));
+
+        // The port is used again and the new hellos are lost. A record of
+        // session 1 in one direction is enough to end its handshake.
+        let mut t = Trunks::new(3);
+        t.hellos(1, on(x).0, on(x).1);
+        assert!(t.read((1, "CLIENT", 0), x, server)?.0, "session 1 first");
+        assert!(t.read((2, "CLIENT", 0), x, server)?.0, "port used again");
+        assert!(t.read((2, "SERVER", 0), server, x)?.0, "and back");
+
+        // The same, but nothing of session 1 was ever read. Its handshake may
+        // still be running, for so many records and no more, however often its
+        // hellos are repeated.
+        let mut t = Trunks::new(3);
+        for n in 0..u64::from(HELLO_FLIGHT_RECORDS) {
+            t.hellos(1, on(x).0, on(x).1);
+            assert!(!t.read((2, "CLIENT", n), x, server)?.0, "record {n}");
+        }
+        t.hellos(1, on(x).0, on(x).1);
+        let after = u64::from(HELLO_FLIGHT_RECORDS);
+        assert!(t.read((2, "CLIENT", after), x, server)?.0, "then found");
+
+        // The two directions show different addresses, so the hellos do not
+        // pair, and each direction is read where it is.
+        let mut t = Trunks::new(3);
+        t.hellos(1, (x, server), (server, y));
+        assert!(t.read((1, "CLIENT", 0), x, server)?.0, "one address");
+        assert!(t.read((1, "SERVER", 0), server, y)?.0, "other address");
+
+        // A ClientHello that got no answer still waits when its port is used
+        // again, and takes the next ServerHello.
+        let mut t = Trunks::new(3);
+        t.d.process_record(&client_hello_record(&[203; 32]), x, server);
+        t.hellos(1, on(x).0, on(x).1);
+        assert!(t.read((1, "CLIENT", 0), x, server)?.0, "stale hello");
+
+        // A connection joined after its handshake is still found among
+        // sessions that were seen starting elsewhere.
+        let mut t = Trunks::new(3);
+        t.hellos(1, on(x).0, on(x).1);
+        assert!(t.read((3, "CLIENT", 9), y, server)?.0, "joined late");
+        Ok(())
+    }
+
+    /// Hellos someone else sends, with the client random of a session or with
+    /// one of their own, do not hide a record of that session.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn hellos_of_a_stranger_hide_no_record() -> Result<(), TestError> {
+        let (x, y, server) = (Trunks::client(1), Trunks::client(2), server_sock()?);
+        let on = |c: SocketAddr| ((c, server), (server, c));
+
+        // Someone repeats the client random of session 1 on a connection of
+        // their own: before its hellos, between them and its first record, and
+        // after that. With one session loaded, and with several.
+        for sessions in [1, 3] {
+            for hellos_captured in [false, true] {
+                let mut t = Trunks::new(sessions);
+                t.hellos(1, on(y).0, on(y).1);
+                if hellos_captured {
+                    t.hellos(1, on(x).0, on(x).1);
+                    t.hellos(1, on(y).0, on(y).1);
+                }
+                assert!(t.read((1, "CLIENT", 0), x, server)?.0, "{sessions}");
+                t.hellos(1, on(y).0, on(y).1);
+                assert!(t.read((1, "SERVER", 0), server, x)?.0, "{sessions}");
+                assert!(t.read((1, "CLIENT", 1), x, server)?.0, "{sessions}");
+            }
+        }
+
+        // Someone sends hellos of no session on this very connection: before
+        // its own, after them, and again and again once it is read.
+        for before in [false, true] {
+            let mut t = Trunks::new(3);
+            if before {
+                t.hellos(201, on(x).0, on(x).1);
+            }
+            t.hellos(1, on(x).0, on(x).1);
+            if !before {
+                t.hellos(201, on(x).0, on(x).1);
+            }
+            for n in 0..20 {
+                assert!(t.read((1, "CLIENT", n), x, server)?.0, "{before} {n}");
+                assert!(t.read((1, "SERVER", n), server, x)?.0, "{before} {n}");
+                t.hellos(202 + n as u8, on(x).0, on(x).1);
+            }
+            assert!(t.read((1, "CLIENT", 20), x, server)?.0, "after the last");
+            assert_eq!(t.read((1, "CLIENT", 21), x, server)?, (true, 1), "settled");
+            assert!(t.read((2, "CLIENT", 0), x, server)?.0, "port used again");
+        }
         Ok(())
     }
 
@@ -5323,7 +5618,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -5384,7 +5679,7 @@ mod tests {
         let mut d = TlsDecryptor {
             keylog: keylog_of(make_keylog_entries()), // 2 entries, same client_random
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto: Box::new(MockCrypto {
                 decrypt_result: None,
             }),
@@ -5463,7 +5758,7 @@ mod tests {
         TlsDecryptor {
             keylog: keylog_of(Vec::new()),
             sessions: HashMap::new(),
-            last_opened: LruMap::new(MAX_TLS_SESSIONS),
+            known_sessions: LruMap::new(MAX_TLS_SESSIONS),
             crypto,
             decrypted_count: 0,
             app_data_records: 0,

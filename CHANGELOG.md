@@ -18,6 +18,15 @@ entry that carries them.
   - Do: before you upgrade TFPS to v0.5.0, list carriers that reach you over TCP in `ignoreip`.
   - Docs: [Install TFPS](docs/tfps.md#install-tfps), [Operate it](docs/tfps.md#operate-it)
 
+- **A capture with many TLS connections is read faster.**
+  - Was: sipnab tried the handshake records of each TLS 1.3 connection under the keys of every other one.
+  - Effect: 70,000 SIP messages over 100 connections take about 85 % less CPU time on an arm64 machine. The report is the same.
+  - Limit: up to 8 records can stay unread when a port is reused, its new handshake is missing, and the old connection was never read.
+  - Effect: more of the search for connections that began before the capture is left for them.
+- **`--fraud-detect` takes less CPU time on a busy trunk.**
+  - Was: each call that ended was compared with every recent short call from its source.
+  - Effect: a trunk with 100 short calls a second is read in about 70 % less CPU time on an arm64 machine. The alerts are unchanged.
+
 ### Fixed
 
 - **The list of sources TFPS dropped is no longer cut at 50 and called complete.**
