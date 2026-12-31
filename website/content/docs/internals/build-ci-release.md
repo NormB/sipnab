@@ -199,6 +199,27 @@ What reads the runs of `main` knows about such a push:
 - [`code-scanning-clean.py`](https://github.com/NormB/sipnab/blob/main/scripts/code-scanning-clean.py) judges the CodeQL analysis of the pull request, because such a push has none.
 - [`fetch-ci-suite-output.py`](https://github.com/NormB/sipnab/blob/main/scripts/fetch-ci-suite-output.py) takes the homepage's test count from the head of the pull request.
 
+### The pull request's jobs, before the pull request
+
+[`scripts/before-pr.py`](https://github.com/NormB/sipnab/blob/main/scripts/before-pr.py) runs on your machine what GitHub runs for a pull request.
+
+- Purpose: meet a failure before the pull request is open, and in one round.
+  The hooks stay as short as they are: this runs once for a pull request, not for each commit.
+- Prerequisites: the tools that the jobs use. The script installs no Debian package.
+  It takes the pinned tools from the workflow's own actions, and wants Vale, lychee, Zola, `pagefind`, cargo-audit and cargo-deny on the `PATH` in the pinned version.
+- Steps: commit, rebase onto `origin/main`, then `python3 scripts/before-pr.py`. To run one job, add its name.
+- Verify: the run ends with `before-pr: ok:`, the commit and the time, and exit status 0.
+- Troubleshoot: `FAILED:` names the step, and the last line names every job that failed.
+  Exit status 2 means that it checked nothing, and says why.
+
+The script holds no copy of the commands.
+It reads the steps from [`.github/workflows/`](https://github.com/NormB/sipnab/blob/main/.github/workflows) and runs them, so a step that changes there changes here too.
+Its table `JOBS` names every job that a pull request starts, and [`scripts/tests/test_before_pr.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_before_pr.py) fails while a job is missing.
+`python3 scripts/before-pr.py --list` prints the table, with the reason for each job that only GitHub runs.
+
+`--push` pushes the branch when all passed, and writes the commit status `before-pr`.
+Nothing reads that status yet: GitHub runs every check as before, and we compare the two results.
+
 ### Scorecard token
 
 Scorecard's Branch-Protection check reads the classic branch protection rules of `main`.

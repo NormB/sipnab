@@ -405,6 +405,15 @@ request's CI. To meet them first, in the shared host's quick slot:
   `python3 scripts/check-feature-matrix.py --lint-row <features>` for a change
   behind a feature gate.
 
+To meet all of them, once, before you open the pull request:
+
+- `python3 scripts/before-pr.py`: the jobs that GitHub starts for a pull
+  request, one after another, on the commit at `HEAD`.
+  `--list` names each job, and the reason for each one that only GitHub runs.
+- `python3 scripts/before-pr.py audit`: one job, by its name in the workflow.
+
+See [The pull request's jobs, before the pull request](https://github.com/NormB/sipnab/blob/main/docs/internals/build-ci-release.md#the-pull-requests-jobs-before-the-pull-request).
+
 ### Pass stamps: what the hooks skip
 
 The pre-commit hook records a stamp when a slow step passes, and skips that
