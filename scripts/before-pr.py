@@ -361,8 +361,6 @@ def run_job(flow, name, known, results):
         for level in (flow, job):
             for key, value in (level.get("env") or {}).items():
                 env[key] = here[f"env.{key}"] = fill(value, here)
-        for old in ("test-shard", "shards") if name == "test" else ():
-            shutil.rmtree(temp / old, ignore_errors=True)
         directory = ((job.get("defaults") or {}).get("run") or {}).get("working-directory", ".")
         good = Job(env, here, temp).run(job["steps"], directory) and good is not False
     return good
@@ -373,6 +371,18 @@ def clean():
     GitHub starts each job on a new tree, and the script tests read every file of
     this one."""
     subprocess.run(["git", "clean", "-ffdxq", "--", ":(glob).venv-*/**", ":(glob)test-output.txt"], cwd=ROOT, check=True)
+
+
+def empty(temp):
+    """Makes TEMP the new directory that GitHub gives a run, but for the pinned
+    archives: the step that uses one checks its sum again."""
+    temp.mkdir(parents=True, exist_ok=True)
+    for old in temp.iterdir():
+        if old.is_dir() and not old.is_symlink():
+            if old.name != "sipnab-pinned":
+                shutil.rmtree(old)
+        else:
+            old.unlink()
 
 
 def here(names):
@@ -414,7 +424,7 @@ def main(argv):
         return 2
 
     known, flows, results, started = context(branch, head), workflows(), {}, time.monotonic()
-    pathlib.Path(known["runner.temp"]).mkdir(parents=True, exist_ok=True)
+    empty(pathlib.Path(known["runner.temp"]))
     clean()
     for flow, name in wanted:
         print(f"== {flow} {name}", flush=True)
