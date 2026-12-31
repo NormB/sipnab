@@ -74,12 +74,77 @@ def test_each_state_starts_its_jobs_and_both_halves_have_to_be_green():
     jobs = mr_flow("release.yml")
     assert "outputs.macos == 'passed'" in jobs["macos-root"]["if"]
     assert "outputs.macos == 'none'" in jobs["macos-tests"]["if"]
-    assert ("(needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || "
+    assert ("(needs.macos-record.outputs.macos == 'github' || needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || "
             "needs.macos-tests.result == 'success')") in jobs["release-macos"]["if"]
     assert jobs["macos-root"]["steps"][-1]["run"] == "bash scripts/mac-check.sh root"
     steps = [s.get("name") for s in jobs["crates-io"]["steps"]]
     at = steps.index("Refuse a tree whose macOS tests failed")
     assert steps[at - 1] == "Wait for the GitHub release" and steps[at + 1] == "Authenticate with crates.io"
+
+
+RUN = [7, C, mr.WORKFLOW, "o/r", "o/r", "workflow_dispatch", "completed", "success"]
+PASSED = {name: (C, "success") for name in mr.JOBS}
+
+
+def actions(runs=(RUN,), jobs=None, record="", broken=""):
+    """`gh api` with RUNS of macos.yml, the JOBS of run 7, and RECORD."""
+    def gh(path, jq=None, paginate=False):
+        if broken and broken in path:
+            return 1, "HTTP 502"
+        if "/workflows/macos.yml/runs?" in path:
+            return 0, "".join("\t".join(map(str, r)) + "\n" for r in runs)
+        if "/actions/runs/7/jobs" in path:
+            return 0, "".join(f"{n}\t{sha}\t{end}\n" for n, (sha, end) in (PASSED if jobs is None else jobs).items())
+        return github(record)(path, jq, paginate)
+    return gh
+
+
+def run_with(at, value):
+    return [value if i == at else v for i, v in enumerate(RUN)]
+
+
+@pytest.mark.parametrize("gh,want", [
+    (actions(), "github"),
+    (actions([run_with(5, "push")]), "github"),
+    (actions(record="success"), "github"),
+    (actions(record="failure"), "failed"),
+    # Another commit, workflow or repository, a fork, another event, not green.
+    *((actions([run_with(at, value)]), "none") for at, value in (
+        (1, H), (2, ".github/workflows/other.yml"), (3, "x/r"), (4, "x/r"), (5, "pull_request"), (5, "schedule"),
+        (6, "in_progress"), (7, "failure"), (7, "null"))),
+    # The newest run decides, whatever the order of the answer.
+    (actions([RUN, [8, *RUN[1:7], "failure"]]), "none"),
+    (actions([[6, *RUN[1:7], "failure"], RUN]), "github"),
+    (actions([]), "none"),
+    (actions([["not", "a run"]]), "none"),
+    *((actions(jobs={**PASSED, name: (C, "skipped")}), "none") for name in sorted(mr.JOBS)),
+    (actions(jobs={**PASSED, "Check (macos-26)": (H, "success")}), "none"),
+    (actions(jobs=dict(list(PASSED.items())[1:])), "none"),
+    (actions(broken="/workflows/macos.yml/runs"), "none"),
+    (actions(broken="/actions/runs/7/jobs"), "none"),
+    (actions(record="success", broken="/actions/"), "passed"),
+])
+def test_a_green_run_of_the_same_commit_counts_and_nothing_else_does(gh, want, capsys, monkeypatch, tmp_path):
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert mr.main(["state", "--repo", "o/r", "--sha", C], gh=gh) == 0
+    assert capsys.readouterr().out.strip() == want and output.read_text() == f"macos={want}\n"
+
+
+def test_the_look_before_a_tag_publishes_does_not_ask_for_the_run(capsys, monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert mr.main(["state", "--repo", "o/r", "--sha", C, "--refuse-failed"], gh=actions()) == 0
+    assert capsys.readouterr().out.strip() == "none"
+
+
+def test_the_jobs_that_have_to_pass_are_the_test_jobs_of_the_workflow():
+    names = set()
+    for key, job in mr_flow("macos.yml").items():
+        shards = job.get("strategy", {}).get("matrix", {}).get("shard", [None])
+        if key != "report":
+            names |= {job["name"].replace("${{ matrix.shard }}", str(s)) for s in shards}
+    assert names == mr.JOBS
+    assert mr_flow("release.yml")["macos-record"]["permissions"]["actions"] == "read"
 
 
 def mr_flow(name):

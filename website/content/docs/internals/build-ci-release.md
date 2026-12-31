@@ -729,7 +729,7 @@ No pull request, merge or tag waits for macOS, and `ci.yml` and `ci-full.yml` ha
     The tests that need root skip there, each with a `NOT RUN here` line, and run on a GitHub runner in the release run;
   - in [`macos.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/macos.yml) every night, and by hand with `gh workflow run macos.yml --ref main` or `--ref <branch>`.
     A red run on `main` opens the issue `The macOS tests are red on main`, and a green one closes it;
-  - in the release run of a tag that has no record, after it published the Linux files. See [The macOS files](#the-macos-files).
+  - in the release run of a tag that has neither a record nor a green run of `macos.yml` on its commit, after it published the Linux files. See [The macOS files](#the-macos-files).
 - The Linux `check` job lints and documents the macOS arm of every `target_os` split
   ([`scripts/check-non-linux.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-non-linux.sh)), so what does not compile on macOS shows on every pull request.
 - `rerun-not-acquired.yml` starts a job of `macos.yml` again that no runner took.
@@ -2502,11 +2502,16 @@ The Linux files, crates.io, the image and the site have a release first. The mac
 | The macOS tests on the tagged tree | What the release run does |
 |---|---|
 | Passed on a Mac of the maintainer (the status `macOS tests`) | Runs the tests that need root (`macOS tests that need root`), and adds the files when they pass |
-| No record | Runs `macos.yml`'s tests, and adds the files when they pass |
+| Passed in a run of `macos.yml` on the tagged commit, before the tag | Runs no test again, and adds the files |
+| Neither | Runs `macos.yml`'s tests, and adds the files when they pass |
 | Failed, in any of these places | Adds nothing, and opens the issue "v<version> has no macOS files" |
 | Failed on a Mac of the maintainer before the tag | Publishes nothing at all: `preflight` of `release.yml` and `prebuilt` of `docker.yml` refuse the tag |
 
 - The record counts on the tagged commit, or on the head of its merged pull request with the same tree.
+- A run of `macos.yml` counts on the tagged commit alone, when it is the newest one there, started by hand in this repository, and each of its test jobs passed.
+  Start it with the pull request: `gh workflow run macos.yml --ref release/X.Y.Z`. It has the tests that need root too.
+  Before it counted, 0.6.7 ran the same tests twice on the same commit: its macOS files came 68 minutes after the Linux ones.
+  When GitHub does not answer, or anything about the run differs, all the tests run.
 - The tests on that Mac leave out the ones that need root, so a GitHub runner runs those on the tagged tree itself. No night stands for them.
 - The job `Add the macOS files` checks the archive against its manifest, scans it, and replaces `SHA256SUMS.txt`, its signature and the provenance file with ones that name the macOS files too.
   It first verifies that this workflow signed the old list at this tag.

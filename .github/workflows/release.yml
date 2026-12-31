@@ -1455,17 +1455,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
 
-  # What the macOS tests did on a Mac of our own: passed, failed or none. A job
-  # of its own, after the release: a record posted later is read by running this
-  # job again, and with it the ones below and nothing above.
+  # What the macOS tests did: passed or failed on a Mac of our own, `github` when
+  # macos.yml passed on this very commit before the tag, or none. A job of its
+  # own, after the release: a record posted later is read by running this job
+  # again, and with it the ones below and nothing above.
   macos-record:
     timeout-minutes: 10
     name: Ask what the macOS tests did
     needs: release
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
-    # The commit status on this commit, or on the head of its pull request.
+    # The commit status on this commit, or on the head of its pull request, and
+    # the runs of macos.yml on this commit.
     permissions:
+      actions: read
       contents: read
       checks: read
       statuses: read
@@ -1525,7 +1528,7 @@ jobs:
         run: bash scripts/mac-check.sh root
 
   # The macOS tests on GitHub's runners, all of them and on this tree, for a
-  # release that no Mac of our own has tested. After the Linux release, which waits for nothing of macOS.
+  # release that neither a Mac of our own nor macos.yml has tested. After the Linux release, which waits for nothing of macOS.
   macos-tests:
     name: macOS tests
     needs: macos-record
@@ -1542,7 +1545,8 @@ jobs:
   # They used to be one more matrix row of the build, and every platform waited
   # for the macOS runner: 34 minutes on 0.6.2. They are published only when the
   # macOS tests passed on this very tree: on a Mac of our own (the record that
-  # scripts/mac-record.py posts) and in `macos-root`, or in `macos-tests`. Otherwise the release
+  # scripts/mac-record.py posts) and in `macos-root`, in a run of macos.yml on this very commit
+  # before the tag, or in `macos-tests`. Otherwise the release
   # stays without them, macOS stays at the version before, and `macos-held`
   # opens an issue.
   #
@@ -1553,7 +1557,7 @@ jobs:
     timeout-minutes: 120
     name: Add the macOS files
     needs: [preflight, build-macos, macos-record, macos-root, macos-tests]
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos-record.result == 'success' && (needs.preflight.outputs.prebuilt-macos != '' || needs.build-macos.result == 'success') && (needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success') }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos-record.result == 'success' && (needs.preflight.outputs.prebuilt-macos != '' || needs.build-macos.result == 'success') && (needs.macos-record.outputs.macos == 'github' || needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -1711,7 +1715,7 @@ jobs:
           set -euo pipefail
           again="gh run rerun -R $GITHUB_REPOSITORY --job \$(gh run view -R $GITHUB_REPOSITORY $GITHUB_RUN_ID --json jobs --jq '$JQ')"
           bash scripts/report-issue.sh open "$GITHUB_REF_NAME has no macOS files" \
-            "The Linux files of $GITHUB_REF_NAME are published. The macOS archive and Homebrew stay at the version before. The macOS tests on our own Mac: $OWN; the ones that need root, on GitHub: $ROOT; all of them on GitHub: $TESTS; the macOS build: $BUILT; adding the files: $ADDED. $RUN. When the cause is out of the way: \`$again\`"
+            "The Linux files of $GITHUB_REF_NAME are published. The macOS archive and Homebrew stay at the version before. The macOS tests before the tag: $OWN; the ones that need root, on GitHub: $ROOT; all of them on GitHub: $TESTS; the macOS build: $BUILT; adding the files: $ADDED. $RUN. When the cause is out of the way: \`$again\`"
 
   crates-io:
     # Bounds a wedged job: an unbounded one holds its concurrency group

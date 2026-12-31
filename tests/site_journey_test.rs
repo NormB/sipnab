@@ -6270,7 +6270,7 @@ fn macos_holds_up_no_pull_request_and_no_linux_release() -> Result<(), TestError
     let body = &jobs["release-macos"];
     assert!(
         body.contains(
-            "(needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success')"
+            "(needs.macos-record.outputs.macos == 'github' || needs.macos-record.outputs.macos == 'passed' && needs.macos-root.result == 'success' || needs.macos-tests.result == 'success')"
         ),
         "the macOS files are published only when the macOS tests passed on this tree"
     );
