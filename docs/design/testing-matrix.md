@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 449 | 381 | 25 | 43 | 0 |
+| CLI flags | 449 | 382 | 25 | 42 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -57,7 +57,7 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 43 flags it could only call
+The generator understates. Of the 42 flags it could only call
 `referenced`, a read of the tests found 85 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
@@ -318,7 +318,7 @@ behind them.
 | `--api-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/api_test.rs`, `tests/doc_commands_run_test.rs` |  |  |
 | `--api-console` |  |  | Network listeners | e2e | `tests/api_test.rs`, `tests/tui_lost_terminal_test.rs` | **behavior** | api_console_serves_the_page, the_console_is_not_served_without_the_flag, the_console_config_key_turns_it_on_and_the_flag_overrides_it (tests/api_test.rs): 200 with the flag or the [api] console key, 404 without and with =false over the key; a rebound Host is 403; the page needs no token and /v1/ still does |
 | `--metrics-max-conn` |  | `N` | Network listeners | referenced | `src/cli.rs` | **parse-only** | DoS BOUND. Resolver precedence tested, ConnGate tested, the join between them is not |
-| `--api-max-rows` |  | `N` | Network listeners | referenced | `src/cli.rs`, `src/output/api.rs` | **parse-only** | Resolver tested and enforcement tested by setting state.max_rows directly; the wiring between them is not |
+| `--api-max-rows` |  | `N` | Network listeners | e2e | `tests/tfps_surfaces_test.rs` | **parse-only** | Resolver tested and enforcement tested by setting state.max_rows directly; the wiring between them is not |
 | `--api-allow-relay-query` |  |  | Network listeners | e2e | `tests/app_servers_wiring_test.rs`, `tests/relay_fetch_end_to_end_test.rs` |  |  |
 | `--api-allow-vcon-fetch` |  |  | Network listeners | e2e | `tests/privilege_drop_test.rs`, `tests/vcon_fetch_doors_test.rs` |  |  |
 | `--api-file-root` |  | `DIR` | Network listeners | e2e | `tests/api_test.rs`, `tests/app_servers_wiring_test.rs` +2 |  |  |
@@ -349,7 +349,7 @@ behind them.
 | `--mcp-max-concurrent` |  | `N` | MCP (Model Context Protocol) | parsed | `src/cli.rs` |  |  |
 | `--mcp-tools` |  | `LIST` | MCP (Model Context Protocol) | e2e | `tests/doc_commands_run_test.rs`, `tests/mcp_completion_test.rs` +2 |  |  |
 | `--mcp-output-schemas` |  |  | MCP (Model Context Protocol) | e2e | `tests/mcp_protocol_features_test.rs`, `tests/mcp_tool_profile_test.rs` +1 |  |  |
-| `--mcp-max-rows` |  | `N` | MCP (Model Context Protocol) | e2e | `tests/mcp_completion_test.rs`, `tests/mcp_protocol_features_test.rs` |  |  |
+| `--mcp-max-rows` |  | `N` | MCP (Model Context Protocol) | e2e | `tests/mcp_completion_test.rs`, `tests/mcp_protocol_features_test.rs` +1 |  |  |
 | `--mcp-max-body-bytes` |  | `N` | MCP (Model Context Protocol) | referenced | `src/cli.rs`, `tests/mcp_protocol_features_test.rs` | **behavior** | via config key: probe_mcp_max_body_bytes changes the search_messages snippet length |
 | `--mcp-max-response-bytes` |  | `N` | MCP (Model Context Protocol) | e2e | `tests/mcp_diagnostic_tools_test.rs`, `tests/mcp_protocol_features_test.rs` | **behavior** | via config key: probe_mcp_max_response_bytes changes how many dialogs a list_dialogs page returns |
 | `--mcp-max-wait-seconds` |  | `N` | MCP (Model Context Protocol) | referenced | `src/cli.rs`, `src/mcp/server.rs` +1 | **behavior** | via config key: probe_mcp_max_wait_seconds changes the effective await_condition deadline |
