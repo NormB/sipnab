@@ -14,6 +14,7 @@ a regression slows only the candidate.
 
 import json
 import os
+import re
 import pathlib
 import subprocess
 import time
@@ -288,6 +289,13 @@ def test_the_gate_records_load_beside_every_round(level_run):
     assert len(rounds) == 3, level_run.stdout
     for line in rounds:
         assert "load " in line and "ref " in line and "cand " in line, line
+
+
+def test_a_figure_is_finer_than_the_printed_speed(level_run):
+    """In steps of 0.01M, a loss of 3% on SIP alone would not show."""
+    figures = [int(n) for line in level_run.stdout.splitlines() if line.startswith("round ")
+               for n in re.findall(r"(?:ref|cand)  ?([0-9]+)", line)]
+    assert len(figures) == 6 and any(n % 10_000 for n in figures), level_run.stdout
 
 
 def test_the_gate_alternates_which_binary_runs_first(level_run):
