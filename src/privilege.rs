@@ -651,6 +651,12 @@ pub enum MemoryLock {
 /// `MCL_FUTURE` as well as `MCL_CURRENT`, because the secrets that matter are
 /// read from the key log AFTER this runs.
 ///
+/// `MCL_ONFAULT`, so that a page is locked when it is first used. Without it
+/// the kernel fills every mapping at once to lock it, and the allocator alone
+/// reserves 1 GiB of addresses it mostly never uses. A page that was never
+/// used holds no secret. Linux before 4.4 does not know the flag and refuses
+/// the call; there the whole of memory is locked, as it was.
+///
 /// Not fatal on failure, unlike core dumps. `RLIMIT_MEMLOCK` is an environment
 /// property an operator often cannot change, and refusing to capture at all
 /// would trade a confidentiality control the deployment may not need for the
@@ -660,7 +666,11 @@ pub fn lock_key_memory() -> MemoryLock {
     #[cfg(target_os = "linux")]
     {
         use rustix::mm::{MlockAllFlags, mlockall};
-        let locked = mlockall(MlockAllFlags::CURRENT | MlockAllFlags::FUTURE);
+        let all = MlockAllFlags::CURRENT | MlockAllFlags::FUTURE;
+        let locked = match mlockall(all | MlockAllFlags::ONFAULT) {
+            Err(rustix::io::Errno::INVAL) => mlockall(all),
+            locked => locked,
+        };
         memory_lock_outcome(locked.map_err(Into::into))
     }
     #[cfg(not(target_os = "linux"))]
@@ -1610,6 +1620,9 @@ mod tests {
     /// close. Skips rather than fails where `RLIMIT_MEMLOCK` forbids it, since
     /// that is an environment limit and not a defect: the point is that a
     /// SUCCESSFUL return implies pinned pages.
+    ///
+    /// Then the same for a mapping made afterwards, where the keys go: the page
+    /// that was written is locked, and the rest of the mapping takes no memory.
     #[cfg(target_os = "linux")]
     #[test]
     fn locking_key_memory_pins_pages_the_kernel_reports() -> Result<(), TestError> {
@@ -1624,6 +1637,23 @@ mod tests {
                 .unwrap_or(0)
         }
 
+        /// `Rss` and `Locked` of the mapping that holds `address`, in kB.
+        fn resident_and_locked_kb(address: usize) -> Result<(u64, u64), TestError> {
+            let maps = std::fs::read_to_string("/proc/self/smaps")?;
+            let mut lines = maps.lines().skip_while(|line| {
+                let range = line.split(' ').next().and_then(|r| r.split_once('-'));
+                !range.is_some_and(|(from, to)| {
+                    let hex = |s| usize::from_str_radix(s, 16);
+                    matches!((hex(from), hex(to)), (Ok(a), Ok(b)) if (a..b).contains(&address))
+                })
+            });
+            let mut field = |name: &str| -> Result<u64, TestError> {
+                let line = lines.find(|l| l.starts_with(name)).ok_or("no such field")?;
+                Ok(line.split_whitespace().nth(1).ok_or("no value")?.parse()?)
+            };
+            Ok((field("Rss:")?, field("Locked:")?))
+        }
+
         let before = vmlck_kb();
         match lock_key_memory() {
             MemoryLock::Locked => {
@@ -1634,7 +1664,13 @@ mod tests {
                      (VmLck {before} kB -> {after} kB); key material could still \
                      reach swap"
                 );
+                let mut later = memmap2::MmapMut::map_anon(64 << 20)?;
+                later[0] = 1;
+                let (resident, locked) = resident_and_locked_kb(later.as_ptr() as usize)?;
                 rustix::mm::munlockall()?;
+                assert!(resident > 0, "the page written is in memory");
+                assert_eq!(locked, resident, "what is in memory is locked");
+                assert!(resident < 32 << 10, "unused pages stay out: {resident} kB");
             }
             MemoryLock::Unlocked(reason) => {
                 assert!(

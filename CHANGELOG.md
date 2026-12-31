@@ -8,6 +8,16 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A run with decryption keys no longer takes 1 GiB of unused memory.**
+  - Was: to keep keys out of swap, sipnab locked its memory, and the kernel then filled all that was only reserved.
+  - Was: a classic pcap file read with keys stayed in memory as a whole.
+  - Effect: a page is locked when it is first used, so keys still cannot reach swap.
+  - Docs: [Threat model](docs/threat-model.md)
+
 ## [0.6.6] - 2026-12-30
 
 ### Changed

@@ -475,7 +475,7 @@ It is never printed, logged, or serialized to any output surface.
 - A hand-rolled `Drop` zeroization in [`rtp/srtp.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/srtp.rs).
   - So non-`tls` builds do not leak session keys to freed heap.
 - Redaction on the output paths.
-- `privilege::lock_key_memory` (`mlockall(MCL_CURRENT | MCL_FUTURE)`).
+- `privilege::lock_key_memory` (`mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT)`).
   - The same trigger as the core-dump hardening calls it.
   - So the kernel cannot page them out in the first place.
 

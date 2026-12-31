@@ -372,6 +372,12 @@ impl MappedPcap {
             return;
         }
         let len = upto - self.released;
+        // A run with decryption keys locks its memory, and the kernel does not
+        // take a locked page back. The capture is on disk already, so there is
+        // nothing to keep out of swap. Here and not where the file is mapped,
+        // because the lock can be set after that.
+        #[cfg(unix)]
+        let _ = self.whole.unlock();
         // SAFETY: `MADV_DONTNEED` is unsafe in general because a later read of
         // the freed range can observe different bytes than before. Here the
         // mapping is a READ-ONLY file mapping, so a re-faulted page is re-read
