@@ -10,12 +10,19 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **The pages and the help for SCITT statements cite [RFC 10103](https://www.rfc-editor.org/rfc/rfc10103.html).**
+  - Was: they cited draft 11 of it. What sipnab sends and expects is the same.
+  - Docs: [Register lifecycle statements with a transparency service](docs/vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service)
+
 ### Fixed
 
 - **A run with decryption keys no longer takes 1 GiB of unused memory.**
   - Was: to keep keys out of swap, sipnab locked its memory, and the kernel then filled all that was only reserved.
   - Was: a classic pcap file read with keys stayed in memory as a whole.
   - Effect: a page is locked when it is first used, so keys still cannot reach swap.
+  - Effect: on arm64, 1,400 SIP messages over TLS take 29 MB instead of 1,094 MB, and 140,000 take 384 MB instead of 1,154 MB.
   - Docs: [Threat model](docs/threat-model.md)
 
 ## [0.6.6] - 2026-12-30

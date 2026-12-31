@@ -25178,7 +25178,7 @@ The law regulates capturing or recording calls: see
 | `--vcon-forward-backoff-cap` | `<SECS>` | `300` | 0.5.206 | The longest a container waits between tries, 1 to 4294967295, and no shorter than `--vcon-forward-backoff-first`. Config: `[vcon_forward] backoff_cap` |
 | `--vcon-forward-max-response-head` | `<BYTES>` | `65536` | 0.5.206 | The most bytes of a store's status line and headers read, 1 to 4294967295. The forwarder treats an answer with more as no answer, and the container waits for a retry. Config: `[vcon_forward] max_response_head` |
 | `--vcon-forward-max-error-body` | `<BYTES>` | `8192` | 0.5.206 | The most bytes of a store's answer to a refused container that its `<name>.error.json` record keeps, 1 to 4294967295. Config: `[vcon_forward] max_error_body` |
-| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL (draft-ietf-scitt-scrapi-11 section 2.4); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url`. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
+| `--vcon-forward-scitt-url` | `<URL>` | -- | 0.5.219 | Register SCITT lifecycle statements (draft-howe-vcon-lifecycle-01) with the transparency service at this base URL. For each delivered container, `vcon_created` when sipnab wrote it once and `vcon_sent` every time, each a COSE_Sign1 Signed Statement POSTed to `<URL>/entries`. After a `202`, sipnab polls its `Location` for the receipt within `--vcon-forward-timeout`, honoring `Retry-After`, and only on the scheme, host and port of this URL ([RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)); the record marks a receipt still running then as `pending`. What the service answered goes into `<name>.scitt` beside the delivered container. sipnab logs and records a statement that does not register, and does not retry it; the delivery stands. Needs `--vcon-forward-scitt-sign-key`, `--vcon-forward-scitt-sign-cert` and `--vcon-forward-scitt-issuer`, each from its flag or its key; without one sipnab refuses the run with exit `2`, naming it. More: [Register lifecycle statements with a transparency service](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). Config: `[vcon_forward] scitt_url`. You can [never delete what you register](vcon-deliver.md#register-lifecycle-statements-with-a-transparency-service). |
 | `--vcon-forward-scitt-auth-file` | `<FILE>` | -- | 0.5.219 | File holding one `Header-Name: value` line sent with each registration. Refused when other users can read it (`chmod 600` it). The store's credential never goes to the transparency service, and this one never goes to the store. Config: `[vcon_forward] scitt_auth_file` |
 | `--vcon-forward-scitt-ca` | `<FILE>` | host bundle | 0.5.219 | Trust only the CA certificates in this PEM file for an `https://` transparency service. Config: `[vcon_forward] scitt_ca` |
 | `--vcon-forward-scitt-sign-key` | `<FILE>` | -- | 0.5.219 | The PEM private key that signs the statements: an ML-DSA key, from 0.6.0 on, signs ML-DSA-44, ML-DSA-65 or ML-DSA-87 (COSE `alg` -48, -49, -50), which are post-quantum (FIPS 204); an RSA key signs RS256 (`alg` -257), an EC P-256 key ES256 (`alg` -7). The same kinds of key an encrypting `[[vcon.rule]]` names in `sign_key`. Refused when other users can read it (`chmod 600` it), with exit `2`; the same file named by `[vcon_forward] scitt_sign_key` exits `1`. Config: `[vcon_forward] scitt_sign_key` |
@@ -71990,11 +71990,11 @@ Give the public key to the operator of the service, who has to admit it.
   plan to use, and read `<name>.scitt` as described below.
 
 **The statement.** The lifecycle draft names the events and defines no
-statement format. sipnab follows the SCITT drafts that define one:
+statement format. sipnab follows the SCITT documents that define one:
 
 - Each statement is a COSE_Sign1 Signed Statement, POSTed to
   `<scitt_url>/entries` as `application/cose`, as
-  [section 2.3 of draft-ietf-scitt-scrapi-11](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.3)
+  [RFC 10103 section 2.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3)
   defines.
 - The protected header carries what
   [section 6 of draft-ietf-scitt-architecture-22](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-architecture-22#section-6)
@@ -72054,7 +72054,7 @@ JSON object whose hash the statement holds, as a string:
 - `201`: the receipt, base64url, as the service returned it, and its
   `Location`.
 - `202`: the `Location` of the receipt. sipnab polls it for the receipt, as
-  [section 2.4 of the SCRAPI draft](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4)
+  [RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)
   describes. `poll_status` is the status of the last poll.
   - Each poll is a `GET` with `Accept: application/cose` and the
     `scitt_auth_file` header.
@@ -72063,10 +72063,10 @@ JSON object whose hash the statement holds, as a string:
   - `429` or a `5xx`: sipnab polls again; `poll_error` holds the answer
     until a later poll replaces it.
   - Any other `4xx`, such as the `404` of a registration that failed
-    ([section 2.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4.3)):
+    ([section 2.4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4.3)):
     `error` holds its problem, and polling ends.
 - Before each poll sipnab waits for the last answer's `Retry-After`, as a
-  minimum ([section 5.1](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-5.1)).
+  minimum ([section 5.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.1)).
   Without one, it waits 125 to 250 milliseconds, then twice as long after
   each poll ("exponential backoff with jitter"), for at most 16
   polls.
@@ -72098,7 +72098,7 @@ delivery stands.
 - The other events of section 5, such as `vcon_received` and
   `vcon_consent_revoked`, describe acts sipnab does not perform.
 
-**What the drafts leave open, and sipnab chose.**
+**What these documents leave open, and sipnab chose.**
 
 - The lifecycle draft defines no payload, no subject and no content type.
   sipnab's choices are the ones listed under the statement.
@@ -72106,8 +72106,8 @@ delivery stands.
   refuse an algorithm. The service then answers with `400`, and
   `<name>.scitt` records it. scitt-server admits `ML-DSA-65` and `ML-DSA-87`
   by default, and neither RS256 nor `ML-DSA-44`.
-- Authentication is out of the SCRAPI draft's scope
-  ([section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-4.3)).
+- RFC 10103 leaves authentication out of its scope
+  ([section 4.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-4.3)).
   `scitt_auth_file` sends one header line, as the store's `auth_file` does.
 
 ## Fetch a stored vCon

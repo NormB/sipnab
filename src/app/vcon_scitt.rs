@@ -16,21 +16,21 @@
 //!   when".
 //!
 //! The lifecycle draft names the events and defines no statement format, so
-//! the statement follows the drafts that do define one:
+//! the statement follows the documents that do define one:
 //!
 //! - [draft-ietf-scitt-architecture-22 section 6](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-architecture-22#section-6):
 //!   a COSE_Sign1 whose protected header carries the CWT Claims (label 15, the
 //!   value [RFC 9597](https://www.rfc-editor.org/rfc/rfc9597.html) registers)
 //!   with `iss` and `sub`, and, with X.509, `x5chain` (33). `iss` is a URI.
-//! - [draft-ietf-scitt-scrapi-11 section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.3):
+//! - [RFC 10103 section 2.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3):
 //!   POSTed to `/entries` as `application/cose`, answered by `201` with the
 //!   receipt or `202` with a `Location` to poll.
-//! - [draft-ietf-scitt-scrapi-11 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4):
+//! - [RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4):
 //!   a GET on that `Location` answers `200` with the receipt, `204` while
 //!   the registration is running, or `404` when it failed. The forwarder
 //!   polls it within its timeout, and only on the service's own origin.
 //!
-//! What sipnab chose where the drafts leave it open:
+//! What sipnab chose where they leave it open:
 //!
 //! - `alg` follows the key: ML-DSA-44, ML-DSA-65 or ML-DSA-87 (`-48`, `-49`,
 //!   `-50`, [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html)) for an
@@ -88,7 +88,7 @@ const SHA_512: i64 = -44;
 const FIRST_POLL_WAIT: Duration = Duration::from_millis(250);
 
 /// The most GETs on one `Location`:
-/// [SCRAPI section 5.1](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-5.1)
+/// [RFC 10103 section 5.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.1)
 /// has a client "cap the total number of retries". The forwarder timeout
 /// bounds the polling first unless the service answers with `Retry-After: 0`.
 const MAX_POLLS: u32 = 16;
@@ -639,7 +639,7 @@ pub fn register_delivery(
 }
 
 /// `url` with `/entries` appended to its path, the resource of
-/// [SCRAPI section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.3).
+/// [RFC 10103 section 2.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3).
 #[must_use]
 pub fn entries(url: &Endpoint) -> Endpoint {
     let mut out = url.clone();
@@ -815,7 +815,7 @@ fn keep_receipt(out: &mut Registration, answer: &Answer) {
 }
 
 /// Poll `at`, a `202`'s `Location`, for the receipt,
-/// [SCRAPI section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2.4):
+/// [RFC 10103 section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4):
 /// a GET with `Accept: application/cose`, answered `200` with the receipt,
 /// `204` while the registration is running, or `404` when it failed.
 ///
@@ -828,7 +828,7 @@ fn keep_receipt(out: &mut Registration, answer: &Answer) {
 /// - Anything else ends polling, recorded as `poll_error`.
 ///
 /// Each poll waits first: the `Retry-After` of the last answer, a minimum
-/// ([SCRAPI section 5.1](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-5.1)),
+/// ([RFC 10103 section 5.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.1)),
 /// else [`poll_wait`]'s jittered doubling. A wait that would reach the
 /// deadline, [`MAX_POLLS`] polls, or a stop ends polling with the receipt
 /// `pending`.
@@ -950,7 +950,7 @@ pub fn receipt_endpoint(service: &Endpoint, location: &str) -> Result<Endpoint, 
 
 /// A refusal's body in words: the `title` and `detail` of an RFC 9290
 /// Concise Problem Details object, which
-/// [SCRAPI section 2](https://datatracker.ietf.org/doc/html/draft-ietf-scitt-scrapi-11#section-2)
+/// [RFC 10103 section 2](https://www.rfc-editor.org/rfc/rfc10103.html#section-2)
 /// requires of every error, else the start of the body as text.
 fn problem(body: &[u8]) -> String {
     let mut parts = Vec::new();
