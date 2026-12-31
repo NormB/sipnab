@@ -20,7 +20,8 @@ entry that carries them.
 
 - **A capture with many TLS connections is read faster.**
   - Was: sipnab tried the handshake records of each TLS 1.3 connection under the keys of every other one.
-  - Effect: 70,000 SIP messages over 100 connections take about 85 % less CPU time on an arm64 machine. What sipnab reads is unchanged.
+  - Effect: 70,000 SIP messages over 100 connections take about 85 % less CPU time on an arm64 machine. The report is the same.
+  - Limit: up to 8 records can stay unread when a port is reused, its new handshake is missing, and the old connection was never read.
   - Effect: more of the search for connections that began before the capture is left for them.
 - **`--fraud-detect` takes less CPU time on a busy trunk.**
   - Was: each call that ended was compared with every recent short call from its source.
