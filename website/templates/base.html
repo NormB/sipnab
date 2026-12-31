@@ -38,7 +38,7 @@
 
        script-src-attr 'none' closes the half of that grant this repository
        can close unconditionally. It governs inline event-handler attributes
-       only, so it does not touch the four legitimate inline script elements,
+       only, so it does not touch the site's own inline script elements,
        and it makes an injected onerror=/onclick= payload inert even on a
        host with no edge policy in front of it — which is exactly the shape
        of XSS a lone 'unsafe-inline' would permit. The templates provably
@@ -136,6 +136,23 @@
   <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-600-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="{{ get_url(path='fonts/inter/inter-latin-700-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
   {% endblock font_preloads_headings %}
+  {# Before the stylesheet, so that it does not wait for it, and inline, so that
+       it is there on a connection too slow for the fonts. #}
+  <script>
+  // A web font that was not there at the first paint stays out of this page
+  // view, so nothing on screen moves when it comes.
+  new PerformanceObserver(function(list, observer) {
+    if (!list.getEntriesByName('first-contentful-paint').length) return;
+    observer.disconnect();
+    var loaded = [];
+    document.fonts.forEach(function(face) {
+      if (face.status === 'loaded') loaded.push(face.family.replace(/["']/g, ''));
+    });
+    var root = document.documentElement.classList;
+    if (loaded.indexOf('Inter') < 0) root.add('system-sans');
+    if (loaded.indexOf('JetBrains Mono') < 0) root.add('system-mono');
+  }).observe({ type: 'paint', buffered: true });
+  </script>
 
   <!-- Styles -->
   <!-- Content-hash buster: the URL changes whenever the CSS does, so site-only

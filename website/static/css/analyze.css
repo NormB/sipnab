@@ -17,7 +17,7 @@
   --bad: #ff6666;
   --border: #2d3640;
   --border-light: #3d4754;
-  --font-mono: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas, monospace;
+  --font-mono: var(--web-mono), 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas, monospace;
 
   /* TUI status bar bg (matches native ratatui rgb(48,48,64)) */
   --status-bg: rgb(48, 48, 64);
@@ -1304,7 +1304,7 @@
   max-width: 540px;
   width: 100%;
   position: relative;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--web-mono), monospace;
   font-size: 12px;
   color: var(--text);
   box-shadow: 0 28px 70px -20px rgba(0, 0, 0, 0.85);
@@ -1380,7 +1380,7 @@
   border-bottom-width: 2px;
   border-radius: 4px;
   padding: 1px 6px;
-  font-family: 'JetBrains Mono', monospace;
+  font-family: var(--web-mono), monospace;
   font-size: 11px;
   color: var(--text);
 }

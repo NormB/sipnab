@@ -5196,6 +5196,12 @@ fn inline_script_edits_require_csp_hash_refresh() -> Result<(), TestError> {
             "sha256-Yf4i/5xp2w0iUBGkbqMD/BuMPq0r1td798jleqqg6R0=",
         ),
         (
+            // In the head: keeps a web font that missed the first paint out of
+            // the page view.
+            "base.html",
+            "sha256-dzdistjHsGFozFoIo7zzsOmFM2QSlAiAFpyYTpFdLmc=",
+        ),
+        (
             // Two scripts since 2026-09-17. Platform detection moved out of the
             // tab script into its own block directly after #dl-detect, so the
             // banner is filled before the content below it is parsed; filled
@@ -10193,6 +10199,35 @@ fn the_site_csp_grants_no_unsafe_inline_and_no_origin_but_analytics() -> Result<
          browser enforces every delivered policy independently, so a host \
          named here and not in _headers is blocked in production anyway — the \
          only thing it buys is a page that works locally and not live"
+    );
+    Ok(())
+}
+
+/// A font stack names its web font through `--web-sans` or `--web-mono` only.
+///
+/// base.html changes these two when a font misses the first paint. A name
+/// written out is one it cannot take out of the page view, and a font that
+/// comes late then moves that text.
+#[test]
+fn a_font_stack_names_its_web_font_by_its_variable() -> Result<(), TestError> {
+    let named = regex::Regex::new(
+        r#"^\s*(\$font-\w+|--font-\w+|font|font-family):.*['"](Inter|JetBrains Mono)['"]"#,
+    )?;
+    let mut written_out: Vec<String> = Vec::new();
+    for f in ["website/sass/style.scss", "website/static/css/analyze.css"] {
+        let text = read(f)?;
+        let mut in_face = false;
+        for (n, line) in text.lines().enumerate() {
+            in_face = line.starts_with("@font-face") || (in_face && !line.starts_with('}'));
+            if !in_face && named.is_match(line) {
+                written_out.push(format!("{f}:{}: {}", n + 1, line.trim()));
+            }
+        }
+    }
+    assert!(
+        written_out.is_empty(),
+        "a font stack names a web font instead of its variable:\n  {}",
+        written_out.join("\n  ")
     );
     Ok(())
 }
