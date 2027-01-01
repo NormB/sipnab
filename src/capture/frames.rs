@@ -5,6 +5,8 @@
 //! and through libpcap when it does not. Shared by the single-threaded reader
 //! in [`crate::capture::file`] and the `--cores` reader in [`crate::parallel`].
 
+use super::frame_blocks::FrameBlocks;
+
 /// Where the reader's frames come from, and the reason there are two answers.
 ///
 /// A mapped file hands out slices of one mapping that stay valid for as long as
@@ -38,11 +40,8 @@ pub(crate) enum Frames<'a> {
         /// packets per allocation, so the cross-thread traffic falls by the
         /// same factor.
         ///
-        /// 64 KiB deliberately, not larger. A block stays alive until the LAST
-        /// slice cut from it drops, so an oversized block keeps a whole span of
-        /// memory resident because one packet in it is still being processed.
-        /// Bigger blocks buy fewer allocations and cost bounded-ness.
-        block: bytes::BytesMut,
+        /// See [`FrameBlocks`] for which frames share one.
+        blocks: FrameBlocks,
         /// libpcap's datalink number, read once at open so the reader loop does
         /// not ask per frame.
         link_type: i32,
@@ -139,10 +138,6 @@ fn contained_record<T>(
 }
 
 impl<'a> Frames<'a> {
-    /// Block size frames are copied into on the libpcap arm, matching the
-    /// mapped reader's own so both arms amortize allocation the same way.
-    const BLOCK: usize = 64 * 1024;
-
     /// Prefer the mapping, fall back to libpcap. `may_map` is false when a BPF
     /// filter is set, because applying it is libpcap's job.
     pub(crate) fn open(
@@ -166,7 +161,7 @@ impl<'a> Frames<'a> {
         let link_type = cap.get_datalink().0;
         Frames::Libpcap {
             cap,
-            block: bytes::BytesMut::with_capacity(Self::BLOCK),
+            blocks: FrameBlocks::new(),
             link_type,
         }
     }
@@ -203,7 +198,7 @@ impl<'a> Frames<'a> {
                 let link_type = cap.get_datalink().0;
                 Frames::Libpcap {
                     cap,
-                    block: bytes::BytesMut::with_capacity(Self::BLOCK),
+                    blocks: FrameBlocks::new(),
                     link_type,
                 }
             }
@@ -260,31 +255,13 @@ impl<'a> Frames<'a> {
     ) -> Result<Option<crate::capture::mapped::MappedFrame>, anyhow::Error> {
         match self {
             Frames::Mapped(m) => m.next_frame(),
-            Frames::Libpcap { cap, block, .. } => contained_record(|| match cap.next_packet() {
-                Ok(pkt) => {
-                    // NOT `n`: that name is already the SHARD COUNT in the
-                    // caller, and shadowing it fed the frame length to
-                    // `shard_for` -- a 236-byte frame indexed shard 236 of 2.
-                    let frame_len = pkt.data.len();
-                    // A frame larger than the block gets its own exact-sized
-                    // one: `split_to` below must not outrun the capacity, and a
-                    // jumbo frame should not force every later frame into a
-                    // bigger block.
-                    if block.capacity() < frame_len {
-                        *block = bytes::BytesMut::with_capacity(Self::BLOCK.max(frame_len));
-                    }
-                    block.extend_from_slice(pkt.data);
-                    // `split_to` hands back the bytes just written and leaves
-                    // the remaining capacity in `block`, both views of ONE
-                    // allocation.
-                    let data = block.split_to(frame_len).freeze();
-                    Ok(Some(crate::capture::mapped::MappedFrame {
-                        timestamp: crate::capture::file::pcap_ts_to_chrono(pkt.header.ts),
-                        data,
-                        caplen: pkt.header.caplen as usize,
-                        origlen: pkt.header.len as usize,
-                    }))
-                }
+            Frames::Libpcap { cap, blocks, .. } => contained_record(|| match cap.next_packet() {
+                Ok(pkt) => Ok(Some(crate::capture::mapped::MappedFrame {
+                    timestamp: crate::capture::file::pcap_ts_to_chrono(pkt.header.ts),
+                    data: blocks.copy(pkt.data),
+                    caplen: pkt.header.caplen as usize,
+                    origlen: pkt.header.len as usize,
+                })),
                 Err(pcap::Error::NoMorePackets) => Ok(None),
                 Err(e) => Err(anyhow::Error::new(e)),
             }),
