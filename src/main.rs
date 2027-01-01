@@ -221,12 +221,13 @@ fn main() {
     //    argument is not a file, so the pcap opener was handed a directory and
     //    the run reported nothing while exiting 0.
     if matches!(plan.mode, RunMode::CoresFile) {
-        run_cores_file(&cli, &loaded, &mut plan);
+        let stores = run_cores_file(&cli, &loaded, &mut plan);
         // Returning from `main` runs no destructor for a static, so the
         // members `-I` extracted are released explicitly on this way out too,
         // and the exit status is the one `release_run_and_exit` would give:
-        // 0, or 129 after SIGHUP.
-        sipnab::capture::archive::release_run_and_exit(0);
+        // 0, or 129 after SIGHUP. The stores are kept until the exit, as
+        // below.
+        batch::RunStores::release_run_and_exit(Some(stores), 0);
     }
 
     // 9-10. Launch the capture and hand it to the selected mode.
@@ -556,7 +557,11 @@ fn run_config_steps(cli: &Cli, loaded: &sipnab::config::LoadedConfig) {
 
 /// Step 8 of [`main`]: multi-core offline reconstruction over the file set
 /// the plan named.
-fn run_cores_file(cli: &Cli, loaded: &sipnab::config::LoadedConfig, plan: &mut bootstrap::RunPlan) {
+fn run_cores_file(
+    cli: &Cli,
+    loaded: &sipnab::config::LoadedConfig,
+    plan: &mut bootstrap::RunPlan,
+) -> batch::RunStores {
     batch::run_cores_file(
         cli,
         &loaded.config,
@@ -565,7 +570,7 @@ fn run_cores_file(cli: &Cli, loaded: &sipnab::config::LoadedConfig, plan: &mut b
         plan.inputs.take(),
         plan.filter_expr.as_ref(),
         &plan.vcon_rules,
-    );
+    )
 }
 
 /// Print [`Cli::no_tui_build_notice`] when it has a line for this run.

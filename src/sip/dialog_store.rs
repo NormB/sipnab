@@ -2529,29 +2529,13 @@ impl DialogStore {
         self.generation += 1;
         let message_position = |m: &SipMessage| read_position(m.frame.as_ref(), m.timestamp);
         let mut sightings = Vec::new();
-        // Every fragment of every key: this store's first, then the others'
-        // in the order given. The order only breaks ties between positions.
-        let mut fragments: IndexMap<String, Vec<SipDialog>, ahash::RandomState> =
-            IndexMap::default();
-        // A worker that read one side of two calls with one Call-ID may have
-        // seen another number of them than a worker that read the other side,
-        // so the calls of one Call-ID are told apart again below, from all of
-        // its fragments together.
-        let by_call_id = |key: String, dialog: &SipDialog| match dialog.occurrence {
-            0 | 1 => key,
-            _ => dialog.sip_call_id().to_owned(),
-        };
-        for (key, dialog) in std::mem::take(&mut self.dialogs) {
-            let key = by_call_id(key, &dialog);
-            fragments.entry(key).or_default().push(dialog);
-        }
         // Every dialog is numbered again below, in the merged order, from 1.
         self.numbered = 0;
+        // This store's dialogs first, then the others' in the order given. The
+        // order only breaks ties between positions.
+        let mut stores = vec![std::mem::take(&mut self.dialogs)];
         for other in others {
-            for (key, dialog) in other.dialogs {
-                let key = by_call_id(key, &dialog);
-                fragments.entry(key).or_default().push(dialog);
-            }
+            stores.push(other.dialogs);
             // Summed from the source, exactly like the counters below.
             // Counting the inserts as well would double every dialog that
             // survived the merge; counting nothing would lose every one the
@@ -2568,70 +2552,114 @@ impl DialogStore {
         }
         self.engine_sightings
             .merge(sightings, |s| read_position(s.frame.as_ref(), s.at));
+        // The map is empty here (its dialogs were taken into `stores`),
+        // so the Branch index starts empty too for the replay or the inserts.
+        self.rebuild_first_units();
+        let keep = keep_messages_per_idle_dialog();
+        // For each key, whether its one fragment is the dialog one store
+        // builds; and for each dialog, its key's place among the keys.
+        let mut keys: IndexMap<&str, bool, ahash::RandomState> = IndexMap::default();
+        keys.reserve(stores.iter().map(IndexMap::len).sum());
+        let mut places: Vec<Vec<usize>> = Vec::with_capacity(stores.len());
+        for store in &stores {
+            places.push(
+                store
+                    .iter()
+                    .map(|(key, dialog)| {
+                        let entry = keys.entry(unnumbered_key(key, dialog));
+                        let place = entry.index();
+                        entry.and_modify(|whole| *whole = false).or_insert_with(|| {
+                            dialog.occurrence == 1
+                                && !compaction_due(dialog, &message_position, sweeps, keep)
+                        });
+                        place
+                    })
+                    .collect(),
+            );
+        }
+        let whole: Vec<bool> = keys.into_values().collect();
         // A method filter decides once per dialog on the message read first,
         // and the workers kept every message (see `crate::parallel`): only a
         // replay in read order makes the decision `--cores 1` makes.
-        // The map is empty here (its dialogs were taken into the fragments),
-        // so the Branch index starts empty too for the replay or the inserts.
-        self.rebuild_first_units();
-        if fragments.len() > self.max_dialogs || self.method_filter_on() {
+        let replay = whole.len() > self.max_dialogs || self.method_filter_on();
+        // Every fragment of every key that has to be built again.
+        let mut fragments: IndexMap<String, Vec<SipDialog>, ahash::RandomState> =
+            IndexMap::default();
+        for (store, places) in stores.iter_mut().zip(&mut places) {
+            let mut at = places.iter();
+            let apart = store.extract_if(.., |_, _| {
+                replay || at.next().is_some_and(|&place| !whole[place])
+            });
+            for (key, dialog) in apart {
+                let key = if dialog.occurrence > 1 {
+                    dialog.sip_call_id().to_owned()
+                } else {
+                    key
+                };
+                fragments.entry(key).or_default().push(dialog);
+            }
+            places.retain(|&place| whole[place]);
+        }
+        if replay {
             self.replay_every_message(fragments, &message_position, sweeps);
             return;
         }
         let cap = MAX_MESSAGES_PER_DIALOG.load(std::sync::atomic::Ordering::Relaxed);
-        let keep = keep_messages_per_idle_dialog();
         let mut compacted = CompactStats::default();
         let by_calls = self.tracking == DialogTracking::CallId;
-        let mut dialogs: Vec<(Option<K>, String, SipDialog)> = fragments
-            .into_iter()
-            .flat_map(|(key, parts)| {
-                let calls = if parts.len() == 1
-                    && parts[0].occurrence == 1
-                    && !compaction_due(&parts[0], &message_position, sweeps, keep)
-                {
-                    parts
+        let mut rebuilt: Vec<(MergePlace<K>, (String, SipDialog))> = Vec::new();
+        let apart = whole.iter().enumerate().filter(|(_, whole)| !**whole);
+        for ((place, _), (key, parts)) in apart.zip(fragments) {
+            // Each worker counted its fragment as a dialog opened;
+            // `process_message` opens each call once.
+            for part in &parts {
+                self.forget_opened(part.method.as_str());
+            }
+            let (calls, evicted) =
+                rebuild_in_read_order(parts, &message_position, cap, sweeps, by_calls);
+            if evicted > 0 {
+                compacted.dialogs_compacted += 1;
+                compacted.messages_evicted += evicted;
+            }
+            for dialog in calls {
+                *self
+                    .dialogs_opened_by_method
+                    .entry(dialog.method.as_str().to_string())
+                    .or_insert(0) += 1;
+                let key = if dialog.occurrence > 1 {
+                    dialog.call_id.clone()
                 } else {
-                    // Each worker counted its fragment as a dialog opened;
-                    // `process_message` opens each call once.
-                    for part in &parts {
-                        self.forget_opened(part.method.as_str());
-                    }
-                    let (calls, evicted) =
-                        rebuild_in_read_order(parts, &message_position, cap, sweeps, by_calls);
-                    if evicted > 0 {
-                        compacted.dialogs_compacted += 1;
-                        compacted.messages_evicted += evicted;
-                    }
-                    for dialog in &calls {
-                        *self
-                            .dialogs_opened_by_method
-                            .entry(dialog.method.as_str().to_string())
-                            .or_insert(0) += 1;
-                    }
-                    calls
+                    key.clone()
                 };
-                let message_position = &message_position;
-                calls.into_iter().map(move |dialog| {
-                    let first = dialog.messages.first().map(message_position);
-                    let key = if dialog.occurrence > 1 {
-                        dialog.call_id.clone()
-                    } else {
-                        key.clone()
-                    };
-                    (first, key, dialog)
-                })
-            })
-            .collect();
+                let place = MergePlace::of(&dialog, place, &message_position);
+                rebuilt.push((place, (key, dialog)));
+            }
+        }
         self.note_compacted(compacted);
-        // Stable: a dialog with no message (none here; a store compacted to
-        // nothing could hold one) keeps its place after every positioned one.
-        dialogs.sort_by(|(a, ..), (b, ..)| match (a, b) {
-            (Some(a), Some(b)) => a.cmp(b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        });
-        for (_, key, dialog) in dialogs {
+        // Each store lists its dialogs in read order, so they go straight from
+        // its map into the merged one: a dialog is large, and a capture holds
+        // many.
+        let mut lanes = vec![MergeLane::sorting(rebuilt)];
+        for (store, places) in stores.into_iter().zip(places) {
+            let places: Vec<_> = store
+                .values()
+                .zip(places)
+                .map(|(dialog, place)| MergePlace::of(dialog, place, &message_position))
+                .collect();
+            lanes.push(if places.is_sorted() {
+                MergeLane::new(places, store.into_iter())
+            } else {
+                MergeLane::sorting(places.into_iter().zip(store).collect())
+            });
+        }
+        self.dialogs.reserve(
+            lanes
+                .iter()
+                .map(MergeLane::len)
+                .sum::<usize>()
+                .min(self.max_dialogs),
+        );
+        while let Some((key, mut dialog)) = MergeLane::take_first(&mut lanes) {
             if self.dialogs.len() >= self.max_dialogs {
                 if self.rotate {
                     self.evict_oldest();
@@ -2646,7 +2674,6 @@ impl DialogStore {
             // The workers numbered their own changes; the merged store
             // numbers each dialog once, in the merged order. A `--cores` run
             // serves no tail, so no cursor spans the merge.
-            let mut dialog = dialog;
             self.changes += 1;
             dialog.change_seq = self.changes;
             self.numbered += 1;
@@ -4082,6 +4109,93 @@ fn call_of(calls: &[SipDialog], msg: &SipMessage, by_calls: bool) -> Option<usiz
     let dialogs: Vec<&SipDialog> = calls[older..].iter().collect();
     let index = owner(&dialogs, msg)?.index;
     (!starts_new_call(dialogs[index], msg)).then_some(older + index)
+}
+
+/// The key `dialog`, stored under `key`, shares with the other calls of its
+/// Call-ID.
+///
+/// A worker that read one side of two calls with one Call-ID may have seen
+/// another number of them than a worker that read the other side, so a merge
+/// tells the calls of one Call-ID apart again, from all of its fragments
+/// together.
+fn unnumbered_key<'a>(key: &'a str, dialog: &'a SipDialog) -> &'a str {
+    match dialog.occurrence {
+        0 | 1 => key,
+        _ => dialog.sip_call_id(),
+    }
+}
+
+/// Where a dialog stands in a merged store: by the read position of its first
+/// message, one with no message last, and by the place of its key on a tie.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct MergePlace<K> {
+    /// Whether the dialog holds no message.
+    empty: bool,
+    /// The read position of its first message.
+    first: Option<K>,
+    /// The place of its key among the keys of all stores.
+    key: usize,
+}
+
+impl<K> MergePlace<K> {
+    /// The place of `dialog`, whose key is number `key`.
+    fn of(dialog: &SipDialog, key: usize, read_position: &impl Fn(&SipMessage) -> K) -> Self {
+        let first = dialog.messages.first().map(read_position);
+        Self {
+            empty: first.is_none(),
+            first,
+            key,
+        }
+    }
+}
+
+/// Dialogs in the order a merged store takes them in, each with its place.
+///
+/// The places are apart from the dialogs, so that looking for the next dialog
+/// moves none.
+struct MergeLane<K> {
+    /// The places still to come.
+    places: std::iter::Peekable<std::vec::IntoIter<MergePlace<K>>>,
+    /// The dialogs at these places, with their keys.
+    dialogs: Box<dyn Iterator<Item = (String, SipDialog)>>,
+}
+
+impl<K: Ord> MergeLane<K> {
+    /// `dialogs`, which stand at `places`, in order.
+    fn new(
+        places: Vec<MergePlace<K>>,
+        dialogs: impl Iterator<Item = (String, SipDialog)> + 'static,
+    ) -> Self {
+        Self {
+            places: places.into_iter().peekable(),
+            dialogs: Box::new(dialogs),
+        }
+    }
+
+    /// `dialogs` in any order.
+    fn sorting(mut dialogs: Vec<(MergePlace<K>, (String, SipDialog))>) -> Self {
+        // Stable: the calls of one Call-ID keep the order they were told
+        // apart in.
+        dialogs.sort_by(|(a, _), (b, _)| a.cmp(b));
+        let (places, dialogs): (Vec<_>, Vec<_>) = dialogs.into_iter().unzip();
+        Self::new(places, dialogs.into_iter())
+    }
+
+    /// How many dialogs are still to come.
+    fn len(&self) -> usize {
+        self.places.len()
+    }
+
+    /// Take the dialog that stands first in any of `lanes`.
+    fn take_first(lanes: &mut [Self]) -> Option<(String, SipDialog)> {
+        let (_, first) = lanes
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(at, lane)| lane.places.peek().map(|place| (place, at)))
+            .min()?;
+        lanes[first].places.next();
+        lanes[first].dialogs.next()
+    }
 }
 
 /// Whether replaying `sweeps` between the messages of `dialog`, a single
@@ -9689,6 +9803,52 @@ Content-Type: application/rs-metadata+xml\r\n\r\n\
         store.process_message(make_invite_msg("new@h", t0 + TimeDelta::seconds(2))?);
         store.process_message(make_invite_msg("old@h", t0)?);
         Ok(store)
+    }
+
+    /// A merged store lists its dialogs by their first message, whichever
+    /// store held them: one on a single store, one that two stores hold parts
+    /// of, and the dialogs of a store that does not list its own in that
+    /// order.
+    #[test]
+    fn a_merge_lists_dialogs_by_their_first_message() -> Result<(), TestError> {
+        let t0 = base_ts()?;
+        let at = |call: &str, s: i64| make_invite_msg(call, t0 + TimeDelta::seconds(s));
+        let store = |messages: Vec<SipMessage>| {
+            let mut store = DialogStore::new(1000, true);
+            for message in messages {
+                store.process_message(message);
+            }
+            store
+        };
+        let ordered = || -> Result<_, TestError> {
+            Ok(store(vec![at("a@h", 1)?, at("both@h", 4)?, at("d@h", 6)?]))
+        };
+        let other = || -> Result<_, TestError> {
+            Ok(store(vec![at("b@h", 2)?, at("both@h", 3)?, at("c@h", 5)?]))
+        };
+        let unordered = || -> Result<_, TestError> {
+            Ok(store(vec![
+                at("last@h", 9)?,
+                at("first@h", 0)?,
+                at("e@h", 7)?,
+            ]))
+        };
+        for stores in [
+            [ordered()?, other()?, unordered()?],
+            [unordered()?, ordered()?, other()?],
+        ] {
+            let mut merged = DialogStore::new(1000, true);
+            merged.merge(stores, |_, at| at);
+            let calls: Vec<&str> = merged.iter().map(|d| d.call_id.as_str()).collect();
+            assert_eq!(
+                calls,
+                [
+                    "first@h", "a@h", "b@h", "both@h", "c@h", "d@h", "e@h", "last@h"
+                ],
+                "by first message"
+            );
+        }
+        Ok(())
     }
 
     /// With no cursor, every dialog comes back in the order it changed and

@@ -176,7 +176,7 @@ cause ([`benchmarks.md:64-70`](https://github.com/NormB/sipnab/blob/789c70ca8e10
 
 And critically: **`--cores` mode holds no shared locks at all.** Each worker
 owns a thread-local `DialogStore` and `StreamStore`
-([`parallel.rs:910-927`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L910-L927)<!-- "fn new(cfg: ParallelConfig) -> Self {" -->), merged at EOF. There is no
+([`parallel.rs:878-895`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L878-L895)<!-- "fn new(cfg: ParallelConfig) -> Self {" -->), merged at EOF. There is no
 lock to bypass. Forking the workers would change nothing about the ceiling and
 would make the merge worse — it becomes serialization and IPC of two whole
 stores instead of a move.
@@ -185,7 +185,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5125`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5125)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5134`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5134)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -198,7 +198,7 @@ Specific to this codebase, not in general.
 
 **The stores are the product, and four surfaces read them in-process.** The
 same `Arc<RwLock<DialogStore>>` / `Arc<RwLock<StreamStore>>` is held by the
-capture loop ([`batch.rs:4168-4173`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4168-L4173)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
+capture loop ([`batch.rs:4177-4182`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4177-L4182)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
 every MCP tool ([`mcp/server.rs`](../../src/mcp/server.rs)), the Prometheus
 exporter and the TUI. Forking the capture away from the servers turns every one
 of those reads into IPC. That is not a refactor; it is a new wire protocol,
@@ -213,7 +213,7 @@ being exceptions and start being a replication problem.
 
 **The TUI depends on being able to *fail* to read.** The main render pass reads
 the stores with `try_read()`, and a contended read deliberately skips a frame
-([`threading.md:399-404`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L399-L404)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
+([`threading.md:403-408`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L403-L408)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -368,7 +368,7 @@ cost a line of `unsafe` in this crate.
 ### Where the throughput actually is, ranked
 
 #### R4 — Parallel readers, so `--cores` can exceed 2× *(P2, the big one)*
-[`parallel.rs:1565`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L1565)<!-- "for (i, path) in" --> reads a multi-file `-I` set in a
+[`parallel.rs:1654`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L1654)<!-- "for (i, path) in" --> reads a multi-file `-I` set in a
 **serial `for` loop on one thread**. Since the reader is the proven ceiling, and
 `-I` routinely names a directory or glob of rotated captures, N reader threads
 each opening their own file — all sharding into the same worker pool, so

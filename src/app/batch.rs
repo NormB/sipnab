@@ -1403,6 +1403,11 @@ pub(crate) fn lint_suppressions(
 /// Spawns N worker threads inside `run_offline_parallel_file`, prints the
 /// post-capture reports and summary to stdout/stderr, and exits the
 /// process with code 1 when reconstruction fails.
+///
+/// # Returns
+///
+/// The merged stores, for the caller to keep until the exit: see
+/// [`RunStores`].
 pub fn run_cores_file(
     cli: &Cli,
     config: &Config,
@@ -1411,7 +1416,7 @@ pub fn run_cores_file(
     inputs: Option<crate::capture::input_set::NamedSet>,
     filter: Option<&FilterExpr>,
     vcon_rules: &[VconRule],
-) {
+) -> RunStores {
     // Unreachable through `main`: `RunMode::CoresFile` requires `-I`, so the
     // plan names a set. Said loudly anyway rather than exiting 0 with an
     // empty report, which is precisely the failure this path used to have.
@@ -1471,6 +1476,10 @@ pub fn run_cores_file(
             if let Some(code) = crate::app::queries::gate_exit_code() {
                 crate::capture::archive::release_run_and_exit(code);
             }
+            RunStores::new(
+                Arc::new(RwLock::new(r.dialog_store)),
+                Arc::new(RwLock::new(r.stream_store)),
+            )
         }
         Err(e) => {
             stderr_line!("multi-core reconstruction failed: {e:#}");
@@ -3134,7 +3143,7 @@ pub fn run(
 }
 
 /// The dialog and stream stores of a finished batch run, handed back by
-/// [`run`] instead of freed with the rest of the run's state.
+/// [`run`] or [`run_cores_file`] instead of freed with the rest of the run's state.
 ///
 /// Freeing the dialog store is one reference-count decrement and one free per
 /// retained message part: 1.89% of the instructions of a SIP-only batch run

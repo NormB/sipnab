@@ -50,7 +50,7 @@ workspace = true
 
 [package]
 name = "sipnab"
-version = "0.6.9"
+version = "0.6.10"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Norm Brandinger"]
@@ -196,7 +196,7 @@ toml_edit = "0.25"
 pcap-file = { version = "3", optional = true }
 memmap2 = { version = "0.9", optional = true }
 nom = "8"
-indexmap = "2"
+indexmap = "2.10"
 bytes = "1"
 
 # Phase 2: Error handling
