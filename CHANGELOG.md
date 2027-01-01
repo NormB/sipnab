@@ -8,14 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.6.9] - 2027-01-01
 
 ### Changed
 
 - **A capture with much RTP is read faster with one worker.**
   - Was: sipnab read the system clock after every packet, also without a time limit.
   - Was: every packet also went through the TLS step when the run had no TLS key.
-  - Effect: on arm64 with one worker, 1,000,000 RTP packets take 0.78 s of CPU time instead of 0.93 s.
+  - Effect: on arm64 with one worker, 1,000,000 RTP packets take 0.80 s of CPU time instead of 0.93 s.
 - **A stored SIP message takes less memory.**
   - Was: 40 bytes for the place of each header, and a text for each message to find those sent again.
   - Effect: on arm64, 420,000 SIP messages take 626 MB instead of 715 MB, and about 5 % less CPU time.
