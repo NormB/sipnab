@@ -97,7 +97,7 @@ RERUN_CONCLUSIONS = ("failure", "cancelled")
 
 # The workflows whose runs .github/workflows/rerun-not-acquired.yml looks into,
 # by the names they carry (its `workflows:` list; a test holds the two equal).
-WORKFLOWS = ("CI", "CI extended", "CI full", "macOS", "Release")
+WORKFLOWS = ("CI", "CI extended", "CI full", "macOS", "macOS part", "Release")
 
 # The jobs that only read the results of a tier's other jobs, by the names they
 # carry in ci.yml, ci-extended.yml and ci-full.yml (a test holds them equal).

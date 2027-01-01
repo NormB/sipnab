@@ -261,20 +261,27 @@ class TagCi:
     via: tuple | None = None
 
 
+# Workflows by name of which every run counts, not the newest alone: each run
+# of macos-part.yml is another part of the macOS tests, so a green one says
+# nothing about a red one before it.
+EVERY_RUN_COUNTS = frozenset({"macOS part"})
+
+
 def latest_runs(runs: list, sha: str) -> list:
     """The runs that speak for `sha`: its own (the headSha filter refuses to
     judge one commit by another's runs), scheduled ones set aside (a cron run
     judges whatever main pointed at when its clock fired, not this change;
     TAG-GATE-COUNTS-SCHEDULED-RUNS), and of those the newest of each workflow
     by id (GATE-DUP1: a duplicated event runs a workflow twice and the older
-    run is canceled). The filter comes before the newest-per-name pick, so a
+    run is canceled), and each run of one in EVERY_RUN_COUNTS. The filter comes before the newest-per-name pick, so a
     newer scheduled pass cannot hide an older failed push run."""
-    newest: dict[str, Run] = {}
+    newest: dict[tuple[str, int], Run] = {}
     for r in runs:
         if r.head_sha != sha or r.event == "schedule":
             continue
-        if r.name not in newest or r.id > newest[r.name].id:
-            newest[r.name] = r
+        key = (r.name, r.id if r.name in EVERY_RUN_COUNTS else 0)
+        if key not in newest or r.id > newest[key].id:
+            newest[key] = r
     return [newest[n] for n in sorted(newest)]
 
 

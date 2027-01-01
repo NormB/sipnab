@@ -204,6 +204,7 @@ fn the_full_workflow_set_is_accounted_for() -> Result<(), TestError> {
         "fuzz.yml",
         "links.yml",
         "macos.yml",
+        "macos-part.yml",
         "memcheck.yml",
         "mutants.yml",
         "osv-scanner.yml",

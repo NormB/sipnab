@@ -15,7 +15,8 @@
 # short of capacity: in December 2026 about one job in three got no runner. So
 # the tests run on a Mac of the maintainer's before a release pull request
 # (`all`, started by scripts/mac-record.py), and .github/workflows/macos.yml
-# runs the first three at night, by hand, and after a release that has no record.
+# runs the first three at night, by hand, and after a release that has no record;
+# macos-part.yml runs one of them for a release pull request.
 # When the macOS files of a release are published:
 # docs/internals/build-ci-release.md, "The macOS files".
 #
