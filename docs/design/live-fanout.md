@@ -203,7 +203,7 @@ speculated about.
 
 `capture_live_fanout` gives every socket the same `tx`
 ([`live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" -->), and there is one receiver: the
-`rx.recv_timeout` at [`batch.rs:4783`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4783)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
+`rx.recv_timeout` at [`batch.rs:4784`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4784)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
 N producers, one consumer, one pair of stores, one sweep.
 
 **It buys N rings and N drainers.** The overflow CT2 describes is per-socket:
@@ -213,7 +213,7 @@ That is the correct fix for a drainer-bound capture, and it is the only thing
 `PACKET_FANOUT` is for.
 
 **It buys nothing if the consumer is the limit.** `packet_channel`
-([`channel.rs:339`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L339)<!-- "/// The `(PacketTx," -->) is an unbounded data queue
+([`channel.rs:345`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L345)<!-- "/// The `(PacketTx," -->) is an unbounded data queue
 plus a bounded slot semaphore, so `send` blocks once `capacity` packets are in
 flight. When the processing loop cannot keep up, the channel saturates and the
 capture threads block in `send` — and a blocked capture thread is a thread not
@@ -235,9 +235,9 @@ distinguishable by instruments that already exist:
 ([`prometheus.rs:1105`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1105)<!-- ""sipnab_capture_queue_depth_packets"," -->,
 [`:1117`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1117)<!-- ""sipnab_capture_backpressure_blocks_total"," -->) are the second and third rows'
 instrument, fed from `CaptureMeter`
-([`channel.rs:242-260`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L242-L260)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
+([`channel.rs:244-262`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L244-L262)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
 from a headless run — `start_servers` is called with `metrics: true` and the
-real meter from [`batch.rs:4230-4246`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4230-L4246)<!-- "let servers = crate::app::servers::start_servers(" -->.
+real meter from [`batch.rs:4231-4247`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231-L4247)<!-- "let servers = crate::app::servers::start_servers(" -->.
 
 **One gap worth fixing before the experiment.** `CaptureCounters`, the
 `capture_health` MCP response ([`server.rs:10151`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L10151)<!-- "pub async fn capture_health(" -->),
@@ -281,7 +281,7 @@ Three things happen at that EOF, and none of them has a live equivalent:
 Point 3 transfers verbatim to a live worker pool, and it is the one that should
 stop anyone from treating this as CT4's sequel. The live loop already sweeps
 every five seconds of capture time
-([`batch.rs:4614-4620`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4614-L4620)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
+([`batch.rs:4615-4621`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4615-L4621)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
 every packet the single receiver saw. Give each of N workers its own clock and
 the orphan/compaction verdict becomes a function of how the kernel hashed the
 flows. That is a wrong answer that renders as a normal report.

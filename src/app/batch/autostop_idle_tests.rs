@@ -85,8 +85,21 @@ struct Run {
     frames: u64,
     /// What the run logged at INFO and above.
     logs: String,
+    /// How often the loop read its clock.
+    clock_reads: u32,
     /// The `-O` file, empty when none was written.
     written: Vec<u8>,
+}
+
+thread_local! {
+    /// How often this thread read [`counted_now`].
+    static CLOCK_READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The test clock, counting its readers.
+fn counted_now() -> std::time::Instant {
+    CLOCK_READS.with(|n| n.set(n.get() + 1));
+    crate::test_utils::test_clock_now()
 }
 
 /// A classic pcap file with no packets, Ethernet link type: the `-I` the
@@ -167,7 +180,8 @@ fn run(case: Case) -> Result<Run, TestError> {
         .map_err(|e| e.message)?;
     crate::test_utils::test_clock_start();
     let mut lp = ReceiveLoop::new(&mut runner);
-    lp.now = crate::test_utils::test_clock_now;
+    lp.now = counted_now;
+    CLOCK_READS.with(|n| n.set(0));
     lp.start = crate::test_utils::test_clock_now();
     let mut stopped_at = None;
     let logs = crate::test_utils::capture_logs(tracing::Level::INFO, || {
@@ -193,6 +207,7 @@ fn run(case: Case) -> Result<Run, TestError> {
         stopped_at,
         frames: lp.total_count,
         logs,
+        clock_reads: CLOCK_READS.with(std::cell::Cell::get),
         written,
     })
 }
@@ -212,6 +227,24 @@ fn said_duration_stop(run: &Run) -> bool {
 /// Whether `bytes` holds `needle`.
 fn holds(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
+}
+
+// ── The clock is read for a limit and for nothing else ─────────────────
+
+#[test]
+fn a_run_without_a_time_limit_never_reads_the_clock() -> Result<(), TestError> {
+    for filesize_mib in [None, Some(1)] {
+        let r = run(Case {
+            packets: invites(3)?,
+            filesize_mib,
+            output: true,
+            open: false,
+            ..Case::default()
+        })?;
+        assert_eq!(r.frames, 3, "all packets are read");
+        assert_eq!(r.clock_reads, 0, "file size limit {filesize_mib:?}");
+    }
+    Ok(())
 }
 
 // ── Success: an idle link stops at the limit ───────────────────────────

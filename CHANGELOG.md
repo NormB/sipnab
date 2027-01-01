@@ -8,6 +8,19 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **A capture with much RTP is read faster with one worker.**
+  - Was: sipnab read the system clock after every packet, also without a time limit.
+  - Was: every packet also went through the TLS step when the run had no TLS key.
+  - Effect: on arm64 with one worker, 1,000,000 RTP packets take 0.78 s of CPU time instead of 0.93 s.
+- **The log says `TLS session decrypted` once for each session.**
+  - Was: one line for each decrypted record, so a long trunk filled the log.
+  - Do: count messages in the totals line, not by these log lines.
+  - Docs: [Check that it worked](docs/tls-capture.md#check-that-it-worked)
+
 ## [0.6.8] - 2026-12-31
 
 ### Changed

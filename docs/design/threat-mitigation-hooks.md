@@ -75,7 +75,7 @@ copying. `--fail2ban` on its own now arms no detector, so it emits nothing — a
 an operator who asked for a jail log and receives an empty file will read it as
 "nothing attacked me". That is the most dangerous way for a security tool to be
 silent, so it says so, once, at startup
-([`batch.rs:3559-3564`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3559-L3564)<!-- "--fail2ban writes scanner and registration-flood detections" -->):
+([`batch.rs:3560-3565`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3560-L3565)<!-- "--fail2ban writes scanner and registration-flood detections" -->):
 
 > "--fail2ban writes scanner and registration-flood detections, but no detector
 > is running, so this run will emit nothing. An empty jail log means 'nothing was
@@ -89,7 +89,7 @@ safety.**
 
 The obvious repair for the above — arm the existing behavioral scanner detector
 from `--fail2ban` — was measured before it was made, and the measurement is
-recorded in the tree at [`batch.rs:3512-3520`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3512-L3520)<!-- "/// Deliberately NOT armed by `--fail2ban` alone." -->:
+recorded in the tree at [`batch.rs:3513-3521`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3513-L3521)<!-- "/// Deliberately NOT armed by `--fail2ban` alone." -->:
 
 > on a real carrier trunk […] produces 7008 detections naming 180 peers, because
 > the behavioral signature counts OPTIONS and the busiest "scanners" are the
@@ -121,7 +121,7 @@ suite.
 This is already how the tree behaves, and it should be written down as policy
 rather than left as a judgement call that happened to go well once. The
 `scanner_detector` is `Some` only when the kill path is active
-([`batch.rs:3510-3528`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3510-L3528)<!-- "/// The scanner detector, when `--kill-scanner`" -->), and the comment above it declines
+([`batch.rs:3511-3529`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3511-L3529)<!-- "/// The scanner detector, when `--kill-scanner`" -->), and the comment above it declines
 to arm it from `--fail2ban` "until the signature can tell a keepalive from an
 enumeration". That is the rule being applied. Section 4 is what it takes to
 satisfy it.

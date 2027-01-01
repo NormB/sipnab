@@ -1507,8 +1507,9 @@ impl TuiProcessor {
             return ControlFlow::Break(LoopEnd::Limit);
         }
 
-        let elapsed = (self.now)().saturating_duration_since(clock.start);
-        if self.duration.is_some_and(|d| elapsed >= d) {
+        let (now, start) = (self.now, clock.start);
+        let elapsed = || now().saturating_duration_since(start);
+        if self.duration.is_some_and(|d| elapsed() >= d) {
             // A live device stops itself at the same limit, then sends what it
             // captured and ends its input.
             if self.rx.finishes_on_request() {
@@ -1540,8 +1541,8 @@ impl TuiProcessor {
                 if let Err(e) = self.thread.output.on_quiet_link() {
                     return ControlFlow::Break(output_failed(&e));
                 }
-                let elapsed = (self.now)().saturating_duration_since(clock.start);
-                self.autostop_step(elapsed, clock)?;
+                let (now, start) = (self.now, clock.start);
+                self.autostop_step(|| now().saturating_duration_since(start), clock)?;
                 ControlFlow::Continue(None)
             }
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
@@ -1579,7 +1580,7 @@ impl TuiProcessor {
     /// that can has sent what it captured before it.
     fn autostop_step(
         &self,
-        elapsed: std::time::Duration,
+        elapsed: impl FnOnce() -> std::time::Duration,
         clock: &mut TuiClock,
     ) -> std::ops::ControlFlow<LoopEnd> {
         use crate::app::batch::AutostopReached;
@@ -1604,7 +1605,7 @@ impl TuiProcessor {
     /// When a limit is reached, logs it and queues its status-line message.
     fn autostop_reached(
         &self,
-        elapsed: std::time::Duration,
+        elapsed: impl FnOnce() -> std::time::Duration,
     ) -> Option<crate::app::batch::AutostopReached> {
         let reached = crate::app::batch::autostop_reached(
             self.autostop.0,

@@ -171,7 +171,7 @@ configuration**. Enumerated from the code, everything below runs after
 | Idle wait | `libc::poll`, through `wait_readable` ([`src/capture/live.rs:122`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L122)<!-- "readiness(crate::input_wait::poll_one(fd," -->) | `poll`/`ppoll` |
 | Drop stats | `cap.stats()`, [`src/capture/live.rs:1067`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1067)<!-- "match cap.stats()" -->; *"a `getsockopt` on Linux"*, [`:1475`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1475)<!-- "/// `pcap_stats`" --> | `getsockopt` |
 | Fanout join | [`src/capture/live.rs:794`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L794)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_fd()," --> | `setsockopt` |
-| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4830-4835`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4830-L4835)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:264-267`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L264-L267)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
+| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4831-4836`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831-L4836)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:264-267`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L264-L267)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
 | `--split` rotation, mid-run | [`src/capture/writer.rs:1327-1344`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L1327-L1344)<!-- "// Close the old file by replacing its backend." --> | more file creates |
 | REST API listener bind | [`src/app/servers.rs:861`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L861)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:613`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L613)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
@@ -179,7 +179,7 @@ configuration**. Enumerated from the code, everything below runs after
 | MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1089-1094`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1089-L1094)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
 | Syslog, eight lines after the drop | [`src/app/bootstrap.rs:4264-4267`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4264-L4267)<!-- "// 16b. Initialize syslog if --syslog is set" --> → [`src/security/alerting.rs:1146-1157`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L1146-L1157)<!-- "pub fn init_syslog() {" --> | `AF_UNIX` connect to `/dev/log` |
 | Signing keys read from files | [`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442) | file open, after the drop *and* after any chroot |
-| `--keylog-watch` re-reads the keylog repeatedly | [`src/capture/decrypt.rs:1210`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1210)<!-- "/// Poll the keylog" --> | file open + stat, for the life of the run |
+| `--keylog-watch` re-reads the keylog repeatedly | [`src/capture/decrypt.rs:1214`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1214)<!-- "/// Poll the keylog" --> | file open + stat, for the life of the run |
 | Reverse DNS | [`src/names.rs:628`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L628)<!-- "/// Reverse-DNS (PTR)" --> | resolver sockets, `/etc/resolv.conf`, glibc NSS `dlopen` |
 | Audio playback plugin | `Library::new`, [`src/rtp/playback.rs:544`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L544)<!-- "match unsafe { Library::new(cand)" --> | `dlopen` of `libsipnab_audio.so`: openat, mmap, **mprotect with PROT_EXEC** |
 | Event exec hooks | `Command::new("sh").spawn()`, [`src/output/event_exec.rs:726-732`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L726-L732)<!-- "let mut command =" --> | **clone + execve + wait4** |
@@ -208,7 +208,7 @@ permissive feature anyone might enable.
 code does the opposite: `drop_privileges` is at
 [`src/app/bootstrap.rs:4214-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4214-L4219)<!-- "// 16a. Drop privileges now that capture devices are open" --> and `start_servers` is reached
 only after `launch` returns, from
-[`src/app/batch.rs:4230`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4230)<!-- "let servers = crate::app::servers::start_servers(" --> or
+[`src/app/batch.rs:4231`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231)<!-- "let servers = crate::app::servers::start_servers(" --> or
 [`src/app/tui_mode.rs:1204`](https://github.com/NormB/sipnab/blob/main/src/app/tui_mode.rs#L1204)<!-- "crate::app::servers::start_servers(" -->. Anyone deriving an allowlist from
 that comment would omit `socket`, `bind`, `listen` and `accept4` and ship a
 filter that kills every `--api` run. Correcting the comment is part of this work.
@@ -414,8 +414,8 @@ Verified ordering today:
 | `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4214-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4214-L4219)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:145-149`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L149)<!-- "drop_group_credentials(gid)?;" --> |
 | `init_syslog` | [`src/app/bootstrap.rs:4264-4267`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4264-L4267)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
 | `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4277-4280`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4277-L4280)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
-| `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4230`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4230)<!-- "let servers = crate::app::servers::start_servers(" --> |
-| receive loop; writer created on first packet | [`src/app/batch.rs:4350-4354`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4350-L4354)<!-- "// 18. Main receive loop" -->, [`:4830`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4830)<!-- "// Lazily initialize the writer on first packet" --> |
+| `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4231`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231)<!-- "let servers = crate::app::servers::start_servers(" --> |
+| receive loop; writer created on first packet | [`src/app/batch.rs:4351-4355`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4351-L4355)<!-- "// 18. Main receive loop" -->, [`:4831`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831)<!-- "// Lazily initialize the writer on first packet" --> |
 
 The first row runs on **every** start — that is the point of where it sits, and
 it is why it is first. Rows two and three run **only on a root start**, and the
@@ -452,7 +452,7 @@ failure.
 
 **The writer stays lazy.** Making it eager would let the filter drop the file
 syscalls, but the writer needs `link_type`, which comes from the first packet
-([`src/app/batch.rs:4830`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4830)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
+([`src/app/batch.rs:4831`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
 syscall list is the wrong trade. Instead: seccomp permits the file syscalls,
 and **Landlock bounds where they may point** ([section 5, "Landlock: weaker, cheaper, and the one to ship first"](#5-landlock-weaker-cheaper-and-the-one-to-ship-first)). That division of labor is
 what G5 means by Landlock being *"additionally"* useful, and it is why the two
@@ -487,7 +487,7 @@ Proposed ruleset, derived from what actually runs post-drop:
 
 | Access | Paths |
 |---|---|
-| Read | the `-I` input set; the keylog, which `--keylog-watch` re-reads for the life of the run ([`src/capture/decrypt.rs:1210`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1210)<!-- "/// Poll the keylog" -->); the signing-key files ([`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442)) |
+| Read | the `-I` input set; the keylog, which `--keylog-watch` re-reads for the life of the run ([`src/capture/decrypt.rs:1214`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1214)<!-- "/// Poll the keylog" -->); the signing-key files ([`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442)) |
 | Read + execute | the audio plugin path, only when `audio` is compiled and playback is reachable ([`src/rtp/playback.rs:544`](https://github.com/NormB/sipnab/blob/main/src/rtp/playback.rs#L544)<!-- "match unsafe { Library::new(cand)" -->) |
 | Read, write, create | the `-O` output directory, including `--split` siblings; the crash-report directory ([`src/crash.rs:137-138`](https://github.com/NormB/sipnab/blob/main/src/crash.rs#L137-L138)<!-- "fn open_new_report_file(path: &Path)" -->) |
 | Read, only when reverse DNS is on | `/etc/resolv.conf`, `/etc/nsswitch.conf` and the NSS modules glibc `dlopen`s ([`src/names.rs:628`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L628)<!-- "/// Reverse-DNS (PTR)" -->) |
