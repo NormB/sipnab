@@ -13,7 +13,7 @@ see [`contrib/`](../contrib/README.md).
 | `rpm/test-build-rpm.sh` | 49 assertions over rpm metadata, payload, the packaged binary's `DT_NEEDED` and what each scriptlet does on erase and upgrade | CI, every push |
 | `homebrew/update-formula.sh` | Generates `sipnab.rb` from `SHA256SUMS.txt` | `scripts/post-release.py`, after a release |
 | `homebrew/test-update-formula.sh` | 25 assertions over formula generation, against a fixture whose shape is checked by `test-real-sums.sh` | CI, every push |
-| `homebrew/test-real-sums.sh` | Runs the real generator against the **real** `SHA256SUMS.txt` of the latest published release | CI, every push |
+| `homebrew/test-real-sums.sh` | Runs the real generator against the **real** `SHA256SUMS.txt` of the newest published release that has its macOS archive | CI, every push |
 | `sipnab.service` | systemd unit, installed by both the `.deb` and the `.rpm` | — |
 
 There is deliberately no checked-in `.spec` file. `build-rpm.sh` writes its

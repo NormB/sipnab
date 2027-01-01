@@ -17,8 +17,12 @@
 # "The harness passes" and "the generator works on real input" are different
 # claims. This asserts the second.
 #
-# With no arguments it fetches the latest published release's SHA256SUMS.txt
-# through the GitHub API (`gh`), which is how CI runs it. With two arguments it
+# With no arguments it fetches, through the GitHub API (`gh`), the SHA256SUMS.txt
+# of the newest published release that has its macOS archive, which is how CI runs
+# it. A release has its Linux files first, and the macOS files follow when their
+# tests have passed; until then the Homebrew formula stays at the release before,
+# and so does this. Up to 0.6.6 it took the newest release in any case, and failed
+# every pull request in that time. With two arguments it
 # uses a local file, which is how the Rust gate
 # `the_homebrew_generator_meets_a_real_sums_file_in_ci` mutation-tests it
 # offline: a checker nobody has watched fail is decoration.
@@ -46,13 +50,21 @@ VERSION="${2-}"
 if [ -z "$SUMS" ]; then
   command -v gh >/dev/null 2>&1 || die "gh is required to fetch a real release manifest"
   repo="${GH_REPO:-NormB/sipnab}"
-  tag="$(gh api "repos/${repo}/releases/latest" --jq .tag_name)" \
-    || die "could not read the latest release of ${repo}"
-  [ -n "$tag" ] || die "the latest release of ${repo} has no tag"
-  VERSION="${tag#v}"
-  SUMS="$tmp/SHA256SUMS.txt"
-  gh release download "$tag" --repo "$repo" --pattern SHA256SUMS.txt --dir "$tmp" \
-    || die "could not download SHA256SUMS.txt from ${repo} ${tag}"
+  tags="$(gh api "repos/${repo}/releases?per_page=5" \
+    --jq '.[] | select((.draft or .prerelease) | not) | .tag_name')" \
+    || die "could not read the releases of ${repo}"
+  [ -n "$tags" ] || die "${repo} has no published release"
+  for tag in $tags; do
+    gh release download "$tag" --repo "$repo" --pattern SHA256SUMS.txt --dir "$tmp" --clobber \
+      || die "could not download SHA256SUMS.txt from ${repo} ${tag}"
+    if grep -qF "  sipnab-${tag#v}-aarch64-apple-darwin.tar.gz" "$tmp/SHA256SUMS.txt"; then
+      VERSION="${tag#v}"
+      SUMS="$tmp/SHA256SUMS.txt"
+      break
+    fi
+    printf 'no macOS archive in %s yet; looking at the release before it\n' "$tag"
+  done
+  [ -n "$SUMS" ] || die "none of these releases of ${repo} has a macOS archive: ${tags//$'\n'/ }"
   printf 'real release manifest: %s %s\n' "$repo" "$tag"
 fi
 

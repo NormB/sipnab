@@ -183,12 +183,33 @@ def test_what_a_job_leaves_is_gone_for_the_next_and_nothing_else_is(tmp_path, mo
     assert not (tmp_path / ".venv-mcp").exists()
 
 
+def test_a_second_run_finds_nothing_of_the_first_but_the_pinned_archives(tmp_path):
+    temp = tmp_path / "temp"
+    for name in ("sipnab-pinned/go/go.tar.gz", "yang-exports/cli.json", "shards/all/shard.json", "summary.md"):
+        (temp / name).parent.mkdir(parents=True, exist_ok=True)
+        (temp / name).write_text("x")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept").write_text("x")
+    (temp / "link").symlink_to(outside)
+    bp.empty(temp)
+    assert [str(p.relative_to(temp)) for p in temp.rglob("*") if p.is_file()] == ["sipnab-pinned/go/go.tar.gz"]
+    assert sorted(p.name for p in temp.iterdir()) == ["sipnab-pinned"]
+    assert (outside / "kept").exists()
+    bp.empty(tmp_path / "new")
+    assert (tmp_path / "new").is_dir()
+
+
 def test_a_job_that_fails_fails_the_whole(monkeypatch, capsys):
     said = {"status": "", "merge-base": ""}
     monkeypatch.setattr(bp, "answer", lambda *c: said.get(c[1], "ci/x" if c[1] == "symbolic-ref" else "b" * 40))
     monkeypatch.setattr(bp.subprocess, "run", lambda *_, **__: bp.subprocess.CompletedProcess([], 0))
     monkeypatch.setattr(bp, "run_job", lambda flow, name, *_: name != "audit")
+    # Not for real: this test runs inside the run whose directory it is.
+    emptied = []
+    monkeypatch.setattr(bp, "empty", emptied.append)
     assert bp.main([]) == 1
+    assert emptied == [bp.ROOT / "target/before-pr"]
     assert "FAILED: audit\n" in capsys.readouterr().err
 
 

@@ -13,6 +13,7 @@
 // Pages publishes. Pointing at `zola serve` instead would test a development
 // build with different asset URLs, which is a different artifact.
 
+const os = require('node:os');
 const { defineConfig, devices } = require('@playwright/test');
 
 // The bundled Chromium, which is already on this machine for other work.
@@ -30,6 +31,9 @@ module.exports = defineConfig({
   // flaky network idle; more would hide a real intermittent failure.
   retries: process.env.CI ? 1 : 0,
   forbidOnly: !!process.env.CI,
+  // Half of the CPUs this process may use. Playwright's own default is half of
+  // the CPUs of the machine, which is seven browsers on a run held to three.
+  workers: Math.max(1, Math.floor(os.availableParallelism() / 2)),
   reporter: process.env.CI ? [['github'], ['list']] : [['list']],
   use: {
     baseURL: process.env.SIPNAB_E2E_BASE_URL || 'http://127.0.0.1:1111',

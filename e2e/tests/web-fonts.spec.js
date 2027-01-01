@@ -16,7 +16,9 @@
 // `font-display: optional` and the latin faces preloaded. `optional` gives a
 // font a block period of about 100ms (CSS Fonts 4 recommends 100ms or less) and
 // no swap period: a font that is not ready by then is not used for that page
-// view, so it can never re-lay out text already on screen.
+// view, so it can never re-lay out text already on screen. Chromium keeps to
+// that only for a font that comes in the first two seconds, so a script in
+// base.html takes a font that missed the first paint out of the page view.
 
 const { test, expect } = require('@playwright/test');
 const { settle, layoutBoxes } = require('./layout-probe');
@@ -57,6 +59,31 @@ test('both families load', async ({ page }) => {
   for (const [spec, s] of Object.entries(statuses)) expect(s, spec).toEqual(['loaded']);
 });
 
+test('a font that is there before the first paint is used', async ({ page }) => {
+  // The stylesheet blocks the first paint; it comes when the preloaded fonts have.
+  let fonts = 0;
+  let arrived;
+  const all = new Promise((r) => {
+    arrived = r;
+  });
+  page.on('requestfinished', (r) => {
+    if (r.resourceType() === 'font' && ++fonts === 6) arrived();
+  });
+  await page.route('**/style.css*', async (route) => {
+    await all;
+    return route.continue();
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0);
+  await settle(page);
+  const used = await page.evaluate(() => [
+    getComputedStyle(document.body).fontFamily,
+    getComputedStyle(document.querySelector('code')).fontFamily,
+  ]);
+  expect(used[0]).toMatch(/^"?Inter"?,/);
+  expect(used[1]).toMatch(/^"?JetBrains Mono"?,/);
+});
+
 for (const path of ['/', '/download/']) {
   test(`a font that arrives late moves nothing on ${path}`, async ({ page }) => {
     let release;
@@ -74,10 +101,12 @@ for (const path of ['/', '/download/']) {
     // Not `load`: the load event waits on the fonts this test is holding.
     await page.goto(path, { waitUntil: 'domcontentloaded' });
     await expect.poll(() => held, { message: 'no font was requested' }).toBeGreaterThan(0);
-    // Well past the block period, so the page has committed to the fallback.
-    // This is the one fixed wait in the file, and it is a property of the CSS
-    // being tested rather than a guess at how long something takes.
-    await page.waitForTimeout(600);
+    // Painted in the fallback, and past the two seconds after which Chromium
+    // takes a late font in spite of `optional`. The time is a property of the
+    // browser rather than a guess at how long something takes.
+    await page.waitForFunction(
+      () => performance.getEntriesByName('first-contentful-paint').length > 0 && performance.now() > 2500,
+    );
     await settle(page);
     const before = await layoutBoxes(page);
 

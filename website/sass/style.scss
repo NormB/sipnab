@@ -24,8 +24,10 @@ $ayu-orange:  #ffa759; // caution text that must read apart from the amber accen
 $bad:         #ff6666;
 
 // -- Typography --
-$font-sans:  'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
-$font-mono:  'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas, monospace;
+// The web font of each stack is a variable: base.html takes it out of a page view
+// that was painted without it (see Web fonts).
+$font-sans:  var(--web-sans), -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+$font-mono:  var(--web-mono), 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas, monospace;
 
 // -- Web fonts --
 // Self-hosted. These are the @fontsource/inter and @fontsource/jetbrains-mono
@@ -41,11 +43,25 @@ $font-mono:  'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'SF Mono', Consolas
 // /download/ by 0.049-0.094 CLS on CI. Optional gives a font a block period of
 // about 100ms and no swap period, so a font that is late is simply not used for
 // that page view and nothing already on screen moves. base.html preloads the
-// latin faces so that "late" is rare. tests/site_journey_test.rs
-// (web_fonts_are_self_hosted_and_never_swap) and e2e/tests/web-fonts.spec.js
-// hold all of this.
+// latin faces so that "late" is rare.
+//
+// Chromium keeps to that for the first two seconds only: a font that came 2.5 s
+// after the start of the page replaced the fallback on screen (measured with
+// Chromium 161 on 2026-12-31; 1.5 s did not). So a script in base.html looks at
+// the first paint, and when a family has no loaded face it puts system-sans or
+// system-mono on <html>: the stack then starts at its second name, which is what
+// is on screen, and a later font has no text to change.
+//
+// tests/site_journey_test.rs (web_fonts_are_self_hosted_and_never_swap) and
+// e2e/tests/web-fonts.spec.js hold all of this.
 //
 // Paths are relative to /style.css, so they resolve to /fonts/... on any host.
+:root {
+  --web-sans: 'Inter';
+  --web-mono: 'JetBrains Mono';
+}
+.system-sans { --web-sans: -apple-system; }
+.system-mono { --web-mono: 'Fira Code'; }
 @font-face {
   font-family: 'Inter';
   font-style: normal;
@@ -996,7 +1012,7 @@ input:focus-visible,
 
 // -- Terminal mockup: ensure monospace works even if CDN fails --
 .terminal-body, .terminal-body * {
-  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'SF Mono', 'Monaco', 'Inconsolata', 'Source Code Pro', 'Menlo', 'Consolas', 'DejaVu Sans Mono', monospace !important;
+  font-family: var(--web-mono), 'Fira Code', 'Cascadia Code', 'SF Mono', 'Monaco', 'Inconsolata', 'Source Code Pro', 'Menlo', 'Consolas', 'DejaVu Sans Mono', monospace !important;
   font-variant-ligatures: none;
 }
 
