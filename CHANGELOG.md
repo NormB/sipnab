@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **Library (breaking): `SipMessage::headers` is a `SipHeaders`, whose headers borrow their text.**
+  - Was: a `Vec<SipHeader>` with owned text. `iter()`, `len()` and `get()` work as before.
+  - Do: read `header.value` as a `&str`, and take a header by position with `get(n)` instead of `[n]`.
+
 ## [0.6.7] - 2026-12-31
 
 ### Changed

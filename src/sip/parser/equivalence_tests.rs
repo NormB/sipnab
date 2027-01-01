@@ -8,7 +8,6 @@
 //! way. The two must give the same headers, spans, body and error flag for any
 //! input. Do not make the reference faster: being plain is its job.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use proptest::prelude::{Just, Strategy, any, prop};
@@ -19,10 +18,11 @@ use super::{
     COMPACT_HEADERS, DEFAULT_MAX_HEADER_LINE_LEN, DEFAULT_MAX_HEADERS_PER_MESSAGE, UTF8_WINDOW,
     parse_headers_and_body, span_of,
 };
-use crate::sip::message::SipHeader;
+/// A header's name, value and span, each its own copy.
+type Header = (String, String, Option<Range<u32>>);
 
-/// What [`parse_headers_and_body`] returns.
-type Parsed = (Vec<SipHeader>, Option<Range<usize>>, bool);
+/// What [`parse_headers_and_body`] returns, copied out.
+type Parsed = (Vec<Header>, Option<Range<usize>>, bool);
 
 /// Every name in turn, whatever its length.
 fn reference_canonical(name: &str) -> Option<&'static str> {
@@ -76,7 +76,7 @@ fn reference_canonical(name: &str) -> Option<&'static str> {
 }
 
 /// One header, trimmed with `str::trim`.
-fn reference_header(line: &str, line_span: Option<Range<u32>>) -> Option<SipHeader> {
+fn reference_header(line: &str, line_span: Option<Range<u32>>) -> Option<Header> {
     let (name, value) = line.split_once(':')?;
     let name = name.trim();
     if name.is_empty() {
@@ -86,13 +86,12 @@ fn reference_header(line: &str, line_span: Option<Range<u32>>) -> Option<SipHead
         .iter()
         .find(|(c, _)| name.eq_ignore_ascii_case(&char::from(*c).to_string()))
         .map(|&(_, long)| long);
-    Some(SipHeader {
-        name: compact
-            .or_else(|| reference_canonical(name))
-            .map_or_else(|| Cow::Owned(name.to_string()), Cow::Borrowed),
-        value: value.trim().to_string(),
+    let long = compact.or_else(|| reference_canonical(name));
+    Some((
+        long.unwrap_or(name).to_string(),
+        value.trim().to_string(),
         line_span,
-    })
+    ))
 }
 
 /// Every line checked for UTF-8 by itself and held as an owned string.
@@ -128,7 +127,7 @@ fn reference(data: &[u8], start: usize) -> Parsed {
         }
         pos = if crlf.is_some() { end + 2 } else { data.len() };
     }
-    let mut headers: Vec<SipHeader> = lines
+    let mut headers: Vec<Header> = lines
         .into_iter()
         .filter_map(|(line, span)| reference_header(&line, span))
         .collect();
@@ -141,8 +140,8 @@ fn reference(data: &[u8], start: usize) -> Parsed {
     let there = data.len() - at;
     let declared = headers
         .iter()
-        .find(|h| h.name.eq_ignore_ascii_case("Content-Length"))
-        .map(|h| h.value.trim().parse::<usize>());
+        .find(|(name, ..)| name.eq_ignore_ascii_case("Content-Length"))
+        .map(|(_, value, _)| value.trim().parse::<usize>());
     error |= match declared {
         Some(Ok(len)) => len > there,
         Some(Err(_)) => true,
@@ -234,11 +233,17 @@ fn line() -> impl Strategy<Value = Vec<u8>> {
 
 /// The two parsers on `data`, or the difference.
 fn same(data: &[u8], start: usize) -> Result<(), TestCaseError> {
-    prop_assert_eq!(parse_headers_and_body(data, start), reference(data, start));
+    let (headers, body, error) =
+        parse_headers_and_body(&bytes::Bytes::copy_from_slice(data), start);
+    let headers = headers
+        .iter()
+        .map(|h| (h.name.to_string(), h.value.to_string(), h.line_span))
+        .collect();
+    prop_assert_eq!((headers, body, error), reference(data, start));
     Ok(())
 }
 
-/// Every name in the table is found, and borrowed rather than copied.
+/// Every name in the table is found.
 #[test]
 fn every_canonical_name_is_borrowed() {
     for name in NAMES {

@@ -165,7 +165,7 @@ exactly: measured 221,056 KB with dialogs on, predicted
 
 **What the coefficients mean.** `SipDialog` holds
 `pub messages: Vec<SipMessage>` ([`src/sip/dialog.rs:163-209`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L163-L209)<!-- "pub struct SipDialog {" -->), and `SipMessage`
-([`src/sip/message.rs:51`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L51)<!-- "pub struct SipMessage {" -->) holds both the raw bytes —
+([`src/sip/message.rs:27`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L27)<!-- "pub struct SipMessage {" -->) holds both the raw bytes —
 
 ```rust
     /// Full raw message bytes as captured (refcounted view of the
@@ -173,14 +173,17 @@ exactly: measured 221,056 KB with dialogs on, predicted
     pub raw: bytes::Bytes,
 ```
 
-— and an eagerly parsed `pub headers: Vec<SipHeader>` where each `SipHeader`
-carries `value: String` ([`src/sip/message.rs:22-28`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L22-L28)<!-- "pub struct SipHeader" -->). Every header value is
-therefore resident twice: once inside `raw`, once as an owned `String` with its
-own allocation. 2.1 KB per message for traffic whose median message is a few
+— and, at 0.5.71, an eagerly parsed list of headers in which each value was an
+owned `String`. Every header value was therefore resident twice: once inside
+`raw`, once with its own
+allocation. 2.1 KB per message for traffic whose median message is a few
 hundred bytes is that duplication plus per-allocation overhead. This paragraph
 is an explanation of the measurement, not a second derivation of it — no attempt
 was made to attribute the 2.1 KB to individual fields, and doing so would need
 an allocator profile that has not been run.
+
+Since 0.6.8 the second copy is gone. A header is its position in `raw`
+([`src/sip/headers.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/headers.rs)), and only a folded header has text of its own.
 
 ### 1.4 What did not matter
 

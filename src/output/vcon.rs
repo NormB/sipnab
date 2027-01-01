@@ -4785,7 +4785,7 @@ fn header_map(msg: &crate::sip::SipMessage) -> serde_json::Value {
             .entry(header.name.to_string())
             .or_insert_with(|| serde_json::Value::Array(Vec::new()));
         if let Some(list) = entry.as_array_mut() {
-            list.push(serde_json::Value::String(header.value.clone()));
+            list.push(serde_json::Value::from(header.value));
         }
     }
     serde_json::Value::Object(map)

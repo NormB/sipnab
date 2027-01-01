@@ -188,7 +188,7 @@ mod tests {
             status_code: None,
             reason: None,
             request_uri: Some("sip:test@example.com".to_string()),
-            headers: vec![],
+            headers: Default::default(),
             body: Default::default(),
             parse_error: false,
             timestamp: Utc::now(),

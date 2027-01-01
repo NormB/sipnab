@@ -320,7 +320,7 @@ operator discount a suspicious attribution instead of trusting it.
 **Provenance: build on it, and it needs one small extension.**
 [`docs/design/packet-provenance.md`](https://github.com/NormB/sipnab/blob/main/docs/design/packet-provenance.md) shipped in five stages. `FrameRef`
 ([`src/capture/packet.rs:765`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L765)<!-- "pub struct FrameRef" -->) resolves a fact to the bytes behind it, and
-`SipMessage::frame` ([`src/sip/message.rs:106`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L106)<!-- "pub frame: Option<crate::capture::packet::FrameRef>," -->), `SipDialog`
+`SipMessage::frame` ([`src/sip/message.rs:82`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L82)<!-- "pub frame: Option<crate::capture::packet::FrameRef>," -->), `SipDialog`
 ([`src/sip/dialog.rs:162`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L162)<!-- "#[derive(Debug)]" -->), whose `first_frame` field sits at line 148, and `RtpStream` ([`src/rtp/stream.rs:452`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L452)<!-- "#[derive(Debug, Clone)] pub struct RtpStream {" -->) carries the same field at line 323
 carry it downstream.
 

@@ -2728,16 +2728,9 @@ mod tests {
     /// Build a dialog from an INVITE whose `answered_at` is `secs_after_epoch`
     /// seconds after the fixed test timestamp.
     fn make_dialog_with_answer(secs_after_epoch: i64) -> Result<SipDialog, TestError> {
+        use crate::sip::SipHeaders;
         use crate::sip::SipMessage;
-        use crate::sip::message::SipHeader;
         use crate::sip::method::SipMethod;
-        use std::borrow::Cow;
-        let mk_hdr = |name: &'static str, value: &str| SipHeader {
-            name: Cow::Borrowed(name),
-            value: value.to_string(),
-            // Built by hand for a test: it came from no packet.
-            line_span: None,
-        };
         let invite = SipMessage {
             frame: None,
             timestamp: ts()?,
@@ -2751,12 +2744,12 @@ mod tests {
             request_uri: Some("sip:b@10.0.0.2".to_string()),
             status_code: None,
             reason: None,
-            headers: vec![
-                mk_hdr("Call-ID", "asym-test@10.0.0.1"),
-                mk_hdr("From", "<sip:a@10.0.0.1>;tag=A"),
-                mk_hdr("To", "<sip:b@10.0.0.2>"),
-                mk_hdr("CSeq", "1 INVITE"),
-            ],
+            headers: SipHeaders::of(&[
+                ("Call-ID", "asym-test@10.0.0.1"),
+                ("From", "<sip:a@10.0.0.1>;tag=A"),
+                ("To", "<sip:b@10.0.0.2>"),
+                ("CSeq", "1 INVITE"),
+            ]),
             body: Default::default(),
             raw: Default::default(),
             parse_error: false,

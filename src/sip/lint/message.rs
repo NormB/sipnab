@@ -174,8 +174,8 @@ fn has_control_bytes(s: &str) -> bool {
 pub(crate) fn control_byte_headers(msg: &SipMessage) -> Vec<&str> {
     msg.headers
         .iter()
-        .filter(|h| has_control_bytes(&h.name) || has_control_bytes(&h.value))
-        .map(|h| h.name.as_ref())
+        .filter(|h| has_control_bytes(h.name) || has_control_bytes(h.value))
+        .map(|h| h.name)
         .collect()
 }
 
