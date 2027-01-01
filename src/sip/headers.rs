@@ -391,6 +391,7 @@ impl SipHeaders {
     }
 
     /// Where the list of headers is in memory.
+    #[cfg(feature = "native")]
     pub(crate) fn address(&self) -> usize {
         self.lines.as_ptr() as usize
     }

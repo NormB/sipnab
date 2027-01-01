@@ -299,6 +299,7 @@ fn fnv_step(digest: u64, byte: u8) -> u64 {
 /// Each step of FNV-1a waits for the one before it, so one frame leaves the
 /// processor mostly idle. Four frames do not wait for each other: together
 /// they take about as long as the longest of them alone.
+#[cfg(feature = "native")]
 fn four_frame_digests(frames: [&[u8]; 4]) -> [u64; 4] {
     let shortest = frames.iter().map(|f| f.len()).min().unwrap_or_default();
     let mut digests = [FNV_START; 4];
@@ -327,6 +328,7 @@ fn four_frame_digests(frames: [&[u8]; 4]) -> [u64; 4] {
 /// call keeps a pointer to each of its messages, and nothing keeps one to most
 /// other frames. The last byte is only a guess. A frame it misses gets its
 /// digest where a pointer to it is kept, with the same value.
+#[cfg(feature = "native")]
 pub(crate) fn digest_text_frames<'a>(packets: impl Iterator<Item = &'a mut Packet>) {
     let mut group = smallvec::SmallVec::<[(&[u8], &mut Option<u64>); 4]>::new();
     for packet in packets {
@@ -1206,6 +1208,7 @@ mod tests {
     type TestError = Box<dyn std::error::Error>;
 
     /// Packet `n` of a group: `len` bytes ending in `last`.
+    #[cfg(feature = "native")]
     fn numbered(n: u64, len: usize, last: u8) -> Packet {
         let mut data: Vec<u8> = (0..len).map(|i| (i as u64 * 31 + n) as u8).collect();
         if let Some(end) = data.last_mut() {
@@ -1221,12 +1224,14 @@ mod tests {
     }
 
     /// The digest `packet` carries.
+    #[cfg(feature = "native")]
     fn digest_of(packet: &Packet) -> Option<u64> {
         packet.origin.and_then(|origin| origin.digest)
     }
 
     /// Groups of every size, of frames of different lengths: each text frame
     /// gets the digest it gets alone, in its own place.
+    #[cfg(feature = "native")]
     #[test]
     fn a_group_gives_each_text_frame_its_own_digest() {
         const LENGTHS: [usize; 11] = [377, 1, 620, 340, 2, 1500, 377, 64, 9, 800, 5];
@@ -1247,6 +1252,7 @@ mod tests {
 
     /// A frame that cannot be read again gets no digest, an empty one is left
     /// alone, and a digest that is already there stays.
+    #[cfg(feature = "native")]
     #[test]
     fn a_group_leaves_other_pointers_as_they_are() {
         let mut live = numbered(0, 50, b'\n');

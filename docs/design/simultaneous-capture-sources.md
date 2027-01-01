@@ -98,7 +98,7 @@ decisions downstream read the source as a scalar:
 
 Every reader — `capture_live_fanout` ([`src/capture/live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" -->), `capture_files`
 ([`src/capture/file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->), `capture_hep` ([`src/capture/hep.rs:3912`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L3912)<!-- "/// backpressure);" -->), the
-uprobe reader — builds a `Packet` ([`src/capture/packet.rs:925`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L925)<!-- "pub struct Packet" -->) and calls
+uprobe reader — builds a `Packet` ([`src/capture/packet.rs:927`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L927)<!-- "pub struct Packet" -->) and calls
 `tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:301`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L301)<!-- "pub struct PacketTx" -->), and the
 channel is an unbounded crossbeam queue guarded by a bounded slot semaphore
 ([`src/capture/channel.rs:363`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L363)<!-- "fn channel_with_slots(slots:" -->). The consumer is the batch receive loop at
@@ -109,7 +109,7 @@ is, when the last sender clone drops.
 many-producer, the receive loop already ends on the last producer, and the
 parser already tells the two kinds of packet apart:
 
-- `Packet::interface` ([`src/capture/packet.rs:925`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L925)<!-- "pub struct Packet" -->) is a `SourceName` (an `Arc<str>` when this was written) naming the
+- `Packet::interface` ([`src/capture/packet.rs:927`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L927)<!-- "pub struct Packet" -->) is a `SourceName` (an `Arc<str>` when this was written) naming the
   source. Live capture sets the device name ([`src/capture/live.rs:564`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L564)<!-- "interface_name: Some(crate::capture::packet::SourceName::interned( &fanout_source_name(device, socket_index)," -->); the
   HEP listener sets `hep:<capture-id>@<peer>` via `hep_source_label`
   ([`src/capture/hep_roster.rs:229`](https://github.com/NormB/sipnab/blob/main/src/capture/hep_roster.rs#L229)<!-- "pub fn hep_source_label(capture_id:" -->) and `hep_to_packet` ([`src/capture/hep.rs:135`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L135)<!-- "/// * `hep` —" -->).
@@ -319,12 +319,12 @@ operator discount a suspicious attribution instead of trusting it.
 
 **Provenance: build on it, and it needs one small extension.**
 [`docs/design/packet-provenance.md`](https://github.com/NormB/sipnab/blob/main/docs/design/packet-provenance.md) shipped in five stages. `FrameRef`
-([`src/capture/packet.rs:826`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L826)<!-- "pub struct FrameRef" -->) resolves a fact to the bytes behind it, and
+([`src/capture/packet.rs:828`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L828)<!-- "pub struct FrameRef" -->) resolves a fact to the bytes behind it, and
 `SipMessage::frame` ([`src/sip/message.rs:82`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L82)<!-- "pub frame: Option<crate::capture::packet::FrameRef>," -->), `SipDialog`
 ([`src/sip/dialog.rs:162`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L162)<!-- "#[derive(Debug)]" -->), whose `first_frame` field sits at line 148, and `RtpStream` ([`src/rtp/stream.rs:452`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L452)<!-- "#[derive(Debug, Clone)] pub struct RtpStream {" -->) carries the same field at line 323
 carry it downstream.
 
-The gap that matters here: `Packet::frame_ref` ([`src/capture/packet.rs:987`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L987)<!-- "pub fn frame_ref(&self)" -->)
+The gap that matters here: `Packet::frame_ref` ([`src/capture/packet.rs:989`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L989)<!-- "pub fn frame_ref(&self)" -->)
 requires **both** a source name and a frame ordinal, and the live and HEP readers
 stamp only the name. Ordinals come from [`src/capture/file.rs:778`](https://github.com/NormB/sipnab/blob/e070b811b953e03018f5970287d6fcdca025064a/src/capture/file.rs#L778),
 [`src/parallel.rs:675`](https://github.com/NormB/sipnab/blob/e070b811b953e03018f5970287d6fcdca025064a/src/parallel.rs#L675) and the uprobe readers; neither `capture_live_fanout` nor
@@ -440,7 +440,7 @@ nothing.
 **Metrics and the writer read the source as a scalar.** The `-O` writer is the
 concrete casualty. It initializes on the first packet's `link_type`
 ([`src/app/batch.rs:4830`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4830)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
-`DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1181`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1181)<!-- "pub fn with_pre_parsed(" -->) sets
+`DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1183`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1183)<!-- "pub fn with_pre_parsed(" -->) sets
 `link_type = 0` and a `data` buffer holding the bare transport payload — no
 Ethernet, no IP, no UDP. That absence is deliberate and documented at
 [`src/capture/hep.rs:110`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L110)<!-- "// ── HEP→Packet" --> onward: fabricating a `DLT_RAW` header made `etherparse`
