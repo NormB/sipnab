@@ -84,15 +84,23 @@ def test_each_state_starts_its_jobs_and_both_halves_have_to_be_green():
 
 RUN = [7, C, mr.WORKFLOW, "o/r", "o/r", "workflow_dispatch", "completed", "success"]
 PASSED = {name: (C, "success") for name in mr.JOBS}
+FOUR = [(name, "success", {}) for name in sorted(mr.JOBS)]
 
 
-def actions(runs=(RUN,), jobs=None, record="", broken=""):
-    """`gh api` with RUNS of macos.yml, the JOBS of run 7, and RECORD."""
+def actions(runs=(RUN,), jobs=None, record="", broken="", parts=()):
+    """`gh api` with RUNS of macos.yml, the JOBS of run 7, RECORD, and PARTS:
+    (job, its end, the facts that differ) for each run of macos-part.yml."""
     def gh(path, jq=None, paginate=False):
         if broken and broken in path:
             return 1, "HTTP 502"
         if "/workflows/macos.yml/runs?" in path:
             return 0, "".join("\t".join(map(str, r)) + "\n" for r in runs)
+        if "/workflows/macos-part.yml/runs?" in path:
+            return 0, "".join("\t".join(map(str, {**dict(enumerate(RUN)), 0: 100 + i, 2: mr.PARTS, 7: end, **other}.values())) + "\n"
+                              for i, (_, end, other) in enumerate(parts))
+        if (at := re.search(r"/actions/runs/10(\d)/jobs", path)):
+            name, end, other = parts[int(at[1])]
+            return 0, f"{name}\t{other.get(1, C)}\t{end}\n"
         if "/actions/runs/7/jobs" in path:
             return 0, "".join(f"{n}\t{sha}\t{end}\n" for n, (sha, end) in (PASSED if jobs is None else jobs).items())
         return github(record)(path, jq, paginate)
@@ -123,6 +131,23 @@ def run_with(at, value):
     (actions(broken="/workflows/macos.yml/runs"), "none"),
     (actions(broken="/actions/runs/7/jobs"), "none"),
     (actions(record="success", broken="/actions/"), "passed"),
+    # Each job in a run of its own, macos-part.yml.
+    (actions([], parts=FOUR), "github"),
+    (actions([], parts=FOUR, record="failure"), "failed"),
+    *((actions([], parts=FOUR[:i] + FOUR[i + 1:]), "none") for i in range(4)),
+    *((actions([], parts=[*FOUR[:i], (FOUR[i][0], end, {}), *FOUR[i + 1:]]), "none") for i in range(4)
+      for end in ("failure", "cancelled", "skipped", "null")),
+    (actions([], parts=[*FOUR[:3], (FOUR[3][0], "success", {1: H})]), "none"),
+    (actions([], parts=[*FOUR[:3], (FOUR[3][0], "success", {5: "pull_request"})]), "none"),
+    (actions([], parts=[*FOUR[:3], (FOUR[3][0], "success", {6: "in_progress"})]), "none"),
+    # Every run counts: a green part hides no red one, before or after it.
+    (actions([], parts=[(FOUR[0][0], "failure", {}), *FOUR]), "none"),
+    (actions([], parts=[*FOUR, (FOUR[0][0], "failure", {})]), "none"),
+    (actions(parts=[(FOUR[0][0], "failure", {})]), "none"),
+    (actions([run_with(7, "failure")], parts=FOUR), "none"),
+    (actions(parts=FOUR), "github"),
+    (actions([], parts=FOUR, broken="/workflows/macos-part.yml/runs"), "none"),
+    (actions([], parts=FOUR, broken="/actions/runs/102/jobs"), "none"),
 ])
 def test_a_green_run_of_the_same_commit_counts_and_nothing_else_does(gh, want, capsys, monkeypatch, tmp_path):
     output = tmp_path / "output"

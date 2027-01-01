@@ -1,0 +1,113 @@
+name: macOS part
+
+# One job of macos.yml in a run of its own, started by hand with the pull
+# request of a release. scripts/start-macos-parts.sh starts all four.
+#
+# GitHub starts a job again only when its whole run has ended. 0.6.10's first
+# test shard got no runner and was canceled at 13:26; its run ended at 13:40
+# with the other shard, and the merge waited for the second try until 14:10. In
+# a run of its own a job starts again at once (rerun-not-acquired.yml).
+#
+# - The parts are the job names of macos.yml, and each run has one job of that
+#   name. A run of macos.yml with the other jobs skipped would put `skipped`
+#   beside their names, where a red one could hide.
+# - Each run counts: scripts/tag-push-proof.py does not judge the newest alone.
+#   Start a red part again with `gh run rerun <run>`, not with a new run.
+# - scripts/mac-record.py takes the four as the macOS tests of a commit.
+# - scripts/tests/test_macos_parts.py holds the parts to macos.yml.
+# - Caches are restored and never saved: macos.yml saves them on main.
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: 'The job of macos.yml to run'
+        required: true
+        type: choice
+        options:
+          - Check (macos-26)
+          - Test (macos-26, shard 1)
+          - Test (macos-26, shard 2)
+          - Symbol split (aarch64-apple-darwin)
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-part-${{ github.ref }}-${{ inputs.part }}
+  cancel-in-progress: false
+
+jobs:
+  part:
+    timeout-minutes: 45
+    name: ${{ inputs.part }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+          # Some tests ask git for the tags and the history.
+          fetch-tags: true
+          fetch-depth: 0
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown, aarch64-apple-darwin
+      - name: Restore the cargo cache
+        if: startsWith(inputs.part, 'Check')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - name: Restore the cargo cache
+        if: startsWith(inputs.part, 'Test')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - name: Restore the cargo cache
+        if: startsWith(inputs.part, 'Symbol')
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-symbol-split-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-symbol-split-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+      - uses: ./.github/actions/g729-vectors
+      - name: Install tmux
+        if: startsWith(inputs.part, 'Check')
+        run: brew install tmux
+      - name: Install cargo-nextest
+        if: startsWith(inputs.part, 'Test')
+        uses: ./.github/actions/nextest
+      - name: Run the part
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          set -euo pipefail
+          case "$PART" in
+            'Check (macos-26)') bash scripts/mac-check.sh check ;;
+            'Test (macos-26, shard 1)') bash scripts/mac-check.sh test 0 2 ;;
+            'Test (macos-26, shard 2)') bash scripts/mac-check.sh test 1 2 ;;
+            'Symbol split (aarch64-apple-darwin)') bash scripts/mac-check.sh symbol-split ;;
+            *) echo "::error::no such part: $PART"; exit 2 ;;
+          esac

@@ -1456,7 +1456,7 @@ jobs:
         run: bash scripts/advertise-site.sh "${GITHUB_REF_NAME#v}"
 
   # What the macOS tests did: passed or failed on a Mac of our own, `github` when
-  # macos.yml passed on this very commit before the tag, or none. A job of its
+  # macos.yml or macos-part.yml passed on this very commit before the tag, or none. A job of its
   # own, after the release: a record posted later is read by running this job
   # again, and with it the ones below and nothing above.
   macos-record:
@@ -1466,7 +1466,7 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
     # The commit status on this commit, or on the head of its pull request, and
-    # the runs of macos.yml on this commit.
+    # the runs of macos.yml and macos-part.yml on this commit.
     permissions:
       actions: read
       contents: read

@@ -26,21 +26,22 @@ GITHUB_OUTPUT.
 THE RULE (`state_of`): the status on the commit itself decides; without one, the
 status on the head of the merged pull request with the same tree
 (scripts/tag-push-proof.py's head rule). Unless that says `failed`, a run of
-macos.yml that passed on the commit itself makes it `github` (`tested_on_github`).
+macos.yml that passed on the commit itself makes it `github`, and so do the runs
+of macos-part.yml, one for each job (`tested_on_github`).
 After the Linux release:
 
 - `none` starts all the macOS tests on GitHub, and so does an answer that cannot
   be read;
 - `passed` starts only the tests that need root, which no record covers
   (`scripts/mac-check.sh root`), on the tagged tree;
-- `github` starts nothing, and the macOS files are published: that run was all
+- `github` starts nothing, and the macOS files are published: that was all
   the macOS tests, the ones that need root too;
 - `failed` starts nothing, and no macOS file is published.
 
 `state --refuse-failed` is asked before a tag publishes anything (release.yml,
 docker.yml), and once more before the upload to crates.io, which cannot be taken
 back: exit 1 for `failed`, and when the commit's statuses cannot be read. A
-record that is missing stops nothing. It does not ask for the run of macos.yml,
+record that is missing stops nothing. It does not ask for the runs on GitHub,
 which cannot refuse a tag. scripts/release-train.py asks the same of
 the pull request before it lands it.
 
@@ -71,9 +72,11 @@ STATUS = _proof.MACOS_STATUS
 RERUN = f"gh run rerun {os.environ.get('GITHUB_RUN_ID', '<run>')} --failed"
 WORDS = {"success": "passed", "failure": "failed", "error": "failed"}
 WORKFLOW = ".github/workflows/macos.yml"
+# The same jobs, each in a run of its own.
+PARTS = ".github/workflows/macos-part.yml"
 # How a run counts: started in this repository, by someone who may push to it.
 EVENTS = ("push", "workflow_dispatch")
-# The jobs of WORKFLOW that test. A run can end green with one of them skipped.
+# The jobs of WORKFLOW that test, and the parts of PARTS. A run can end green with one of them skipped.
 JOBS = frozenset({"Check (macos-26)", "Test (macos-26, shard 1)", "Test (macos-26, shard 2)",
                   "Symbol split (aarch64-apple-darwin)"})
 
@@ -162,33 +165,43 @@ def state(repo: str, commit: str, gh) -> str:
     return state_of(own, heads, {h: _proof.read_checks(repo, h, gh) for _n, h, same_tree in heads if same_tree})
 
 
-def tested_on_github(repo: str, commit: str, gh) -> bool:
-    """Whether the newest run of WORKFLOW on COMMIT itself passed, with every
-    job of JOBS. Anything else is False, and so is an answer that cannot be
-    read: then all the tests run."""
+def _runs_of(repo: str, commit: str, workflow: str, gh):
+    """The runs of the file WORKFLOW on COMMIT as (number, facts); None when
+    they cannot be read."""
     rc, out = gh(
-        f"repos/{repo}/actions/workflows/{WORKFLOW.rsplit('/', 1)[1]}/runs?head_sha={commit}&per_page=100",
+        f"repos/{repo}/actions/workflows/{workflow.rsplit('/', 1)[1]}/runs?head_sha={commit}&per_page=100",
         ".workflow_runs[] | [.id, .head_sha, .path, .repository.full_name, .head_repository.full_name, "
         ".event, .status, .conclusion] | map(tostring) | @tsv",
         True,
     )
-    rows = [line.split("\t") for line in out.splitlines() if line.strip()] if rc == 0 else []
-    if not rows or any(len(row) != 8 or not row[0].isdigit() for row in rows):
-        return False
-    number, *facts = max(rows, key=lambda row: int(row[0]))
-    if facts not in [[commit, WORKFLOW, repo, repo, event, "completed", "success"] for event in EVENTS]:
-        return False
-    rc, out = gh(
-        f"repos/{repo}/actions/runs/{number}/jobs?filter=latest&per_page=100",
-        ".jobs[] | [.name, .head_sha, .conclusion] | map(tostring) | @tsv",
-        True,
-    )
-    if rc != 0:
+    rows = [line.split("\t") for line in out.splitlines() if line.strip()] if rc == 0 else None
+    if rows is None or any(len(row) != 8 or not row[0].isdigit() for row in rows):
+        return None
+    return [(int(row[0]), row[1:]) for row in rows]
+
+
+def tested_on_github(repo: str, commit: str, gh) -> bool:
+    """Whether the macOS tests passed on COMMIT itself: the newest run of
+    WORKFLOW, if there is one, and every run of PARTS, and between them each job
+    of JOBS. Anything else is False, and so is an answer that cannot be read:
+    then all the tests run."""
+    whole, parts = (_runs_of(repo, commit, path, gh) for path in (WORKFLOW, PARTS))
+    if whole is None or parts is None:
         return False
     ends = {}
-    for line in out.splitlines():
-        name, _, end = line.partition("\t")
-        ends.setdefault(name, set()).add(end)
+    for path, (number, facts) in [(WORKFLOW, r) for r in sorted(whole)[-1:]] + [(PARTS, r) for r in parts]:
+        if facts not in [[commit, path, repo, repo, event, "completed", "success"] for event in EVENTS]:
+            return False
+        rc, out = gh(
+            f"repos/{repo}/actions/runs/{number}/jobs?filter=latest&per_page=100",
+            ".jobs[] | [.name, .head_sha, .conclusion] | map(tostring) | @tsv",
+            True,
+        )
+        if rc != 0:
+            return False
+        for line in out.splitlines():
+            name, _, end = line.partition("\t")
+            ends.setdefault(name, set()).add(end)
     return all(ends.get(name) == {f"{commit}\tsuccess"} for name in JOBS)
 
 

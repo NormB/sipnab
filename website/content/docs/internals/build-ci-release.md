@@ -92,7 +92,7 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-eight workflows
+## The twenty-nine workflows
 
 [What runs when](#what-runs-when) says which of them start for a change, for a merge and at night.
 
@@ -100,6 +100,7 @@ That is exactly why CI has a feature matrix.
 |---|---|---|
 | `ci.yml` | push to main, PR, weekly cron (Sundays 00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The Sunday run starts `check` and `test` alone, which save main's cargo caches. Nothing in it runs on macOS: see [The macOS tests](#the-macos-tests). |
 | `macos.yml` | nightly cron (00:52 UTC), manual, and called by `release.yml` after it published the Linux files | The macOS tests on GitHub's runners. No pull request, merge or tag waits for them; a red night opens an issue. See [The macOS tests](#the-macos-tests). |
+| `macos-part.yml` | manual, four runs for a release pull request ([`scripts/start-macos-parts.sh`](https://github.com/NormB/sipnab/blob/main/scripts/start-macos-parts.sh)) | One job of `macos.yml` in a run of its own, so that a job no runner took starts again at once. See [The macOS tests](#the-macos-tests). |
 | `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), weekly cron (Sundays 01:37 UTC), manual | Tier 2 of CI: the feature matrix and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
 | `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
 | `proofs.yml` | nightly cron (03:13 UTC), manual, and a PR or a push to `main` that changes the code it checks | Kani's proofs and Miri over the unit tests of the unsafe modules. See [Kani proofs](@/docs/internals/testing.md#kani-proofs) and [Miri](@/docs/internals/testing.md#miri). |
@@ -125,7 +126,7 @@ That is exactly why CI has a feature matrix.
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](https://github.com/NormB/sipnab/blob/main/bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. A release pull request measures the ratio to the last release alone, on a hosted runner (`release.yml`). See [The speed of a release](#the-speed-of-a-release). |
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Not on a release pull request, where `release.yml` builds and measures the same binary. Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, on two runners at once, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
-| `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full`, `macOS` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
+| `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full`, `macOS`, `macOS part` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
 ### What runs when
 
@@ -729,10 +730,12 @@ No pull request, merge or tag waits for macOS, and `ci.yml` and `ci-full.yml` ha
     The tests that need root skip there, each with a `NOT RUN here` line, and run on a GitHub runner in the release run;
   - in [`macos.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/macos.yml) every night, and by hand with `gh workflow run macos.yml --ref main` or `--ref <branch>`.
     A red run on `main` opens the issue `The macOS tests are red on main`, and a green one closes it;
-  - in the release run of a tag that has neither a record nor a green run of `macos.yml` on its commit, after it published the Linux files. See [The macOS files](#the-macos-files).
+  - in [`macos-part.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/macos-part.yml) for a release pull request: each job of `macos.yml` in a run of its own, under the same name.
+    GitHub starts a job again only when its whole run has ended. In 0.6.10 a shard without a runner waited 14 minutes for the other shard;
+  - in the release run of a tag that has neither a record nor green runs of these tests on its commit, after it published the Linux files. See [The macOS files](#the-macos-files).
 - The Linux `check` job lints and documents the macOS arm of every `target_os` split
   ([`scripts/check-non-linux.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-non-linux.sh)), so what does not compile on macOS shows on every pull request.
-- `rerun-not-acquired.yml` starts a job of `macos.yml` again that no runner took.
+- `rerun-not-acquired.yml` starts a job of `macos.yml` or `macos-part.yml` again that no runner took.
 - `macos_holds_up_no_pull_request_and_no_linux_release` and `macos_runs_the_whole_suite` in
   [`site_journey_test`](https://github.com/NormB/sipnab/blob/main/tests/site_journey_test.rs) hold the layout.
 
@@ -893,7 +896,7 @@ Its run ends as failed although no test ran red.
 On 2026-11-12 that happened six times on the hosted macOS runners.
 Main's CI turned red three times, and a release waited 43 minutes for a person to re-run one build job.
 
-[`.github/workflows/rerun-not-acquired.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/rerun-not-acquired.yml) starts when a `CI`, `CI extended`, `CI full`, `macOS` or `Release` run completes without success.
+[`.github/workflows/rerun-not-acquired.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/rerun-not-acquired.yml) starts when a `CI`, `CI extended`, `CI full`, `macOS`, `macOS part` or `Release` run completes without success.
 The script looks into a run that concluded `failure` or `"cancelled"`, and leaves every other conclusion.
 It runs [`scripts/rerun-not-acquired.py`](https://github.com/NormB/sipnab/blob/main/scripts/rerun-not-acquired.py) from `main`, which reads the jobs of that attempt and their annotations.
 The script re-runs the run's failed jobs when every job of the attempt is in one of these states:
@@ -933,7 +936,7 @@ The script leaves these cases for a person:
 - A self-hosted runner that did not take a job.
   Its annotation has another message.
 - A run past the limit.
-- A workflow other than those four.
+- A workflow other than those.
 
 The workflow's one job holds `actions: write` and no other permission.
 GitHub runs the workflow file of the default branch for a `workflow_run` event, and the checkout names no ref.
@@ -2502,16 +2505,18 @@ The Linux files, crates.io, the image and the site have a release first. The mac
 | The macOS tests on the tagged tree | What the release run does |
 |---|---|
 | Passed on a Mac of the maintainer (the status `macOS tests`) | Runs the tests that need root (`macOS tests that need root`), and adds the files when they pass |
-| Passed in a run of `macos.yml` on the tagged commit, before the tag | Runs no test again, and adds the files |
+| Passed in a run of `macos.yml`, or in the four of `macos-part.yml`, on the tagged commit before the tag | Runs no test again, and adds the files |
 | Neither | Runs `macos.yml`'s tests, and adds the files when they pass |
 | Failed, in any of these places | Adds nothing, and opens the issue "v<version> has no macOS files" |
 | Failed on a Mac of the maintainer before the tag | Publishes nothing at all: `preflight` of `release.yml` and `prebuilt` of `docker.yml` refuse the tag |
 
 - The record counts on the tagged commit, or on the head of its merged pull request with the same tree.
 - A run of `macos.yml` counts on the tagged commit alone, when it is the newest one there, started by hand in this repository, and each of its test jobs passed.
-  Start it with the pull request: `gh workflow run macos.yml --ref release/X.Y.Z`. It has the tests that need root too.
-  Before it counted, 0.6.7 ran the same tests twice on the same commit: its macOS files came 68 minutes after the Linux ones.
+  It has the tests that need root too. Before it counted, 0.6.7 ran the same tests twice on the same commit: its macOS files came 68 minutes after the Linux ones.
   When GitHub does not answer, or anything about the run differs, all the tests run.
+- The runs of `macos-part.yml` count in its place when every one of them on that commit passed, and together they ran each test job.
+  Start them with the pull request: `scripts/start-macos-parts.sh release/X.Y.Z`.
+  Start a red part again with `gh run rerun <run>`. A new run does not replace the red one: every run counts, for the macOS files and for the tag.
 - The tests on that Mac leave out the ones that need root, so a GitHub runner runs those on the tagged tree itself. No night stands for them.
 - The job `Add the macOS files` checks the archive against its manifest, scans it, and replaces `SHA256SUMS.txt`, its signature and the provenance file with ones that name the macOS files too.
   It first verifies that this workflow signed the old list at this tag.

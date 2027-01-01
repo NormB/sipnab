@@ -6223,6 +6223,7 @@ fn macos_holds_up_no_pull_request_and_no_linux_release() -> Result<(), TestError
     assert_eq!(
         with_macos,
         BTreeMap::from([
+            ("macos-part.yml".to_string(), set(&["part"])),
             (
                 "macos.yml".to_string(),
                 set(&["check", "test", "symbol-split"])
@@ -6248,6 +6249,14 @@ fn macos_holds_up_no_pull_request_and_no_linux_release() -> Result<(), TestError
         on,
         ["  schedule:", "  workflow_dispatch:", "  workflow_call:"],
         "macos.yml must start for no push and no pull request"
+    );
+    let part = read(".github/workflows/macos-part.yml")?;
+    assert!(
+        part.contains("\non:\n  workflow_dispatch:\n    inputs:\n")
+            && part.contains("\n\nenv:\n")
+            && !part.contains("\n  push:")
+            && !part.contains("\n  pull_request"),
+        "macos-part.yml must start by hand alone"
     );
 
     let release = read(".github/workflows/release.yml")?;
