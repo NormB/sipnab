@@ -20,7 +20,7 @@
 //! Every fixture is synthetic: RFC 5737 / RFC 3849 addresses, `example.com`
 //! names.
 
-use super::{MediaLine, SipHeader, SipMessage, media_lines_of, msg_key};
+use super::{MediaLine, SipMessage, media_lines_of, msg_key};
 use crate::net::TransportProto;
 use crate::sip::parser::parse_sip;
 use crate::sip::sdp::SdpDirection;
@@ -335,12 +335,7 @@ fn a_malformed_first_cseq_hides_a_good_second() -> Result<(), TestError> {
 /// `msg` with its CSeq value replaced by `value`, before anything read it.
 fn with_cseq_value(value: String) -> Result<SipMessage, TestError> {
     let mut msg = with_cseq(&["CSeq: 1 INVITE"])?;
-    let h = msg
-        .headers
-        .iter_mut()
-        .find(|h| h.name.eq_ignore_ascii_case("CSeq"))
-        .ok_or("the fixture has a CSeq")?;
-    h.value = value;
+    msg.headers.set("CSeq", &value);
     Ok(msg)
 }
 
@@ -412,12 +407,7 @@ fn the_largest_number_and_position_pack_apart() -> Result<(), TestError> {
     let value = format!("4294967295{}{method}", " ".repeat(start - 10));
     let before = with_cseq(&[])?.headers.len();
     let mut msg = with_padding(field_max(super::CSEQ_HEADER_BITS) - before)?;
-    let h = msg
-        .headers
-        .iter_mut()
-        .find(|h| h.name.eq_ignore_ascii_case("CSeq"))
-        .ok_or("the fixture has a CSeq")?;
-    h.value = value;
+    msg.headers.set("CSeq", &value);
     crate::test_utils::clear_parses();
     assert_eq!(msg.cseq(), Some((u32::MAX, method.as_str())), "first read");
     assert_eq!(msg.cseq(), Some((u32::MAX, method.as_str())), "second read");
@@ -433,12 +423,9 @@ fn with_padding(pad: usize) -> Result<SipMessage, TestError> {
         .iter()
         .position(|h| h.name.eq_ignore_ascii_case("CSeq"))
         .ok_or("the fixture has a CSeq")?;
-    let filler = SipHeader {
-        name: Cow::Borrowed("X-Pad"),
-        value: String::new(),
-        line_span: None,
-    };
-    msg.headers.splice(at..at, std::iter::repeat_n(filler, pad));
+    for _ in 0..pad {
+        msg.headers.insert(at, "X-Pad", "");
+    }
     Ok(msg)
 }
 
@@ -789,10 +776,12 @@ fn an_ipv6_address_with_a_zone_is_no_ip() -> Result<(), TestError> {
 /// The cache grows every stored message, and ingest moves each message
 /// several times: the size is pinned, so any growth is a decision. 312
 /// bytes before the cache; the CSeq word adds 8 and the boxed summary 16.
+/// The headers hold a view of the message's bytes, which adds 40 and saves
+/// each value's own copy.
 #[test]
-fn a_message_grows_by_at_most_24_bytes() {
+fn a_message_is_no_larger_than_decided() {
     assert!(
-        std::mem::size_of::<SipMessage>() <= 312 + 24,
+        std::mem::size_of::<SipMessage>() <= 312 + 24 + 40,
         "SipMessage is {} bytes",
         std::mem::size_of::<SipMessage>()
     );
@@ -1159,7 +1148,7 @@ const KNOWN_OTHER_WRITES: &[(&str, &str, &str)] = &[
     ),
     (
         "src/sip/parser.rs",
-        "self.headers.push(hdr);",
+        "self.parse_error |= !self.headers.push(&pending, folded, name, value, span);",
         "the parser's HeaderLines builder, before the SipMessage exists",
     ),
 ];
@@ -1578,7 +1567,7 @@ fn only_the_parser_builds_a_sip_message() -> Result<(), TestError> {
 }
 
 /// The scan reads a real file: `parser.rs`'s builder pushes headers, which
-/// the scan must see (it is the builder's own `Vec`, before the message
+/// the scan must see (it is the builder's own list, before the message
 /// exists, and is listed as such).
 #[test]
 fn the_scan_sees_the_parsers_own_header_push() -> Result<(), TestError> {

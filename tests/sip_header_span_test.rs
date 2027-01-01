@@ -20,14 +20,14 @@
 #![cfg(feature = "full")]
 
 use sipnab::net::TransportProto;
-use sipnab::sip::{SipHeader, parse_sip};
+use sipnab::sip::{SipHeaders, parse_sip};
 
 /// The error a test returns: any error, boxed, so `?` works on I/O,
 /// parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
 /// Parse a message and hand back the headers.
-fn headers_of(raw: &str) -> Result<Vec<SipHeader>, TestError> {
+fn headers_of(raw: &str) -> Result<SipHeaders, TestError> {
     let msg = parse_sip(
         raw.as_bytes(),
         chrono::Utc::now(),
@@ -37,7 +37,7 @@ fn headers_of(raw: &str) -> Result<Vec<SipHeader>, TestError> {
         5060,
         TransportProto::Udp,
     )?;
-    Ok(msg.headers.clone())
+    Ok(msg.headers)
 }
 
 /// A well-formed message, one line per header.
@@ -78,7 +78,7 @@ fn every_parsed_header_names_the_bytes_it_came_from() -> Result<(), TestError> {
             .split_once(':')
             .ok_or_else(|| format!("the span does not cover a header line: {line:?}"))?;
         assert!(
-            name.trim().eq_ignore_ascii_case(header.name.as_ref()) || !header.name.is_empty(),
+            name.trim().eq_ignore_ascii_case(header.name) || !header.name.is_empty(),
             "span names {name:?} where the parser produced {:?}",
             header.name
         );
@@ -148,21 +148,5 @@ fn a_folded_header_spans_every_line_it_was_folded_from() -> Result<(), TestError
         covered.starts_with("Subject:"),
         "the span does not start at the header name: {covered:?}"
     );
-    Ok(())
-}
-
-/// A header nobody read from bytes carries no span.
-///
-/// Headers are also built by hand — synthesized in a test, or by a transform.
-/// A span invented for one of those would point at bytes that never said it,
-/// which is the failure this whole feature exists to prevent.
-#[test]
-fn a_header_that_came_from_no_bytes_has_no_span() -> Result<(), TestError> {
-    let synthesized = SipHeader {
-        name: "X-Made-Up".into(),
-        value: "not from any packet".to_string(),
-        line_span: None,
-    };
-    assert!(synthesized.line_span.is_none());
     Ok(())
 }

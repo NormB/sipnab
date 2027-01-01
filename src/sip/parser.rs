@@ -14,7 +14,8 @@ use std::ops::Range;
 use crate::error::ParseError;
 use chrono::{DateTime, Utc};
 
-use super::message::{SipHeader, SipMessage};
+use super::headers::{Builder, SipHeaders};
+use super::message::SipMessage;
 use super::method::SipMethod;
 use crate::net::TransportProto;
 
@@ -575,7 +576,7 @@ pub fn set_parser_limits(max_header_line: usize, max_headers: usize) {
 /// The per-message caps are read once, when the accumulator is made.
 struct HeaderLines<'a> {
     /// Headers stored so far, at most `max_headers`.
-    headers: Vec<SipHeader>,
+    headers: Builder,
     /// The pending logical header line. Folding is rare in real traffic, so
     /// the common case stays a borrow of the message; only a continuation
     /// line promotes it to an owned unfold buffer (`to_mut`).
@@ -597,8 +598,7 @@ impl<'a> HeaderLines<'a> {
     /// No headers yet, nothing pending, and the caps as configured now.
     fn new() -> Self {
         HeaderLines {
-            // A typical SIP message carries ~10-15 headers; skip the growth reallocs.
-            headers: Vec::with_capacity(16),
+            headers: Builder::default(),
             pending: Cow::Borrowed(""),
             pending_span: None,
             parse_error: false,
@@ -613,9 +613,10 @@ impl<'a> HeaderLines<'a> {
     fn flush(&mut self) {
         let pending = std::mem::take(&mut self.pending);
         let span = self.pending_span.take();
-        if let Some(hdr) = parse_header_line(&pending, span) {
+        if let Some((name, value)) = split_header_line(&pending) {
             if self.headers.len() < self.max_headers {
-                self.headers.push(hdr);
+                let folded = matches!(pending, Cow::Owned(_));
+                self.parse_error |= !self.headers.push(&pending, folded, name, value, span);
             } else {
                 self.parse_error = true;
             }
@@ -625,7 +626,7 @@ impl<'a> HeaderLines<'a> {
     /// One line of header text, read from bytes `start..end` of the message.
     fn line(&mut self, text: &'a str, start: usize, end: usize) {
         // RFC 3261 section 7.3.1: continuation lines start with SP or HTAB.
-        if text.starts_with(' ') || text.starts_with('\t') {
+        if matches!(text.as_bytes(), [b' ' | b'\t', ..]) {
             // Append to the pending line with a single space, within the cap.
             if self.pending.len() + text.len() < self.max_line {
                 let buf = self.pending.to_mut();
@@ -672,9 +673,9 @@ impl<'a> HeaderLines<'a> {
 /// `true` for non-UTF-8 header lines, over-long folded lines, a missing
 /// body separator, or a body shorter than the declared `Content-Length`.
 fn parse_headers_and_body(
-    data: &[u8],
+    data: &bytes::Bytes,
     start: usize,
-) -> (Vec<SipHeader>, Option<std::ops::Range<usize>>, bool) {
+) -> (SipHeaders, Option<std::ops::Range<usize>>, bool) {
     let mut lines = HeaderLines::new();
     let checked = utf8_prefix(data.get(start..).unwrap_or(&[]));
     let mut pos = start;
@@ -710,11 +711,8 @@ fn parse_headers_and_body(
         }
     }
     lines.flush();
-    let HeaderLines {
-        headers,
-        mut parse_error,
-        ..
-    } = lines;
+    let headers = lines.headers.finish(data);
+    let mut parse_error = lines.parse_error;
 
     // No \r\n\r\n found means the message is incomplete
     if !found_body_separator {
@@ -732,11 +730,8 @@ fn parse_headers_and_body(
         // Validate against Content-Length if present. A header that is present
         // but non-numeric must not be silently treated as absent: flag it via
         // parse_error so a garbage length carries a signal.
-        let content_length = match headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case("Content-Length"))
-        {
-            Some(h) => match h.value.trim().parse::<usize>() {
+        let content_length = match headers.values("Content-Length").next() {
+            Some(value) => match value.trim().parse::<usize>() {
                 Ok(len) => Some(len),
                 Err(_) => {
                     parse_error = true;
@@ -792,76 +787,66 @@ fn span_of(start: usize, end: usize) -> Option<Range<u32>> {
     (end > start).then_some(start..end)
 }
 
-/// Parse a single unfolded header line into a [`SipHeader`].
+/// The name and the value of a single unfolded header line, both trimmed.
 ///
-/// Handles `Name: Value` and compact single-character forms. Returns `None`
-/// when the line has no colon or an empty header name.
-///
-/// `line_span` is the range the caller read `line` from, carried through
-/// rather than recomputed: the unfolded text no longer knows where it came
-/// from, and a second walk to find out is the drift this exists to remove.
-fn parse_header_line(line: &str, line_span: Option<Range<u32>>) -> Option<SipHeader> {
+/// Returns `None` when the line has no colon or an empty header name.
+fn split_header_line(line: &str) -> Option<(&str, &str)> {
     // A name is a few bytes long, so a plain loop finds the colon sooner than
     // a search built for long text.
     let colon_pos = line.bytes().position(|b| b == b':')?;
-    let raw_name = trim(&line[..colon_pos]);
-    let value = trim(&line[colon_pos + 1..]).to_string();
-
-    if raw_name.is_empty() {
-        return None;
-    }
-
-    let name = expand_compact_header(raw_name);
-
-    Some(SipHeader {
-        name,
-        value,
-        line_span,
-    })
+    let name = trim(&line[..colon_pos]);
+    (!name.is_empty()).then(|| (name, trim(&line[colon_pos + 1..])))
 }
 
 /// `str::trim`, with a shortcut for the usual header: at most one leading
 /// space, then visible ASCII at both ends. Anything else, Unicode whitespace
 /// included, takes the full path, so the result is always that of `str::trim`.
 fn trim(s: &str) -> &str {
-    let rest = s.strip_prefix(' ').unwrap_or(s);
+    // Bytes, because a search for a `char` compares through a call.
+    let rest = match s.as_bytes() {
+        [b' ', ..] => &s[1..],
+        _ => s,
+    };
     match rest.as_bytes() {
         [first, .., last] if first.is_ascii_graphic() && last.is_ascii_graphic() => rest,
         _ => rest.trim(),
     }
 }
 
-/// Expand a compact header name to its canonical long form.
-///
-/// Single-character names are looked up in the compact header mapping table.
-/// Multi-character names in exact canonical casing borrow a static string
-/// (real traffic overwhelmingly uses canonical case — this removes one heap
-/// allocation per header on the hot path); any other casing is returned
-/// as-is, preserving the original (see
-/// `non_canonical_case_header_name_is_preserved`).
+/// Expand a compact header name to its canonical long form; any other name is
+/// returned as it is.
 ///
 /// Crate-visible so the filter DSL's `header.<name>` expands a compact name
-/// through the SAME table that shaped every stored [`SipHeader::name`]: the
-/// two sides then compare long form to long form, and a letter this table does
-/// not know stays itself on both.
+/// through the SAME table that shaped every stored
+/// [`SipHeader::name`](super::SipHeader::name): the two sides then compare long
+/// form to long form, and a letter this table does not know stays itself on
+/// both.
 pub(crate) fn expand_compact_header(name: &str) -> Cow<'static, str> {
+    known_header_name(name).map_or_else(|| Cow::Owned(name.to_string()), Cow::Borrowed)
+}
+
+/// The long name that a header called `name` is stored under, when the tables
+/// have it.
+///
+/// Single-character names are looked up in the compact header mapping table,
+/// in any case; longer names are found only in exact canonical casing. `None`
+/// leaves the sender's own spelling (see
+/// `non_canonical_case_header_name_is_preserved`).
+pub(super) fn known_header_name(name: &str) -> Option<&'static str> {
     if name.len() == 1 {
         let ch = name.as_bytes()[0].to_ascii_lowercase();
         for &(compact, long) in COMPACT_HEADERS {
             if ch == compact {
-                return Cow::Borrowed(long);
+                return Some(long);
             }
         }
     }
-    match canonical_header_name(name) {
-        Some(canonical) => Cow::Borrowed(canonical),
-        None => Cow::Owned(name.to_string()),
-    }
+    canonical_header_name(name)
 }
 
 /// Exact-match (case-sensitive) table of common long-form header names,
-/// returning the `'static` canonical string so [`SipHeader::name`] can
-/// borrow instead of allocating. Deliberately NOT case-insensitive: a
+/// returning the `'static` canonical string, so a stored header need not say
+/// where its name stands. Deliberately NOT case-insensitive: a
 /// non-canonical casing must round-trip unchanged.
 ///
 /// The length is looked at first, so a name is compared with the few names as
@@ -1567,7 +1552,8 @@ Subject: first-part\r\n continued-tail";
     fn oversized_unfolded_header_line_rejected() -> Result<(), TestError> {
         let big_value = "A".repeat(DEFAULT_MAX_HEADER_LINE_LEN + 100);
         let raw = format!("Subject: {big_value}\r\nCall-ID: ok@example.com\r\n\r\n");
-        let (headers, _body, parse_error) = parse_headers_and_body(raw.as_bytes(), 0);
+        let (headers, _body, parse_error) =
+            parse_headers_and_body(&bytes::Bytes::copy_from_slice(raw.as_bytes()), 0);
         assert!(
             parse_error,
             "oversized unfolded header must set parse_error"
@@ -1598,7 +1584,8 @@ Subject: first-part\r\n continued-tail";
     -> Result<(), TestError> {
         let big_value = "A".repeat(DEFAULT_MAX_HEADER_LINE_LEN + 100);
         let raw = format!("Call-ID: ok@example.com\r\nSubject: {big_value}");
-        let (headers, _body, parse_error) = parse_headers_and_body(raw.as_bytes(), 0);
+        let (headers, _body, parse_error) =
+            parse_headers_and_body(&bytes::Bytes::copy_from_slice(raw.as_bytes()), 0);
         assert!(parse_error, "a message with no blank line is incomplete");
         let call_ids = headers
             .iter()
@@ -2303,7 +2290,7 @@ mod oversize_header_tests {
                         Call-ID: c1@192.0.2.1\r\nCSeq: 1 INVITE\r\nContent-Length: 0\r\n\r\n";
 
         reset_oversize_headers_dropped();
-        let _ = parse_headers_and_body(ordinary.as_bytes(), 0);
+        let _ = parse_headers_and_body(&bytes::Bytes::copy_from_slice(ordinary.as_bytes()), 0);
         assert_eq!(
             oversize_headers_dropped(),
             0,
@@ -2317,7 +2304,8 @@ mod oversize_header_tests {
              Content-Length: 0\r\n\r\n"
         );
         reset_oversize_headers_dropped();
-        let (headers, _, parse_error) = parse_headers_and_body(msg.as_bytes(), 0);
+        let (headers, _, parse_error) =
+            parse_headers_and_body(&bytes::Bytes::copy_from_slice(msg.as_bytes()), 0);
 
         assert!(
             !headers

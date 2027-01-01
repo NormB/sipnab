@@ -2711,7 +2711,7 @@ fn eval_compare(
         Field::Header(name) => dialog.messages.iter().any(|m| {
             m.headers
                 .iter()
-                .any(|h| h.name.eq_ignore_ascii_case(name) && compare_str(&h.value, op, value))
+                .any(|h| h.name.eq_ignore_ascii_case(name) && compare_str(h.value, op, value))
         }),
 
         // ── Numeric fields ─────────────────────────────────────────

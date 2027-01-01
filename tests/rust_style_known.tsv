@@ -522,7 +522,6 @@ AssertWithoutMessage	tests/security_test.rs	14
 AssertWithoutMessage	tests/session_id_lint_test.rs	11
 AssertWithoutMessage	tests/show_frame_cli_test.rs	2
 AssertWithoutMessage	tests/silent_sip_loss_test.rs	11
-AssertWithoutMessage	tests/sip_header_span_test.rs	1
 AssertWithoutMessage	tests/site_journey_test.rs	2
 AssertWithoutMessage	tests/site_liveness_test.rs	2
 AssertWithoutMessage	tests/smoke_clients_script_test.rs	3

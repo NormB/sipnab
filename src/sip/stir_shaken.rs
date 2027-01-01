@@ -751,7 +751,7 @@ mod tests {
             status_code: None,
             reason: None,
             request_uri: Some("sip:bob@example.com".to_string()),
-            headers: vec![],
+            headers: Default::default(),
             body: Default::default(),
             parse_error: false,
             timestamp: chrono::Utc::now(),
@@ -819,7 +819,7 @@ mod tests {
         identity_value: String,
         captured_at: chrono::DateTime<chrono::Utc>,
     ) -> SipMessage {
-        use crate::sip::message::SipHeader;
+        use crate::sip::SipHeaders;
         use std::net::{IpAddr, Ipv4Addr};
 
         SipMessage {
@@ -830,12 +830,7 @@ mod tests {
             status_code: None,
             reason: None,
             request_uri: Some("sip:bob@example.com".to_string()),
-            headers: vec![SipHeader {
-                name: "Identity".into(),
-                value: identity_value,
-                // Synthesized by a test: no bytes to point at.
-                line_span: None,
-            }],
+            headers: SipHeaders::of(&[("Identity", &identity_value)]),
             body: Default::default(),
             parse_error: false,
             timestamp: captured_at,

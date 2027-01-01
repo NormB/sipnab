@@ -498,11 +498,11 @@ fn sip_view(
         // as the value beside it.
         row.insert(
             "name".to_string(),
-            json!(crate::mcp::shape::fence_field(header.name.as_ref())),
+            json!(crate::mcp::shape::fence_field(header.name)),
         );
         row.insert(
             "value".to_string(),
-            json!(crate::mcp::shape::fence_field(&header.value)),
+            json!(crate::mcp::shape::fence_field(header.value)),
         );
         // The index a lint finding cites, so a caller holding a finding can pair
         // the two without matching on header names.
@@ -1017,9 +1017,10 @@ mod tests {
         )?;
 
         assert_eq!(message.headers.len(), 3, "three headers, folding included");
-        let span = message.headers[1]
-            .line_span
-            .clone()
+        let span = message
+            .headers
+            .get(1)
+            .and_then(|h| h.line_span)
             .ok_or("a parsed header names its own bytes")?;
         let contact = &message.raw[span.start as usize..span.end as usize];
         assert!(
@@ -1073,7 +1074,7 @@ mod tests {
             let text = std::str::from_utf8(line)?;
             let (name, value) = text.split_once(':').ok_or("a header line")?;
             assert!(
-                name.trim().eq_ignore_ascii_case(header.name.as_ref()),
+                name.trim().eq_ignore_ascii_case(header.name),
                 "the range cites {name:?} for the header the parser called {:?}",
                 header.name
             );
@@ -1116,11 +1117,9 @@ mod tests {
             crate::net::TransportProto::Udp,
         )?;
 
-        message.headers.push(crate::sip::SipHeader {
-            name: "X-Added-Later".into(),
-            value: "by a transform, not by the sender".to_string(),
-            line_span: None,
-        });
+        message
+            .headers
+            .push("X-Added-Later", "by a transform, not by the sender");
 
         let view = sip_view(&message, Some(42), None);
         let why = view["ranges_unavailable"]

@@ -1631,6 +1631,7 @@ impl<'a> SendBatcher<'a> {
             return Ok(());
         }
         let n = self.buf.len() as u64;
+        crate::capture::packet::digest_text_frames(self.buf.iter_mut());
         let batch = std::mem::replace(&mut self.buf, Vec::with_capacity(channel::FILE_BATCH));
         self.tx.send_many(batch).map_err(|_| n)
     }
@@ -1877,10 +1878,9 @@ impl FileReader<'_> {
         // be wrong the moment anything reorders or drops.
         packet.origin = Some(crate::capture::packet::FrameOrigin {
             ordinal: self.ordinal,
-            // See the note in `merged_packet`: hashed at retention, not
-            // here. The ordinal still must be stamped before the send,
-            // for the reason above; the digest has no such constraint,
-            // because the bytes travel with the packet.
+            // Hashed in groups before the send when the frame looks like
+            // SIP (`digest_text_frames`), else at retention: see the note
+            // in `merged_packet`.
             digest: None,
             verifiable: true,
         });

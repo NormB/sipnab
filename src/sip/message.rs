@@ -13,34 +13,10 @@ use std::ops::Range;
 
 use chrono::{DateTime, Utc};
 
+use super::headers::SipHeaders;
 use super::method::SipMethod;
 use super::sdp::{self, SdpSession};
 use crate::net::TransportProto;
-
-/// A single SIP header: name (normalized to long form) and value.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SipHeader {
-    /// Header name, normalized to canonical long form (e.g., `"Call-ID"` not `"i"`).
-    /// Compact-form headers use `Cow::Borrowed` from static strings; others are owned.
-    pub name: Cow<'static, str>,
-    /// Header value with leading/trailing whitespace trimmed.
-    pub value: String,
-    /// Byte range of the logical header line within [`SipMessage::raw`], from
-    /// the first byte of the name to the last byte of the value, CRLF
-    /// excluded. A folded header spans every line it was folded from, so the
-    /// range covers bytes the unfolded `value` does not reproduce verbatim.
-    ///
-    /// Recorded by the parser as it walks, which is the whole point: a range
-    /// derived by a SECOND walk of the same grammar can part company with the
-    /// parse — over a line with no colon, a non-UTF-8 line, an over-long one,
-    /// or the per-message header cap — and a range pinned one header early
-    /// still resolves, so it reads as evidence.
-    ///
-    /// `None` for a header that came from no bytes: synthesized in a test, or
-    /// built by a transform. A range invented for one of those would point at
-    /// bytes that never said it.
-    pub line_span: Option<Range<u32>>,
-}
 
 /// A parsed SIP message with metadata from the capture layer.
 ///
@@ -63,7 +39,7 @@ pub struct SipMessage {
     /// Request-URI (e.g., `"sip:user@host"`). `None` for responses.
     pub request_uri: Option<String>,
     /// All headers in message order, with compact forms expanded.
-    pub headers: Vec<SipHeader>,
+    pub headers: SipHeaders,
     /// Message body (SDP or other payload after the blank line); a
     /// view of the same buffer as `raw`.
     pub body: bytes::Bytes,
@@ -452,7 +428,7 @@ impl SipMessage {
             }
             parsed?
         };
-        Some((num, self.headers.get(header)?.value.get(method)?))
+        Some((num, self.headers.value_part(header, method)?))
     }
 
     /// The `CSeq` header parsed, by position: the index in [`Self::headers`] of
@@ -472,7 +448,7 @@ impl SipMessage {
         // token. Take the first two whitespace-separated tokens and ignore
         // any trailing garbage (e.g. "1 INVITE extra") so method comparisons
         // in timing.rs are not defeated.
-        let value = header.value.as_str();
+        let value = header.value;
         let mut parts = value.split_whitespace();
         let num: u32 = parts.next()?.parse().ok()?;
         let method = parts.next()?;
@@ -605,19 +581,12 @@ impl SipMessage {
 
     /// Look up a header by name (case-insensitive). Returns the first match.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|h| h.name.eq_ignore_ascii_case(name))
-            .map(|h| h.value.as_str())
+        self.headers.values(name).next()
     }
 
     /// Return all header values matching `name` (case-insensitive).
     pub fn headers_by_name(&self, name: &str) -> Vec<&str> {
-        self.headers
-            .iter()
-            .filter(|h| h.name.eq_ignore_ascii_case(name))
-            .map(|h| h.value.as_str())
-            .collect()
+        self.headers.values(name).collect()
     }
 
     /// Detect structural malformations (backlog item SNB-0003, section 5.2 of

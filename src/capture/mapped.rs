@@ -83,6 +83,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use pcap_file::pcap::PcapParser;
 
+use super::frame_blocks::FrameBlocks;
+
 /// One frame, read out of a mapped file.
 #[derive(Debug, Clone)]
 pub struct MappedFrame {
@@ -118,10 +120,10 @@ pub struct MappedPcap {
     /// Whether this file's fractional timestamps are microseconds or
     /// nanoseconds. Read from the magic once, applied per frame.
     ts_resolution: pcap_file::pcap::PcapTsResolution,
-    /// Frames are cut from this rather than allocated one at a time. See
+    /// Frames are cut from these rather than allocated one at a time. See
     /// [`MappedPcap::cut_from_block`] for why the frames are copied here at all
     /// instead of borrowed straight from the mapping.
-    block: bytes::BytesMut,
+    blocks: FrameBlocks,
     /// How far the mapping has been handed back to the kernel. See
     /// [`MappedPcap::release_behind`].
     released: usize,
@@ -142,12 +144,6 @@ impl std::fmt::Debug for MappedPcap {
 }
 
 impl MappedPcap {
-    /// Block size frames are cut from. 64 KiB deliberately, not larger: a block
-    /// stays alive until the last slice cut from it drops, so an oversized
-    /// block keeps a whole span resident because one packet in it is still
-    /// being processed.
-    const BLOCK: usize = 64 * 1024;
-
     /// Map `path`, or return `Ok(None)` if it is not a classic pcap this can
     /// read. `Err` is reserved for the file being unreadable at all.
     pub fn open(path: &std::path::Path) -> std::io::Result<Option<Self>> {
@@ -213,7 +209,7 @@ impl MappedPcap {
             cursor,
             link_type,
             ts_resolution,
-            block: bytes::BytesMut::with_capacity(Self::BLOCK),
+            blocks: FrameBlocks::new(),
             released: 0,
             truncated: None,
         }))
@@ -292,17 +288,7 @@ impl MappedPcap {
     /// The mapping still earns its place: this is ONE copy, out of page cache,
     /// where libpcap costs a `read` into its own buffer AND a copy out of it.
     fn cut_from_block(&mut self, offset: usize, len: usize) -> Bytes {
-        // A frame larger than the block gets its own exact-sized one, so
-        // `split_to` cannot outrun the capacity and one jumbo frame does not
-        // force every later frame into a bigger block.
-        if self.block.capacity() < len {
-            self.block = bytes::BytesMut::with_capacity(Self::BLOCK.max(len));
-        }
-        // Disjoint fields: the block is written from the mapping, both borrowed
-        // from `self` at once.
-        self.block
-            .extend_from_slice(&self.whole[offset..offset + len]);
-        self.block.split_to(len).freeze()
+        self.blocks.copy(&self.whole[offset..offset + len])
     }
 
     /// Whether the file ended mid-record, and by how much: the byte count the

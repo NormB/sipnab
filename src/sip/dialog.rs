@@ -1451,11 +1451,7 @@ mod tests {
         let mut answers = Vec::new();
         for n in 0..sent {
             let mut answer = make_tagged_response(200, "1 INVITE", "t1", &format!("fork-{n}"))?;
-            answer.headers.push(crate::sip::message::SipHeader {
-                name: "Content-Type".into(),
-                value: "application/sdp".into(),
-                line_span: None,
-            });
+            answer.headers.push("Content-Type", "application/sdp");
             answer.body = format!(
                 "v=0\r\no=- 0 0 IN IP4 10.0.0.1\r\ns=-\r\nc=IN IP4 10.0.0.1\r\nt=0 0\r\n\
                  m=audio {} RTP/AVP 0\r\n",

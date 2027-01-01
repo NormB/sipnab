@@ -8,6 +8,19 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [0.6.8] - 2026-12-31
+
+### Changed
+
+- **A capture with much SIP takes less memory and is read faster.**
+  - Was: sipnab kept each header value twice, and the audio that came next to a SIP message stayed in memory with it.
+  - Effect: on arm64, 420,000 SIP messages take 714 MB instead of 1,064 MB, and about 10 % less CPU time.
+  - Effect: with SIP spread between RTP, 535,000 packets take 97 MB instead of 211 MB. The reports are the same.
+  - Docs: [What a stored message costs](docs/design/large-capture-memory.md)
+- **Library (breaking): `SipMessage::headers` is a `SipHeaders`, whose headers borrow their text.**
+  - Was: a `Vec<SipHeader>` with owned text. `iter()`, `len()` and `get()` work as before.
+  - Do: read `header.value` as a `&str`, and take a header by position with `get(n)` instead of `[n]`.
+
 ## [0.6.7] - 2026-12-31
 
 ### Changed

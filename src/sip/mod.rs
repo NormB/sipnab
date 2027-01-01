@@ -24,6 +24,7 @@ pub mod endpoint;
 #[cfg(any(feature = "api", feature = "mcp"))]
 pub mod filter_request;
 pub mod group_metrics;
+pub mod headers;
 pub mod lint;
 #[cfg(feature = "native")]
 pub mod matcher;
@@ -48,7 +49,8 @@ pub mod th_callid;
 pub mod th_mapping;
 pub mod timing;
 
-pub use message::{SipHeader, SipMessage};
+pub use headers::{SipHeader, SipHeaders};
+pub use message::SipMessage;
 pub use method::SipMethod;
 pub use parser::parse_sip;
 pub use response_codes::explain_response_code;

@@ -32,6 +32,8 @@ pub mod file;
 #[cfg(feature = "native")]
 pub mod fragment_filter;
 #[cfg(feature = "native")]
+mod frame_blocks;
+#[cfg(feature = "native")]
 pub(crate) mod frames;
 #[cfg(feature = "hep")]
 pub mod hep;

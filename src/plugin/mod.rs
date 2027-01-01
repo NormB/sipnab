@@ -454,7 +454,7 @@ pub fn plugin_input_json(dialog: &crate::sip::dialog::SipDialog, dialog_json: &s
                 .unwrap_or_default();
             let mut headers = Map::new();
             for h in &m.headers {
-                headers.insert(h.name.to_string(), Value::String(h.value.clone()));
+                headers.insert(h.name.to_string(), Value::from(h.value));
             }
             let (cseq_number, cseq_method) = match m.cseq() {
                 Some((n, meth)) => (json!(n), json!(meth)),

@@ -1084,8 +1084,8 @@ fn pinned_detail_headers(
             }
             extra_headers.push_str(&format!(
                 "{}: {}\n",
-                scenario_value(&h.name),
-                scenario_value(&h.value)
+                scenario_value(h.name),
+                scenario_value(h.value)
             ));
         }
     } else {

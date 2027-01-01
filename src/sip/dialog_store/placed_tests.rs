@@ -148,9 +148,9 @@ fn from(mut msg: SipMessage, origin: InputOrigin) -> SipMessage {
 }
 
 /// The identity of a message's storage: the addresses of its raw buffer and
-/// of its header vector. A move keeps both; a clone keeps only the first.
+/// of its header list. A move keeps both; a clone keeps only the first.
 fn identity(msg: &SipMessage) -> (usize, usize) {
-    (msg.raw.as_ptr() as usize, msg.headers.as_ptr() as usize)
+    (msg.raw.as_ptr() as usize, msg.headers.address())
 }
 
 /// Process `msg` with the roomy cap and the SDP unread.
