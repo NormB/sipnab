@@ -207,7 +207,7 @@ impl Ord for FrameOrigin {
 /// would attest to bytes nobody can re-read. [`FrameRef::uprobe`] refuses one
 /// for exactly this reason. It would not be free either — hashing in a serial
 /// read stage cost 39% of two-core throughput when `--cores` did it, which is
-/// why `parallel::stamp_digest` moved it to the workers.
+/// why `--cores` leaves it to the workers.
 #[derive(Debug, Default, Clone)]
 pub struct FrameCounter {
     /// Position the next frame from this source will be given, 0-based to
@@ -280,12 +280,73 @@ pub fn unique_offset(hay: &[u8], needle: &[u8]) -> Option<usize> {
 /// change", not "did someone change these bytes on purpose".
 #[must_use]
 pub fn frame_digest(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bytes {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    bytes
+        .iter()
+        .fold(FNV_START, |digest, byte| fnv_step(digest, *byte))
+}
+
+/// The value FNV-1a starts from.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// FNV-1a: `digest` with one more byte taken in.
+#[inline(always)]
+fn fnv_step(digest: u64, byte: u8) -> u64 {
+    (digest ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+/// [`frame_digest`] of four frames at once.
+///
+/// Each step of FNV-1a waits for the one before it, so one frame leaves the
+/// processor mostly idle. Four frames do not wait for each other: together
+/// they take about as long as the longest of them alone.
+fn four_frame_digests(frames: [&[u8]; 4]) -> [u64; 4] {
+    let shortest = frames.iter().map(|f| f.len()).min().unwrap_or_default();
+    let mut digests = [FNV_START; 4];
+    let ([a, b, c, d], tails) = {
+        let halves = frames.map(|f| f.split_at(shortest));
+        (halves.map(|h| h.0), halves.map(|h| h.1))
+    };
+    for (((a, b), c), d) in a.iter().zip(b).zip(c).zip(d) {
+        digests = [
+            fnv_step(digests[0], *a),
+            fnv_step(digests[1], *b),
+            fnv_step(digests[2], *c),
+            fnv_step(digests[3], *d),
+        ];
     }
-    h
+    for (digest, tail) in digests.iter_mut().zip(tails) {
+        *digest = tail.iter().fold(*digest, |h, byte| fnv_step(h, *byte));
+    }
+    digests
+}
+
+/// Compute the digest of every packet in a group that is likely to need one,
+/// four at a time.
+///
+/// Those are the frames that end with a line feed, as a SIP message does: a
+/// call keeps a pointer to each of its messages, and nothing keeps one to most
+/// other frames. The last byte is only a guess. A frame it misses gets its
+/// digest where a pointer to it is kept, with the same value.
+pub(crate) fn digest_text_frames<'a>(packets: impl Iterator<Item = &'a mut Packet>) {
+    let mut group = smallvec::SmallVec::<[(&[u8], &mut Option<u64>); 4]>::new();
+    for packet in packets {
+        let Some(origin) = packet.origin.as_mut() else {
+            continue;
+        };
+        if !origin.verifiable || origin.digest.is_some() || packet.data.last() != Some(&b'\n') {
+            continue;
+        }
+        group.push((&packet.data, &mut origin.digest));
+        if let [a, b, c, d] = &mut group[..] {
+            let digests = four_frame_digests([a.0, b.0, c.0, d.0]);
+            for ((_, digest), computed) in group.drain(..).zip(digests) {
+                *digest = Some(computed);
+            }
+        }
+    }
+    for (frame, digest) in group {
+        *digest = Some(frame_digest(frame));
+    }
 }
 
 /// A frame pointer's two halves, both `Copy`, carried through the pipeline
@@ -1143,6 +1204,64 @@ mod tests {
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
+
+    /// Packet `n` of a group: `len` bytes ending in `last`.
+    fn numbered(n: u64, len: usize, last: u8) -> Packet {
+        let mut data: Vec<u8> = (0..len).map(|i| (i as u64 * 31 + n) as u8).collect();
+        if let Some(end) = data.last_mut() {
+            *end = last;
+        }
+        let mut packet = Packet::from_bytes(Utc::now(), data.into(), len, len, None, 1);
+        packet.origin = Some(FrameOrigin {
+            ordinal: n,
+            digest: None,
+            verifiable: true,
+        });
+        packet
+    }
+
+    /// The digest `packet` carries.
+    fn digest_of(packet: &Packet) -> Option<u64> {
+        packet.origin.and_then(|origin| origin.digest)
+    }
+
+    /// Groups of every size, of frames of different lengths: each text frame
+    /// gets the digest it gets alone, in its own place.
+    #[test]
+    fn a_group_gives_each_text_frame_its_own_digest() {
+        const LENGTHS: [usize; 11] = [377, 1, 620, 340, 2, 1500, 377, 64, 9, 800, 5];
+        for size in 0..=LENGTHS.len() {
+            let mut group: Vec<Packet> = (0..)
+                .zip(&LENGTHS[..size])
+                .map(|(n, len)| numbered(n, *len, b'\n'))
+                .collect();
+            group.insert(size / 2, numbered(99, 214, 0x80));
+            digest_text_frames(group.iter_mut());
+            for packet in &group {
+                let text = packet.data.last() == Some(&b'\n');
+                let alone = text.then(|| frame_digest(&packet.data));
+                assert_eq!(digest_of(packet), alone, "{size} text frames");
+            }
+        }
+    }
+
+    /// A frame that cannot be read again gets no digest, an empty one is left
+    /// alone, and a digest that is already there stays.
+    #[test]
+    fn a_group_leaves_other_pointers_as_they_are() {
+        let mut live = numbered(0, 50, b'\n');
+        let mut stamped = numbered(1, 50, b'\n');
+        if let (Some(a), Some(b)) = (live.origin.as_mut(), stamped.origin.as_mut()) {
+            a.verifiable = false;
+            b.digest = Some(7);
+        }
+        let mut nowhere = numbered(2, 50, b'\n');
+        nowhere.origin = None;
+        let mut group = [live, stamped, nowhere, numbered(3, 0, b'\n')];
+        digest_text_frames(group.iter_mut());
+        let digests = group.each_ref().map(digest_of);
+        assert_eq!(digests, [None, Some(7), None, None], "only the one it had");
+    }
 
     /// A name compares, hashes and prints by its text, whichever way it is
     /// held, and prints as the `Arc<str>` it replaced did.

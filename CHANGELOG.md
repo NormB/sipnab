@@ -12,6 +12,10 @@ entry that carries them.
 
 ### Changed
 
+- **A capture with much SIP takes less memory and is read faster.**
+  - Was: sipnab kept each header value twice, and the audio that came next to a SIP message stayed in memory with it.
+  - Effect: on arm64, 420,000 SIP messages take 714 MB instead of 1,064 MB, and about 10 % less CPU time.
+  - Effect: with SIP spread between RTP, 535,000 packets take 97 MB instead of 211 MB. The reports are the same.
 - **Library (breaking): `SipMessage::headers` is a `SipHeaders`, whose headers borrow their text.**
   - Was: a `Vec<SipHeader>` with owned text. `iter()`, `len()` and `get()` work as before.
   - Do: read `header.value` as a `&str`, and take a header by position with `get(n)` instead of `[n]`.

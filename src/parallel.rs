@@ -533,6 +533,14 @@ impl Delivery {
             Self::Owned(packet) | Self::Copy(packet, _) => packet,
         }
     }
+
+    /// The packet when this worker owns it: only an owner keeps pointers.
+    fn owned_mut(&mut self) -> Option<&mut crate::capture::packet::Packet> {
+        match self {
+            Self::Owned(packet) => Some(packet),
+            Self::Copy(..) => None,
+        }
+    }
 }
 
 /// The links one copied packet carries, read by the first worker to reach it
@@ -1286,8 +1294,8 @@ fn shard_opened<S: ShardSink>(
                 // workers wait. Hashing here charged that thread ~240 bytes of
                 // dependent multiplies per packet and cost 39% of two-core
                 // throughput (2.27M -> 1.39M pkts/s on the 535k benchmark
-                // corpus, bisected to this stamp in 0.5.84). `stamp_digest`
-                // runs it in the workers instead, where the cores are idle.
+                // corpus, bisected to this stamp in 0.5.84). The workers do it
+                // instead (`digest_text_frames`), where the cores are idle.
                 // Same input, same FNV-1a, same value: a pointer emitted by a
                 // `--cores` run still resolves identically to one from a
                 // single-threaded run.
@@ -2655,7 +2663,10 @@ pub fn run_offline_parallel_set(
                     crate::capture::captured_packets_deferred(|| {
                         crate::relay::rtpproxy::with_worker_pairings(|| {
                             let mut worker = Worker::new(cfg);
-                            for batch in wrx.iter() {
+                            for mut batch in wrx.iter() {
+                                crate::capture::packet::digest_text_frames(
+                                    batch.iter_mut().filter_map(Delivery::owned_mut),
+                                );
                                 for delivery in batch.iter() {
                                     worker.feed(delivery);
                                 }
