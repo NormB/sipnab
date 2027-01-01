@@ -2865,6 +2865,10 @@ fn sdp_links_in_sdp(
 /// Counts the keys past `MAX_KEYS_PER_SDP`, which it leaves out.
 #[cfg(feature = "tls")]
 fn learn_sdes_keys(ctx: &mut crate::rtp::srtp::SrtpContext, sdp: &sip::sdp::SdpSession) {
+    // Most SDP offers no key, and the clock is read only for one that does.
+    if sdp.media.iter().all(|media| media.crypto.is_empty()) {
+        return;
+    }
     let now = std::time::Instant::now();
     let mut room = crate::rtp::srtp::MAX_KEYS_PER_SDP;
     for media in &sdp.media {

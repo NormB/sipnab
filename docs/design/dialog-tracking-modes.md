@@ -71,9 +71,8 @@ branch  mode:  key = format!("{call_id}\n{branch}")     // \n cannot appear in
                                                         // a parsed header value
 ```
 
-`\n` is already used as a collision-proof separator by `seen_cseq_key` in
-[`src/sip/dialog.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs) for exactly this reason; reuse it rather than inventing a
-second convention.
+A parsed header value holds no `\n`, so no crafted Call-ID can forge another
+unit's key.
 
 Messages with no branch ([RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) peers) fall back to the Call-ID alone, so
 they group as they do today rather than vanishing into an empty-branch bucket.

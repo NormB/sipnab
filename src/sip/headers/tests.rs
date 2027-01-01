@@ -4,7 +4,7 @@
 //! What a message's headers cost, and what they still say when the bytes do
 //! not hold them in one piece.
 
-use super::SipHeaders;
+use super::{Builder, Line, SipHeaders};
 use crate::sip::SipMessage;
 use crate::sip::parser::parse_sip_bytes;
 
@@ -112,4 +112,34 @@ fn equality_is_of_what_the_headers_say() -> Result<(), TestError> {
     let built = SipHeaders::of(&[("Subject", "a b")]);
     assert_ne!(whole, built, "one came from bytes and names them");
     Ok(())
+}
+
+/// A stored message has a position for each header: the size is a decision.
+#[test]
+fn a_header_position_takes_twelve_bytes() {
+    assert_eq!(std::mem::size_of::<Line>(), 12, "one header's position");
+}
+
+/// A line too long for a position keeps its own text, and one that just fits
+/// does not: `--max-header-line` may allow either.
+#[test]
+fn a_header_of_any_length_is_read_whole() {
+    for (len, has_own) in [(65_535, false), (65_536, true), (200_000, true)] {
+        let value = "v".repeat(len - 3);
+        let line = format!("X: {value}");
+        let mut headers = Builder::default();
+        let span = Some(0..len as u32);
+        assert!(
+            headers.push(&line, false, &line[..1], &line[3..], span.clone()),
+            "{len} bytes are kept"
+        );
+        let headers = headers.finish(&bytes::Bytes::from(line.clone()));
+        let header = headers.get(0).map(|h| (h.name, h.value, h.line_span));
+        assert_eq!(
+            header,
+            Some(("Session-Expires", value.as_str(), span)),
+            "{len} bytes"
+        );
+        assert_eq!(headers.own.is_some(), has_own, "own text at {len} bytes");
+    }
 }

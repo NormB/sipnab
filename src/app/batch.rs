@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use parking_lot::RwLock;
+#[cfg(feature = "tls")]
 use smallvec::SmallVec;
 
 use crate::capture::{self, CaptureConfig, ParsedPacket, PcapExportMode, PcapWriter};
@@ -4590,7 +4591,7 @@ impl BatchRunner {
             // checks it too; otherwise an idle link ran past the limit until
             // the next packet. `--count` cannot change without a packet, and
             // the source ends the input at `--duration` on its own poll.
-            return match self.autostop_stop(lp.elapsed(), rx) {
+            return match self.autostop_stop(|| lp.elapsed(), rx) {
                 None => ControlFlow::Continue(()),
                 Some(stop) => lp.stop_on(stop),
             };
@@ -5045,13 +5046,15 @@ impl BatchRunner {
             let keyed = self.tls_decryptor.is_some();
             #[cfg(not(feature = "tls"))]
             let keyed = false;
-            if !keyed {
-                crate::capture::note_unkeyed_tls(pp);
-            }
-
             // Port range filtering only applies to SIP detection — RTP uses
             // dynamic ports negotiated via SDP and must not be filtered here.
             // The filter is applied inside process_parsed_packet for SIP only.
+            if !keyed {
+                // Nothing decrypts, so the packet in hand is all there is.
+                crate::capture::note_unkeyed_tls(pp);
+                self.process_effective_packet(lp, pp);
+                continue;
+            }
 
             // Attempt TLS decryption for TCP payloads when --keylog is active.
             // Zero, one, or more synthetic packets: a TLS record spans more
@@ -5061,13 +5064,7 @@ impl BatchRunner {
             // packet, and can just as easily yield none yet while a record
             // is still incomplete.
             #[cfg(feature = "tls")]
-            let effective_pps = self.decrypt_tls(lp, pp);
-
-            #[cfg(not(feature = "tls"))]
-            let effective_pps: SmallVec<[std::borrow::Cow<'_, ParsedPacket>; 1]> =
-                smallvec::smallvec![std::borrow::Cow::Borrowed(pp)];
-
-            for effective_pp in effective_pps.iter().map(|p| p.as_ref()) {
+            for effective_pp in self.decrypt_tls(lp, pp).iter().map(|p| p.as_ref()) {
                 self.process_effective_packet(lp, effective_pp);
             }
         }
@@ -5217,13 +5214,12 @@ impl BatchRunner {
         // limit on a clock that started earlier, then delivers what it holds
         // and ends the input; ending here as well dropped what it had queued
         // (CAP-2).
-        let elapsed = lp.elapsed();
         if let Some(duration) = capture_config.duration
-            && elapsed >= duration
+            && lp.elapsed() >= duration
         {
             return Some(LimitStop::AfterInput);
         }
-        self.autostop_stop(elapsed, rx)
+        self.autostop_stop(|| lp.elapsed(), rx)
     }
 
     /// How the loop ends on an `--autostop` limit after `elapsed` of capture;
@@ -5232,7 +5228,7 @@ impl BatchRunner {
     /// captured before it.
     fn autostop_stop(
         &self,
-        elapsed: std::time::Duration,
+        elapsed: impl FnOnce() -> std::time::Duration,
         rx: &capture::channel::PacketRx,
     ) -> Option<LimitStop> {
         // Already said, and already finishing.
@@ -5249,7 +5245,10 @@ impl BatchRunner {
 
     /// Which `--autostop` duration or file-size limit has been reached
     /// after `elapsed` of capture, saying so when one has.
-    fn autostop_reached(&self, elapsed: std::time::Duration) -> Option<AutostopReached> {
+    fn autostop_reached(
+        &self,
+        elapsed: impl FnOnce() -> std::time::Duration,
+    ) -> Option<AutostopReached> {
         // The file size counts what the run wrote to EVERY file (FILE-1). The
         // TUI's packet thread stops on the same rule.
         let reached = autostop_reached(
@@ -5750,7 +5749,9 @@ impl std::fmt::Display for AutostopReached {
 ///
 /// * `duration` — `--autostop duration:N`, `None` without it.
 /// * `filesize_bytes` — `--autostop filesize:N` in bytes, `None` without it.
-/// * `elapsed` — how long the run has captured.
+/// * `elapsed` — how long the run has captured. Asked only when there is a
+///   `duration`: this runs for every packet, and reading the clock each time
+///   was 15% of the time of a run over RTP.
 /// * `written` — the bytes the run wrote to all its `-O` files together
 ///   ([`PcapWriter::run_bytes_written`]), `None` without `-O`.
 ///
@@ -5761,11 +5762,11 @@ impl std::fmt::Display for AutostopReached {
 pub(crate) fn autostop_reached(
     duration: Option<std::time::Duration>,
     filesize_bytes: Option<u64>,
-    elapsed: std::time::Duration,
+    elapsed: impl FnOnce() -> std::time::Duration,
     written: Option<u64>,
 ) -> Option<AutostopReached> {
     if let Some(limit) = duration
-        && elapsed >= limit
+        && elapsed() >= limit
     {
         return Some(AutostopReached::Duration(limit));
     }
@@ -24187,11 +24188,20 @@ mod filesize_autostop_tests {
 #[cfg(test)]
 mod autostop_rule_tests {
     use super::AutostopReached;
-    use super::autostop_reached as rule;
     use std::time::Duration;
 
     const MIB: u64 = crate::capture::writer::BYTES_PER_MIB;
     const SECS_30: Duration = Duration::from_secs(30);
+
+    /// The rule, `elapsed` into the run.
+    fn rule(
+        duration: Option<Duration>,
+        filesize_bytes: Option<u64>,
+        elapsed: Duration,
+        written: Option<u64>,
+    ) -> Option<AutostopReached> {
+        super::autostop_reached(duration, filesize_bytes, || elapsed, written)
+    }
 
     // ── success: a limit is reached ────────────────────────────────────
 

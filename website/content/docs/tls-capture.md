@@ -616,7 +616,7 @@ Expect three things:
 
 - One line for each decrypted message, ending in `TLS`:
   `22:13:20.004 10.9.0.1:40111 -> 10.9.0.2:5061 INVITE TLS`.
-- `TLS session decrypted` in the log on standard error.
+- `TLS session decrypted` in the log on standard error, once for each session.
 - A totals line that counts the messages: `6 packets captured, 2 SIP messages`
   for a call of one INVITE and one 180.
 

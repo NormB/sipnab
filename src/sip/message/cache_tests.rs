@@ -776,12 +776,12 @@ fn an_ipv6_address_with_a_zone_is_no_ip() -> Result<(), TestError> {
 /// The cache grows every stored message, and ingest moves each message
 /// several times: the size is pinned, so any growth is a decision. 312
 /// bytes before the cache; the CSeq word adds 8 and the boxed summary 16.
-/// The headers hold a view of the message's bytes, which adds 40 and saves
+/// The headers hold a view of the message's bytes, which adds 32 and saves
 /// each value's own copy.
 #[test]
 fn a_message_is_no_larger_than_decided() {
     assert!(
-        std::mem::size_of::<SipMessage>() <= 312 + 24 + 40,
+        std::mem::size_of::<SipMessage>() <= 312 + 24 + 32,
         "SipMessage is {} bytes",
         std::mem::size_of::<SipMessage>()
     );

@@ -238,7 +238,9 @@ impl CaptureMeter {
         self.hep_roster.get()
     }
 
-    /// Packets currently buffered (sent but not yet received).
+    /// Packets currently buffered (sent but not yet received). A batch of the
+    /// file reader counts until its last packet is received, or until the
+    /// receiver goes away.
     pub fn in_flight(&self) -> usize {
         self.in_flight.load(Ordering::Relaxed)
     }
@@ -325,6 +327,10 @@ pub struct PacketRx {
     /// is touched again. [`Self::is_empty`] must account for this buffer or
     /// the batch loop would flush its sink in the middle of a burst.
     buffered: std::cell::RefCell<std::collections::VecDeque<Packet>>,
+    /// Packets received of that batch and not yet taken off the meter's
+    /// `in_flight`. The meter is shared with the reader's thread, so a count
+    /// there for each packet moves its cache line between two cores.
+    received: std::cell::Cell<usize>,
 }
 
 /// Create a capped, auto-shrinking packet channel holding at most `capacity`
@@ -376,6 +382,7 @@ fn channel_with_slots(slots: usize) -> (PacketTx, PacketRx) {
             slot_rx,
             meter,
             buffered: std::cell::RefCell::new(std::collections::VecDeque::new()),
+            received: std::cell::Cell::new(0),
         },
     )
 }
@@ -477,7 +484,32 @@ impl PacketTx {
     }
 }
 
+impl Drop for PacketRx {
+    /// What was received counts as received, also of a batch left half read.
+    fn drop(&mut self) {
+        self.settle();
+    }
+}
+
 impl PacketRx {
+    /// The next packet of a batch already taken from the channel.
+    fn next_buffered(&self) -> Option<Packet> {
+        let mut buffered = self.buffered.borrow_mut();
+        let packet = buffered.pop_front()?;
+        self.received.set(self.received.get() + 1);
+        if buffered.is_empty() {
+            self.settle();
+        }
+        Some(packet)
+    }
+
+    /// Take the packets received so far off the meter.
+    fn settle(&self) {
+        self.meter
+            .in_flight
+            .fetch_sub(self.received.take(), Ordering::Relaxed);
+    }
+
     /// Receive a packet, returning its permit to the pool so a blocked sender
     /// can proceed.
     ///
@@ -499,8 +531,7 @@ impl PacketRx {
         // A partially-consumed batch is drained before the channel is touched
         // again — including after every sender has disconnected, so a batch
         // that made it into this buffer cannot be lost to the shutdown race.
-        if let Some(pkt) = self.buffered.borrow_mut().pop_front() {
-            self.meter.in_flight.fetch_sub(1, Ordering::Relaxed);
+        if let Some(pkt) = self.next_buffered() {
             return Ok(pkt);
         }
         let item = self.data_rx.recv_timeout(timeout)?;
@@ -508,25 +539,20 @@ impl PacketRx {
         // There is exactly one slot token per in-flight item, so this never
         // blocks; ignore the error that arises only if all senders are gone.
         let _ = self.slot_rx.try_recv();
-        let pkt = match item {
-            Item::One(pkt) => pkt,
-            Item::Many(batch) => {
-                let mut buf = self.buffered.borrow_mut();
-                buf.extend(batch);
-                match buf.pop_front() {
-                    Some(pkt) => pkt,
-                    // Unreachable while send_many refuses empty batches, but
-                    // a recursive retry is the honest fallback: the item
-                    // carried nothing, so keep waiting as if it never arrived.
-                    None => {
-                        drop(buf);
-                        return self.recv_timeout(timeout);
-                    }
-                }
+        match item {
+            Item::One(pkt) => {
+                self.meter.in_flight.fetch_sub(1, Ordering::Relaxed);
+                Ok(pkt)
             }
-        };
-        self.meter.in_flight.fetch_sub(1, Ordering::Relaxed);
-        Ok(pkt)
+            Item::Many(batch) => {
+                self.buffered.borrow_mut().extend(batch);
+                // Unreachable while send_many refuses empty batches, but
+                // a recursive retry is the honest fallback: the item
+                // carried nothing, so keep waiting as if it never arrived.
+                self.next_buffered()
+                    .map_or_else(|| self.recv_timeout(timeout), Ok)
+            }
+        }
     }
 
     /// Drain all immediately-available packets, returning each one's permit.
@@ -537,15 +563,14 @@ impl PacketRx {
     ///
     /// # Side effects
     ///
-    /// For each packet actually yielded, decrements the meter's `in_flight`
-    /// counter and drains one permit token (effects happen lazily as the
-    /// iterator is advanced, not when `try_iter` is called).
+    /// Takes what it yields off the meter's `in_flight` counter and drains one
+    /// permit token for each item (effects happen lazily as the iterator is
+    /// advanced, not when `try_iter` is called).
     pub fn try_iter(&self) -> impl Iterator<Item = Packet> + '_ {
         std::iter::from_fn(move || {
             // Buffer first, for the same shutdown-race reason recv_timeout
             // drains it first.
-            if let Some(pkt) = self.buffered.borrow_mut().pop_front() {
-                self.meter.in_flight.fetch_sub(1, Ordering::Relaxed);
+            if let Some(pkt) = self.next_buffered() {
                 return Some(pkt);
             }
             loop {
@@ -557,12 +582,10 @@ impl PacketRx {
                         return Some(pkt);
                     }
                     Item::Many(batch) => {
-                        let mut buf = self.buffered.borrow_mut();
-                        buf.extend(batch);
+                        self.buffered.borrow_mut().extend(batch);
                         // Loop rather than return on the (unreachable) empty
                         // batch, so an empty item reads as "nothing arrived".
-                        if let Some(pkt) = buf.pop_front() {
-                            self.meter.in_flight.fetch_sub(1, Ordering::Relaxed);
+                        if let Some(pkt) = self.next_buffered() {
                             return Some(pkt);
                         }
                     }
@@ -683,6 +706,23 @@ mod tests {
             tx.send(pkt(16)?).map_err(|e| format!("{e:?}"))?;
         }
         assert_eq!(tx.meter().in_flight(), 3);
+        Ok(())
+    }
+
+    /// A receiver that leaves in the middle of a batch leaves exactly the
+    /// packets it never took on the meter: a stopped run reports that number.
+    #[test]
+    fn a_batch_left_half_read_counts_only_its_unread_packets() -> Result<(), TestError> {
+        for taken in [0, 1, 4, 5] {
+            let (tx, rx) = packet_channel_batched(FILE_BATCH);
+            let batch = (0..5).map(|_| pkt(8)).collect::<Result<Vec<_>, _>>()?;
+            tx.send_many(batch).map_err(|e| format!("{e:?}"))?;
+            for _ in 0..taken {
+                rx.recv_timeout(Duration::from_secs(1))?;
+            }
+            drop(rx);
+            assert_eq!(tx.meter().never_received(), 5 - taken, "{taken} taken");
+        }
         Ok(())
     }
 
@@ -1006,9 +1046,11 @@ mod tests {
         let (tx, rx) = packet_channel(16);
         tx.send_many(vec![pkt(1)?, pkt(2)?, pkt(3)?])
             .map_err(|e| format!("{e:?}"))?;
-        assert_eq!(tx.meter().in_flight(), 3);
-        rx.recv_timeout(Duration::from_secs(1))?;
-        assert_eq!(tx.meter().in_flight(), 2);
+        assert_eq!(tx.meter().in_flight(), 3, "three packets, one item");
+        for _ in 0..3 {
+            rx.recv_timeout(Duration::from_secs(1))?;
+        }
+        assert_eq!(tx.meter().in_flight(), 0, "the whole batch is received");
         Ok(())
     }
 

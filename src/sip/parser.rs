@@ -822,78 +822,20 @@ fn trim(s: &str) -> &str {
 /// form to long form, and a letter this table does not know stays itself on
 /// both.
 pub(crate) fn expand_compact_header(name: &str) -> Cow<'static, str> {
-    known_header_name(name).map_or_else(|| Cow::Owned(name.to_string()), Cow::Borrowed)
-}
-
-/// The long name that a header called `name` is stored under, when the tables
-/// have it.
-///
-/// Single-character names are looked up in the compact header mapping table,
-/// in any case; longer names are found only in exact canonical casing. `None`
-/// leaves the sender's own spelling (see
-/// `non_canonical_case_header_name_is_preserved`).
-pub(super) fn known_header_name(name: &str) -> Option<&'static str> {
-    if name.len() == 1 {
-        let ch = name.as_bytes()[0].to_ascii_lowercase();
-        for &(compact, long) in COMPACT_HEADERS {
-            if ch == compact {
-                return Some(long);
-            }
-        }
-    }
-    canonical_header_name(name)
-}
-
-/// Exact-match (case-sensitive) table of common long-form header names,
-/// returning the `'static` canonical string, so a stored header need not say
-/// where its name stands. Deliberately NOT case-insensitive: a
-/// non-canonical casing must round-trip unchanged.
-///
-/// The length is looked at first, so a name is compared with the few names as
-/// long as it is, not with all of them. A name filed under the wrong length is
-/// never found; `equivalence_tests` checks every entry.
-fn canonical_header_name(name: &str) -> Option<&'static str> {
-    /// The one of these names that `name` is.
-    macro_rules! known {
-        ($($known:literal),+) => {
-            match name {
-                $($known => Some($known),)+
-                _ => None,
-            }
-        };
-    }
-    match name.len() {
-        2 => known!("To"),
-        3 => known!("Via"),
-        4 => known!("From", "CSeq", "Date", "RSeq", "RAck"),
-        5 => known!("Allow", "Route", "Event"),
-        6 => known!("Min-SE", "Accept", "Server", "Reason"),
-        7 => known!(
-            "Call-ID", "Contact", "Require", "Expires", "Subject", "Warning", "Privacy"
-        ),
-        8 => known!("Refer-To", "Identity"),
-        9 => known!("Supported", "Diversion", "Timestamp"),
-        10 => known!("User-Agent"),
-        11 => known!("Referred-By"),
-        12 => known!(
-            "Max-Forwards",
-            "Content-Type",
-            "Record-Route",
-            "Allow-Events",
-            "Organization"
-        ),
-        13 => known!("Authorization"),
-        14 => known!("Content-Length", "Accept-Contact", "Reject-Contact"),
-        15 => known!("Session-Expires"),
-        16 => known!("WWW-Authenticate"),
-        18 => known!("Proxy-Authenticate", "Subscription-State"),
-        19 => known!(
-            "Proxy-Authorization",
-            "P-Asserted-Identity",
-            "Request-Disposition"
-        ),
+    let long = match name.as_bytes() {
+        [letter] => long_header_name(*letter),
         _ => None,
-    }
+    };
+    long.map_or_else(|| Cow::Owned(name.to_string()), Cow::Borrowed)
+}
+
+/// The long name of the header whose compact name is `letter`, in any case.
+/// `None` for a letter that is no compact name.
+pub(super) fn long_header_name(letter: u8) -> Option<&'static str> {
+    let letter = letter.to_ascii_lowercase();
+    COMPACT_HEADERS
+        .iter()
+        .find_map(|&(compact, long)| (compact == letter).then_some(long))
 }
 
 /// Find the position of the first `\r\n` in `data`, or `None` if absent.

@@ -397,6 +397,10 @@ struct TlsSession {
     /// a record. The sessions with the lowest values go first when the
     /// session bound is reached.
     last_used: u64,
+    /// Whether the log already says that this session is decrypted. It is said
+    /// once: a line for each record was a line for each SIP message, and an
+    /// eighth of the time of a run.
+    announced: bool,
 }
 
 impl Drop for TlsSession {
@@ -1727,7 +1731,9 @@ impl TlsDecryptor {
                 },
             )?;
             session.last_used = Self::next_tick(session_tick);
-            Some((session.cipher_suite, opened))
+            let first = opened.application_data.is_some()
+                && !std::mem::replace(&mut session.announced, true);
+            Some((session.cipher_suite, opened, first))
         };
         // The sessions this connection is likely to use first: its records
         // belong to one session until its address and port are used again, so
@@ -1743,8 +1749,8 @@ impl TlsDecryptor {
             let hello = known.hello.as_ref();
             let opened = known.opened.as_ref().filter(|key| hello != Some(*key));
             hello.into_iter().chain(opened).find_map(|key| {
-                let (cipher, opened) = open(sessions.get_mut(key)?)?;
-                Some((key.clone(), cipher, opened))
+                let (cipher, opened, first) = open(sessions.get_mut(key)?)?;
+                Some((key.clone(), cipher, opened, first))
             })
         });
         let handshaking = match known.as_deref_mut() {
@@ -1760,8 +1766,8 @@ impl TlsDecryptor {
                 .iter_mut()
                 .filter(|(key, _)| known.as_deref().is_none_or(|k| !k.names(key)))
                 .find_map(|(key, session)| {
-                    let (cipher, opened) = open(session)?;
-                    Some((key.clone(), cipher, opened))
+                    let (cipher, opened, first) = open(session)?;
+                    Some((key.clone(), cipher, opened, first))
                 });
         }
         if several && let Some((key, ..)) = &found {
@@ -1772,17 +1778,19 @@ impl TlsDecryptor {
                     .note_opened(key),
             }
         }
-        if let Some((key, cipher, opened)) = found {
+        if let Some((key, cipher, opened, first)) = found {
             unread.opened(src, dst, opened.record, false);
             // A session ticket or a KeyUpdate: read, and nothing to hand on.
             let plaintext = opened.application_data?;
             *decrypted_count += 1;
             crate::capture::note_tls_record_decrypted();
-            tracing::info!(
-                "TLS session decrypted [session={}, cipher={}]",
-                hex_id(&key.client_random),
-                cipher,
-            );
+            if first {
+                tracing::info!(
+                    "TLS session decrypted [session={}, cipher={}]",
+                    hex_id(&key.client_random),
+                    cipher,
+                );
+            }
             return Some(plaintext);
         }
 
@@ -2182,6 +2190,7 @@ impl TlsSession {
             client_addr: None,
             rederivable: false,
             last_used: 0,
+            announced: false,
         }
     }
 }
@@ -4221,6 +4230,31 @@ mod tests {
             }
             Ok((read.is_some(), tried))
         }
+    }
+
+    /// The log names each decrypted session once, however many records follow.
+    #[cfg(all(feature = "tls", feature = "native"))]
+    #[test]
+    fn the_log_says_once_that_a_session_is_decrypted() -> Result<(), TestError> {
+        let mut t = Trunks::new(2);
+        let server = server_sock()?;
+        let mut all_read = Ok(());
+        let logs = crate::test_utils::capture_logs(tracing::Level::INFO, || {
+            all_read = (0..3).try_for_each(|seq| {
+                for b in 1..=2 {
+                    let client = Trunks::client(b);
+                    assert!(t.read((b, "CLIENT", seq), client, server)?.0, "client {b}");
+                    assert!(t.read((b, "SERVER", seq), server, client)?.0, "server {b}");
+                }
+                Ok::<(), TestError>(())
+            });
+        });
+        all_read?;
+        for b in 1..=2 {
+            let line = format!("TLS session decrypted [session={}", hex_id(&[b; 32]));
+            assert_eq!(logs.matches(&line).count(), 1, "session {b}: {logs}");
+        }
+        Ok(())
     }
 
     /// With the hellos of every connection seen, no record is tried under the
@@ -6553,6 +6587,7 @@ mod tests {
                 client_addr: None,
                 rederivable: false,
                 last_used: 0,
+                announced: false,
             },
         );
     }

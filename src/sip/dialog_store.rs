@@ -2347,7 +2347,6 @@ impl DialogStore {
     ///
     /// `\n` separates Call-ID from branch because a parsed header value cannot
     /// contain one, so no crafted Call-ID can forge a different unit's key.
-    /// `seen_cseq_key` uses the same separator for the same reason.
     ///
     /// A message with no branch (RFC 2543 peers) falls back to Call-ID alone,
     /// so it groups exactly as it does today rather than collecting in one
@@ -3852,9 +3851,7 @@ fn advance_dialog_read(
     // stored-message scan went amnesiac past the cap). First sighting is
     // remembered, capped against CSeq cycling.
     let seen_key = crate::sip::dialog::seen_cseq_key(&msg);
-    let retransmission = seen_key
-        .as_ref()
-        .is_some_and(|k| dialog.seen_cseq.contains(k));
+    let retransmission = seen_key.is_some_and(|k| dialog.seen_cseq.contains(&k));
     if !retransmission
         && dialog.seen_cseq.len() < crate::sip::dialog::MAX_SEEN_CSEQ_PER_DIALOG
         && let Some(key) = seen_key
@@ -4200,7 +4197,7 @@ struct UnkeptTail {
     /// The fragment's oldest message, which can be a tail message.
     earliest_message_at: chrono::DateTime<chrono::Utc>,
     /// The CSeq identities the fragment saw, kept or not.
-    seen_cseq: std::collections::HashSet<String>,
+    seen_cseq: std::collections::HashSet<u64>,
 }
 
 impl UnkeptTail {
@@ -4253,7 +4250,7 @@ impl UnkeptTail {
                 if dialog.seen_cseq.len() >= crate::sip::dialog::MAX_SEEN_CSEQ_PER_DIALOG {
                     break;
                 }
-                dialog.seen_cseq.insert(key.clone());
+                dialog.seen_cseq.insert(*key);
             }
         }
         // Only a milestone the replay never reached, and then the earliest
@@ -4981,7 +4978,7 @@ mod tests {
     /// Everything the reports read from one dialog, with its hashed sets in
     /// sorted order, so that two dialogs compare by value.
     fn observable(d: &SipDialog) -> String {
-        let mut seen: Vec<&String> = d.seen_cseq.iter().collect();
+        let mut seen: Vec<&u64> = d.seen_cseq.iter().collect();
         seen.sort();
         let mut retransmits: Vec<(&String, &u32)> = d.timing.retransmit_counts.iter().collect();
         retransmits.sort();
