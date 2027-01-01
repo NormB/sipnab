@@ -102,7 +102,7 @@ uprobe reader — builds a `Packet` ([`src/capture/packet.rs:927`](https://githu
 `tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:303`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L303)<!-- "pub struct PacketTx" -->), and the
 channel is an unbounded crossbeam queue guarded by a bounded slot semaphore
 ([`src/capture/channel.rs:369`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L369)<!-- "fn channel_with_slots(slots:" -->). The consumer is the batch receive loop at
-[`src/app/batch.rs:4784`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4784)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
+[`src/app/batch.rs:4793`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4793)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
 is, when the last sender clone drops.
 
 **A second source joins here and nowhere else.** The channel is already
@@ -155,10 +155,10 @@ tuples. `process_packet` ([`src/pipeline.rs:3392`](https://github.com/NormB/sipn
 ([`src/rtp/stream_store.rs:2052`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2052)<!-- "pub fn link_to_dialog_with_sdp(" -->), which lands in `link_endpoint_with_ptime`
 ([`src/rtp/stream_store.rs:2235`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2235)<!-- "pub fn link_endpoint_with_ptime(" -->). That function does two things:
 
-1. `remember_sdp_endpoint` ([`src/rtp/stream_store.rs:2356`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2356)<!-- "fn remember_sdp_endpoint(" -->) records
+1. `remember_sdp_endpoint` ([`src/rtp/stream_store.rs:2371`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2371)<!-- "fn remember_sdp_endpoint(" -->) records
    `(addr, port) -> SdpEndpoint { call_id, rtpmap, ptime }`, so a stream created
    *later* resolves at creation through `resolve_from_sdp`
-   ([`src/rtp/stream_store.rs:2436`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2436)<!-- "fn resolve_from_sdp(&self," -->), called from [`src/rtp/stream_store.rs:1569`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1569)<!-- "self.resolve_from_sdp(&mut" -->.
+   ([`src/rtp/stream_store.rs:2451`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2451)<!-- "fn resolve_from_sdp(&self," -->), called from [`src/rtp/stream_store.rs:1569`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L1569)<!-- "self.resolve_from_sdp(&mut" -->.
 2. It sweeps the endpoint index for streams that already exist and fills an
    unset `associated_dialog`.
 
@@ -188,7 +188,7 @@ Call-ID deserves the explicit zero. It is the obvious answer and it is not an
 answer: an RTP packet has no Call-ID field, so the identifier that makes the
 signaling side tractable does not exist on the media side. This is the same
 observation `attribute_media_quote` opens with
-([`src/rtp/stream_store.rs:2653`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2653)<!-- "pub fn attribute_media_quote(" -->): *"An ICMP error about media carries no
+([`src/rtp/stream_store.rs:2668`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2668)<!-- "pub fn attribute_media_quote(" -->): *"An ICMP error about media carries no
 Call-ID — a media datagram has none to carry."*
 
 Timing deserves a firmer no. "The stream started 40 ms after the 200 OK, so it
@@ -236,15 +236,15 @@ feature's documentation has to name the scope, not merely the topology.
 several nodes — the multi-node fan-in `hep_source_label` exists to make
 distinguishable — can be told by two nodes that `192.0.2.1:20000` belongs to two
 different calls. `remember_sdp_endpoint` overwrites `existing.call_id`
-([`src/rtp/stream_store.rs:2367`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2367)<!-- "match self.sdp_endpoints.get_full_mut(&(addr," --> onward), so the last offer wins, and
+([`src/rtp/stream_store.rs:2382`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2382)<!-- "match self.sdp_endpoints.get_full_mut(&(addr," --> onward), so the last offer wins, and
 `resolve_from_sdp` hands that winner to a stream. [RFC 1918](https://www.rfc-editor.org/rfc/rfc1918.html) space repeats across
 sites, so this is ordinary rather than exotic. **This is the wrong-attribution
 mode**, and it is the reason stage one should accept HEP from exactly one node.
 
 **F3 — Endpoint reuse over time.** `associated_dialog` is set only when unset
-([`src/rtp/stream_store.rs:2294`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2294)<!-- "if linked { stream.associated_dialog = Some(call_id.to_string());" -->), and `sdp_endpoints` is bounded by insertion
+([`src/rtp/stream_store.rs:2309`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2309)<!-- "if linked { stream.associated_dialog = Some(call_id.to_string());" -->), and `sdp_endpoints` is bounded by insertion
 order with oldest-out eviction rather than by age
-([`src/rtp/stream_store.rs:2405`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2405)<!-- "if self.max_streams > 0 && self.sdp_endpoints.len() >= self.max_streams { let batch = (self.max_streams / 10).max(1).min(self.sdp_endpoints.len()); self.sdp_endpoints.drain(0..batch); self.endpoints_learned.drop_front(batch); } self.sdp_endpoints.insert(" -->). A media gateway cycles a finite RTP port range,
+([`src/rtp/stream_store.rs:2420`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2420)<!-- "if self.max_streams > 0 && self.sdp_endpoints.len() >= self.max_streams { let batch = (self.max_streams / 10).max(1).min(self.sdp_endpoints.len()); self.sdp_endpoints.drain(0..batch); self.endpoints_learned.drop_front(batch); } self.sdp_endpoints.insert(" -->). A media gateway cycles a finite RTP port range,
 so on a process running for days — which is precisely the deployment shape this
 feature is for, unlike the minutes-long pcap read the eviction policy was sized
 for — a stale entry can outlive its call and claim the next stream on that
@@ -387,7 +387,7 @@ nothing.
 Each reader keeps a thread-local counter and stops at `config.count`
 ([`src/capture/hep.rs:4268`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4268)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1092`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1092)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
 consumer independently breaks at `total_count >= max_count`
-([`src/app/batch.rs:5207`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5207)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
+([`src/app/batch.rs:5216`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5216)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
 `CaptureConfig`, the per-reader copies are per source, so a member can stop
 itself while the other keeps going. The consumer's total still bounds the run,
 so the flag does not silently double — but the per-reader stop is a source-level
@@ -399,10 +399,10 @@ own start, and the starts are within milliseconds. No shared state needed.
 
 **Shutdown.** Already correct. Every reader polls `signals::shutdown_requested`,
 the coordinator drops its `tx` clone so the channel closes when the last reader
-exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4798`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4798)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
+exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4807`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4807)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
 When one member ends and the other continues — a HEP sender restarting while the
 NIC keeps capturing — the loop keeps running, which is correct: `source_exhausted`
-([`src/app/batch.rs:4401`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4401)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
+([`src/app/batch.rs:4410`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4410)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
 should keep meaning exactly that.
 
 One consequence to accept rather than fix: **the channel carries no
@@ -439,7 +439,7 @@ nothing.
 
 **Metrics and the writer read the source as a scalar.** The `-O` writer is the
 concrete casualty. It initializes on the first packet's `link_type`
-([`src/app/batch.rs:4831`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
+([`src/app/batch.rs:4840`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4840)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
 `DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1183`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1183)<!-- "pub fn with_pre_parsed(" -->) sets
 `link_type = 0` and a `data` buffer holding the bare transport payload — no
 Ethernet, no IP, no UDP. That absence is deliberate and documented at
@@ -782,7 +782,7 @@ the one the design expected to have to write. Run 3 is F1 reproduced on demand.
    capture-local one. Under scope `"t"` either rule works; under `"m"` the single
    advertised endpoint is the stream's *remote* peer, so a local-only rule binds
    zero streams where a both-ends rule binds one. sipnab already does the right
-   thing — `resolve_from_sdp` ([`src/rtp/stream_store.rs:2436`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2436)<!-- "fn resolve_from_sdp(&self," -->) tries `key.src`
+   thing — `resolve_from_sdp` ([`src/rtp/stream_store.rs:2451`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2451)<!-- "fn resolve_from_sdp(&self," -->) tries `key.src`
    and `key.dst` — so this is a property to keep rather than one to add.
 3. The ACK is never mirrored: it is end-to-end and outside the INVITE server
    transaction. No SDP rode on it here, but a delayed-offer call puts the ANSWER

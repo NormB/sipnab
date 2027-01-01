@@ -156,7 +156,7 @@ struct SdpEndpoint {
 /// from, in tables beside the entries rather than in them, so the entries a
 /// single-threaded run looks up for every RTP packet stay as small as they
 /// were.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Learned {
     /// The frame that first recorded it.
     first: Option<crate::capture::packet::FrameLocator>,
@@ -2093,11 +2093,11 @@ impl StreamStore {
             .iter()
             .map(|rm| (rm.payload_type, rm.encoding.clone(), rm.clock_rate))
             .collect();
-        self.link_endpoint_from(
+        self.link_endpoint_owned(
             media_addr,
             media_port,
             call_id,
-            &rtpmap,
+            rtpmap,
             media.ptime,
             provenance,
         );
@@ -2268,20 +2268,35 @@ impl StreamStore {
         ptime: Option<u32>,
         provenance: SdpProvenance,
     ) {
-        // Remember this endpoint so a stream created *later* (the common
-        // ordering) resolves codec/clock/dialog at creation — see process_rtp.
-        let rebound =
-            self.remember_sdp_endpoint(media_addr, media_port, call_id, rtpmap, ptime, provenance);
+        let rtpmap = rtpmap.to_vec();
+        self.link_endpoint_owned(media_addr, media_port, call_id, rtpmap, ptime, provenance);
+    }
 
+    /// [`Self::link_endpoint_from`] with an rtpmap the caller is done with,
+    /// which is copied only for an endpoint that has streams already.
+    fn link_endpoint_owned(
+        &mut self,
+        media_addr: IpAddr,
+        media_port: u16,
+        call_id: &str,
+        rtpmap: Vec<(u8, String, u32)>,
+        ptime: Option<u32>,
+        provenance: SdpProvenance,
+    ) {
         // Indexed lookup (SNB-0015): the endpoint index yields exactly the streams
         // whose src or dst is this endpoint — the same set the old full-store scan
         // matched, but without visiting unrelated streams. So the per-message link
         // is O(matches) instead of O(streams), collapsing the overall cost from
         // O(calls²) back to O(calls).
-        let Some(keys) = self.endpoint_index.get(&(media_addr, media_port)) else {
+        let keys = self.endpoint_index.get(&(media_addr, media_port)).cloned();
+        let known = keys.as_ref().map(|_| rtpmap.clone());
+        // Remember this endpoint so a stream created *later* (the common
+        // ordering) resolves codec/clock/dialog at creation — see process_rtp.
+        let rebound =
+            self.remember_sdp_endpoint(media_addr, media_port, call_id, rtpmap, ptime, provenance);
+        let (Some(keys), Some(rtpmap)) = (keys, known) else {
             return;
         };
-        let keys = keys.clone();
         self.link_scan_iters += keys.len() as u64;
         for key in &keys {
             let Some(stream) = self.streams.get_mut(key) else {
@@ -2358,7 +2373,7 @@ impl StreamStore {
         addr: IpAddr,
         port: u16,
         call_id: &str,
-        rtpmap: &[(u8, String, u32)],
+        rtpmap: Vec<(u8, String, u32)>,
         ptime: Option<u32>,
         provenance: SdpProvenance,
     ) -> bool {
@@ -2374,7 +2389,7 @@ impl StreamStore {
                     call_id.clone_into(&mut existing.call_id);
                 }
                 if !rtpmap.is_empty() {
-                    existing.rtpmap = rtpmap.to_vec();
+                    existing.rtpmap = rtpmap;
                 }
                 if ptime.is_some() {
                     existing.ptime = ptime;
@@ -2411,7 +2426,7 @@ impl StreamStore {
                     (addr, port),
                     SdpEndpoint {
                         call_id: call_id.to_string(),
-                        rtpmap: rtpmap.to_vec(),
+                        rtpmap,
                         ptime,
                         provenance,
                         media_formats: None,
@@ -3206,6 +3221,11 @@ fn latest_read<V, K: Ord>(
     let mut chosen: IndexMap<(IpAddr, u16), (K, K, V, Learned), ahash::RandomState> =
         IndexMap::default();
     for (key, value, seen) in entries {
+        // The workers' tables normally agree, and then a position need not be
+        // looked up again to find the same one.
+        if chosen.get(&key).is_some_and(|kept| kept.3 == seen) {
+            continue;
+        }
         let (first, last) = (position(seen.first), position(seen.last));
         match chosen.get_mut(&key) {
             Some(kept) => {

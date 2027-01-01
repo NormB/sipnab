@@ -107341,6 +107341,10 @@ dispatcher + N workers.
   - So each worker's `StreamStore` sees a later call take over a socket and an
     SSRC at the point in the capture where it did, and starts that call's
     stream there, as the single-threaded path does.
+  - A worker that has read no media yet has no stream to tell apart. It keeps
+    the copies and its own packets with SDP (`Unlearned`), and learns them in
+    read order just before its first media packet. In a capture of signaling
+    alone, no worker reads a copy.
   - The same holds for a relay's control plane: the dispatcher also copies a
     HEP datagram to the mirror port (9060) and every datagram to or from
     `--rtpproxy-control`. Each worker pairs rtpproxy's commands and replies in

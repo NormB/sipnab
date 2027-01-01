@@ -71,8 +71,6 @@
 //! of each is the capture's, so the result is a function of the bytes rather
 //! than of how fast the machine read them.
 
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 
 /// Worker index in `0..jobs` for a packet identified by its two endpoint IPs.
@@ -85,8 +83,8 @@ pub fn shard_for(src: IpAddr, dst: IpAddr, jobs: usize) -> usize {
 }
 
 /// [`shard_for`] under another assignment of host pairs to workers: the
-/// number `assignment` is hashed before the pair, so each number groups the
-/// pairs differently. Number 0 hashes nothing extra and IS [`shard_for`].
+/// hash of the pair starts at the number `assignment`, so each number groups
+/// the pairs differently. Number 0 IS [`shard_for`].
 ///
 /// What [`ParallelConfig::shard_assignment`] selects, so that a test can show a
 /// run's output does not depend on which host pairs share a worker. Every
@@ -98,13 +96,27 @@ fn shard_assigned(src: IpAddr, dst: IpAddr, jobs: usize, assignment: u64) -> usi
         return 0;
     }
     let (a, b) = if src <= dst { (src, dst) } else { (dst, src) };
-    let mut h = DefaultHasher::new();
-    if assignment != 0 {
-        assignment.hash(&mut h);
+    let mut h = assignment;
+    for ip in [a, b] {
+        match ip {
+            IpAddr::V4(ip) => h = spread(h, u64::from(ip.to_bits())),
+            IpAddr::V6(ip) => {
+                let bits = ip.to_bits();
+                h = spread(spread(h, (bits >> 64) as u64), bits as u64);
+            }
+        }
     }
-    a.hash(&mut h);
-    b.hash(&mut h);
-    (h.finish() % jobs as u64) as usize
+    (h % jobs as u64) as usize
+}
+
+/// Mix `bits` into `h` so that each bit of either reaches every bit of the
+/// result: the finalizer of SplitMix64. The reader runs it on every packet,
+/// where the standard library's hasher took a fiftieth of a run.
+fn spread(h: u64, bits: u64) -> u64 {
+    let h = (h.rotate_left(32) ^ bits).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
 }
 
 use std::thread;
@@ -226,6 +238,11 @@ fn worker_stream_store(cfg: &ParallelConfig) -> StreamStore {
 /// capture. A worker reads a copy only for its SDP
 /// ([`crate::pipeline::sdp_links_of`]) through its own reassembly, and counts
 /// nothing from it: the owner counts the packet, once.
+///
+/// A worker that has read no media yet has no stream the SDP could split. It
+/// keeps the copies, and the packets of its own that carry SDP, and learns
+/// them in the same order just before its first media packet (see
+/// [`Unlearned`]). A capture of signaling alone never pays for reading them.
 ///
 /// # What is copied
 ///
@@ -517,20 +534,17 @@ enum CopyRead {
 enum Delivery {
     /// A packet this worker owns: it reconstructs and counts it.
     Owned(crate::capture::packet::Packet),
-    /// A copy of a packet another worker owns: this worker learns the SDP in
-    /// it and counts nothing. Every worker's copy of one packet carries the
-    /// same [`SharedRead`] when its read is [`CopyRead::Shared`].
-    Copy(
-        crate::capture::packet::Packet,
-        Option<std::sync::Arc<SharedRead>>,
-    ),
+    /// A packet another worker owns, the same one for every worker that
+    /// receives it: this worker learns the SDP in it and counts nothing.
+    Copy(std::sync::Arc<Copied>),
 }
 
 impl Delivery {
     /// The packet, owned or copied.
     fn packet(&self) -> &crate::capture::packet::Packet {
         match self {
-            Self::Owned(packet) | Self::Copy(packet, _) => packet,
+            Self::Owned(packet) => packet,
+            Self::Copy(copied) => &copied.packet,
         }
     }
 
@@ -543,6 +557,15 @@ impl Delivery {
     }
 }
 
+/// A packet as the workers that do not own it receive it.
+#[derive(Debug)]
+struct Copied {
+    /// The packet.
+    packet: crate::capture::packet::Packet,
+    /// The one read of it, when its read is [`CopyRead::Shared`].
+    shared: Option<SharedRead>,
+}
+
 /// The links one copied packet carries, read by the first worker to reach it
 /// and taken from here by every other worker that receives a copy.
 ///
@@ -551,6 +574,26 @@ impl Delivery {
 /// each worker then reads its copy through its own reassembly.
 #[derive(Debug, Default)]
 struct SharedRead(std::sync::OnceLock<Option<Vec<CopyLinks>>>);
+
+/// A packet whose SDP a worker has not learned yet, because it has read no
+/// media.
+///
+/// The SDP only matters to a stream, and a worker of a capture that holds
+/// signaling alone never has one. So the worker keeps what it would learn, in
+/// read order, and learns all of it before its first media or relay control
+/// packet ([`Worker::catch_up`]).
+#[derive(Debug)]
+enum Unlearned {
+    /// A packet this worker owns, and the key of its call when the Call-ID
+    /// was used by more than one.
+    Owned(Box<ParsedPacket>, Option<Box<str>>),
+    /// A packet another worker owns.
+    Copy(std::sync::Arc<Copied>),
+}
+
+/// How many [`Unlearned`] packets a worker keeps before it learns them
+/// anyway: a bound on their memory, about 100 bytes each.
+const MAX_UNLEARNED: usize = 1 << 18;
 
 /// What one parsed copy binds, with the provenance and read position it is
 /// recorded under.
@@ -565,9 +608,8 @@ struct CopyLinks {
 }
 
 /// Hand `send` a copy of `packet`, which worker `owner` of `n` owns, for
-/// every other worker, each to be read as `read` (from [`Fanout`]) says. The
-/// copies of a packet with a [`CopyRead::Shared`] read share one
-/// [`SharedRead`]. The packet itself is the caller's to hand to its owner,
+/// every other worker, each to be read as `read` (from [`Fanout`]) says. They
+/// all receive one [`Copied`]. The packet itself is the caller's to hand to its owner,
 /// after the copies.
 ///
 /// Stops at the first `send` that returns `false`, and returns `false` then.
@@ -578,10 +620,13 @@ fn send_copies(
     read: CopyRead,
     mut send: impl FnMut(usize, Delivery) -> bool,
 ) -> bool {
-    let shared = (read == CopyRead::Shared).then(std::sync::Arc::<SharedRead>::default);
+    let copied = std::sync::Arc::new(Copied {
+        packet: packet.clone(),
+        shared: (read == CopyRead::Shared).then(SharedRead::default),
+    });
     (0..n)
         .filter(|&w| w != owner)
-        .all(|other| send(other, Delivery::Copy(packet.clone(), shared.clone())))
+        .all(|other| send(other, Delivery::Copy(std::sync::Arc::clone(&copied))))
 }
 
 /// Merged reconstruction output of all workers.
@@ -727,91 +772,6 @@ impl ReconResult {
         shard_fallback_summary(self.unshardable_count, self.packets_read, self.workers)
     }
 }
-
-/// Reconstruct ONE already-parsed packet into thread-local stores, using the
-/// same `crate::pipeline::classify_packet` core as every other router — so
-/// `--cores N` classifies identically to `--cores 1` (WebSocket-SIP unwrap and
-/// heuristic RTP discovery included). Only the flag-gated batch extras (SRTP
-/// decrypt, DTMF, quality events, security detectors, per-message output) stay
-/// on the single-threaded path; none of them change dialog/stream
-/// reconstruction. Heuristic state lives per worker, which is sound because
-/// sharding pins each flow's packets to one worker.
-fn reconstruct(
-    pp: &ParsedPacket,
-    ds: &mut DialogStore,
-    ss: &mut StreamStore,
-    heuristic: &mut crate::rtp::heuristic::RtpHeuristic,
-    cfg: &ParallelConfig,
-    sip: &mut u64,
-    rtp: &mut u64,
-) {
-    use crate::pipeline::{ClassifiedPacket, MediaDecrypt, PacketAction, classify_packet_read};
-    let opts = pipeline_options(cfg);
-    // `--hep-parse`, by the rule `--cores 1` applies. The packet was sharded
-    // by its outer addresses, which for a HEP copy are the same for every
-    // call, so one worker takes the whole copy: correct, if not parallel.
-    let Some(pp) = crate::pipeline::apply_hep_parse(pp, opts.hep_parse) else {
-        return;
-    };
-    let pp: &ParsedPacket = &pp;
-    crate::capture::note_unkeyed_tls(pp);
-    let mut decrypt = MediaDecrypt::default();
-    let ClassifiedPacket { action, sdp } = classify_packet_read(pp, heuristic, &opts, &mut decrypt);
-    match action {
-        PacketAction::None => {}
-        PacketAction::Sip { msg, sdp_links } => {
-            *sip += 1;
-            if !cfg.no_dialog {
-                // The store takes the message by move — cloning a SipMessage
-                // deep-copies every header String — and the SDP the links
-                // were read from, so the body is parsed once.
-                //
-                // The same provenance the single-threaded router records, so
-                // a `--cores` run and a `--cores 1` run reach the same answer
-                // about which source advertised an endpoint and when. Learned
-                // at the frame's read position, which the merge orders the
-                // workers' endpoints by.
-                let reused = ds.process_message_of_call(*msg, &sdp);
-                ss.learning_at(pp.frame, |ss| {
-                    crate::pipeline::link_sdp(
-                        ss,
-                        reused.as_deref(),
-                        &sdp_links,
-                        sdp_provenance(pp),
-                    );
-                });
-            }
-        }
-        PacketAction::ThMapping(event) => {
-            if !cfg.no_dialog {
-                ds.apply_th_mapping(event, pp.timestamp);
-            }
-        }
-        PacketAction::RelayControl(message) => {
-            if !cfg.no_dialog && (message.carries_anything()) {
-                crate::pipeline::apply_engine_sighting(ds, &message, pp.frame);
-                ss.learning_at(pp.frame, |ss| {
-                    crate::pipeline::apply_relay_control(
-                        ss,
-                        &message,
-                        pp.input_origin,
-                        pp.timestamp,
-                    );
-                });
-            }
-        }
-        PacketAction::Rtcp(pkts) => {
-            ss.process_rtcp(&pkts, pp.timestamp, pp.frame);
-        }
-        PacketAction::Rtp { hdr, .. } => {
-            // No SRTP context in the sharded path, so there is never a
-            // decrypted payload to substitute.
-            ss.process_rtp(pp, &hdr, pp.timestamp);
-            *rtp += 1;
-        }
-    }
-}
-
 /// The classifier options a `--cores` worker applies, the same for the
 /// packets it owns and the copies it reads.
 fn pipeline_options(cfg: &ParallelConfig) -> crate::pipeline::PipelineOptions {
@@ -850,11 +810,16 @@ fn copy_links(pp: &ParsedPacket, opts: &crate::pipeline::PipelineOptions) -> Opt
     })
 }
 
-/// Bind what a copy carries, in `ss`, at the copy's read position.
-fn learn_copy(ss: &mut StreamStore, copy: &CopyLinks) {
+/// Bind what a copy carries, in `ss`, at the copy's read position. `reused`
+/// is the key of its call, as in [`crate::pipeline::link_sdp`]; only the
+/// worker that owns the packet knows it.
+fn learn_copy(ss: &mut StreamStore, copy: &CopyLinks, reused: Option<&str>) {
     use crate::pipeline::CopyLearning;
     ss.learning_at(copy.frame, |ss| match &copy.learning {
         CopyLearning::Nothing => {}
+        CopyLearning::Sdp(links) if reused.is_some() => {
+            crate::pipeline::link_sdp(ss, reused, links, copy.provenance);
+        }
         CopyLearning::Sdp(links) => learn_links_from(ss, copy.provenance, links),
         CopyLearning::Relay(message) => {
             crate::pipeline::learn_relay_links(ss, message, copy.provenance);
@@ -891,6 +856,9 @@ struct Worker {
     ds: DialogStore,
     /// This worker's streams.
     ss: StreamStore,
+    /// The SDP this worker has read past and not learned, in read order;
+    /// `None` once it learns each packet's as it reads it.
+    unlearned: Option<Vec<Unlearned>>,
     /// Heuristic RTP discovery for the flows this worker owns.
     heuristic: crate::rtp::heuristic::RtpHeuristic,
     /// SIP messages reconstructed.
@@ -931,6 +899,9 @@ impl Worker {
             copies: reassembly(&cfg),
             ds,
             ss: worker_stream_store(&cfg),
+            // rtpproxy's replies pair with the commands before them, owned
+            // and copied alike, so those copies are read in their place.
+            unlearned: cfg.rtpproxy_control.is_none().then(Vec::new),
             heuristic: crate::rtp::heuristic::RtpHeuristic::new(),
             sip: 0,
             rtp: 0,
@@ -941,22 +912,58 @@ impl Worker {
 
     /// Read one delivery: reconstruct a packet this worker owns, or learn
     /// the SDP in a copy.
-    fn feed(&mut self, delivery: &Delivery) {
+    fn feed(&mut self, delivery: Delivery) {
         match delivery {
             Delivery::Owned(packet) => {
-                for pp in self.processor.process(packet) {
+                for pp in self.processor.process(&packet) {
                     self.reconstruct(&pp);
                 }
             }
-            Delivery::Copy(packet, shared) => self.read_copy(packet, shared.as_deref()),
+            Delivery::Copy(copied) => match &mut self.unlearned {
+                Some(unlearned) => {
+                    unlearned.push(Unlearned::Copy(copied));
+                    self.bound_unlearned();
+                }
+                None => self.read_copy(&copied),
+            },
         }
     }
 
-    /// Learn the SDP links in a copy, counting nothing: from `shared` when
-    /// another worker has already read it, recording them there when this
+    /// Learn everything in [`Self::unlearned`], in read order, and each later
+    /// packet's SDP as it is read. Called before this worker's stream store
+    /// takes its first media or relay control packet.
+    fn catch_up(&mut self) {
+        for packet in self.unlearned.take().into_iter().flatten() {
+            match packet {
+                Unlearned::Copy(copied) => self.read_copy(&copied),
+                Unlearned::Owned(pp, reused) => {
+                    let opts = pipeline_options(&self.cfg);
+                    let read = crate::capture::untallied(|| copy_links(&pp, &opts));
+                    if let Some(read) = read {
+                        learn_copy(&mut self.ss, &read, reused.as_deref());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Catch up when [`MAX_UNLEARNED`] packets wait.
+    fn bound_unlearned(&mut self) {
+        if self
+            .unlearned
+            .as_ref()
+            .is_some_and(|u| u.len() >= MAX_UNLEARNED)
+        {
+            self.catch_up();
+        }
+    }
+
+    /// Learn the SDP links in a copy, counting nothing: from its shared read
+    /// when another worker has already read it, recording them there when this
     /// worker is the first, and through this worker's own reassembly of the
     /// copies when the packet is one reassembly holds or rebuilds.
-    fn read_copy(&mut self, packet: &crate::capture::packet::Packet, shared: Option<&SharedRead>) {
+    fn read_copy(&mut self, copied: &Copied) {
+        let Copied { packet, shared } = copied;
         if let Some(shared) = shared {
             let (copies, opts) = (&self.copies, pipeline_options(&self.cfg));
             let read = shared.0.get_or_init(|| {
@@ -971,7 +978,7 @@ impl Worker {
             });
             if let Some(read) = read {
                 for copy in read {
-                    learn_copy(&mut self.ss, copy);
+                    learn_copy(&mut self.ss, copy, None);
                 }
                 return;
             }
@@ -984,30 +991,112 @@ impl Worker {
     }
 
     /// The input is done: release what only its end could, and hand the
-    /// stores back.
+    /// stores back. What is still unlearned is dropped: this worker has no
+    /// stream, and a worker that has one learned all of it.
     fn finish(mut self) -> WorkerResult {
         for pp in self.processor.finish() {
             self.reconstruct(&pp);
         }
-        let copies = &mut self.copies;
-        for pp in crate::capture::untallied(|| copies.finish()) {
-            self.learn_from_copy(&pp);
+        if self.unlearned.is_none() {
+            let copies = &mut self.copies;
+            for pp in crate::capture::untallied(|| copies.finish()) {
+                self.learn_from_copy(&pp);
+            }
         }
         (self.ds, self.ss, self.sip, self.rtp, self.total)
     }
 
-    /// Reconstruct one parsed packet this worker owns.
-    fn reconstruct(&mut self, pp: &ParsedPacket) {
+    /// Reconstruct ONE already-parsed packet this worker owns into its stores,
+    /// using the same `crate::pipeline::classify_packet` core as every other
+    /// router — so `--cores N` classifies identically to `--cores 1`
+    /// (WebSocket-SIP unwrap and heuristic RTP discovery included). Only the
+    /// flag-gated batch extras (SRTP decrypt, DTMF, quality events, security
+    /// detectors, per-message output) stay on the single-threaded path; none
+    /// of them change dialog/stream reconstruction. Heuristic state lives per
+    /// worker, which is sound because sharding pins each flow's packets to one
+    /// worker.
+    fn reconstruct(&mut self, captured: &ParsedPacket) {
+        use crate::pipeline::{ClassifiedPacket, MediaDecrypt, PacketAction, classify_packet_read};
         self.total += 1;
-        reconstruct(
-            pp,
-            &mut self.ds,
-            &mut self.ss,
-            &mut self.heuristic,
-            &self.cfg,
-            &mut self.sip,
-            &mut self.rtp,
-        );
+        let opts = pipeline_options(&self.cfg);
+        // `--hep-parse`, by the rule `--cores 1` applies. The packet was sharded
+        // by its outer addresses, which for a HEP copy are the same for every
+        // call, so one worker takes the whole copy: correct, if not parallel.
+        let Some(pp) = crate::pipeline::apply_hep_parse(captured, opts.hep_parse) else {
+            return;
+        };
+        let pp: &ParsedPacket = &pp;
+        crate::capture::note_unkeyed_tls(pp);
+        let mut decrypt = MediaDecrypt::default();
+        let ClassifiedPacket { action, sdp } =
+            classify_packet_read(pp, &mut self.heuristic, &opts, &mut decrypt);
+        match action {
+            PacketAction::None => {}
+            PacketAction::Sip { msg, sdp_links } => {
+                self.sip += 1;
+                if self.cfg.no_dialog {
+                    return;
+                }
+                // The store takes the message by move — cloning a SipMessage
+                // deep-copies every header String — and the SDP the links
+                // were read from, so the body is parsed once.
+                let reused = self.ds.process_message_of_call(*msg, &sdp);
+                if sdp_links.is_empty() {
+                    return;
+                }
+                if let Some(unlearned) = &mut self.unlearned {
+                    unlearned.push(Unlearned::Owned(
+                        Box::new(captured.clone()),
+                        reused.map(Into::into),
+                    ));
+                    self.bound_unlearned();
+                    return;
+                }
+                // The same provenance the single-threaded router records, so
+                // a `--cores` run and a `--cores 1` run reach the same answer
+                // about which source advertised an endpoint and when. Learned
+                // at the frame's read position, which the merge orders the
+                // workers' endpoints by.
+                self.ss.learning_at(pp.frame, |ss| {
+                    crate::pipeline::link_sdp(
+                        ss,
+                        reused.as_deref(),
+                        &sdp_links,
+                        sdp_provenance(pp),
+                    );
+                });
+            }
+            PacketAction::ThMapping(event) => {
+                if !self.cfg.no_dialog {
+                    self.ds.apply_th_mapping(event, pp.timestamp);
+                }
+            }
+            PacketAction::RelayControl(message) => {
+                if !self.cfg.no_dialog && (message.carries_anything()) {
+                    self.catch_up();
+                    crate::pipeline::apply_engine_sighting(&mut self.ds, &message, pp.frame);
+                    self.ss.learning_at(pp.frame, |ss| {
+                        crate::pipeline::apply_relay_control(
+                            ss,
+                            &message,
+                            pp.input_origin,
+                            pp.timestamp,
+                        );
+                    });
+                }
+            }
+            PacketAction::Rtcp(pkts) => {
+                self.catch_up();
+                self.ss.process_rtcp(&pkts, pp.timestamp, pp.frame);
+            }
+            PacketAction::Rtp { hdr, .. } => {
+                self.catch_up();
+                // No SRTP context in the sharded path, so there is never a
+                // decrypted payload to substitute.
+                self.ss.process_rtp(pp, &hdr, pp.timestamp);
+                self.rtp += 1;
+            }
+        }
     }
 
     /// Learn the SDP links in one parsed copy, counting nothing.
@@ -1015,7 +1104,7 @@ impl Worker {
         let opts = pipeline_options(&self.cfg);
         crate::capture::untallied(|| {
             if let Some(copy) = copy_links(pp, &opts) {
-                learn_copy(&mut self.ss, &copy);
+                learn_copy(&mut self.ss, &copy, None);
             }
         });
     }
@@ -2667,7 +2756,7 @@ pub fn run_offline_parallel_set(
                                 crate::capture::packet::digest_text_frames(
                                     batch.iter_mut().filter_map(Delivery::owned_mut),
                                 );
-                                for delivery in batch.iter() {
+                                for delivery in batch {
                                     worker.feed(delivery);
                                 }
                             }
@@ -3642,19 +3731,10 @@ mod tests {
             "192.0.2.6:2223".parse()?,
             b"c2 d7:call-id18:e1@example.invalid7:command5:offer8:from-tag2:fte",
         );
-        let (mut ds, mut ss) = (DialogStore::new(16, false), StreamStore::new(16));
-        let (mut sip, mut rtp) = (0, 0);
-        reconstruct(
-            &pp,
-            &mut ds,
-            &mut ss,
-            &mut crate::rtp::heuristic::RtpHeuristic::new(),
-            &cfg,
-            &mut sip,
-            &mut rtp,
-        );
+        let mut worker = Worker::new(cfg);
+        worker.reconstruct(&pp);
         assert_eq!(
-            ds.engine_sightings("e1@example.invalid").len(),
+            worker.ds.engine_sightings("e1@example.invalid").len(),
             1,
             "a worker records the engine a captured offer reached"
         );
@@ -3686,22 +3766,12 @@ mod tests {
             "192.0.2.6:5060".parse()?,
             invite.as_bytes(),
         );
-        let (mut ds, mut ss) = (DialogStore::new(16, false), StreamStore::new(16));
-        let (mut sip, mut rtp) = (0, 0);
-        let (parses, ()) = crate::sip::sdp::sdp_parses_during(|| {
-            reconstruct(
-                &pp,
-                &mut ds,
-                &mut ss,
-                &mut crate::rtp::heuristic::RtpHeuristic::new(),
-                &cfg,
-                &mut sip,
-                &mut rtp,
-            );
-        });
-        assert_eq!(sip, 1, "the INVITE is counted");
+        let mut worker = Worker::new(cfg);
+        let (parses, ()) = crate::sip::sdp::sdp_parses_during(|| worker.reconstruct(&pp));
+        assert_eq!(worker.sip, 1, "the INVITE is counted");
         assert_eq!(parses, 1, "its SDP is parsed once");
-        let dialog = ds
+        let dialog = worker
+            .ds
             .get("worker-sdp@example.invalid")
             .ok_or("the INVITE opens a dialog")?;
         assert_eq!(
@@ -5482,7 +5552,7 @@ mod tests {
         let copy = eth_packet(eth_udp_between(other.0, other.1, 5060, 5060, b"y"));
         let batch = vec![
             Delivery::Owned(owned.clone()),
-            Delivery::Copy(copy, None),
+            copy_of(copy),
             Delivery::Owned(owned),
         ];
         assert_eq!(
@@ -5491,6 +5561,15 @@ mod tests {
             "two owned packets lost, the copy not counted"
         );
         Ok(())
+    }
+
+    /// A copy of `packet` that each worker reads for itself.
+    #[cfg(feature = "native")]
+    fn copy_of(packet: crate::capture::packet::Packet) -> Delivery {
+        Delivery::Copy(std::sync::Arc::new(Copied {
+            packet,
+            shared: None,
+        }))
     }
 
     /// What the workers that do not own a packet receive of it, of three: each
@@ -5518,8 +5597,8 @@ mod tests {
             got.iter()
                 .map(|(w, d)| match d {
                     Delivery::Owned(_) => (*w, "owned"),
-                    Delivery::Copy(_, Some(_)) => (*w, "shared copy"),
-                    Delivery::Copy(_, None) => (*w, "copy"),
+                    Delivery::Copy(c) if c.shared.is_some() => (*w, "shared copy"),
+                    Delivery::Copy(_) => (*w, "copy"),
                 })
                 .collect()
         };
@@ -5534,7 +5613,7 @@ mod tests {
         let shared: Vec<_> = got
             .iter()
             .filter_map(|(_, d)| match d {
-                Delivery::Copy(_, shared) => shared.clone(),
+                Delivery::Copy(copied) => Some(std::sync::Arc::clone(copied)),
                 Delivery::Owned(_) => None,
             })
             .collect();
@@ -5590,9 +5669,13 @@ mod tests {
         let invite = eth_packet(eth_udp_between(a, b, 5060, 5060, &offer));
         let socket = (IpAddr::from(media.0), media.1);
 
-        let shared = std::sync::Arc::new(SharedRead::default());
+        let copied = std::sync::Arc::new(Copied {
+            packet: invite.clone(),
+            shared: Some(SharedRead::default()),
+        });
         let mut first = Worker::new(pcfg_default_range());
-        first.feed(&Delivery::Copy(invite.clone(), Some(shared.clone())));
+        first.catch_up();
+        first.feed(Delivery::Copy(std::sync::Arc::clone(&copied)));
         assert!(
             first
                 .ss
@@ -5600,7 +5683,8 @@ mod tests {
                 .is_some(),
             "the first worker learned the offer's socket"
         );
-        let recorded = shared.0.get().ok_or("the first worker recorded its read")?;
+        let recorded = copied.shared.as_ref().and_then(|s| s.0.get());
+        let recorded = recorded.ok_or("the first worker recorded its read")?;
         let recorded = recorded
             .as_ref()
             .ok_or("a whole datagram's read is shared")?;
@@ -5613,7 +5697,11 @@ mod tests {
         let names_nothing = SharedRead::default();
         assert!(names_nothing.0.set(Some(Vec::new())).is_ok());
         let mut later = Worker::new(pcfg_default_range());
-        later.feed(&Delivery::Copy(invite.clone(), Some(names_nothing.into())));
+        later.catch_up();
+        later.feed(Delivery::Copy(std::sync::Arc::new(Copied {
+            packet: invite.clone(),
+            shared: Some(names_nothing),
+        })));
         assert!(
             later
                 .ss
@@ -5623,9 +5711,113 @@ mod tests {
         );
 
         // The mark decides ownership: the same packet, owned, is reconstructed.
-        later.feed(&Delivery::Owned(invite));
+        later.feed(Delivery::Owned(invite));
         assert_eq!(later.sip, 1, "an owned packet is counted");
         Ok(())
+    }
+
+    /// A worker learns no SDP until its first media packet, and then all of it
+    /// in read order, its own and the copies alike: the offer read last names
+    /// the call of the stream, whoever owned it.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_worker_learns_sdp_in_read_order_at_its_first_media_packet() -> Result<(), TestError> {
+        let (a, b) = SIP_HOSTS;
+        let media = ([10, 2, 0, 1], 20000);
+        let socket = (IpAddr::from(media.0), media.1);
+        let offer = |call: &str| {
+            let sip = sip_with_sdp("INVITE sip:b@x SIP/2.0", call, media);
+            eth_packet(eth_udp_between(a, b, 5060, 5060, &sip))
+        };
+        let rtp = rtp_frame(0x0102_0304, 1);
+        let rtp = || {
+            eth_packet(eth_udp_between(
+                [10, 2, 0, 9],
+                media.0,
+                40000,
+                media.1,
+                &rtp[42..],
+            ))
+        };
+        for (owned_first, last) in [(true, "copied"), (false, "owned")] {
+            let mut worker = Worker::new(pcfg_default_range());
+            let mut offers = [Delivery::Owned(offer("owned")), copy_of(offer("copied"))];
+            if !owned_first {
+                offers.reverse();
+            }
+            for offer in offers {
+                worker.feed(offer);
+            }
+            assert_eq!(worker.sip, 1, "the owned offer is counted as it is read");
+            assert!(
+                worker
+                    .ss
+                    .sdp_endpoint_provenance(socket.0, socket.1)
+                    .is_none(),
+                "nothing is learned before the media"
+            );
+            worker.feed(Delivery::Owned(rtp()));
+            assert_eq!(worker.rtp, 1, "the media packet is counted");
+            assert_eq!(
+                worker.ss.streams_for(last).count(),
+                1,
+                "the stream belongs to the offer read last, `{last}`"
+            );
+        }
+        Ok(())
+    }
+
+    /// A worker that never reads media hands back a stream store that learned
+    /// nothing, so the merge takes every address from the workers that did.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_worker_without_media_learns_nothing() {
+        let (a, b) = SIP_HOSTS;
+        let media = ([10, 2, 0, 1], 20000);
+        let sip = sip_with_sdp("INVITE sip:b@x SIP/2.0", "c", media);
+        let invite = eth_packet(eth_udp_between(a, b, 5060, 5060, &sip));
+        let mut worker = Worker::new(pcfg_default_range());
+        worker.feed(copy_of(invite.clone()));
+        worker.feed(Delivery::Owned(invite));
+        let (dialogs, streams, sip, ..) = worker.finish();
+        assert_eq!((dialogs.len(), sip), (1, 1), "the call is reconstructed");
+        assert!(
+            streams
+                .sdp_endpoint_provenance(IpAddr::from(media.0), media.1)
+                .is_none(),
+            "its media address is learned by nobody who has no media"
+        );
+    }
+
+    /// What a worker may keep unlearned is bounded: at the bound it learns
+    /// all of it and each later packet as it reads it.
+    #[cfg(feature = "native")]
+    #[test]
+    fn a_worker_learns_at_the_bound_without_media() {
+        let (a, b) = SIP_HOSTS;
+        let media = ([10, 2, 0, 1], 20000);
+        let learned = |worker: &Worker| {
+            worker
+                .ss
+                .sdp_endpoint_provenance(IpAddr::from(media.0), media.1)
+                .is_some()
+        };
+        let sip = sip_with_sdp("INVITE sip:b@x SIP/2.0", "c", media);
+        let invite = eth_packet(eth_udp_between(a, b, 5060, 5060, &sip));
+        let empty = SharedRead::default();
+        assert!(empty.0.set(Some(Vec::new())).is_ok(), "a read of nothing");
+        let empty = std::sync::Arc::new(Copied {
+            packet: invite.clone(),
+            shared: Some(empty),
+        });
+        let mut worker = Worker::new(pcfg_default_range());
+        worker.feed(copy_of(invite));
+        for _ in 2..MAX_UNLEARNED {
+            worker.feed(Delivery::Copy(std::sync::Arc::clone(&empty)));
+        }
+        assert!(!learned(&worker), "one below the bound");
+        worker.feed(Delivery::Copy(empty));
+        assert!(learned(&worker), "at the bound");
     }
 
     /// A packet every worker reads is counted by its owner alone: here, a
@@ -5812,7 +6004,7 @@ mod tests {
                 eth_udp_between(proxy, relay, RP_PROXY.1, RTPPROXY.1, command),
                 eth_udp_between(relay, proxy, RTPPROXY.1, RP_PROXY.1, reply),
             ] {
-                worker.feed(&Delivery::Copy(eth_packet(frame), None));
+                worker.feed(copy_of(eth_packet(frame)));
             }
             let media: IpAddr = "203.0.113.40".parse()?;
             assert!(

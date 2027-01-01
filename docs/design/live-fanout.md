@@ -91,7 +91,7 @@ wrong at once, and one of them is a test that pins the *complement*:
 And the two meanings really are different resources. Offline, `--cores N` buys N
 **processing** threads with N private stores, sized per worker
 (`ParallelConfig.max_streams` / `max_dialogs`,
-[`parallel.rs:124-127`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L124-L127)<!-- "/// Per-worker stream-store" -->). Live, as built, it would buy N
+[`parallel.rs:136-139`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L136-L139)<!-- "/// Per-worker stream-store" -->). Live, as built, it would buy N
 **capture sockets** feeding one processing thread and one pair of stores. Same
 number, different unit, different memory, different failure mode.
 
@@ -203,7 +203,7 @@ speculated about.
 
 `capture_live_fanout` gives every socket the same `tx`
 ([`live.rs:267`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L267)<!-- "/// [`crate::capture::fanout`]" -->), and there is one receiver: the
-`rx.recv_timeout` at [`batch.rs:4784`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4784)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
+`rx.recv_timeout` at [`batch.rs:4793`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4793)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
 N producers, one consumer, one pair of stores, one sweep.
 
 **It buys N rings and N drainers.** The overflow CT2 describes is per-socket:
@@ -237,7 +237,7 @@ distinguishable by instruments that already exist:
 instrument, fed from `CaptureMeter`
 ([`channel.rs:244-262`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L244-L262)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
 from a headless run — `start_servers` is called with `metrics: true` and the
-real meter from [`batch.rs:4231-4247`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231-L4247)<!-- "let servers = crate::app::servers::start_servers(" -->.
+real meter from [`batch.rs:4240-4256`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4240-L4256)<!-- "let servers = crate::app::servers::start_servers(" -->.
 
 **One gap worth fixing before the experiment.** `CaptureCounters`, the
 `capture_health` MCP response ([`server.rs:10151`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L10151)<!-- "pub async fn capture_health(" -->),
@@ -265,13 +265,13 @@ Three things happen at that EOF, and none of them has a live equivalent:
    fragments in capture-timestamp order and re-runs the state machine. Live,
    there is no moment at which a dialog is finished arriving.
 2. **`StreamStore::reassociate_all` links streams to dialogs globally**
-   ([`stream_store.rs:3074`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L3074)<!-- "pub fn reassociate_all(&mut" -->), because SDP and RTP
+   ([`stream_store.rs:3089`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L3089)<!-- "pub fn reassociate_all(&mut" -->), because SDP and RTP
    routinely land on different workers when the carrier advertises a separate
    media IP.
 3. **The merge replays the single-threaded path's idle-compaction sweeps.**
    Each reader records the packets at which its file's newest timestamp
    enters a new sweep interval (`SweepMark`,
-   [`parallel.rs:1441`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L1441)<!-- "/// `--cores 1` sweeps" -->), the run folds them in file order into the
+   [`parallel.rs:1530`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L1530)<!-- "/// `--cores 1` sweeps" -->), the run folds them in file order into the
    sweeps `--cores 1` makes, and the dialog merge compacts each dialog at
    them. [`parallel.rs:58-63`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L58-L63)<!-- "//! differently from" --> records why compaction cannot run in a
    worker: a worker *"only sees the packets of its own host pairs, so its
@@ -281,7 +281,7 @@ Three things happen at that EOF, and none of them has a live equivalent:
 Point 3 transfers verbatim to a live worker pool, and it is the one that should
 stop anyone from treating this as CT4's sequel. The live loop already sweeps
 every five seconds of capture time
-([`batch.rs:4615-4621`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4615-L4621)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
+([`batch.rs:4624-4630`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4624-L4630)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
 every packet the single receiver saw. Give each of N workers its own clock and
 the orphan/compaction verdict becomes a function of how the kernel hashed the
 flows. That is a wrong answer that renders as a normal report.
@@ -503,7 +503,7 @@ privilege drop" half of the entry is true, and it is the only half that is.
 
 ### If a live pool is ever built, this is not the program to write
 
-`shard_for` ([`parallel.rs:83`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L83)<!-- "pub fn shard_for(src: IpAddr, dst: IpAddr, jobs: usize) -> usize {" -->) hashes the ORDERED ADDRESS
+`shard_for` ([`parallel.rs:81`](https://github.com/NormB/sipnab/blob/main/src/parallel.rs#L81)<!-- "pub fn shard_for(src: IpAddr, dst: IpAddr, jobs: usize) -> usize {" -->) hashes the ORDERED ADDRESS
 PAIR and nothing else — no ports. That is why the offline engine has never had
 CT11's problem: a call's SIP and its media flow between the same two addresses,
 so they shard to the same worker by construction. Reading the same corpus from

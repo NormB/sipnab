@@ -171,7 +171,7 @@ configuration**. Enumerated from the code, everything below runs after
 | Idle wait | `libc::poll`, through `wait_readable` ([`src/capture/live.rs:122`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L122)<!-- "readiness(crate::input_wait::poll_one(fd," -->) | `poll`/`ppoll` |
 | Drop stats | `cap.stats()`, [`src/capture/live.rs:1067`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1067)<!-- "match cap.stats()" -->; *"a `getsockopt` on Linux"*, [`:1475`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1475)<!-- "/// `pcap_stats`" --> | `getsockopt` |
 | Fanout join | [`src/capture/live.rs:794`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L794)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_fd()," --> | `setsockopt` |
-| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4831-4836`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831-L4836)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:264-267`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L264-L267)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
+| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4840-4845`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4840-L4845)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:264-267`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L264-L267)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
 | `--split` rotation, mid-run | [`src/capture/writer.rs:1327-1344`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L1327-L1344)<!-- "// Close the old file by replacing its backend." --> | more file creates |
 | REST API listener bind | [`src/app/servers.rs:861`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L861)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:613`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L613)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
@@ -208,7 +208,7 @@ permissive feature anyone might enable.
 code does the opposite: `drop_privileges` is at
 [`src/app/bootstrap.rs:4214-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4214-L4219)<!-- "// 16a. Drop privileges now that capture devices are open" --> and `start_servers` is reached
 only after `launch` returns, from
-[`src/app/batch.rs:4231`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231)<!-- "let servers = crate::app::servers::start_servers(" --> or
+[`src/app/batch.rs:4240`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4240)<!-- "let servers = crate::app::servers::start_servers(" --> or
 [`src/app/tui_mode.rs:1204`](https://github.com/NormB/sipnab/blob/main/src/app/tui_mode.rs#L1204)<!-- "crate::app::servers::start_servers(" -->. Anyone deriving an allowlist from
 that comment would omit `socket`, `bind`, `listen` and `accept4` and ship a
 filter that kills every `--api` run. Correcting the comment is part of this work.
@@ -414,8 +414,8 @@ Verified ordering today:
 | `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4214-4219`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4214-L4219)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:145-149`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L145-L149)<!-- "drop_group_credentials(gid)?;" --> |
 | `init_syslog` | [`src/app/bootstrap.rs:4264-4267`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4264-L4267)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
 | `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4277-4280`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4277-L4280)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
-| `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4231`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4231)<!-- "let servers = crate::app::servers::start_servers(" --> |
-| receive loop; writer created on first packet | [`src/app/batch.rs:4351-4355`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4351-L4355)<!-- "// 18. Main receive loop" -->, [`:4831`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831)<!-- "// Lazily initialize the writer on first packet" --> |
+| `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4240`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4240)<!-- "let servers = crate::app::servers::start_servers(" --> |
+| receive loop; writer created on first packet | [`src/app/batch.rs:4360-4364`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4360-L4364)<!-- "// 18. Main receive loop" -->, [`:4840`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4840)<!-- "// Lazily initialize the writer on first packet" --> |
 
 The first row runs on **every** start — that is the point of where it sits, and
 it is why it is first. Rows two and three run **only on a root start**, and the
@@ -452,7 +452,7 @@ failure.
 
 **The writer stays lazy.** Making it eager would let the filter drop the file
 syscalls, but the writer needs `link_type`, which comes from the first packet
-([`src/app/batch.rs:4831`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4831)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
+([`src/app/batch.rs:4840`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4840)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
 syscall list is the wrong trade. Instead: seccomp permits the file syscalls,
 and **Landlock bounds where they may point** ([section 5, "Landlock: weaker, cheaper, and the one to ship first"](#5-landlock-weaker-cheaper-and-the-one-to-ship-first)). That division of labor is
 what G5 means by Landlock being *"additionally"* useful, and it is why the two

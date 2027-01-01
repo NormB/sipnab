@@ -127,10 +127,10 @@ already up is the normal way this tool is used.
 ### What it costs, which is more than a wrong label
 
 `Trying` is in the **active** set
-([`dialog_store.rs:2826-2836`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2826-L2836)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
+([`dialog_store.rs:2853-2863`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2853-L2863)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
 so a mid-dialog-seeded call is wrong in both directions on the two numbers
 operators graph: counted in `active_dialog_count` forever, invisible to
-`active_call_count` ([`:2884-2894`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2884-L2894)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
+`active_call_count` ([`:2911-2921`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2911-L2921)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
 it *"the concurrent-call figure — the one that maps to channels in use, to a
 carrier's simultaneous-call limit, and to the alert an operator actually
 wants."*
@@ -280,7 +280,7 @@ the guards at the same time.
 **The seed method's only remaining job is the initial state**
 ([`dialog.rs:716-718`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L716-L718)<!-- "let initial_state" -->), and for the two methods that
 matter it barely matters: since the creation branch now applies the creating
-message's own transition ([`dialog_store.rs:3715`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3715)<!-- "update_state(&mut dialog, msg);" -->),
+message's own transition ([`dialog_store.rs:3742`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3742)<!-- "update_state(&mut dialog, msg);" -->),
 a BYE-seeded dialog goes `Trying → Completed` on its own first message, and a
 CANCEL-seeded one goes `Trying → Canceled`. Which is exactly the outcome the
 pinned defect test is waiting for.

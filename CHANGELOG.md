@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **A capture with much SIP takes less CPU time and memory with `--cores`.**
+  - Was: each worker read the SDP of the other workers' calls, also in a capture without media.
+  - Was: joining the workers' results moved each call in memory four times.
+  - Effect: on arm64 with `--cores 4`, 420,000 SIP messages take 1.71 s of CPU time instead of 2.98 s, and 721 MB instead of 877 MB.
+  - Effect: a mixed capture takes 5 % less CPU time.
+  - Docs: [What a stored message costs](docs/design/large-capture-memory.md)
+
 ## [0.6.9] - 2027-01-01
 
 ### Changed
