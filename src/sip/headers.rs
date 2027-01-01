@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use super::parser::known_header_name;
+use super::parser::long_header_name;
 
 /// A single SIP header: name (normalized to long form) and value, borrowed
 /// from the [`SipHeaders`] it is one of.
@@ -56,29 +56,76 @@ impl Place {
             end: u32::try_from(end).ok()?,
         })
     }
+
+    /// The same, to index with.
+    fn range(self) -> Range<usize> {
+        self.start as usize..self.end as usize
+    }
 }
 
-/// A header's name: one the parser knows, or the sender's own spelling.
-#[derive(Debug, Clone, Copy)]
-enum Name {
-    /// A name of the parser's tables.
-    Known(&'static str),
-    /// Any other, as it stands in the header's text.
-    At(Place),
-}
-
-/// One header by position.
+/// One header by position, in 12 bytes: a stored message has one for each of
+/// its headers.
+///
+/// A line of 64 KiB or more does not fit, and neither does a folded header or
+/// one that came from no bytes. Those are [`OwnLine`]s: `start` is then the
+/// index among them, and `name_len` is 0, which no name in the bytes is.
 #[derive(Debug, Clone, Copy)]
 struct Line {
-    /// The name.
-    name: Name,
-    /// The value.
+    /// The first byte of the name and of the line.
+    start: u32,
+    /// The length of the line, from the name to the end of its text.
+    len: u16,
+    /// The length of the name.
+    name_len: u16,
+    /// Where the value begins, counted from `start`.
+    value: u16,
+    /// The length of the value.
+    value_len: u16,
+}
+
+impl Line {
+    /// The header that is the [`OwnLine`] at `index`.
+    fn own(index: u32) -> Self {
+        Self {
+            start: index,
+            len: 0,
+            name_len: 0,
+            value: 0,
+            value_len: 0,
+        }
+    }
+}
+
+/// A header whose text the message's bytes do not hold in one piece.
+#[derive(Debug, Clone, Copy)]
+struct OwnLine {
+    /// The name, in [`Own::text`].
+    name: Place,
+    /// The value, in [`Own::text`].
     value: Place,
     /// [`SipHeader::line_span`]; empty for `None`.
     span: Place,
-    /// Whether `name` and `value` are places in [`SipHeaders::own`] instead of
-    /// the message's bytes.
-    own: bool,
+}
+
+/// The headers of a message that have text of their own.
+#[derive(Debug, Clone, Default)]
+struct Own {
+    /// Their text, one after the other.
+    text: String,
+    /// Where each stands in it.
+    lines: Vec<OwnLine>,
+}
+
+/// A header as [`SipHeaders::find`] locates it.
+struct Found<'a> {
+    /// The text that holds it.
+    text: &'a [u8],
+    /// The name's place in `text`.
+    name: Range<usize>,
+    /// The value's place in `text`.
+    value: Range<usize>,
+    /// The line's place in the message's bytes; empty for none.
+    span: Range<u32>,
 }
 
 /// All headers of one message, in message order, with compact forms expanded.
@@ -100,8 +147,9 @@ pub struct SipHeaders {
     bytes: bytes::Bytes,
     /// The headers, with no room to spare.
     lines: Box<[Line]>,
-    /// The text of the headers that the bytes do not hold in one piece.
-    own: Box<str>,
+    /// The headers that the bytes do not hold in one piece. Few messages have
+    /// one.
+    own: Option<Box<Own>>,
 }
 
 impl SipHeaders {
@@ -137,7 +185,7 @@ impl SipHeaders {
         self.lines
             .iter()
             .filter(move |line| self.is_named(line, name))
-            .map(|line| self.text(line.own, line.value))
+            .map(|line| self.value(line))
     }
 
     /// The bytes `part` of the value of the header at `index`.
@@ -145,64 +193,94 @@ impl SipHeaders {
     /// Reads those bytes and no others, for a caller that has kept where in a
     /// value its answer stands.
     pub(super) fn value_part(&self, index: usize, part: Range<usize>) -> Option<&str> {
-        let line = self.lines.get(index)?;
-        let value = line.value.start as usize..line.value.end as usize;
-        let (start, end) = (value.start + part.start, value.start + part.end);
-        (start <= end && end <= value.end)
-            .then(|| self.slice(line.own, start..end))
-            .flatten()
+        let found = self.find(self.lines.get(index)?);
+        let value = found.text.get(found.value)?;
+        std::str::from_utf8(value.get(part)?).ok()
+    }
+
+    /// Where `line` stands.
+    ///
+    /// The parser records only places that exist, and neither the bytes nor
+    /// the text change afterwards, so the empty header is never an answer.
+    #[inline]
+    fn find(&self, line: &Line) -> Found<'_> {
+        if line.name_len > 0 {
+            let start = line.start as usize;
+            let value = start + usize::from(line.value);
+            return Found {
+                text: &self.bytes,
+                name: start..start + usize::from(line.name_len),
+                value: value..value + usize::from(line.value_len),
+                span: line.start..line.start + u32::from(line.len),
+            };
+        }
+        self.own
+            .as_deref()
+            .and_then(|own| Some((own, own.lines.get(line.start as usize)?)))
+            .map_or(
+                Found {
+                    text: &[],
+                    name: 0..0,
+                    value: 0..0,
+                    span: 0..0,
+                },
+                |(own, line)| Found {
+                    text: own.text.as_bytes(),
+                    name: line.name.range(),
+                    value: line.value.range(),
+                    span: line.span.start..line.span.end,
+                },
+            )
     }
 
     /// Whether `line` is named `name`, in any case.
     ///
-    /// Every lookup asks this of header after header, so the length answers
-    /// first: it needs no look at the text.
+    /// Every lookup asks this of header after header, so the bytes are
+    /// compared as they stand, and a compact name is expanded first.
     #[inline]
     fn is_named(&self, line: &Line, name: &str) -> bool {
-        match line.name {
-            Name::Known(known) => known.len() == name.len() && known.eq_ignore_ascii_case(name),
-            Name::At(place) => {
-                (place.end - place.start) as usize == name.len()
-                    && self.text(line.own, place).eq_ignore_ascii_case(name)
-            }
-        }
+        let found = self.find(line);
+        let bytes = found.text.get(found.name).unwrap_or_default();
+        let long = match bytes {
+            [letter] => long_header_name(*letter).map_or(bytes, str::as_bytes),
+            _ => bytes,
+        };
+        long.eq_ignore_ascii_case(name.as_bytes())
     }
 
-    /// The text at `place`.
-    ///
-    /// The parser records only places of text it has read as UTF-8, and
-    /// neither the bytes nor the text change afterwards, so the empty string
-    /// is never what a header said.
-    fn text(&self, own: bool, place: Place) -> &str {
-        self.slice(own, place.start as usize..place.end as usize)
-            .unwrap_or_default()
-    }
-
-    /// The text at `range`, when it is text.
-    fn slice(&self, own: bool, range: Range<usize>) -> Option<&str> {
-        if own {
-            self.own.get(range)
-        } else {
-            std::str::from_utf8(self.bytes.get(range)?).ok()
-        }
-    }
-
-    /// The name of `line`.
-    fn name(&self, line: &Line) -> &str {
-        match line.name {
-            Name::Known(name) => name,
-            Name::At(place) => self.text(line.own, place),
-        }
+    /// The value of `line`.
+    fn value(&self, line: &Line) -> &str {
+        let found = self.find(line);
+        text(found.text, found.value)
     }
 
     /// `line` as its reader sees it.
     fn read(&self, line: &Line) -> SipHeader<'_> {
+        let Found {
+            text: bytes,
+            name,
+            value,
+            span,
+        } = self.find(line);
+        let name = text(bytes, name);
         SipHeader {
-            name: self.name(line),
-            value: self.text(line.own, line.value),
-            line_span: (line.span.end > line.span.start).then_some(line.span.start..line.span.end),
+            name: match name.as_bytes() {
+                [letter] => long_header_name(*letter).unwrap_or(name),
+                _ => name,
+            },
+            value: text(bytes, value),
+            line_span: (!span.is_empty()).then_some(span),
         }
     }
+}
+
+/// The text at `range` of `bytes`. The parser read it as UTF-8 before it
+/// recorded where it stands.
+fn text(bytes: &[u8], range: Range<usize>) -> &str {
+    bytes
+        .get(range)
+        .and_then(|text| std::str::from_utf8(text).ok())
+        .unwrap_or_default()
 }
 
 impl std::fmt::Debug for SipHeaders {
@@ -263,7 +341,7 @@ pub(super) struct Builder {
     /// Room for an ordinary message without an allocation.
     lines: smallvec::SmallVec<[Line; 16]>,
     /// See [`SipHeaders::own`].
-    own: String,
+    own: Own,
 }
 
 impl Builder {
@@ -285,41 +363,62 @@ impl Builder {
         value: &str,
         span: Option<Range<u32>>,
     ) -> bool {
+        let in_line = |part: &str| part.as_ptr() as usize - line.as_ptr() as usize;
         // Only a line that is the message's own text can be read back from it.
-        let kept = match &span {
-            Some(span) if !folded => Some(span.start as usize),
-            _ => None,
-        };
-        let base = kept.unwrap_or(self.own.len());
+        if let Some(span) = span.as_ref().filter(|_| !folded && in_line(name) == 0)
+            && let (Ok(len), Ok(name_len), Ok(at), Ok(value_len)) = (
+                u16::try_from(span.end - span.start),
+                u16::try_from(name.len()),
+                u16::try_from(in_line(value)),
+                u16::try_from(value.len()),
+            )
+        {
+            self.lines.push(Line {
+                start: span.start,
+                len,
+                name_len,
+                value: at,
+                value_len,
+            });
+            return true;
+        }
+        let base = self.own.text.len();
         let place = |part: &str| {
-            let at = base + (part.as_ptr() as usize - line.as_ptr() as usize);
+            let at = base + in_line(part);
             Place::new(at, at + part.len())
         };
-        let (Some(name_at), Some(value)) = (place(name), place(value)) else {
+        let (Some(name), Some(value), Ok(index)) = (
+            place(name),
+            place(value),
+            u32::try_from(self.own.lines.len()),
+        ) else {
             return false;
         };
-        if kept.is_none() {
-            self.own.push_str(line);
-        }
-        self.lines.push(Line {
-            name: known_header_name(name).map_or(Name::At(name_at), Name::Known),
+        self.own.text.push_str(line);
+        self.own.lines.push(OwnLine {
+            name,
             value,
             span: span.map_or(Place { start: 0, end: 0 }, |s| Place {
                 start: s.start,
                 end: s.end,
             }),
-            own: kept.is_none(),
         });
+        self.lines.push(Line::own(index));
         true
     }
 
     /// The headers read, of the message whose bytes are `bytes`. Leaves nothing
     /// for a second call.
     pub(super) fn finish(&mut self, bytes: &bytes::Bytes) -> SipHeaders {
+        let mut own = std::mem::take(&mut self.own);
         SipHeaders {
             bytes: bytes.clone(),
             lines: Box::from(self.lines.as_slice()),
-            own: std::mem::take(&mut self.own).into_boxed_str(),
+            own: (!own.lines.is_empty()).then(|| {
+                own.text.shrink_to_fit();
+                own.lines.shrink_to_fit();
+                Box::new(own)
+            }),
         }
     }
 }
@@ -330,22 +429,21 @@ impl Builder {
 impl SipHeaders {
     /// Put the header `name: value`, which came from no bytes, at `index`.
     pub(crate) fn insert(&mut self, index: usize, name: &str, value: &str) {
-        let mut own = std::mem::take(&mut self.own).into_string();
-        let start = own.len();
-        own.push_str(name);
-        let middle = own.len();
-        own.push_str(value);
+        let own = self.own.get_or_insert_default();
+        let start = own.text.len();
+        own.text.push_str(name);
+        let middle = own.text.len();
+        own.text.push_str(value);
         let place = |start: usize, end: usize| Place {
             start: start as u32,
             end: end as u32,
         };
-        let line = Line {
-            name: Name::At(place(start, middle)),
-            value: place(middle, own.len()),
+        let line = Line::own(own.lines.len() as u32);
+        own.lines.push(OwnLine {
+            name: place(start, middle),
+            value: place(middle, own.text.len()),
             span: place(0, 0),
-            own: true,
-        };
-        self.own = own.into_boxed_str();
+        });
         let mut lines = std::mem::take(&mut self.lines).into_vec();
         lines.insert(index, line);
         self.lines = lines.into_boxed_slice();

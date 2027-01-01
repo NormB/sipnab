@@ -141,11 +141,6 @@ truth and require new registrations to be added here.
 - **Response builder** (`security/scanner_kill.rs`): reads via
   `from_header()`/`to_header()`/`header("CSeq")` — post-expansion; CSeq has
   no compact form. Unaffected.
-- **WS4.1 `canonical_header_name()`**: already contains the long forms that
-  matter (`Refer-To`, `Referred-By`, `Event`, `Session-Expires`,
-  `Identity`, `Subscription-State`); optionally add `Accept-Contact`,
-  `Reject-Contact`, `Request-Disposition`, `Allow-Events` for allocation
-  parity — cosmetic, not correctness.
 - **Generation**: sipnab never emits SIP with compact names (exports echo
   `msg.raw`; the scanner-kill response is built with long forms). No
   generation support is required by RFC 3261 (compact emission is a MAY).

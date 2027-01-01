@@ -3,7 +3,7 @@
 
 //! The header parser against the plain version it replaced.
 //!
-//! `parser.rs` checks UTF-8 once for all headers, files header names by length
+//! `parser.rs` checks UTF-8 once for all headers, keeps places instead of text
 //! and trims without decoding. The reference below does each of these the plain
 //! way. The two must give the same headers, spans, body and error flag for any
 //! input. Do not make the reference faster: being plain is its job.
@@ -24,57 +24,6 @@ type Header = (String, String, Option<Range<u32>>);
 /// What [`parse_headers_and_body`] returns, copied out.
 type Parsed = (Vec<Header>, Option<Range<usize>>, bool);
 
-/// Every name in turn, whatever its length.
-fn reference_canonical(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "Via" => "Via",
-        "From" => "From",
-        "To" => "To",
-        "Call-ID" => "Call-ID",
-        "CSeq" => "CSeq",
-        "Contact" => "Contact",
-        "Max-Forwards" => "Max-Forwards",
-        "Content-Length" => "Content-Length",
-        "Content-Type" => "Content-Type",
-        "User-Agent" => "User-Agent",
-        "Allow" => "Allow",
-        "Supported" => "Supported",
-        "Require" => "Require",
-        "Expires" => "Expires",
-        "Route" => "Route",
-        "Record-Route" => "Record-Route",
-        "Authorization" => "Authorization",
-        "WWW-Authenticate" => "WWW-Authenticate",
-        "Proxy-Authorization" => "Proxy-Authorization",
-        "Proxy-Authenticate" => "Proxy-Authenticate",
-        "P-Asserted-Identity" => "P-Asserted-Identity",
-        "Session-Expires" => "Session-Expires",
-        "Min-SE" => "Min-SE",
-        "Refer-To" => "Refer-To",
-        "Referred-By" => "Referred-By",
-        "Event" => "Event",
-        "Subscription-State" => "Subscription-State",
-        "Accept" => "Accept",
-        "Accept-Contact" => "Accept-Contact",
-        "Reject-Contact" => "Reject-Contact",
-        "Request-Disposition" => "Request-Disposition",
-        "Allow-Events" => "Allow-Events",
-        "Server" => "Server",
-        "Subject" => "Subject",
-        "Date" => "Date",
-        "Reason" => "Reason",
-        "Warning" => "Warning",
-        "Privacy" => "Privacy",
-        "Diversion" => "Diversion",
-        "Identity" => "Identity",
-        "Timestamp" => "Timestamp",
-        "Organization" => "Organization",
-        "RSeq" => "RSeq",
-        "RAck" => "RAck",
-        _ => return None,
-    })
-}
-
 /// One header, trimmed with `str::trim`.
 fn reference_header(line: &str, line_span: Option<Range<u32>>) -> Option<Header> {
     let (name, value) = line.split_once(':')?;
@@ -86,9 +35,8 @@ fn reference_header(line: &str, line_span: Option<Range<u32>>) -> Option<Header>
         .iter()
         .find(|(c, _)| name.eq_ignore_ascii_case(&char::from(*c).to_string()))
         .map(|&(_, long)| long);
-    let long = compact.or_else(|| reference_canonical(name));
     Some((
-        long.unwrap_or(name).to_string(),
+        compact.unwrap_or(name).to_string(),
         value.trim().to_string(),
         line_span,
     ))
@@ -241,15 +189,6 @@ fn same(data: &[u8], start: usize) -> Result<(), TestCaseError> {
         .collect();
     prop_assert_eq!((headers, body, error), reference(data, start));
     Ok(())
-}
-
-/// Every name in the table is found.
-#[test]
-fn every_canonical_name_is_borrowed() {
-    for name in NAMES {
-        assert_eq!(reference_canonical(name), Some(*name), "{name}");
-        assert_eq!(super::canonical_header_name(name), Some(*name), "{name}");
-    }
 }
 
 proptest! {

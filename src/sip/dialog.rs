@@ -331,9 +331,8 @@ pub struct SipDialog {
     pub siprec_metadata: Option<super::siprec::SirecMetadata>,
     /// CSeq identities seen in this dialog, for O(1) retransmission
     /// detection independent of message retention (capped; see
-    /// [`MAX_SEEN_CSEQ_PER_DIALOG`]). Key format:
-    /// `"<R|r><status> <seq> <method>"`.
-    pub(crate) seen_cseq: std::collections::HashSet<String>,
+    /// [`MAX_SEEN_CSEQ_PER_DIALOG`]), as `seen_cseq_key` numbers them.
+    pub(crate) seen_cseq: std::collections::HashSet<u64>,
     /// Whether this dialog has carried a BYE request. A 2xx to the INVITE
     /// that crossed the caller's early BYE answers a call that BYE ended
     /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
@@ -404,60 +403,44 @@ fn cancel_timed_out(
 /// the message cap).
 pub const MAX_SEEN_CSEQ_PER_DIALOG: usize = 4096;
 
-/// Build the seen-set key identifying a message for retransmission
-/// purposes: direction, status code (responses), CSeq number, method, and
-/// the top-Via branch (the RFC 3261 transaction ID). Without the branch,
+/// The number that identifies a message for retransmission purposes: made of
+/// its direction, status code (responses), CSeq number, method, and the
+/// top-Via branch (the RFC 3261 transaction ID). Without the branch,
 /// distinct transactions that reuse Call-ID + CSeq — e.g. OPTIONS or
 /// REGISTER keepalives — would be misclassified as retransmissions.
 /// Messages lacking a branch (RFC 2543 peers) fall back to CSeq identity.
-/// A response's key also holds its `To` tag: a forking proxy relays the
+/// A response's number also holds its `To` tag: a forking proxy relays the
 /// responses of several legs on one transaction, and two legs' `180` or
 /// `2xx` are two responses, not one sent twice
 /// ([RFC 3261 section 13.2.2.4](https://www.rfc-editor.org/rfc/rfc3261.html#section-13.2.2.4)).
-/// `\n` separates the branch and the tag because header values cannot
-/// contain one after parsing, so a crafted CSeq method can't collide with a
-/// branch.
+///
+/// A dialog keeps one for each message it saw, and the text was 60 bytes
+/// where this is eight. Two messages that differ have the same number once in
+/// 2^64, or 2 in 10^16 for a message of a dialog with
+/// [`MAX_SEEN_CSEQ_PER_DIALOG`] of them. The key is random and one for the
+/// process: no sender can aim for a number, and dialogs that two workers read
+/// can be merged.
 ///
 /// # Arguments
 ///
-/// * `msg` — The parsed SIP message to derive an identity key for.
+/// * `msg` — The parsed SIP message to derive an identity for.
 ///
 /// # Returns
 ///
-/// The identity key string, or `None` when the message has no parseable
+/// The identity, or `None` when the message has no parseable
 /// CSeq header (such a message cannot be tracked for retransmission).
-pub(crate) fn seen_cseq_key(msg: &SipMessage) -> Option<String> {
+pub(crate) fn seen_cseq_key(msg: &SipMessage) -> Option<u64> {
+    static KEY: std::sync::LazyLock<ahash::RandomState> =
+        std::sync::LazyLock::new(ahash::RandomState::default);
     let (seq, method) = msg.cseq()?;
-    let branch = msg.top_via_branch().unwrap_or("");
-    let mut seq_digits = [0; 10];
-    let seq = decimal(seq, &mut seq_digits);
-    // `concat` sizes the key exactly and copies each part once: this runs for
-    // every SIP message a dialog takes in, and `format!` made more than one
-    // allocation per key.
-    Some(if msg.is_request {
-        ["R ", seq, " ", method, "\n", branch].concat()
-    } else {
-        let mut code_digits = [0; 10];
-        let code = decimal(u32::from(msg.status_code.unwrap_or(0)), &mut code_digits);
-        let tag = msg.to_tag().unwrap_or("");
-        ["r", code, " ", seq, " ", method, "\n", branch, "\n", tag].concat()
-    })
-}
-
-/// `n` in decimal, written into the end of `digits`, as `n.to_string()`
-/// spells it.
-fn decimal(mut n: u32, digits: &mut [u8; 10]) -> &str {
-    let mut start = digits.len();
-    loop {
-        start -= 1;
-        digits[start] = b"0123456789"[(n % 10) as usize];
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    // Only ASCII digits were written, so this cannot fail.
-    std::str::from_utf8(&digits[start..]).unwrap_or("")
+    let answer = (!msg.is_request).then(|| {
+        (
+            msg.status_code.unwrap_or(0),
+            msg.to_tag().unwrap_or_default(),
+        )
+    });
+    let branch = msg.top_via_branch().unwrap_or_default();
+    Some(KEY.hash_one((seq, method, branch, answer)))
 }
 
 /// The final responses of one transaction, folded into its outcome by
@@ -3459,8 +3442,8 @@ mod tests {
     }
 }
 
-/// [`seen_cseq_key`] spells the same key it always has, and builds it in one
-/// allocation: it runs for every SIP message a dialog takes in.
+/// [`seen_cseq_key`] tells apart what the text it once was told apart, and
+/// allocates nothing: it runs for every SIP message a dialog takes in.
 #[cfg(test)]
 mod seen_cseq_key_tests {
     use super::*;
@@ -3471,8 +3454,7 @@ mod seen_cseq_key_tests {
 
     type TestError = Box<dyn std::error::Error>;
 
-    /// The key as `format!` spelled it before it was built by hand: the
-    /// reference every case is compared with.
+    /// The identity as text: the reference every case is compared with.
     fn reference_key(msg: &SipMessage) -> Option<String> {
         let (seq, method) = msg.cseq()?;
         let branch = msg.top_via_branch().unwrap_or("");
@@ -3579,61 +3561,21 @@ mod seen_cseq_key_tests {
     }
 
     #[test]
-    fn every_key_is_spelled_as_before() -> Result<(), TestError> {
-        for msg in cases()? {
-            assert_eq!(
-                seen_cseq_key(&msg),
-                reference_key(&msg),
-                "key of {:?}",
-                msg.cseq()
-            );
+    fn two_messages_share_a_key_exactly_when_their_texts_are_equal() -> Result<(), TestError> {
+        let (one, again) = (cases()?, cases()?);
+        for a in &one {
+            for b in &again {
+                let (key_a, key_b) = (seen_cseq_key(a), seen_cseq_key(b));
+                assert!(key_a.is_some(), "every case has a key");
+                assert_eq!(
+                    key_a == key_b,
+                    reference_key(a) == reference_key(b),
+                    "{:?} and {:?}",
+                    reference_key(a),
+                    reference_key(b)
+                );
+            }
         }
-        Ok(())
-    }
-
-    #[test]
-    fn a_request_key_names_its_sequence_method_and_branch() -> Result<(), TestError> {
-        let msg = request(
-            "CSeq: 5 INVITE",
-            &["Via: SIP/2.0/UDP a.example.com;branch=z9hG4bKr"],
-        )?;
-        assert_eq!(
-            seen_cseq_key(&msg).as_deref(),
-            Some("R 5 INVITE\nz9hG4bKr"),
-            "request key"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_response_key_names_its_code_and_to_tag() -> Result<(), TestError> {
-        let msg = response(
-            "SIP/2.0 183 Session Progress",
-            "CSeq: 5 INVITE",
-            "To: <sip:b@example.com>;tag=t9",
-            &["Via: SIP/2.0/UDP a.example.com;branch=z9hG4bKr"],
-        )?;
-        assert_eq!(
-            seen_cseq_key(&msg).as_deref(),
-            Some("r183 5 INVITE\nz9hG4bKr\nt9"),
-            "response key"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_response_with_no_to_tag_or_branch_keeps_its_empty_fields() -> Result<(), TestError> {
-        let msg = response(
-            "SIP/2.0 100 Trying",
-            "CSeq: 1 INVITE",
-            "To: <sip:b@example.com>",
-            &[],
-        )?;
-        assert_eq!(
-            seen_cseq_key(&msg).as_deref(),
-            Some("r100 1 INVITE\n\n"),
-            "empty branch and tag"
-        );
         Ok(())
     }
 
@@ -3653,30 +3595,12 @@ mod seen_cseq_key_tests {
     }
 
     #[test]
-    fn a_key_is_built_in_one_allocation() -> Result<(), TestError> {
+    fn a_key_takes_no_allocation() -> Result<(), TestError> {
         for msg in cases()? {
+            seen_cseq_key(&msg);
             let (allocations, key) = crate::test_alloc::allocations_during(|| seen_cseq_key(&msg));
             assert!(key.is_some(), "every case has a key");
-            assert_eq!(
-                allocations,
-                1,
-                "the key of {:?} is one allocation",
-                msg.cseq()
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn a_key_holds_no_spare_capacity() -> Result<(), TestError> {
-        for msg in cases()? {
-            let key = seen_cseq_key(&msg).ok_or("every case has a key")?;
-            assert_eq!(
-                key.capacity(),
-                key.len(),
-                "the key of {:?} is sized exactly",
-                msg.cseq()
-            );
+            assert_eq!(allocations, 0, "the key of {:?}", msg.cseq());
         }
         Ok(())
     }

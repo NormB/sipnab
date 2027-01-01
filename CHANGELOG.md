@@ -16,6 +16,10 @@ entry that carries them.
   - Was: sipnab read the system clock after every packet, also without a time limit.
   - Was: every packet also went through the TLS step when the run had no TLS key.
   - Effect: on arm64 with one worker, 1,000,000 RTP packets take 0.78 s of CPU time instead of 0.93 s.
+- **A stored SIP message takes less memory.**
+  - Was: 40 bytes for the place of each header, and a text for each message to find those sent again.
+  - Effect: on arm64, 420,000 SIP messages take 626 MB instead of 715 MB, and about 5 % less CPU time.
+  - Docs: [What a stored message costs](docs/design/large-capture-memory.md)
 - **The log says `TLS session decrypted` once for each session.**
   - Was: one line for each decrypted record, so a long trunk filled the log.
   - Do: count messages in the totals line, not by these log lines.

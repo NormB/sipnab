@@ -1287,13 +1287,13 @@ fn fold_messages(
     // multi-leg ladder the last arrow drawn is often another leg's; folding
     // into it hid the retransmission under the wrong arrow. Maps an identity
     // to the index in `result` that a retransmission of it folds into.
-    let mut header_by_key: HashMap<String, usize> = HashMap::new();
+    let mut header_by_key: HashMap<(&str, u64), usize> = HashMap::new();
 
     // Push a row and, if it qualifies as a retx fold header, record its index.
-    fn push_row(
+    fn push_row<'m>(
         result: &mut Vec<LayoutRow>,
-        header_by_key: &mut HashMap<String, usize>,
-        raw_msgs: &[SipMessage],
+        header_by_key: &mut HashMap<(&'m str, u64), usize>,
+        raw_msgs: &'m [SipMessage],
         row: LayoutRow,
     ) {
         let header_key = row
@@ -1435,9 +1435,9 @@ fn fold_messages(
 /// the dialog store's CSeq/branch key ([`crate::sip::dialog::seen_cseq_key`]).
 /// Two legs of one call never share it (each leg has its own Call-ID or its
 /// own Via branch), so a retransmission matched by it folds into its own leg.
-fn retx_identity(msg: &SipMessage) -> Option<String> {
+fn retx_identity(msg: &SipMessage) -> Option<(&str, u64)> {
     let key = crate::sip::dialog::seen_cseq_key(msg)?;
-    Some(format!("{}\n{key}", msg.call_id().unwrap_or("")))
+    Some((msg.call_id().unwrap_or_default(), key))
 }
 
 /// Detect an auth retry sequence starting at index `start`.
