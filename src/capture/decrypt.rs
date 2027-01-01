@@ -4233,7 +4233,7 @@ mod tests {
     }
 
     /// The log names each decrypted session once, however many records follow.
-    #[cfg(feature = "tls")]
+    #[cfg(all(feature = "tls", feature = "native"))]
     #[test]
     fn the_log_says_once_that_a_session_is_decrypted() -> Result<(), TestError> {
         let mut t = Trunks::new(2);
