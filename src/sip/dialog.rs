@@ -267,6 +267,9 @@ pub struct SipDialog {
     /// eviction and `clear` never renumber, so the call list's `#` names the
     /// same dialog for as long as it is shown. 0 until a store numbers it.
     pub number: u64,
+    /// What the sweeps that count calls which are over know of this one. Read
+    /// and written by the store alone.
+    pub(crate) watched: crate::event_counts::Watched,
     /// User-supplied tags (from `--tag` CLI flag).
     pub tags: Vec<String>,
     /// Source IP address of the initial message.
@@ -744,6 +747,7 @@ impl SipDialog {
             earliest_message_at: msg.timestamp,
             change_seq: 0,
             number: 0,
+            watched: crate::event_counts::Watched::default(),
             src_addr: msg.src_addr,
             dst_addr: msg.dst_addr,
             src_port: msg.src_port,

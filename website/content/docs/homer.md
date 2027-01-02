@@ -20,6 +20,10 @@ This guide stands up Homer beside an OpenSIPS proxy and has OpenSIPS send it
 every call. With Kamailio instead, [one section](#with-kamailio) replaces
 the OpenSIPS steps.
 
+This guide installs Homer 11. Homer 7, which earlier versions of this page
+installed, was three programs: heplify-server, PostgreSQL and homer-app.
+[If you run Homer 7](#if-you-run-homer-7) says what changes.
+
 This guide does not use sipnab. When you have this working,
 [Connect sipnab to Homer](@/docs/homer-sipnab.md) adds sipnab:
 
@@ -30,10 +34,8 @@ The parts, and what each one does:
 
 | Part | Role |
 |---|---|
-| **heplify-server** | Receives HEP on UDP port 9060 and writes each message into PostgreSQL. |
-| **PostgreSQL** | Stores the messages, one table per message type and day. |
-| **homer-app** | The web interface and its API, on port 9080. It reads what heplify-server stored. |
-| **OpenSIPS** | Your SIP proxy. Its `tracer` module copies every message of a call to heplify-server over HEP. |
+| **Homer** | One program in one container. It receives HEP on UDP port 9060, stores each message in files of its own, and serves the web interface and its API on port 8080. |
+| **OpenSIPS** | Your SIP proxy. Its `tracer` module copies every message of a call to Homer over HEP. |
 
 Everything below runs on one machine, which keeps the example short. The
 [last section](#put-the-parts-on-different-machines) says what changes when
@@ -41,37 +43,36 @@ they are apart.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-10-01. The machines
-were clean x86_64 virtual machines with 2 cores and 3 GB of memory:
+Every block on this page ran as written, in order, on 2027-01-01, with Homer
+11.0.394. The machines were clean x86_64 runners of GitHub Actions with Ubuntu
+24.04:
 
-- Debian 13 (kernel 6.12.63),
-- Ubuntu 24.04 (kernel 6.8.0).
+- one with OpenSIPS built from source,
+- one with the OpenSIPS 4.0 packages,
+- one with Kamailio.
 
-The test calls carried real audio both ways. A check compared what each step
-says it prints or stores with what it printed and stored.
+On each, the test call gave the 13 rows that the page shows, before and after a
+restart of Homer. Homer used less than 100 MB of memory.
 
-On each system, it ran:
+- In [Put the parts on different machines](#put-the-parts-on-different-machines),
+  a second network namespace took the place of the second machine. It had its
+  own address, and passed the HEP on to the one Homer.
+- A wrong password gave the `401` under
+  [When something does not work](#when-something-does-not-work). The other
+  faults listed there were caused on 2026-10-01, with Homer 7.
 
-- With OpenSIPS built from source on a machine with nothing installed.
-- With the OpenSIPS 4.0 packages.
-- [With Kamailio](#with-kamailio), and beside OpenSIPS on one machine.
-- [The different-machines blocks](#put-the-parts-on-different-machines), with
-  the proxy's own machine standing in for the Homer machine. Homer on a
-  machine of its own was last run on 2026-09-28.
+Nobody has run these for this page:
 
-On both systems, causing each fault under
-[When something does not work](#when-something-does-not-work) produced what
-it describes. The commands pin the components to the versions below.
+- Homer 11 on Debian 13 or on an arm64 machine. The image exists for arm64.
+- The web interface, beyond that it answers.
+- OpenSIPS and Kamailio side by side on one machine, with Homer 11.
 
 | Software | Version or commit |
 |---|---|
-| Docker Engine / Compose | from the Docker apt repository |
-| heplify-server | `ghcr.io/sipcapture/heplify-server:1.60.9` |
-| homer-app | `ghcr.io/sipcapture/homer-app:1.5.21` |
-| PostgreSQL | `postgres:18.7-alpine` |
-| OpenSIPS, built here | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
-| OpenSIPS, from packages | 4.0.2, installed as [the OpenSIPS guide](@/docs/opensips.md) installs it |
-| Kamailio | 6.1.4, installed as [the Kamailio guide](@/docs/kamailio.md) installs it |
+| Homer | [11.0.394](https://github.com/sipcapture/homer/releases/tag/11.0.394), the release current on 2027-01-01 |
+| OpenSIPS, from packages | 4.0.4, from the OpenSIPS project's own package repository |
+| OpenSIPS, from source | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
+| Kamailio | 6.1.6, from the Kamailio project's own package repository |
 | SIPp (for the test call) | the distribution's `sip-tester` |
 
 The examples use `192.0.2.10` as the machine's address. Replace it with yours
@@ -141,104 +142,79 @@ docker compose version
 
 ## Start Homer
 
-The three services below are the ones in the sipcapture project's own
-[homer7-docker](https://github.com/sipcapture/homer7-docker) recipe. They leave
-out the Prometheus, Grafana and Loki it also bundles.
-
-Choose a database password and put it in `.env`, where Compose reads it:
+Homer is one container, from the
+[sipcapture project's own image](https://github.com/sipcapture/homer/pkgs/container/homer).
+Everything it stores goes into one Docker volume:
 
 ```bash
 # Run all of these, in order.
 sudo mkdir -p /opt/homer && sudo chown "$USER": /opt/homer
 cd /opt/homer
-echo "DB_PASS=$(openssl rand -hex 16)" > .env
-chmod 600 .env
-cat > init-user-db.sh <<'EOF'
-#!/bin/bash
-set -e
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-	CREATE DATABASE homer_config;
-EOSQL
-EOF
 cat > docker-compose.yml <<'EOF'
 services:
-  db:
-    image: postgres:18.7-alpine
-    environment:
-      POSTGRES_USER: root
-      POSTGRES_PASSWORD: ${DB_PASS}
-    volumes:
-      - ./init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh:ro
-      - db-data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "psql -h localhost -U root -c '\\l'"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    restart: unless-stopped
-
-  heplify-server:
-    image: ghcr.io/sipcapture/heplify-server:1.60.9
-    command: ["./heplify-server"]
+  homer:
+    image: ghcr.io/sipcapture/homer:11.0.394
     ports:
       - "9060:9060/udp"
+      - "8080:8080"
     environment:
-      HEPLIFYSERVER_HEPADDR: "0.0.0.0:9060"
-      HEPLIFYSERVER_DBSHEMA: homer7
-      HEPLIFYSERVER_DBDRIVER: postgres
-      HEPLIFYSERVER_DBADDR: "db:5432"
-      HEPLIFYSERVER_DBUSER: root
-      HEPLIFYSERVER_DBPASS: ${DB_PASS}
-      HEPLIFYSERVER_DBDATATABLE: homer_data
-      HEPLIFYSERVER_DBCONFTABLE: homer_config
-      HEPLIFYSERVER_DBROTATE: "true"
-      HEPLIFYSERVER_DBDROPDAYS: "7"
-      HEPLIFYSERVER_LOGLVL: info
-      HEPLIFYSERVER_LOGSTD: "true"
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  homer-app:
-    image: ghcr.io/sipcapture/homer-app:1.5.21
-    environment:
-      DB_HOST: db
-      DB_USER: root
-      DB_PASS: ${DB_PASS}
-    ports:
-      - "9080:80"
-    depends_on:
-      db:
-        condition: service_healthy
+      # Receive HEP over UDP, and nothing else.
+      HOMER_INGEST_UDP_PORT: "9060"
+      HOMER_INGEST_HTTP_ENABLE: "false"
+      # Write what arrives to disk every 5 seconds, and keep it for 7 days.
+      HOMER_STORAGE_DUCKLAKE_CATALOG_PATH: /data/homer/homer_catalog.sqlite
+      HOMER_STORAGE_DUCKLAKE_DATA_PATH: /data/homer/parquet
+      HOMER_STORAGE_DUCKLAKE_FLUSH_INTERVAL_SEC: "5"
+      HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS: "7"
+      HOMER_STORAGE_DUCKLAKE_TUNING_MEMORY_LIMIT: "1GB"
+      # Read it back.
+      HOMER_NODE_ENABLE: "true"
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_NAME: default
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_TYPE: local
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_CATALOG_TYPE: sqlite
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_CATALOG_PATH: /data/homer/homer_catalog.sqlite
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_PATH: /data/homer/parquet
+      # The web interface and its API.
+      HOMER_COORDINATOR_ENABLE: "true"
+      HOMER_COORDINATOR_HTTP_SERVER_PORT: "8080"
+      HOMER_COORDINATOR_HTTP_SERVER_STATIC_PATH: /usr/local/homer-core/dist
+      HOMER_COORDINATOR_NODES_0_NAME: local
+      HOMER_COORDINATOR_NODES_0_HOST: 127.0.0.1
+      HOMER_COORDINATOR_NODES_0_PORT: "50051"
+      HOMER_COORDINATOR_SETTINGS_DB_PATH: /data/homer/homer_settings.sqlite
+    volumes:
+      - homer-data:/data/homer
     restart: unless-stopped
 
 volumes:
-  db-data:
+  homer-data:
 EOF
 docker compose up -d
+until curl -fs -o /dev/null localhost:8080; do sleep 2; done; echo ready
 ```
 
-`HEPLIFYSERVER_DBDROPDAYS` is how long Homer keeps messages. Here,
-heplify-server drops each day's tables after 7 days.
+- `HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS` is how long Homer keeps
+  messages. Here, it deletes them after 7 days.
+- `HOMER_STORAGE_DUCKLAKE_FLUSH_INTERVAL_SEC` is how long a message can wait
+  before a search finds it.
+- `HOMER_STORAGE_DUCKLAKE_TUNING_MEMORY_LIMIT` bounds what its database may
+  use. Homer itself took 60 MB with a few calls stored.
 
-The first start creates the tables. That took about 30 seconds on the test
-machines.
-
-- heplify-server holds back what arrives until then.
-- So a search before it has finished finds nothing.
-- Wait until it logs that it has finished, and the web interface answers:
+On its first start, Homer makes the account `admin` with a random password,
+and writes the password to its log once. Keep it in a file that only you can
+read:
 
 ```bash
 # Run all of these, in order.
 cd /opt/homer
-until docker compose logs heplify-server | grep -q 'end creating tables'; do sleep 2; done
-until curl -fs -o /dev/null localhost:9080; do sleep 2; done; echo ready
+(umask 077; docker compose logs --no-color homer \
+  | sed -n 's/.*bootstrap_password=\([A-Za-z0-9_-]*\).*/\1/p' > admin-password)
+cat admin-password
 ```
 
-Open `http://192.0.2.10:9080` and log in as `admin`, password `sipcapture`.
-Change that password under the user settings before anything else can reach
-the port.
+Open `http://192.0.2.10:8080` and log in as `admin` with that password. When
+you change it in the web interface, write the new one to
+`/opt/homer/admin-password` too: the searches below read it from there.
 
 ## Build OpenSIPS
 
@@ -381,7 +357,7 @@ What the tracing lines do:
 - `socket=hep_udp:127.0.0.1:6061` gives OpenSIPS a socket to send HEP from. Without it,
   OpenSIPS refuses to start: `No binding found for protocol proto_hep`.
 - `hep_id` names a HEP destination, `homer`.
-  - It is heplify-server on this machine, HEP version 3 over UDP.
+  - It is Homer on this machine, HEP version 3 over UDP.
   - Without `transport=udp`, OpenSIPS picks HEP over TCP, has no `hep_tcp`
     socket to send it from, and sends nothing.
 - `hep_capture_id` is the number Homer shows as the source of these messages.
@@ -480,28 +456,32 @@ ends, at the addresses and ports their SDP names.
 
 ## Find the call in Homer
 
-The web interface at `http://192.0.2.10:9080` searches what heplify-server
-stored. To check from the command line, query the database heplify-server
-writes.
+The web interface at `http://192.0.2.10:8080` searches what Homer stored. To
+check from the command line, use the search that comes in the same container.
 
 ### Check that Homer stored the call
 
-- heplify-server writes in batches, at least every 4 seconds. So the first
-  line waits for the last batch.
+- Homer writes what it received every 5 seconds. So the first line waits for
+  that.
 - Each row is one message.
 - OpenSIPS sent each message twice, as it arrived and as it left, except the
   `100` it answers the caller with itself. So the test call gives 13 rows:
 
 ```bash
 # Run all of these, in order.
-sleep 5
+sleep 10
 cd ~/sipp
 CALL=$(grep -m1 -i '^Call-ID:' uac.msg | awk '{print $2}' | tr -d '\r')
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select create_date, data_header->>'method' as method
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' order by create_date"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" \
+  --call-id "$CALL" --order-by timestamp --format csv --fields timestamp,method
 ```
+
+The search covers the last hour. `--from 1d` looks back further.
+
+`HOME=/none` leaves the command no place to save its login. With one, it would
+use the saved login from then on, and fail when that ends after a day.
 
 In the web interface, search for that Call-ID and open the call. Its call flow
 draws the same 13 messages as a ladder between the caller, OpenSIPS and the
@@ -514,27 +494,23 @@ callee.
 ```bash
 # Run all of these, in order.
 cd /opt/homer && docker compose ps
-docker compose logs --tail 20 heplify-server
+docker compose logs --tail 20 homer
 systemctl is-active opensips
 ```
 
-heplify-server logs a line of statistics every five minutes. It counts:
-
-- the HEP packets it received,
-- any it filtered or failed to store.
-
-**Keep more or fewer days.** Change `HEPLIFYSERVER_DBDROPDAYS` in
-`/opt/homer/docker-compose.yml` and recreate heplify-server:
+**Keep more or fewer days.** Change
+`HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS` in
+`/opt/homer/docker-compose.yml` and start Homer again:
 
 ```bash
 # Run all of these, in order.
 cd /opt/homer
-sed -i 's/HEPLIFYSERVER_DBDROPDAYS: "7"/HEPLIFYSERVER_DBDROPDAYS: "14"/' docker-compose.yml
-docker compose up -d heplify-server
+sed -i 's/RETENTION_DAYS: "7"/RETENTION_DAYS: "14"/' docker-compose.yml
+docker compose up -d
 ```
 
-**Restart.** A restart of heplify-server loses the HEP packets sent while it
-is down. HEP over UDP is not retried.
+**Restart.** A restart of Homer loses the HEP packets sent while it is down.
+HEP over UDP is not retried.
 
 ```bash
 # Run all of these, in order.
@@ -542,8 +518,8 @@ cd /opt/homer && docker compose restart
 sudo systemctl restart opensips
 ```
 
-**Uninstall.** `docker compose down -v` removes the containers *and* the
-database volume. That volume is every stored message:
+**Uninstall.** `docker compose down -v` removes the container *and* its
+volume. That volume is every stored message:
 
 ```bash
 # Run all of these, in order.
@@ -586,7 +562,7 @@ loadmodule "kex.so"
 loadmodule "corex.so"
 loadmodule "ctl.so"
 
-# tracing: HEP version 3 to heplify-server, for every message
+# tracing: HEP version 3 to Homer, for every message
 loadmodule "siptrace.so"
 modparam("siptrace", "duplicate_uri", "sip:127.0.0.1:9060")
 modparam("siptrace", "hep_mode_on", 1)
@@ -642,7 +618,7 @@ systemctl is-active kamailio
 
 What the tracing lines do:
 
-- `duplicate_uri` is where the copies go: heplify-server on this machine.
+- `duplicate_uri` is where the copies go: Homer on this machine.
 - `hep_mode_on` and `hep_version` wrap each copy in HEP version 3, over UDP.
 - `hep_capture_id` is the number Homer shows as the source of these messages.
   Give each SIP server its own.
@@ -655,7 +631,7 @@ The steps from Place a test call to Operate it then work unchanged. Use
 `kamailio` in place of `opensips` in the `systemctl` commands.
 
 Kamailio, too, sends each message twice, as it arrived and as it left, except
-its own `100`. The test call's query in the Find the call in Homer step returns
+its own `100`. The test call's search in the Find the call in Homer step returns
 13 rows.
 
 **With OpenSIPS on the same machine,** Kamailio listens on 5062, as
@@ -665,7 +641,7 @@ sets it up.
 - Change `5060` to `5062` in the `listen` line above.
 - Give it its own `hep_capture_id`, such as `102`. Then Homer shows which proxy
   saw each message.
-- Both send to the same heplify-server.
+- Both send to the same Homer.
 
 ## Put the parts on different machines
 
@@ -687,24 +663,24 @@ sudo grep -nE 'hep_id|hep_udp|duplicate_uri' "$C"
 case "$C" in */kamailio/*) sudo systemctl restart kamailio;; *) sudo systemctl restart opensips;; esac
 ```
 
-Open UDP 9060 on the Homer machine to your SIP servers only. Open port 9080 to
+Open UDP 9060 on the Homer machine to your SIP servers only. Open port 8080 to
 the people who use the interface.
 
 - Place the Place a test call step's test call on the proxy's machine.
 - Its last line prints the call's Call-ID.
 - Find the call on the Homer machine, with that Call-ID in place of the
   example's.
-- As in the Find the call in Homer step, the first line waits for
-  heplify-server's last batch:
+- As in the Find the call in Homer step, the first line waits until Homer has
+  written it:
 
 ```bash
 # Run all of these, in order.
-sleep 5
+sleep 10
 CALL=1-1234@192.0.2.10
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select create_date, data_header->>'method' as method
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' order by create_date"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" \
+  --call-id "$CALL" --order-by timestamp --format csv --fields timestamp,method
 ```
 
 **Several SIP servers.** Give each one the same destination and its own
@@ -712,17 +688,34 @@ capture id. Then Homer shows which server saw each message. OpenSIPS and
 Kamailio on one machine is that case, and
 [With Kamailio](#with-kamailio) sets it up.
 
+## If you run Homer 7
+
+Homer 7 and Homer 11 receive the same HEP on the same port, so nothing changes
+on your SIP servers. What changes on the Homer machine:
+
+- The web interface moves from port 9080 to 8080.
+- heplify-server, homer-app and PostgreSQL go. So queries that you run against
+  PostgreSQL have to become Homer searches.
+- Homer 11 does not read the stored messages of Homer 7. Its `homer migrate`
+  command copies settings and messages from the PostgreSQL database. Nobody has
+  run that for this page.
+
+Stop the old stack before you start the new one, because both need UDP port
+9060.
+
 ## When something does not work
 
 - **OpenSIPS does not start: `No binding found for protocol proto_hep`.** The
   configuration loads `proto_hep` but has no `socket=hep_udp:` line, such as
   `socket=hep_udp:127.0.0.1:6061`.
 - **The search finds nothing.**
-  - Check that heplify-server received anything:
-    `docker compose logs heplify-server`.
-  - If it logged no packets, check the `hep_id` address and `transport=udp`.
+  - Look for the HEP on its way in: `sudo tcpdump -ni any udp port 9060`.
+  - If nothing passes, check the `hep_id` address and `transport=udp`.
+- **The search answers `401`.** `/opt/homer/admin-password` does not hold the
+  password of `admin`. Homer writes the first one to its log once, when it makes
+  the account.
 - **`hep_id` without `transport=udp`.** OpenSIPS then sends nothing at all to
-  heplify-server, by TCP or by UDP, and logs
+  Homer, by TCP or by UDP, and logs
   `trying to using proto hep_tcp/11 which is not initialized!`.
   Keep `transport=udp` in `hep_id`.
 - **The test call's `BYE` gets `404 Not here`.** The caller ignored the route

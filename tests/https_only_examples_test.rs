@@ -58,6 +58,11 @@ const NOT_SIPNAB: &[(&str, &str, &str)] = &[
         "vcon-server or a conserver on this machine",
     ),
     ("docs/vcon-sipnab.md", "192.0.2.10:8000", "a conserver"),
+    (
+        "docs/homer.md",
+        "192.0.2.10:8080",
+        "Homer's web interface, as its image serves it",
+    ),
     ("docs/vcon-server.md", "192.0.2.20:8000", "vcon-server"),
     (
         "clients/python/vcon_forward.py",
@@ -93,7 +98,6 @@ const NOT_SIPNAB: &[(&str, &str, &str)] = &[
     ("*", "127.0.0.1:9090", "Prometheus"),
     ("*", "localhost:3000", "Grafana"),
     ("*", "192.0.2.10:3000", "Grafana"),
-    ("*", "192.0.2.10:9080", "Homer"),
     ("docs/mcp.md", "127.0.0.1:6274", "the MCP Inspector"),
     (
         "docs/mtls.md",

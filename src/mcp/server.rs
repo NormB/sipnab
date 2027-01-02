@@ -9546,6 +9546,11 @@ impl SipnabMcp {
             // half-filled — which is true and useful, where the old id would
             // have been a lie about data that is already gone.
             let instance = state.identity.rotate().to_string();
+            crate::event_counts::sweep(
+                &self.dialog_store,
+                &self.stream_store,
+                crate::event_counts::Look::End,
+            );
             let identity = {
                 let mut ds = self.dialog_store.write();
                 ds.clear();
@@ -10034,7 +10039,7 @@ impl SipnabMcp {
     ///
     /// # Why this is a tool rather than a metrics scrape
     ///
-    /// sipnab exports 69 Prometheus metrics and the listener that serves them
+    /// sipnab exports 71 Prometheus metrics and the listener that serves them
     /// is off by default, so on most deployments those numbers exist in-process
     /// and nothing can read them. An agent asked "is this server healthy"
     /// cannot enable a listener to find out.

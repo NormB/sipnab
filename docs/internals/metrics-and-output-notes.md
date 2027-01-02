@@ -18,18 +18,39 @@ or a HEP sender. Any other run leaves them out. An alert rule watching for the f
 `auth_mismatch` or the first `one_way_audio` then reads zero rather than
 no-data.
 
-`sipnab_security_alerts_total` is the exception: `AlertEngine::fire` records
-each alert under its rule name, so the family carries only types that have
-fired. `firing_an_alert_moves_the_metric` in
-[`tests/metrics_alert_wiring_test.rs`](../../tests/metrics_alert_wiring_test.rs)
-holds the recording call to that behavior. A rule name can come from packet
+`sipnab_security_alerts_total` does the same for the types of the built-in
+detectors. Without it the series of the first alert appears at `1`, and
+`increase()` over a series that never was `0` is `0`: the shipped rule on
+`scanner` stayed silent for the first scanner of a run. `AlertEngine::fire`
+records each alert under its rule name, and `firing_an_alert_moves_the_metric`
+in [`tests/metrics_alert_wiring_test.rs`](../../tests/metrics_alert_wiring_test.rs)
+holds the recording call to that. A rule name can come from packet
 data, so sipnab caps the family at 128 names and folds the rest into
 `type="other"`.
 
+### Counters are kept as events, not counted at the scrape
+
+Until 0.6.10 a scrape counted the calls in the stores. Such a number falls when
+a call changes state or is evicted at `--limit`, and Prometheus reads any fall
+of a counter as a restart: it adds the whole new value, so `rate()` reported
+traffic that never was. The stores now keep the counts beside what they track
+([`src/event_counts.rs`](../../src/event_counts.rs)) and nothing that leaves a store takes from them.
+[`tests/metrics_never_fall_test.rs`](../../tests/metrics_never_fall_test.rs) scrapes after every message and packet
+of twelve calls in stores with room for four.
+
+- The five-second sweep finds the calls and streams that ended. It counts
+  sweeps without a packet rather than comparing packet times with the clock: a
+  HEP sender stamps packets with its own.
+- A process that answers no scrape skips that sweep.
+- `sipnab_dialogs_total` has no series for the states a dialog passes through.
+  Dashboards summed `trying|ringing|incall` over it for the calls in progress; a
+  count of entries under the same name would have climbed for ever in that
+  panel, where a missing series shows as no data.
+
 ### `sipnab_messages_total` labels by the dialog's method
 
-The collector in [`src/output/prometheus.rs`](../../src/output/prometheus.rs) adds each tracked dialog's message
-count under the dialog's opening method (`d.method`), so responses, `ACK` and
+The dialog store counts each message under its dialog's opening method
+(`d.method`) as it arrives, in [`src/event_counts.rs`](../../src/event_counts.rs), so responses, `ACK` and
 `BYE` of an INVITE dialog count under `INVITE`. A scrape of
 [`tests/pcap-samples/sip-sdp-example.pcap`](../../tests/pcap-samples/sip-sdp-example.pcap) (INVITE, 100, 180, 200, ACK, BYE,
 200) reports `sipnab_messages_total{method="INVITE"} 7`.

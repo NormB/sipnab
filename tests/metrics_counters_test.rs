@@ -241,6 +241,12 @@ fn scrape_initializes_closed_label_sets() {
             "diagnosis type {kind} must be present even at zero"
         );
     }
+    for kind in ["scanner", "fraud", "digest", "reg_flood"] {
+        assert!(
+            body.contains(&format!(r#"sipnab_security_alerts_total{{type="{kind}"}}"#)),
+            "alert type {kind} must be present even at zero"
+        );
+    }
 }
 
 /// Recording a security alert moves the family the alert engine feeds, keyed

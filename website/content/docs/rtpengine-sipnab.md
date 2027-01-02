@@ -247,7 +247,10 @@ sudo systemctl restart ngcp-rtpengine-daemon
 
 - `homer-enable-ng = true` is the line that matters.
   - Without it, rtpengine sends only RTCP statistics.
-  - RTCP statistics carry no Call-ID.
+  - They name the call but not its media ports, and sipnab does not read
+    them: they are JSON, not RTCP packets. Read in rtpengine's source at
+    [`2c2dc7f9d`](https://github.com/sipwise/rtpengine/blob/2c2dc7f9d521c0a3da5433d3769d89ede9d20255/daemon/rtcp.c#L1131),
+    its master on 2026-12-31.
 - `homer-id` identifies this relay when you have several. So give each one
   its own.
 

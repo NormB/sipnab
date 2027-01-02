@@ -45,17 +45,39 @@ sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 \
 From a second terminal, read it:
 
 ```bash
-curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 16
+curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 38
 ```
 
-The first 16 lines of the scrape:
+The first 38 lines of the scrape:
 
 ```text
-# HELP sipnab_dialogs_total Total SIP dialogs by state
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
 # TYPE sipnab_dialogs_total counter
+sipnab_dialogs_total{state="canceled"} 0
 sipnab_dialogs_total{state="completed"} 1
+sipnab_dialogs_total{state="expired"} 0
+sipnab_dialogs_total{state="failed"} 0
+sipnab_dialogs_total{state="redirected"} 0
+sipnab_dialogs_total{state="registered"} 0
+sipnab_dialogs_total{state="terminated"} 0
 
-# HELP sipnab_messages_total SIP messages in tracked dialogs, labeled by the method that opened each dialog
+# HELP sipnab_dialogs SIP dialogs held now, by state
+# TYPE sipnab_dialogs gauge
+sipnab_dialogs{state="active"} 0
+sipnab_dialogs{state="canceled"} 0
+sipnab_dialogs{state="completed"} 1
+sipnab_dialogs{state="expired"} 0
+sipnab_dialogs{state="failed"} 0
+sipnab_dialogs{state="incall"} 0
+sipnab_dialogs{state="pending"} 0
+sipnab_dialogs{state="redirected"} 0
+sipnab_dialogs{state="registered"} 0
+sipnab_dialogs{state="ringing"} 0
+sipnab_dialogs{state="terminated"} 0
+sipnab_dialogs{state="transferring"} 0
+sipnab_dialogs{state="trying"} 0
+
+# HELP sipnab_messages_total SIP messages since the start, labeled by the method that opened each dialog
 # TYPE sipnab_messages_total counter
 sipnab_messages_total{method="INVITE"} 7
 
@@ -146,7 +168,8 @@ The metric families:
 
 | Metric | Type | Notes |
 |---|---|---|
-| `sipnab_dialogs_total{state}` | counter | Tracked dialogs grouped by `DialogState` (`Trying`, `Ringing`, `InCall`, `Completed`, `Canceled`, `Failed`, `Redirected`, `Registered`, `Expired`, `Pending`, `Active`, `Terminated`, `Transferring`). State values are lowercase: `state="completed"`. |
+| `sipnab_dialogs_total{state}` | counter | Times a dialog reached a state that ends it, since the process started: `completed`, `canceled`, `failed`, `redirected`, `registered`, `expired`, `terminated`. Every one of them appears on every scrape, at `0` where it has not happened. A dialog counts again when it reaches such a state again, such as a phone that registers after its registration ran out. Up to 0.6.10 this family held the dialogs in memory, in every state, and fell; for that number use `sipnab_dialogs{state}`. |
+| `sipnab_dialogs{state}` | gauge | From 0.6.11. Dialogs sipnab holds now, by state: the seven above and `trying`, `ringing`, `incall`, `transferring`, `pending`, `active`. Every state appears on every scrape. A finished dialog stays until `--limit` makes room for a new one. |
 | `sipnab_dialogs_active` | gauge | Dialogs in one of six active states: `Trying`, `Ringing`, `InCall`, `Transferring`, `Pending`, `Active`. `Pending` and `Active` are SUBSCRIBE dialogs, which carry no media, so **this is not a count of calls**: a host serving presence traffic reports a non-zero value with no call up. For calls, use `sipnab_calls_active`. |
 | `sipnab_calls_active` | gauge | Calls that are up right now: dialogs in `InCall`, and nothing else. A dialog enters `InCall` on the 200 OK to its INVITE and leaves on the BYE. Compare it against a carrier's simultaneous-call limit. Never greater than `sipnab_dialogs_active`; the difference is calls still in setup plus subscriptions. |
 | `sipnab_th_mapping_events_total{outcome}` | counter | OpenSIPS `E_SIPNAB_TH_MAP` events the HEP listener accepted from a `--hep-allow` sender, by outcome: `accepted` (a new mapping), `duplicate` (one already held), `conflict` (a Call-ID already mapped to another partner; refused, and the held mapping stops joining), `malformed` (not a valid event) and `refused_full` (the table held `[sip] th_mapping_max`). Every outcome appears on every scrape, at `0` where none happened. See [Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping). |
@@ -155,10 +178,11 @@ The metric families:
 | `sipnab_th_mappings_pending` | gauge | Mappings held whose two legs are not both captured. A value that stays up means the SIP the events name is not reaching sipnab: with `--hep-listen` as well as `-d` and no filter of your own, the interface takes media only. To see which mappings, use [`GET /v1/th-mappings?state=pending`](api-routes-counts.md#get-v1th-mappings), the MCP `th_mappings` tool, or `--th-mappings`. |
 | `sipnab_th_callid_legs{status}` | gauge | OpenSIPS topology-hiding legs held now, by status: `decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped` and `conflict`, the values `th_callid` takes on `/v1/dialogs/{call_id}/correlated`. Every status appears on every scrape, at `0` where the store holds none. No per-call label. |
 | `sipnab_th_callid_undecoded_with_peer` | gauge | Of the `undecodable` and `unmatched` legs, those whose From tag is on a captured caller leg. sipnab captured the caller side, so a non-zero value points at `[sip] th_callid_secret_file` or `th_callid_prefix` rather than the capture. |
-| `sipnab_messages_total{method}` | counter | SIP messages in the tracked dialogs, labeled by the method that opened each dialog. Every message of an INVITE dialog, its responses, `ACK` and `BYE` included, counts under `method="INVITE"`. |
-| `sipnab_responses_total{code}` | counter | SIP responses in the tracked dialogs, grouped by class: `1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `6xx`. Every class appears on every scrape, at `0` where the capture saw none. |
-| `sipnab_rtp_streams_active` | gauge | RTP streams a dialog claims, however long ago their last packet arrived: the same population as `sipnab_rtp_streams_total{status="established"}`. A call whose media stopped five minutes ago still counts until sipnab drops its dialog. |
-| `sipnab_rtp_streams_total{status}` | counter | RTP streams by status: `orphaned` when no dialog claims the stream, `established` when one does. No age threshold applies: a stream unclaimed for two seconds counts as `orphaned`. |
+| `sipnab_messages_total{method}` | counter | SIP messages sipnab put into a dialog since the process started, labeled by the method that opened the dialog. Every message of an INVITE dialog, its responses, `ACK` and `BYE` included, counts under `method="INVITE"`. At most 64 methods (`MAX_CUSTOM_METHODS`) that sipnab does not know by name have their own label; any beyond that count under `method="other"`. |
+| `sipnab_responses_total{code}` | counter | SIP responses sipnab put into a dialog since the process started, grouped by class: `1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `6xx`. Every class appears on every scrape, at `0` where the capture saw none. |
+| `sipnab_rtp_streams_active` | gauge | RTP streams a dialog claims, however long ago their last packet arrived: the same number as `sipnab_rtp_streams{status="established"}`. A call whose media stopped five minutes ago still counts until `--max-streams` makes room for a new one. |
+| `sipnab_rtp_streams_total{status}` | counter | RTP streams since the process started: `established` counts a stream once a dialog claims it, `orphaned` counts a stream that [ended](#when-a-stream-or-a-call-counts) with no dialog claiming it. |
+| `sipnab_rtp_streams{status}` | gauge | From 0.6.11. RTP streams sipnab holds now: `established` when a dialog claims the stream, `orphaned` when none does. No age threshold applies: a stream unclaimed for two seconds counts as `orphaned`. |
 | `sipnab_kill_responses_sent_total{mode}` | counter | Scanner-kill responses sent, by source mode: `raw` (source-spoofed via a raw socket) or `ephemeral` (sipnab's own port). Alert on unexpected `ephemeral` to catch a silent spoof fallback. |
 | `sipnab_capture_packets_total` | counter | Packets the capture handed to the processing pipeline since the process started, counted before parsing. A frame sipnab cannot parse still counts, so read it with `sipnab_capture_undecoded_fraction`. One process-wide total covering every input (`-I` files, live devices, HEP) and every worker of the parallel pipeline. A line that stops climbing means packets stopped arriving. |
 | `sipnab_reassembly_timeouts_total` | counter | IP fragments whose datagram never completed, plus TCP streams that went idle, dropped once older than the 30-second reassembly TTL. Entries evicted because the reassembly table was full are not counted here. |
@@ -195,69 +219,58 @@ The metric families:
 | `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](post-quantum-tls.md#the-coming-default). |
 | `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
 | `sipnab_listener_connections_dropped_total{listener,reason}` | counter | From 0.6.2 on: connections a listener of sipnab closed before it answered them, or while it did. `listener` is `api`, `mcp` or `metrics`. `reason` is `full` (as many connections as the listener keeps, or keeps for one address, were open), `slow` (the handshake or the request took too long) or `stalled` (the client took none of the answer). Only pairs that have happened appear. The summary at the end of a run gives the same counts. |
-| `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
-| `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
+| `sipnab_diagnosis_total{type}` | counter | Calls that [ended](#when-a-stream-or-a-call-counts) with each media finding, since the process started. A call with two findings counts under both. Five labels appear on every scrape, at `0` where nothing raises them: `one_way_audio`, `nat_mismatch`, `no_media`, `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address). `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. |
+| `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. From 0.6.11 these four appear on every scrape, at `0` until they fire; a rule of your own appears once it has fired. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
 | `sipnab_mcp_tool_duration_seconds{tool}` | histogram | How long each MCP tool takes to answer, in seconds, measured from the same instant as the audit line's `elapsed_ms`. Fixed boundaries at 1/5/10/25/50/100/250/500ms and 1/2.5/5/10s. Emits `_bucket{tool,le}`, `_count{tool}`, `_sum{tool}`. |
 | `sipnab_mcp_tool_response_bytes_total{tool}` | counter | Text content bytes each MCP tool has returned: the payload an agent reads, without the JSON-RPC envelope and its escaping. Divide by `sipnab_mcp_tool_duration_seconds_count{tool}` for the average answer size, and see `--mcp-max-rows` and `--mcp-max-body-bytes` to bound it. A refused call returns no content and does not move this counter. |
-| `sipnab_pdd_seconds` | histogram | Post-dial delay distribution. Boundaries at 0.5/1/2/3/5s, then `[diagnosis] post_dial_delay_secs` and twice it (11s and 22s at the default), so a query reproduces the finding sipnab raises. Emits `sipnab_pdd_seconds_bucket{le}`, `_count`, `_sum`. |
-| `sipnab_mos` | histogram | RTP MOS distribution. Boundaries at 1, 2, 2.5, 3, 3.5, 4, 4.5 and 5, plus `[quality] mos_warn` and `mos_bad` (4 and 3 at the shipped settings). |
-| `sipnab_jitter_ms` | histogram | RTP jitter distribution. A ladder at 5/10/20ms, plus `[quality] jitter_warn_ms` and `jitter_bad_ms` and multiples above them (30/50/100/200ms at the shipped settings). |
-| `sipnab_loss_percent` | histogram | RTP packet-loss distribution. A ladder at 0.1/0.5%, plus `[quality] loss_warn_pct` and `loss_bad_pct` and multiples above them (1/2/5/10/20% at the shipped settings). |
+| `sipnab_pdd_seconds` | histogram | Post-dial delay distribution, one value per call, counted when it first rings. Boundaries at 0.5/1/2/3/5s, then `[diagnosis] post_dial_delay_secs` and twice it (11s and 22s at the default), so a query reproduces the finding sipnab raises. Emits `sipnab_pdd_seconds_bucket{le}`, `_count`, `_sum`. |
+| `sipnab_mos` | histogram | RTP MOS distribution, one value per stream, counted when the stream [ends](#when-a-stream-or-a-call-counts). Boundaries at 1, 2, 2.5, 3, 3.5, 4, 4.5 and 5, plus `[quality] mos_warn` and `mos_bad` (4 and 3 at the shipped settings). |
+| `sipnab_jitter_ms` | histogram | RTP jitter distribution, one value per stream that ended. A ladder at 5/10/20ms, plus `[quality] jitter_warn_ms` and `jitter_bad_ms` and multiples above them (30/50/100/200ms at the shipped settings). |
+| `sipnab_loss_percent` | histogram | RTP packet-loss distribution, one value per stream that ended. A ladder at 0.1/0.5%, plus `[quality] loss_warn_pct` and `loss_bad_pct` and multiples above them (1/2/5/10/20% at the shipped settings). |
 
-Two shapes of counter share that table. An alert rule has to know which one it
-reads.
+### Counters only climb
 
-These count events since the process started and only ever climb:
+Every series of type `counter` or `histogram` counts since the process started
+and never falls while it runs. So `rate()` and `increase()` over them mean what
+they say. A restart starts them at `0` again, which Prometheus allows for.
 
-- `sipnab_capture_packets_total`
-- `sipnab_reassembly_timeouts_total`
-- `sipnab_kill_responses_sent_total`
-- `sipnab_capture_backpressure_blocks_total`
-- `sipnab_capture_sources_refused_total`
-- `sipnab_capture_undecodable_frames_total`
-- `sipnab_capture_snapped_frames_total`
-- `sipnab_capture_incomplete_ip_datagrams_total`
-- `sipnab_input_limit_drops_total`
-- the two MCP counters:
-  - `sipnab_mcp_tool_calls_total`
-  - `sipnab_mcp_tool_response_bytes_total`
-- the four capture-quality counters:
-  - `sipnab_capture_kernel_dropped_packets_total`
-  - `sipnab_capture_interface_dropped_packets_total`
-  - `sipnab_capture_unwritten_packets_total`
-  - `sipnab_capture_invalid_timestamps_total`
-- the HEP listener and exporter counters:
-  - `sipnab_hep_datagrams_received_total`
-  - `sipnab_hep_datagrams_refused_total`
-  - `sipnab_hep_export_packets_total`
-  - `sipnab_hep_export_failures_total`
-  - `sipnab_hep_export_queued_total`
-  - `sipnab_hep_export_replayed_total`
-  - `sipnab_hep_export_reconnects_total`
-  - `sipnab_hep_export_dropped_total`
-- the two E_SIPNAB_TH_MAP counters:
-  - `sipnab_th_mapping_events_total`
-  - `sipnab_th_mappings_expired_total`
-- `sipnab_security_alerts_total`
-- `sipnab_listener_connections_dropped_total`
-- the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
+Up to 0.6.10 that was not so for the dialog, message, response, stream and
+diagnosis counters and for the post-dial delay, MOS, jitter and loss
+histograms. They described the calls in memory and fell when a call left, and
+`rate()` read each fall as a restart.
 
-So `rate()` and `increase()` over them mean what they say.
+The gauges say what is true now, and fall as well as rise:
 
-The dialog, message, response, stream and diagnosis families and the four NAT
-gauges describe what sipnab tracks right now. Every one of them falls as well
-as rises:
-
-- dialogs and streams age out of their stores,
+- `sipnab_dialogs`, `sipnab_dialogs_active`, `sipnab_calls_active`,
+  `sipnab_rtp_streams` and `sipnab_rtp_streams_active` follow what sipnab
+  holds,
 - a late STUN answer clears an unanswered request,
 - a TURN Refresh unsays a lapsed allocation.
 
-Alert on the current value or on a ratio there, never on `increase()`.
+Alert on the value of a gauge, never on its `rate()` or `increase()`.
 
-`sipnab_security_alerts_total{type}` carries only the types that have fired,
-and is absent from the scrape until the first alert. An absent series means
-no alert of that type has fired since the process started.
+### When a stream or a call counts
+
+The quality of a stream and the findings of a call are final only at the end,
+so sipnab counts them then, once:
+
+- **A stream ends** after 30 seconds without a packet, when `--max-streams`
+  makes room for a new one, or at the end of the input. One that sends again
+  after such a pause is not counted a second time.
+- **A call ends** 30 seconds after the last message of a dialog in a state
+  that ends it, or at the end of the input. A call whose `BYE` the capture
+  missed ends after 5 minutes with no message, once its streams have ended.
+
+An hour-long call with poor audio is therefore in `sipnab_mos` at its end, not
+during it. To look at the calls of this moment, use
+[`GET /v1/streams`](api-routes-calls.md#get-v1streams) or the MCP tools.
+
+With a small `--limit`, a call can leave memory within those 30 seconds. Then
+its findings are not counted.
+
+The four types of `sipnab_security_alerts_total{type}` read `0` until one fires,
+whether or not the run has its detector on.
 
 ### vCon export spools
 
@@ -345,7 +358,7 @@ scrape_configs:
 issued it ([Make a certificate](auth.md#make-a-certificate)).
 
 A scrape interval of 5 to 15 seconds suits the endpoint. Scrape cost grows
-with the number of tracked dialogs (see `sipnab_diagnosis_total`).
+with the number of dialogs held (`--limit`).
 
 ## Metrics TLS
 

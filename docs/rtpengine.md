@@ -270,7 +270,10 @@ grep -E '^homer' /etc/rtpengine/rtpengine.conf
 ```
 
 You want `homer-enable-ng = true` in that output. Without it, rtpengine sends
-RTCP statistics only. Those carry no Call-ID and no SDP.
+RTCP statistics only. Each names its call in the HEP correlation ID, but they
+hold no SDP, so they do not say which media ports the call uses. They are JSON
+and not RTCP packets, and sipnab does not read them. That is what rtpengine's
+source does at [`2c2dc7f9d`](https://github.com/sipwise/rtpengine/blob/2c2dc7f9d521c0a3da5433d3769d89ede9d20255/daemon/rtcp.c#L1131), its master on 2026-12-31.
 
 ### If it reports nowhere yet
 

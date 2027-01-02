@@ -80,7 +80,7 @@
       },
       "targets": [
         {
-          "expr": "sum(sipnab_dialogs_total{state=~\"trying|ringing|incall\"})",
+          "expr": "sum(sipnab_dialogs{state=~\"trying|ringing|incall\"})",
           "legendFormat": "dialogs",
           "refId": "A"
         }

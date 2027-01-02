@@ -258,10 +258,10 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
 
 ### Coexisting with Homer (or any observability host)
 
-A Homer / heplify-server host already receives HEP from the proxies, so
+A Homer host already receives HEP from the proxies, so
 sipnab can run there. Arrange two things:
 
-- **Port**: heplify-server owns udp/9060. So sipnab takes its own
+- **Port**: Homer owns udp/9060. So sipnab takes its own
   (udp/9063 above), and each proxy mirrors to **both** destinations.
   - OpenSIPS: add a second `trace_id` and a second `trace()` call.
   - Kamailio's `siptrace` sends to one `duplicate_uri`, and a second one

@@ -7283,9 +7283,9 @@ async fn get_relay_sessions(
 ///
 /// Populates a `PrometheusMetrics` from the process-wide capture counters
 /// (`PrometheusMetrics::for_scrape`) plus the shared stores, and formats via
-/// `prometheus::format_metrics` for full metric coverage. The per-dialog
-/// media diagnosis is computed here, so scrape cost scales with the number
-/// of tracked dialogs (bounded by `-l`/`--limit`).
+/// `prometheus::format_metrics` for full metric coverage. The dialogs held are
+/// counted by state here, so scrape cost scales with their number (bounded by
+/// `-l`/`--limit`).
 ///
 /// # Arguments
 ///
@@ -7300,9 +7300,8 @@ async fn get_relay_sessions(
 ///
 /// # Side effects
 ///
-/// Takes the dialog- then stream-store read locks (both held while the
-/// per-dialog diagnosis is computed, in the same order as every other
-/// handler); mutates the rate limiter.
+/// Takes the dialog- then stream-store read locks (both, in the same order as
+/// every other handler); mutates the rate limiter.
 #[utoipa::path(
     get,
     path = "/metrics",
@@ -7341,10 +7340,6 @@ async fn get_metrics(
         metrics.apply_meter(meter);
     }
 
-    // Populate from dialog store. The stream store is read alongside it (in
-    // that order, matching every other handler) because the per-dialog media
-    // diagnosis needs both.
-    //
     // One assembler, shared with the standalone `--metrics` server. They used
     // to be two, and they disagreed about the dialog-state label's case and
     // about what `rtp_streams_active` counts.

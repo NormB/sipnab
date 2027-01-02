@@ -106,9 +106,9 @@ curl --cacert /etc/sipnab/tls/ca.pem -s https://127.0.0.1:9090/metrics | head -3
 ```
 
 ```text
-# HELP sipnab_responses_total Total SIP responses by code class
-# TYPE sipnab_responses_total counter
-sipnab_responses_total{code="1xx"} 0
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
+# TYPE sipnab_dialogs_total counter
+sipnab_dialogs_total{state="canceled"} 0
 ```
 
 Confirm it runs as `sipnab` and has given its capabilities up once the

@@ -109,9 +109,9 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
 `SipMethod::Cancel` fall into `_`.
 
 `dialog.method` is set once, by `SipDialog::new`
-([`dialog.rs:707-719`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L707-L719)<!-- "pub fn new(msg: &SipMessage)" -->), from the request's own method
+([`dialog.rs:710-722`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L710-L722)<!-- "pub fn new(msg: &SipMessage)" -->), from the request's own method
 when the first message is a request and from CSeq when it is a response — and the
-rustdoc at [`:691-706`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L691-L706)<!-- "/// The second case" --> says plainly that it is *"set
+rustdoc at [`:694-709`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L694-L709)<!-- "/// The second case" --> says plainly that it is *"set
 once here and never corrected"*. A leading response is therefore safe: CSeq says
 INVITE, so the INVITE machine is selected. A leading **request** that is not an
 INVITE is not.
@@ -127,10 +127,10 @@ already up is the normal way this tool is used.
 ### What it costs, which is more than a wrong label
 
 `Trying` is in the **active** set
-([`dialog_store.rs:2853-2863`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2853-L2863)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
+([`dialog_store.rs:2905-2915`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2905-L2915)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
 so a mid-dialog-seeded call is wrong in both directions on the two numbers
 operators graph: counted in `active_dialog_count` forever, invisible to
-`active_call_count` ([`:2911-2921`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2911-L2921)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
+`active_call_count` ([`:2963-2973`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2963-L2973)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
 it *"the concurrent-call figure — the one that maps to channels in use, to a
 carrier's simultaneous-call limit, and to the alert an operator actually
 wants."*
@@ -278,9 +278,9 @@ instinct — *"dispatch-only rather than relabeling the user-visible
 the guards at the same time.
 
 **The seed method's only remaining job is the initial state**
-([`dialog.rs:716-718`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L716-L718)<!-- "let initial_state" -->), and for the two methods that
+([`dialog.rs:719-721`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L719-L721)<!-- "let initial_state" -->), and for the two methods that
 matter it barely matters: since the creation branch now applies the creating
-message's own transition ([`dialog_store.rs:3742`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3742)<!-- "update_state(&mut dialog, msg);" -->),
+message's own transition ([`dialog_store.rs:3794`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3794)<!-- "update_state(&mut dialog, msg);" -->),
 a BYE-seeded dialog goes `Trying → Completed` on its own first message, and a
 CANCEL-seeded one goes `Trying → Canceled`. Which is exactly the outcome the
 pinned defect test is waiting for.
@@ -317,7 +317,7 @@ transition or declares a no-change with a reason.** Three cell kinds:
 network is unlikely to produce. There is exactly one such family today, and it is
 already load-bearing: a message with no CSeq and no method never reaches
 `update_state` at all, because `SipDialog::new` returns `None`
-([`dialog.rs:708-713`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L708-L713)<!-- "let call_id = msg.call_id()?.to_string();" -->). The existing prover already
+([`dialog.rs:711-716`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L711-L716)<!-- "let call_id = msg.call_id()?.to_string();" -->). The existing prover already
 guards this in miniature with its `pairs` count assertion
 ([`dialog.rs:1000-1006`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dialog.rs#L1000-L1006)): *"a method stopped
 constructing a dialog and its whole row went unchecked."*
@@ -347,7 +347,7 @@ does not exist anywhere in the 1050-cell sweep.
 **Axis 2 — starting state.** The prover builds a fresh dialog per cell and applies
 exactly one response, so `start` is only ever `Trying` or `Pending`
 (the two `SipDialog::new` initial states,
-[`dialog.rs:716-718`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L716-L718)<!-- "let initial_state" -->). **The state axis is entirely
+[`dialog.rs:719-721`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L719-L721)<!-- "let initial_state" -->). **The state axis is entirely
 unexercised.** That is not a minor gap: three of the four INVITE response arms are
 *state*-guarded, and the CANCEL-versus-200 race the domain primer documents —
 `Canceled → InCall` on a 2xx ([`dialog.rs:433-447`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dialog.rs#L433-L447)) —
@@ -364,8 +364,8 @@ arrival = Request(method)
         | Response(cseq_method, code)
 ```
 
-with 14 methods ([`dialog.rs:2239-2254`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2239-L2254)<!-- "const METHODS: [&str;" -->), 75 codes
-([`:2261-2267`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2261-L2267)<!-- "const CODES: [u16;" -->), 7 response classes
+with 14 methods ([`dialog.rs:2243-2258`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2243-L2258)<!-- "const METHODS: [&str;" -->), 75 codes
+([`:2265-2271`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2265-L2271)<!-- "const CODES: [u16;" -->), 7 response classes
 ([`response_codes.rs:27-43`](https://github.com/NormB/sipnab/blob/main/src/sip/response_codes.rs#L27-L43)<!-- "pub enum ResponseClass" -->) and 13 dialog
 states ([`dialog.rs:24-59`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L24-L59)<!-- "pub enum DialogState" -->).
 
@@ -560,7 +560,7 @@ machine sees the messages."*
   detectors quietly ignore the calls it fixed would recreate the shape
   `15b6337` warned about, one layer out.
 - **`DialogState` is public API.** It is re-exported at
-  [`lib.rs:540`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L540)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
+  [`lib.rs:541`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L541)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
   is a semver event. `#[non_exhaustive]` leaves room to add one;
   [section 7, "Open questions"](#7-open-questions) has the question of whether
   one is needed.

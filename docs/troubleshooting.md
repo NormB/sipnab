@@ -584,8 +584,8 @@ samples did, and they do not change the MOS.
   - Something upstream is driving the encoder into its ceiling.
   - No network change fixes it.
 
-`sipnab_diagnosis_total{kind="dead_air"}` and `{kind="clipping"}` count calls
-where the measurement fired. Neither ticks on a run that kept no audio.
+`sipnab_diagnosis_total{type="dead_air"}` and `{type="clipping"}` count calls
+that ended with that finding. Neither ticks on a run that kept no audio.
 
 ## Poor call quality
 

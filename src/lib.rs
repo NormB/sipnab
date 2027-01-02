@@ -369,6 +369,7 @@ pub mod duration;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod early_exit;
 pub mod error;
+pub mod event_counts;
 pub mod expect;
 pub mod llmnr;
 pub mod lru;

@@ -860,6 +860,8 @@ pub fn start_servers(
         // invisible once the TUI owns the terminal.
         let listener = api::prepare_listener(bind, &state.verifier, &config)?;
         state.archive.served_over_tls = listener.is_tls();
+        // Before the capture begins, which `run` may not be.
+        crate::event_counts::serve_scrapes();
         Some(Prepared::Api {
             listener,
             state: Box::new(state),

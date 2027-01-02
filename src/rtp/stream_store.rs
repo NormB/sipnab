@@ -16,9 +16,11 @@ use indexmap::IndexMap;
 use chrono::{DateTime, Utc};
 
 use super::parser::RtpHeader;
+use super::quality::MosDelay;
 use super::rtcp::{ExtendedReport, ReceptionReport, RtcpPacket, RttSource, VoipMetrics, XrBlock};
 use super::stream::{RetainedFrame, RtpStream, StreamKey, clock_rate_from_rtpmap};
 use crate::capture::ParsedPacket;
+use crate::event_counts::{Look, QUIET_SWEEPS, StreamCounts, StreamQuality};
 use crate::sip::sdp::SdpMedia;
 
 // Per-thread count of `StreamStore::streams_for` calls, test-only: pins that
@@ -942,6 +944,8 @@ pub struct StreamStore {
     /// merge adds its workers'. Read by
     /// [`StreamStore::total_capacity_streams_evicted`].
     capacity_streams_evicted: u64,
+    /// What `/metrics` publishes as counters about these streams.
+    counts: StreamCounts,
     /// Structural-change counter for cache invalidation — see
     /// `Self::generation`.
     generation: u64,
@@ -1027,6 +1031,7 @@ impl StreamStore {
             link_scan_iters: 0,
             evict_shift_work: 0,
             capacity_streams_evicted: 0,
+            counts: StreamCounts::default(),
             generation: 0,
             relay_control: crate::relay_vocab::ControlChannels::default_capacity(),
             live_sessions: std::collections::HashMap::default(),
@@ -1256,6 +1261,57 @@ impl StreamStore {
     #[must_use]
     pub fn total_capacity_streams_evicted(&self) -> u64 {
         self.capacity_streams_evicted
+    }
+
+    /// What was counted about the streams since the process started. Nothing
+    /// that leaves the store takes from it, [`Self::clear`] included.
+    #[must_use]
+    pub fn counts(&self) -> &StreamCounts {
+        &self.counts
+    }
+
+    /// Count each stream a call claimed, and the quality of each stream that
+    /// is over, unless they were counted before; see
+    /// [`crate::event_counts::count_ended`].
+    ///
+    /// A stream is over when no packet of it came for [`QUIET_SWEEPS`]. One
+    /// that sends again after that is not counted again.
+    pub(crate) fn count_ended(&mut self, look: Look) {
+        self.count_ended_among(self.streams.len(), look);
+    }
+
+    /// [`Self::count_ended`] for the oldest `n` streams.
+    fn count_ended_among(&mut self, n: usize, look: Look) {
+        let mut counts = std::mem::take(&mut self.counts);
+        for index in 0..n {
+            let Some((_, stream)) = self.streams.get_index_mut(index) else {
+                break;
+            };
+            if stream.watched.ended {
+                continue;
+            }
+            if !stream.watched.claimed && !stream.orphaned() {
+                stream.watched.claimed = true;
+                counts.claimed += 1;
+            }
+            if stream.watched.look(look, stream.packet_count) < QUIET_SWEEPS {
+                continue;
+            }
+            stream.watched.ended = true;
+            if !stream.watched.claimed {
+                counts.unclaimed += 1;
+            }
+            let Some((_, stream)) = self.streams.get_index(index) else {
+                break;
+            };
+            counts.ended(StreamQuality {
+                mos: MosDelay::from_capture(self).score(stream),
+                jitter_ms: stream.jitter,
+                loss_percent: (stream.packet_count + stream.lost_packets > 0)
+                    .then(|| stream.loss_percent()),
+            });
+        }
+        self.counts = counts;
     }
 
     /// Enable or disable audio payload buffering (see the field docs).
@@ -2799,7 +2855,11 @@ impl StreamStore {
     /// generation. Dropping `sdp_endpoints` matters: a stream created after
     /// a clear must not resolve its dialog from a pre-clear endpoint,
     /// resurrecting a dead association.
+    ///
+    /// The streams it removes are over, and are counted as such in
+    /// [`Self::counts`], which it does not reset.
     pub fn clear(&mut self) {
+        self.count_ended(Look::End);
         self.streams.clear();
         self.audio_bytes_retained = 0;
         self.audio_release_cursor = 0;
@@ -3122,6 +3182,7 @@ impl StreamStore {
             // O(n) IndexMap shift amortizes to O(1) per insertion — mirrors
             // DialogStore::evict_oldest. `.max(1)` keeps small caps evicting singly.
             let batch = (self.max_streams / 10).max(1).min(self.streams.len());
+            self.count_ended_among(batch, Look::End);
             self.evict_shift_work += self.streams.len().saturating_sub(batch) as u64;
             let mut freed = 0usize;
             let mut evicted_links: Vec<(StreamKey, String)> = Vec::new();

@@ -4403,6 +4403,13 @@ impl BatchRunner {
             self.writer.as_mut().map_or(0, PcapWriter::packets_lost),
         );
 
+        // Nothing more arrives, so every call and stream is over.
+        crate::event_counts::sweep(
+            &self.dialog_store,
+            &self.stream_store,
+            crate::event_counts::Look::End,
+        );
+
         // 20a. The source is fully drained: flip the flag MCP's tail_dialogs
         //      reports as source_exhausted, so a polling client knows no more
         //      dialog updates will arrive.
@@ -4631,6 +4638,11 @@ impl BatchRunner {
             return;
         };
         self.processor.sweep();
+        crate::event_counts::sweep(
+            &self.dialog_store,
+            &self.stream_store,
+            crate::event_counts::Look::Sweep,
+        );
         #[cfg(feature = "vcon")]
         let live_vcon = &mut lp.live_vcon;
         let compacted = sweep_dialog_store(&self.dialog_store, now.get(), |ds| {

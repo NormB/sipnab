@@ -46,45 +46,29 @@ sipnab as a source for Homer step is the same for both.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-10-01, with
-sipnab 0.5.199 from its release package.
+Every block on this page ran as written, in order, on 2027-01-01, with
+sipnab 0.6.10 from its release package and Homer 11.0.394 as
+[the Homer guide](@/docs/homer.md) installs it. The machines were clean x86_64 runners
+of GitHub Actions with Ubuntu 24.04:
 
-- The machines were clean x86_64 virtual machines with 2 cores and 3 GB of
-  memory:
-  - Debian 13 (kernel 6.12.63),
-  - Ubuntu 24.04 (kernel 6.8.0).
-- The test calls carried real audio both ways.
-- It ran with OpenSIPS, from source and from the packages.
-- It ran with Kamailio.
+- one with OpenSIPS built from source,
+- one with the OpenSIPS 4.0 packages,
+- one with Kamailio.
+
+The test calls carried real audio both ways.
+
 - The second machine in the sipnab as a source for Homer step was a network
-  namespace on the same virtual machine. It had its own address, its own link
-  and its own capture, and shared the first machine's files.
+  namespace on the same machine. It had its own address, its own link and its
+  own capture, and shared the first machine's files.
+- For the RTCP, `tcpreplay` played
+  [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap),
+  a call with SDP and RTCP, on the second machine's link. Homer stored the
+  call's 13 SIP messages and its 7 RTCP reports under capture id 2002, with the
+  call's Call-ID.
 
-That run predates the RTCP form described in the sipnab as a source for Homer
-step: sipnab 0.5.199 sent RTCP without the call's Call-ID, and Homer stored
-none of it.
-
-On 2026-11-03 the sipnab as a source for Homer step ran again, with sipnab
-0.5.232 built from source, on Ubuntu 24.04.5 (aarch64, kernel 6.8.12) with
-Docker 29.9.2:
-
-- Homer was the stack from [Start Homer](@/docs/homer.md#start-homer) as it stood
-  on that date: heplify-server 1.60.9, homer-app 1.5.21 and PostgreSQL 17.11.
-  Start Homer now pins PostgreSQL 18.7, and nobody has run this step against
-  that stack.
-- No SIP server or SIPp ran. sipnab captured the loopback interface while
-  `tcpreplay` replayed [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap), a call
-  with SDP and RTCP, and sent HEP to heplify-server on the Docker bridge
-  address.
-- Homer stored the call's 13 SIP messages under capture id 2002, and 7 RTCP
-  reports in `hep_proto_5_default` with the call's Call-ID as their `sid`.
-- The sipnab as a second receiver step did not run again: it needs a SIP
-  server sending HEP to two places.
-
-On both systems, causing the first fault under
-[When something does not work](#when-something-does-not-work) produced what
-it describes. The second needs a firewall between two machines, and did not
-run.
+Nobody has run this page on Debian 13 or on arm64 with Homer 11. The faults
+under [When something does not work](#when-something-does-not-work) did not run
+again either: the first ran on 2026-10-01, with Homer 7.
 
 The examples use two addresses. Replace them with yours.
 
@@ -207,7 +191,7 @@ none of that call.
 ## sipnab as a source for Homer
 
 On the second machine, sipnab captures SIP off the wire and forwards it to
-heplify-server. Give it a capture id of its own. Then Homer can tell its copies
+Homer. Give it a capture id of its own. Then Homer can tell its copies
 from your SIP server's:
 
 ```bash
@@ -221,8 +205,8 @@ sipnab sends each RTCP report in the form Homer stores:
 
 - The report is JSON, as heplify sends it.
 - It carries the Call-ID of the call it belongs to, as its correlation ID.
-  heplify-server stores an RTCP report only under that ID, and Homer shows it
-  in the call's media quality (QoS) view.
+  Homer stores the report under that ID, and shows it in the call's media
+  quality (QoS) view.
 - sipnab finds the call from the SDP that set up the media. RTCP for a call
   whose SDP sipnab did not capture is not sent, because Homer would store none
   of it.
@@ -269,9 +253,10 @@ On the Homer machine, use the Call-ID the last command printed:
 # On 192.0.2.10:
 CALL=1-1234@192.0.2.20
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select protocol_header->>'captureId' as capture_id, count(*)
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' group by 1"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" --call-id "$CALL" \
+  --select "node_id, count(*) as messages" --group-by node_id --order-by node_id \
+  --format csv --fields node_id,messages
 ```
 
 The test call gave 13 messages under capture id 101 and 7 under 2002.
@@ -282,24 +267,24 @@ The test call gave 13 messages under capture id 101 and 7 under 2002.
 - sipnab saw the call's audio there too, 246 RTP packets each way, and
   forwarded none of it.
 
-**Find the call's RTCP.** heplify-server stores RTCP in its own table, under
-the call's Call-ID:
+**Find the call's RTCP.** Homer stores RTCP apart from SIP, under the call's
+Call-ID:
 
 ```bash
 # Run all of these, in order.
 # On 192.0.2.10:
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select protocol_header->>'captureId' as capture_id, count(*)
-     from hep_proto_5_default where sid = '$CALL' group by 1"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" --proto rtcp --event-type default \
+  --call-id "$CALL" --select "node_id, count(*) as reports" \
+  --group-by node_id --order-by node_id --format csv --fields node_id,reports
 ```
 
 The SIPp call above sends no RTCP, so this finds no row for it. For a call
 between phones that send RTCP it counts the reports sipnab forwarded. The
-2026-11-03 run under [Tested on](#tested-on), a replayed call with RTCP,
-counted 7 under capture id 2002.
+replayed call under [Tested on](#tested-on) counted 7 under capture id 2002.
 
-HEP over UDP carries no authentication of its own. heplify-server accepts it
+HEP over UDP carries no authentication of its own. Homer accepts it
 from anyone who can reach port 9060. So open that port only to:
 
 - your SIP servers,
