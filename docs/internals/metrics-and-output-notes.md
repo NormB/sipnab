@@ -28,10 +28,10 @@ holds the recording call to that. A rule name can come from packet
 data, so sipnab caps the family at 128 names and folds the rest into
 `type="other"`.
 
-### Counters are kept as events, not counted at the scrape
+### Counters count events as they happen, not the calls at the scrape
 
 Until 0.6.10 a scrape counted the calls in the stores. Such a number falls when
-a call changes state or is evicted at `--limit`, and Prometheus reads any fall
+a call changes state or `--limit` evicts it, and Prometheus reads any fall
 of a counter as a restart: it adds the whole new value, so `rate()` reported
 traffic that never was. The stores now keep the counts beside what they track
 ([`src/event_counts.rs`](../../src/event_counts.rs)) and nothing that leaves a store takes from them.

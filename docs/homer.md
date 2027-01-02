@@ -53,8 +53,8 @@ restart of Homer. Homer used less than 100 MB of memory.
   a second network namespace took the place of the second machine. It had its
   own address, and passed the HEP on to the one Homer.
 - A wrong password gave the `401` under
-  [When something does not work](#when-something-does-not-work). The other
-  faults listed there were caused on 2026-10-01, with Homer 7.
+  [When something does not work](#when-something-does-not-work). We
+  caused the other faults of that list on 2026-10-01, with Homer 7.
 
 Nobody has run these for this page:
 
