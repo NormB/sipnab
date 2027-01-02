@@ -30,8 +30,11 @@ nightly and manual runs on main, and the hook refuses a v* tag while one is
 red and no later one passed; a test here holds the two files together.
 """
 
+import dataclasses
 import json
 import pathlib
+import shutil
+import subprocess
 
 import pytest
 from conftest import load
@@ -301,6 +304,50 @@ def test_a_run_with_no_id_or_event_is_read_as_the_jq_rule_read_it():
     # event was missing, since null is not "schedule".
     text = json.dumps([{"headSha": C, "status": "completed", "conclusion": "success", "name": "CI"}])
     assert tp.parse_runs(text) == [tp.Run(0, "CI", "completed", "success", "", C)]
+
+
+def listed(*ids, total, end="success", path=".github/workflows/ci.yml"):
+    """One page as RUNS_JQ prints it."""
+    return json.dumps([{"databaseId": i, "headSha": C, "status": "completed", "conclusion": end, "name": "CI", "event": "push",
+                        "path": path, "total": total} for i in ids]) + "\n"
+
+
+def test_every_page_of_the_run_list_is_read():
+    text = listed(*range(200, 100, -1), total=103) + listed(100, 99, total=103) + listed(98, total=103, end="failure")
+    assert [r.id for r in tp.parse_runs(text)] == list(range(200, 97, -1))
+    assert tp.parse_runs(text)[0].path == ".github/workflows/ci.yml"
+    assert tp.parse_runs(listed(1, total=1, path=None))[0].path == "", "GitHub named no file"
+    assert tp.parse_runs("[]\n") == [] and tp.parse_runs(listed(1, total=1) + "[]\n")[0].id == 1
+
+
+@pytest.mark.parametrize("text", [
+    listed(*range(100), total=101),
+    listed(1, 2, total=2) + listed(2, 3, total=4),
+    listed(1, total=1) + "HTTP 502",
+    listed(1, total=1) + "{}",
+])
+def test_a_run_list_with_a_gap_is_unreadable_and_refuses(text):
+    assert tp.parse_runs(text) is None
+    assert tp.gather_tag_ci("o/r", C, lambda *a: (1, ""), lambda sha: (0, text)).state == "not_green"
+
+
+def test_the_list_is_asked_for_page_by_page(monkeypatch):
+    asked = []
+    monkeypatch.setattr(tp.subprocess, "run", lambda argv, **_: asked.append(argv) or type("P", (), {"returncode": 0, "stdout": "[]"}))
+    assert tp.gh_run_list(C) == (0, "[]")
+    assert "--paginate" in asked[0] and asked[0][-1] == tp.RUNS_JQ and f"head_sha={C}&per_page=100" in " ".join(asked[0])
+
+
+def test_the_query_gives_what_the_parser_reads():
+    if not shutil.which("jq"):
+        pytest.skip("jq is not installed")
+    record = {"id": 5, "head_sha": C, "status": "completed", "conclusion": "success", "name": "CI", "event": "push",
+              "path": ".github/workflows/ci.yml", "head_branch": "b", "head_repository": {"full_name": "o/r"}}
+    page = json.dumps({"total_count": 2, "workflow_runs": [record]}) + json.dumps({"total_count": 2, "workflow_runs": [{**record, "id": 6}]})
+    out = subprocess.run(["jq", tp.RUNS_JQ], input=page, capture_output=True, text=True, check=True).stdout
+    want = {"path": ".github/workflows/ci.yml", "branch": "b", "repo": "o/r"}
+    assert tp.parse_runs(out) == [dataclasses.replace(run(i, "CI"), **want) for i in (5, 6)]
+
 
 @pytest.mark.parametrize("text", ["not json", "{}", '[{"databaseId": 1}]', ""])
 def test_gh_output_that_is_not_a_run_list_is_unreadable(text):

@@ -15,7 +15,8 @@ name: macOS part
 #   Start a red part again with `gh run rerun <run>`, not with a new run.
 # - scripts/mac-record.py takes the four as the macOS tests of a commit.
 # - scripts/tests/test_macos_parts.py holds the parts to macos.yml.
-# - Caches are restored and never saved: macos.yml saves them on main.
+# - The cargo caches are restored and never saved: macos.yml saves them on main.
+#   The G.729 files are saved when they were not there, for this branch alone.
 on:
   workflow_dispatch:
     inputs:

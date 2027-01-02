@@ -201,6 +201,7 @@ def read_workflow_runs(repo: str, workflow: str, number: int, head: str, gh) -> 
     rc, text = gh(
         f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head}&per_page=100",
         _proof.RUNS_JQ,
+        True,
     )
     return _proof.runs_of(_proof.parse_runs(text), repo, ref) if rc == 0 else None
 
