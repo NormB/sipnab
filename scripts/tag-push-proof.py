@@ -242,8 +242,9 @@ class Run:
     conclusion: str | None
     event: str
     head_sha: str
-    # The workflow file, as GitHub's run record names it; `parse_runs` has
-    # no such field, so `with_paths` reads it, where it can matter.
+    # The workflow file, as GitHub's run record names it: "" when the record
+    # names none; None when the answer had no such field, and `with_paths`
+    # then reads it, where it can matter.
     path: str | None = None
     # The branch and the repository the run was started for. "" when GitHub
     # names none (a fork that is gone); None when the answer was not asked.
@@ -261,10 +262,11 @@ class TagCi:
     via: tuple | None = None
 
 
-# Workflows by name of which every run counts, not the newest alone: each run
-# of macos-part.yml is another part of the macOS tests, so a green one says
-# nothing about a red one before it.
-EVERY_RUN_COUNTS = frozenset({"macOS part"})
+# Workflow files of which every run counts, not the newest alone: each run of
+# macos-part.yml is another part of the macOS tests, so a green one says
+# nothing about a red one before it. The path decides, as in the tables below.
+# So does each run whose file GitHub did not name: it could be one of these.
+EVERY_RUN_COUNTS = frozenset({".github/workflows/macos-part.yml", ""})
 
 
 def latest_runs(runs: list, sha: str) -> list:
@@ -273,16 +275,19 @@ def latest_runs(runs: list, sha: str) -> list:
     judges whatever main pointed at when its clock fired, not this change;
     TAG-GATE-COUNTS-SCHEDULED-RUNS), and of those the newest of each workflow
     by id (GATE-DUP1: a duplicated event runs a workflow twice and the older
-    run is canceled), and each run of one in EVERY_RUN_COUNTS. The filter comes before the newest-per-name pick, so a
-    newer scheduled pass cannot hide an older failed push run."""
-    newest: dict[tuple[str, int], Run] = {}
+    run is canceled), and each run of a file in EVERY_RUN_COUNTS. The filter
+    comes before the newest-per-name pick, so a newer scheduled pass cannot
+    hide an older failed push run."""
+    every: list[Run] = []
+    newest: dict[str, Run] = {}
     for r in runs:
         if r.head_sha != sha or r.event == "schedule":
             continue
-        key = (r.name, r.id if r.name in EVERY_RUN_COUNTS else 0)
-        if key not in newest or r.id > newest[key].id:
-            newest[key] = r
-    return [newest[n] for n in sorted(newest)]
+        if r.path in EVERY_RUN_COUNTS:
+            every.append(r)
+        elif r.name not in newest or r.id > newest[r.name].id:
+            newest[r.name] = r
+    return sorted([*every, *newest.values()], key=lambda r: (r.name, r.id))
 
 
 # The jobs that gate each tier of CI. scripts/main-push-proof.py skips one on a
@@ -437,8 +442,9 @@ def tag_ci(
     branch on the head is green by the same rule as the commit's
     own runs (so a job that `CI success` leaves out still gates; a workflow
     the pull request skipped has to be green on the commit instead), and no
-    run on the commit itself has concluded red. macOS is no part of it: no
-    macOS file is published before the macOS tests passed on its tree."""
+    run on the commit itself has concluded red. No macOS test has to have run:
+    no macOS file is published before they passed on its tree. Those that were
+    started by hand count like any other run, each part of macos-part.yml too."""
     own_state, own_lines = runs_verdict(own, commit, checks.get(commit))
     if own_state == "green":
         if checks.get(commit, ()) is None:
@@ -652,42 +658,52 @@ def read_head_ref(repo: str, number: int, gh) -> str | None:
 
 
 def parse_runs(text: str) -> list | None:
-    """`gh run list --json databaseId,headSha,status,conclusion,name,event`
-    output as Runs; None when it is not that."""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(data, list):
-        return None
+    """What RUNS_JQ makes of GitHub's run list, as Runs: one JSON list for each
+    page. None when it is not that, and when GitHub counts more runs than it
+    listed: a run that is not there could be a red one."""
+    data, text = [], text.strip()
+    while text or not data:
+        try:
+            page, end = json.JSONDecoder().raw_decode(text)
+        except ValueError:
+            return None
+        if not isinstance(page, list):
+            return None
+        data.append(page)
+        text = text[end:].lstrip()
+    data = [d for page in data for d in page]
     out = []
     for d in data:
         # As the jq rule this replaced read them: `.databaseId // 0`, and a
         # missing event is not "schedule". The name, status and commit are
         # what the verdict is about, so a run without them is unreadable.
         try:
-            origin = {k: d[key] or "" for k, key in (("branch", "headBranch"), ("repo", "headRepo")) if key in d}
+            origin = {k: d[key] or "" for k, key in (("path", "path"), ("branch", "headBranch"), ("repo", "headRepo")) if key in d}
             out.append(Run(int(d.get("databaseId") or 0), str(d["name"]), str(d["status"]), d.get("conclusion"),
                            str(d.get("event") or ""), str(d["headSha"]), **origin))
         except (AttributeError, KeyError, TypeError, ValueError):
             return None
-    return out
+    counted = max((d["total"] for d in data if isinstance(d.get("total"), int)), default=0)
+    return out if len({r.id for r in out}) >= counted else None
 
 
-# GitHub's run records, under the names `gh run list --json` gives them.
+# GitHub's run records, under the names `gh run list --json` gives them, with
+# the workflow file and how many runs GitHub counts.
 RUNS_JQ = (
-    "[.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, name, event, "
-    "headBranch: .head_branch, headRepo: .head_repository.full_name}]"
+    ".total_count as $total | [.workflow_runs[] | {databaseId: .id, headSha: .head_sha, status, conclusion, name, event, "
+    "path, headBranch: .head_branch, headRepo: .head_repository.full_name, total: $total}]"
 )
 
 
 def gh_run_list(sha: str) -> tuple[int, str]:
     """The workflow runs of one commit. Scoped by the FULL sha, not by
     recency: GitHub returns nothing for an abbreviated one, and a window over
-    the most recent runs lost older commits. Through the API, because
+    the most recent runs lost older commits. All pages: the runs started with
+    the pull request are the oldest, and the first to leave a single page of
+    100. Through the API, because
     `gh run list` does not name the repository a run was started for; gh
     fills in {owner} and {repo} from the directory."""
-    cmd = ["gh", "api", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100", "--jq", RUNS_JQ]
+    cmd = ["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs?head_sha={sha}&per_page=100", "--jq", RUNS_JQ]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -702,13 +718,14 @@ def _read_runs(run_list, sha: str) -> list | None:
 
 def with_paths(repo: str, runs: list | None, gh) -> list | None:
     """`runs` with the workflow file of each run it can set aside
-    (`_path_matters`) filled in from GitHub's run record. A run whose record
+    (`_path_matters`) filled in from GitHub's run record, where the list named
+    none. A run whose record
     does not answer keeps no path, and so still counts."""
     if runs is None:
         return None
     out = []
     for r in runs:
-        if _path_matters(r) and r.id:
+        if r.path is None and _path_matters(r) and r.id:
             rc, text = gh(f"repos/{repo}/actions/runs/{r.id}", ".path")
             if rc == 0:
                 r = dataclasses.replace(r, path=text.strip())
@@ -724,7 +741,7 @@ def gather_tag_ci(repo: str | None, commit: str, gh, run_list) -> TagCi:
     if rc == 0 and own is None:
         # gh answered, and the answer is not a run list: refuse rather than
         # skip, since "gh unavailable" is the only case the hook lets through.
-        return TagCi("not_green", f"GitHub answered for the runs of {_short(commit)} with something that is not a run list")
+        return TagCi("not_green", f"GitHub answered for the runs of {_short(commit)} with something that is not a run list, or not all of it")
     if repo is not None:
         own = runs_of(own, repo)
     if repo is None and runs_verdict(own, commit)[0] != "green":

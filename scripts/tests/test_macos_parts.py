@@ -16,6 +16,7 @@ mr = load("mac-record")
 tp = load("tag-push-proof")
 TEXT = {n: (REPO / ".github/workflows" / f"{n}.yml").read_text(encoding="utf-8") for n in ("macos", "macos-part")}
 FLOW = {n: workflow_yaml.read(t) for n, t in TEXT.items()}
+PART = ".github/workflows/macos-part.yml"
 PARTS = [line[12:] for line in TEXT["macos-part"].split("        options:\n")[1].split("\n\n")[0].splitlines()]
 
 
@@ -76,9 +77,9 @@ def test_a_part_gets_the_runner_and_the_time_of_its_job_and_cannot_be_left_out()
     assert not {"if", "continue-on-error"} & (set(part) | set(part["steps"][-1]))
 
 
-def runs(*ends):
-    return [tp.Run(id=i, name="macOS part", status="completed", conclusion=end, event="workflow_dispatch", head_sha="a" * 40)
-            for i, end in enumerate(ends)]
+def runs(*ends, **other):
+    return [tp.Run(**{"id": i, "name": "macOS part", "status": "completed", "conclusion": end, "event": "workflow_dispatch",
+                      "head_sha": "a" * 40, "path": PART, **other}) for i, end in enumerate(ends)]
 
 
 @pytest.mark.parametrize("ends,want", [
@@ -87,8 +88,10 @@ def runs(*ends):
     (("success", "cancelled", "success", "success"), "not_green"),
 ])
 def test_a_green_part_hides_no_red_one_from_the_tag(ends, want):
-    assert FLOW["macos-part"]["name"] in tp.EVERY_RUN_COUNTS
-    assert tp.runs_verdict(runs(*ends), "a" * 40)[0] == want
+    assert PART in tp.EVERY_RUN_COUNTS and (REPO / PART).is_file()
+    # Under any name, without a number, and when GitHub names no file.
+    for other in ({}, {"name": "renamed"}, {"id": 0}, {"path": ""}):
+        assert tp.runs_verdict(runs(*ends, **other), "a" * 40)[0] == want, other
 
 
 @pytest.mark.parametrize("refused,code", [("", 0), ("Symbol", 1)])

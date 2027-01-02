@@ -499,7 +499,8 @@ for commit in $tag_commits; do
 	# the gate reported "no CI runs found" for one that had plenty. The
 	# headSha filter refuses to judge one commit by another commit's runs.
 	#
-	# Only the NEWEST run of each workflow speaks for the commit (GATE-DUP1):
+	# Only the NEWEST run of each workflow speaks for the commit (GATE-DUP1),
+	# but of macos-part.yml every run, because each is another part of a test:
 	# a duplicated push event ran every workflow twice on 3d91991a, Quality's
 	# concurrency group canceled the older run, and judging every run refused
 	# v0.5.187 although the newer one passed.
@@ -522,7 +523,9 @@ for commit in $tag_commits; do
 	# offline, an API error, a pending, neutral, skipped or missing check --
 	# means the commit's own runs decide, as before.
 	#
-	# Nothing here waits for macOS. The macOS files of a release are published
+	# No macOS test has to have run for a tag. One that was started by hand
+	# on this commit or on that head counts like any other run: red, canceled
+	# or still going, it refuses the tag. The macOS files of a release are published
 	# after the Linux ones, and only when the macOS tests passed on this tree
 	# (release.yml, release-macos).
 	printf '  tag -> %s: checking CI ... ' "$short"

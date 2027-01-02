@@ -24,7 +24,7 @@ or before that run, never met it.
 The rule, in one place (`skipped_by_design`): a run does not count when it
 completed as `skipped`, and its workflow FILE, as GitHub's run record names
 it, is a key of SKIPPED_BY_DESIGN whose value is the run's event. The path
-is read from GitHub for skipped runs only (`with_paths`); a name is not
+comes with the run list, or from the run's record (`with_paths`); a name is not
 enough, since any workflow can take any name. Nothing else changes: a skipped
 run of any other workflow, and a canceled, failed, pending or missing run of
 any workflow, this one included, still refuses.
@@ -494,10 +494,16 @@ def test_with_paths_strips_the_line_end_of_the_answer():
     assert tp.with_paths("o/r", [closed_run(path=None)], gh)[0].path == PR_CLOSED
 
 
+def test_with_paths_does_not_ask_when_the_list_named_the_file():
+    gh, _runs, asked = gh_world([], [])
+    rows = [closed_run(), closed_run(rid=21, path="")]
+    assert tp.with_paths("o/r", rows, gh) == rows and asked == [], asked
+
+
 def test_a_parsed_run_has_no_path_until_github_names_one():
     text = json.dumps([{"databaseId": 3, "headSha": H, "status": "completed", "conclusion": "skipped",
                         "name": PR_CLOSED_NAME, "event": "pull_request"}])
-    assert tp.parse_runs(text)[0].path is None, "parse_runs reads no path"
+    assert tp.parse_runs(text)[0].path is None, "no such field in the answer"
 
 
 def test_a_run_built_with_six_fields_has_no_path():
