@@ -519,6 +519,18 @@ pub mod tui;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+#[cfg(all(
+    test,
+    any(
+        feature = "tls",
+        feature = "hep",
+        feature = "api",
+        feature = "metrics",
+        feature = "vcon"
+    )
+))]
+#[path = "../tests/support/broken_pem.rs"]
+mod broken_pem;
 #[cfg(test)]
 pub mod test_alloc;
 #[cfg(test)]

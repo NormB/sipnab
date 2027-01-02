@@ -98,6 +98,8 @@ include = [
   "/tests/fixtures/tls_rsa/**",
   "/tests/schemas/vcon.schema.json",
   "/tests/schemas/vcon-0.5.0.schema.json",
+  # The PEM files that cannot be read, which src/lib.rs mounts for unit tests.
+  "/tests/support/broken_pem.rs",
   # The test PKI src/tls_listener.rs's unit tests mount with #[path].
   "/tests/support/tls_pki.rs",
   # The production-source scanner src/sip/message/cache_tests.rs's

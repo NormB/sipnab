@@ -1353,6 +1353,45 @@ mod tests {
         Ok(())
     }
 
+    /// A certificate or key file that cannot be read as PEM is refused by its
+    /// name and the kind of fault, not its content.
+    #[cfg(any(
+        feature = "hep",
+        feature = "api",
+        feature = "metrics",
+        feature = "vcon"
+    ))]
+    #[test]
+    fn an_unreadable_pem_file_is_refused_without_its_content() -> Result<(), TestError> {
+        use crate::broken_pem::{assert_no_content, unreadable};
+        let path = std::path::Path::new("tls/broken.pem");
+        for (fault, text) in unreadable("CERTIFICATE") {
+            let error = super::certificates_in(path, Ok(text.into_bytes()))
+                .err()
+                .ok_or_else(|| format!("{fault}: the certificate file must be refused"))?;
+            let message = format!("{error:#}");
+            assert!(
+                message.starts_with("tls/broken.pem: "),
+                "{fault}: {message}"
+            );
+            assert_no_content(&message, fault);
+        }
+        for label in ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"] {
+            for (fault, text) in unreadable(label) {
+                let error = super::private_keys_in(path, "API TLS", Ok(text.into_bytes()))
+                    .err()
+                    .ok_or_else(|| format!("{fault}: the key file must be refused"))?;
+                let message = format!("{error:#}");
+                assert!(
+                    message.starts_with("tls/broken.pem: "),
+                    "{fault}: {message}"
+                );
+                assert_no_content(&message, fault);
+            }
+        }
+        Ok(())
+    }
+
     /// A `BEGIN` with no matching `END` is dropped, not refused: CA bundles
     /// carry comments and text dumps between blocks. The valid block after it
     /// still comes through.

@@ -207,6 +207,24 @@ mod tests {
         Ok(())
     }
 
+    /// Whatever keeps a key file from being read as PEM, the message has
+    /// nothing of its content.
+    #[test]
+    fn an_unreadable_key_is_refused_without_its_content() -> Result<(), TestError> {
+        use crate::broken_pem::{assert_no_content, unreadable};
+        for label in ["PRIVATE KEY", "RSA PRIVATE KEY"] {
+            for (fault, text) in unreadable(label) {
+                let error = RsaKey::from_pem(&text)
+                    .err()
+                    .ok_or_else(|| format!("{fault}: the key must be refused"))?;
+                let message = format!("{error:#}");
+                assert!(message.contains("RSA private key"), "{fault}: {message}");
+                assert_no_content(&message, fault);
+            }
+        }
+        Ok(())
+    }
+
     /// Known-answer test: decrypting the fixture ciphertext recovers the
     /// 48-byte pre-master, whose first two bytes carry the client version.
     #[test]
