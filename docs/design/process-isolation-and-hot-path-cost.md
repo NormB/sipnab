@@ -127,7 +127,7 @@ in `playback.rs`, `privilege.rs`, `process_isolation.rs`, `crash.rs`,
 `etherparse`, `opus-decoder` (pure Rust, no FFI), `flate2` (`rust_backend`) and
 `wasmi` (interpreter, no JIT) are all memory-safe.
 
-The exception is **libpcap** (`pcap = "2"`, [`Cargo.toml:144`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L144)<!-- "pcap = { version = "2", optional = true }" -->),
+The exception is **libpcap** (`pcap = "2"`, [`Cargo.toml:146`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L146)<!-- "pcap = { version = "2", optional = true }" -->),
 a C library that touches every untrusted byte before Rust ever sees it, on both
 the live and the offline path. A memory-safety bug there executes inside an
 address space that also holds:
@@ -185,7 +185,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5134`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5134)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5146`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5146)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -354,10 +354,10 @@ that copy is worth anything either.
 contains no `asm!`, no `core::arch`, and no `target_feature` anywhere:
 
 - `memchr` — SIMD CRLF scan in the SIP line scanner, replacing scalar
-  `windows(2)` ([`Cargo.toml:136`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L136)<!-- "memchr = "2"" -->),
+  `windows(2)` ([`Cargo.toml:138`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L138)<!-- "memchr = "2"" -->),
 - `ahash` — AES-backed hashing for the per-packet store lookups, replacing
   SipHash, which had been *"profiled at ~7% of total instructions"*
-  ([`Cargo.toml:132`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L132)<!-- "# keys (5-tuple/SSRC," -->),
+  ([`Cargo.toml:134`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L134)<!-- "# keys (5-tuple/SSRC," -->),
 - `smallvec` — removes the per-packet heap allocation in
   `PacketProcessor::process`,
 - `mimalloc` — replaces the system allocator for the whole native binary.

@@ -62,6 +62,11 @@ pub use scanner_detect::{ScannerAlert, ScannerDetector};
 static ALERTS_BY_TYPE: parking_lot::Mutex<std::collections::BTreeMap<String, u64>> =
     parking_lot::Mutex::new(std::collections::BTreeMap::new());
 
+/// The types the built-in detectors fire, which every scrape publishes, at `0`
+/// until they do. A series that first appears at `1` shows Prometheus no rise,
+/// so a rule on `rate()` would miss the first alert of a run.
+pub const DETECTOR_ALERT_TYPES: [&str; 4] = ["scanner", "fraud", "digest", "reg_flood"];
+
 /// Cap on distinct rule names tracked, plus one slot for the overflow
 /// bucket.
 ///

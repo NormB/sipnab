@@ -221,6 +221,11 @@ pub fn spawn(
                 Ok(packets) => (packets, None),
                 Err((packets, e)) => (packets, Some(e)),
             };
+            crate::event_counts::sweep(
+                &dialog_store,
+                &stream_store,
+                crate::event_counts::Look::End,
+            );
             let dialogs = dialog_store.read().len();
             let streams = stream_store.read().len();
             *worker.outcome.lock() = Some(LoadOutcome {

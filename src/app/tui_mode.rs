@@ -1560,6 +1560,8 @@ impl TuiProcessor {
         if let Some(line) = self.thread.output.close(signals::stop_insisted()) {
             tracing::info!("sipnab: {line}");
         }
+        // Nothing more arrives, so every call and stream is over.
+        self.count_ended(crate::event_counts::Look::End);
         // The input is over and no more dialogs arrive, which the servers
         // report as `source_exhausted` -- the batch run's rule, applied here
         // so MCP and REST beside the TUI answer as they do headless. A stop is
@@ -1632,6 +1634,7 @@ impl TuiProcessor {
         // No orphan sweep: orphan status is derived from
         // `associated_dialog` at every read, so there is no flag to
         // set — see [`crate::rtp::stream::RtpStream::orphaned`].
+        self.count_ended(crate::event_counts::Look::Sweep);
         let compacted = self.dialogs.write().compact_idle(now.get());
         if compacted.messages_evicted > 0 {
             tracing::debug!(
@@ -1640,6 +1643,11 @@ impl TuiProcessor {
                 compacted.dialogs_compacted
             );
         }
+    }
+
+    /// Count the calls and streams that are over, for `/metrics`.
+    fn count_ended(&self, look: crate::event_counts::Look) {
+        crate::event_counts::sweep(&self.dialogs, &self.thread.streams, look);
     }
 
     /// One packet through the pipeline, with live security detection.

@@ -8,6 +8,31 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [0.6.11] - 2027-01-01
+
+### Fixed
+
+- **The call, message, stream and quality counters of `/metrics` no longer fall.**
+  - Was: from 0.3.0 to 0.6.10 they counted the calls in memory and fell when one changed or left: 384 times in a test of twelve calls.
+  - Effect: Prometheus took each fall for a restart, so rates and alerts could be wrong: a made-up case shows 0.7 errors per second for 0.01.
+  - Effect: the quality of a stream and the findings of a call count once, when it ends.
+  - Do: for calls in progress, read the new `sipnab_dialogs{state}` instead of `sipnab_dialogs_total{state}`, and import our dashboard again.
+  - Docs: [Counters only climb](docs/prometheus-metrics.md#counters-only-climb)
+- **The first scanner alert of a run now reaches the shipped Prometheus rule.**
+  - Was: `sipnab_security_alerts_total` had no series before the first alert, so Prometheus saw no rise.
+  - Effect: the four alert types are on every scrape, at 0 until they fire.
+  - Docs: [Prometheus metrics](docs/prometheus-metrics.md)
+
+- **The rtpengine pages say what its RTCP over HEP carries.**
+  - Was: they said that the reports carry no Call-ID. Each one names its call, and sipnab does not read them yet.
+  - Docs: [Let sipnab name rtpengine's media](docs/rtpengine-sipnab.md)
+
+### Changed
+
+- **The Homer guide installs Homer 11.**
+  - Was: it installed heplify-server, homer-app and PostgreSQL, the line before Homer 11.
+  - Docs: [Add Homer to your voice stack](docs/homer.md)
+
 ## [0.6.10] - 2027-01-01
 
 ### Changed

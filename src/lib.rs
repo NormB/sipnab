@@ -369,6 +369,7 @@ pub mod duration;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod early_exit;
 pub mod error;
+pub mod event_counts;
 pub mod expect;
 pub mod llmnr;
 pub mod lru;
@@ -518,6 +519,18 @@ pub mod tui;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
+#[cfg(all(
+    test,
+    any(
+        feature = "tls",
+        feature = "hep",
+        feature = "api",
+        feature = "metrics",
+        feature = "vcon"
+    )
+))]
+#[path = "../tests/support/broken_pem.rs"]
+mod broken_pem;
 #[cfg(test)]
 pub mod test_alloc;
 #[cfg(test)]

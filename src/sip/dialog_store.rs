@@ -17,6 +17,10 @@ use super::method::SipMethod;
 use super::sdp::SdpRead;
 use super::sdp_timeline::{track_sdp_read, track_transfer_indexed};
 use super::timing::update_timing;
+use crate::event_counts::{ABANDONED_SWEEPS, Before, DialogCounts, Look, QUIET_SWEEPS};
+use crate::rtp::diagnosis::{CaptureMedia, MediaContext, diagnose_media};
+use crate::rtp::stream::RtpStream;
+use crate::rtp::stream_store::StreamStore;
 
 /// Default maximum messages stored per dialog (D17 defense-in-depth).
 pub const DEFAULT_MAX_MESSAGES_PER_DIALOG: usize = 500;
@@ -622,6 +626,8 @@ pub struct DialogStore {
     /// record of the latest. An operator reading "5000 dialogs lost to
     /// capacity" needs to know which end of the capture is missing.
     capacity_dialogs_evicted: u64,
+    /// What `/metrics` publishes as counters about these dialogs.
+    counts: DialogCounts,
     /// Methods dropped at ingest: a request with one of these methods, and
     /// every reply whose CSeq names one, never reaches a dialog. Upper case.
     drop_methods: Vec<String>,
@@ -1206,6 +1212,7 @@ impl DialogStore {
             capacity_dialogs_dropped: 0,
             refused: indexmap::IndexSet::default(),
             capacity_dialogs_evicted: 0,
+            counts: DialogCounts::default(),
             drop_methods: METHOD_FILTER.get().map(|f| f.0.clone()).unwrap_or_default(),
             only_methods: METHOD_FILTER.get().map(|f| f.1.clone()).unwrap_or_default(),
             messages_dropped_by_method: 0,
@@ -1646,6 +1653,45 @@ impl DialogStore {
         self.capacity_dialogs_evicted
     }
 
+    /// What was counted about the dialogs since the process started. Nothing
+    /// that leaves the store takes from it, [`Self::clear`] included.
+    #[must_use]
+    pub fn counts(&self) -> &DialogCounts {
+        &self.counts
+    }
+
+    /// Count the media findings of each call that is over and was not counted
+    /// yet; see [`crate::event_counts::count_ended`].
+    ///
+    /// A call is over when it reached a state that ends it and no message came
+    /// for [`QUIET_SWEEPS`]. One that never does, because its `BYE` was not
+    /// captured, is over after [`ABANDONED_SWEEPS`] without a message, once
+    /// none of its streams runs.
+    pub(crate) fn count_ended(&mut self, streams: &StreamStore, look: Look) {
+        let capture = CaptureMedia::of_store(streams);
+        for dialog in self.dialogs.values_mut().filter(|d| !d.watched.ended) {
+            let quiet = dialog.watched.look(look, dialog.change_seq);
+            let needed = if Self::is_active_dialog_state(dialog.state()) {
+                ABANDONED_SWEEPS
+            } else {
+                QUIET_SWEEPS
+            };
+            if quiet < needed {
+                continue;
+            }
+            let own: Vec<&RtpStream> = streams.streams_for(&dialog.call_id).collect();
+            if look == Look::Sweep
+                && needed == ABANDONED_SWEEPS
+                && own.iter().any(|s| !s.watched.ended)
+            {
+                continue;
+            }
+            let media = MediaContext::for_dialog(dialog, capture);
+            self.counts.findings_of(&diagnose_media(&own, &media));
+            dialog.watched.ended = true;
+        }
+    }
+
     /// Drop these methods at ingest (replaces the list the store was built
     /// with): a request whose method is listed, and every reply whose CSeq
     /// method is listed, opens no dialog, takes no dialog number and joins no
@@ -2019,12 +2065,17 @@ impl DialogStore {
                 return Err(back(msg)); // unreachable: idx came from get_index_of
             };
             watch.existing(dialog, idx);
-            let unkept = advance_dialog_read(dialog, msg, cap, sdp);
+            let before = Before::of(dialog);
+            let status_code = msg.status_code;
+            let advanced = advance_dialog_read(dialog, msg, cap, sdp);
             self.changes += 1;
             dialog.change_seq = self.changes;
-            match unkept {
-                Some(msg) => Err(back(msg)),
-                None => Ok(idx),
+            if !matches!(advanced, Advanced::Copy(_)) {
+                self.counts.advanced(&before, dialog, status_code);
+            }
+            match advanced {
+                Advanced::Copy(msg) | Advanced::PastCap(msg) => Err(back(msg)),
+                Advanced::Stored => Ok(idx),
             }
         } else {
             // A message that cannot open a dialog changes nothing, and in
@@ -2072,6 +2123,7 @@ impl DialogStore {
                 .dialogs_opened_by_method
                 .entry(dialog.method.as_str().to_string())
                 .or_insert(0) += 1;
+            self.counts.opened(&dialog, msg.status_code);
             let mut dialog = dialog;
             if later {
                 dialog.call_id.clone_from(&key);
@@ -2814,7 +2866,7 @@ impl DialogStore {
     ///
     /// Drops every tracked dialog and engine sighting and bumps the
     /// generation counter. The
-    /// lifetime idle-eviction counter is NOT reset.
+    /// lifetime counts ([`Self::counts`] among them) are NOT reset.
     pub fn clear(&mut self) {
         self.generation += 1;
         self.dialogs.clear();
@@ -2850,7 +2902,7 @@ impl DialogStore {
     /// SUBSCRIBE dialogs that carry no media at all (`Pending`, `Active`).
     /// A presence subscription is an active dialog and is not a call, which
     /// is why [`DialogStore::active_call_count`] exists separately.
-    fn is_active_dialog_state(state: &DialogState) -> bool {
+    pub(crate) fn is_active_dialog_state(state: &DialogState) -> bool {
         matches!(
             state,
             DialogState::Trying
@@ -3843,18 +3895,24 @@ fn advance_dialog(dialog: &mut SipDialog, msg: SipMessage, cap: usize) {
     drop(advance_dialog_read(dialog, msg, cap, &SdpRead::Unread));
 }
 
+/// What [`advance_dialog_read`] did with a message.
+enum Advanced {
+    /// Stored it as the dialog's newest.
+    Stored,
+    /// Applied it, and hands it back unchanged: the dialog stores no more.
+    PastCap(SipMessage),
+    /// Took it for a copy of a stored message from another source, which
+    /// counts as no message, and hands it back unchanged.
+    Copy(SipMessage),
+}
+
 /// [`advance_dialog`] with the message's SDP as the caller already parsed it.
-///
-/// # Returns
-///
-/// `None` when the dialog stored the message as its newest; otherwise the
-/// message, unchanged (a copy from another source, or a message past `cap`).
 fn advance_dialog_read(
     dialog: &mut SipDialog,
     mut msg: SipMessage,
     cap: usize,
     sdp: &SdpRead,
-) -> Option<SipMessage> {
+) -> Advanced {
     // A copy of a stored message from another source (DEDUP-1): the wire and
     // a HEP feed of one proxy deliver every message twice. It changes nothing
     // but the sources of the message it copies and the two times; above all
@@ -3870,7 +3928,7 @@ fn advance_dialog_read(
         dialog.updated_at = ts;
         dialog.latest_message_at = dialog.latest_message_at.max(ts);
         dialog.earliest_message_at = dialog.earliest_message_at.min(ts);
-        return Some(msg);
+        return Advanced::Copy(msg);
     }
 
     // Retransmission detection: same CSeq identity already seen. O(1) set
@@ -3898,7 +3956,7 @@ fn advance_dialog_read(
             msg.is_retransmission = true;
             keep_under_cap(&mut dialog.messages, msg, cap)
         } else {
-            Some(msg)
+            Advanced::PastCap(msg)
         };
         // Even a dropped (at-cap) retransmission is activity: use the arriving
         // message's timestamp, not the stored tail's, so a retransmission flood
@@ -3930,16 +3988,12 @@ fn advance_dialog_read(
 
 /// Store `msg` at the end of `messages` while they number fewer than `cap`;
 /// otherwise hand it back.
-fn keep_under_cap(
-    messages: &mut Vec<SipMessage>,
-    msg: SipMessage,
-    cap: usize,
-) -> Option<SipMessage> {
+fn keep_under_cap(messages: &mut Vec<SipMessage>, msg: SipMessage, cap: usize) -> Advanced {
     if messages.len() < cap {
         messages.push(msg);
-        None
+        Advanced::Stored
     } else {
-        Some(msg)
+        Advanced::PastCap(msg)
     }
 }
 

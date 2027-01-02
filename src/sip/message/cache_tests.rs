@@ -1039,21 +1039,26 @@ fn two_filter_passes_parse_each_message_once() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Two metrics scrapes parse each message's CSeq and SDP at most once
-/// across both.
+/// Counting what the ended calls were found with, and two metrics scrapes
+/// after it, parse each message's CSeq and SDP at most once across all.
 #[cfg(feature = "native")]
 #[test]
 fn two_metrics_scrapes_parse_each_message_once() -> Result<(), TestError> {
     use crate::output::prometheus::{PrometheusMetrics, populate_from_stores};
-    let dialogs = store_unread(2)?;
-    let streams = crate::rtp::stream_store::StreamStore::new(16);
+    let mut dialogs = store_unread(2)?;
+    let mut streams = crate::rtp::stream_store::StreamStore::new(16);
     crate::test_utils::clear_parses();
     for _ in 0..2 {
+        crate::event_counts::count_ended(
+            &mut dialogs,
+            &mut streams,
+            crate::event_counts::Look::End,
+        );
         let mut m = PrometheusMetrics::for_scrape();
         populate_from_stores(&mut m, &dialogs, &streams);
     }
     let (cseq, sdp, read) = crate::test_utils::worst_parses();
-    assert!(read > 0, "the scrapes read the messages");
+    assert!(read > 0, "the count read the messages");
     assert!(cseq <= 1, "a message's CSeq was parsed {cseq} times");
     assert!(sdp <= 1, "a message's SDP was parsed {sdp} times");
     Ok(())

@@ -833,7 +833,8 @@ homer-enable-ng = true
 - `192.0.2.40` is the host where sipnab runs. On that host's own engine you
   can write `homer = 127.0.0.1:9060`.
 - sipnab needs `homer-enable-ng = true`. Without it rtpengine sends RTCP
-  statistics only, and they name no call.
+  statistics only, as JSON, which sipnab does not read (rtpengine master
+  `2c2dc7f9d`, 2026-12-31).
 - Start sipnab before the engines send, because rtpengine stops sending to a
   destination that refused it. See
   [Let sipnab name rtpengine's media](rtpengine-sipnab.md#when-something-does-not-work).

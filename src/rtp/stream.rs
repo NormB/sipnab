@@ -688,6 +688,10 @@ pub struct RtpStream {
     /// a packet of a call that nobody renegotiated looks up no endpoint.
     pub(crate) recheck_call: bool,
 
+    /// What the sweeps that count streams which are over know of this one.
+    /// Read and written by the store alone.
+    pub(crate) watched: crate::event_counts::Watched,
+
     // ── Private state for jitter/interval tracking ───────────────────
     /// Losses this stream retains, read from the process-wide declaration
     /// when the stream was created.
@@ -1129,6 +1133,7 @@ impl RtpStream {
             srtp_decrypted_packets: 0,
             binding_seq_at_start: 0,
             recheck_call: false,
+            watched: crate::event_counts::Watched::default(),
             sdp_ptime_ms: None,
             amr_packing: None,
             amr_frame_types_seen: 0,

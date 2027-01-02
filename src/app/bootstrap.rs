@@ -1078,12 +1078,10 @@ fn declare_process_globals(cli: &Cli, config: &Config) {
     // company: the post-dial-delay buckets stopped at 10 s while the threshold
     // they are meant to make queryable is 11.
     #[cfg(feature = "metrics")]
-    crate::output::prometheus::set_histogram_buckets(
-        crate::output::prometheus::HistogramBuckets::from_parts(
-            &cli.signaling_thresholds(config),
-            &cli.quality_bands(config),
-        ),
-    );
+    crate::event_counts::set_histogram_buckets(crate::event_counts::HistogramBuckets::from_parts(
+        &cli.signaling_thresholds(config),
+        &cli.quality_bands(config),
+    ));
 }
 
 /// Warn about, or refuse, source flags given together that cannot all be

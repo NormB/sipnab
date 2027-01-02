@@ -4474,9 +4474,9 @@ and TLS.
 homer = capture.example.com:9060
 homer-protocol = udp
 homer-id = 1
-# Without this, rtpengine mirrors RTCP statistics only -- which carry no
-# Call-ID and no SDP, so nothing sipnab reads can name a call or find a media
-# endpoint. It is the first thing to check when a relay looks silent.
+# Without this, rtpengine mirrors RTCP statistics only. They name the call, but
+# not its media ports, and sipnab does not read them: they are JSON, not RTCP.
+# It is the first thing to check when a relay looks silent.
 homer-enable-ng = true
 ```
 
@@ -4921,27 +4921,25 @@ curl -s 'http://localhost:9090/api/v1/query?query=rate(sipnab_messages_total[1m]
 ### Query the metrics with PromQL
 
 ```promql
-# Call rate (per method)
+# SIP message rate (per method)
 rate(sipnab_messages_total[5m])
 
 # Active dialogs (in-progress)
-sum(sipnab_dialogs_total{state=~"trying|ringing|incall"})
+sum(sipnab_dialogs{state=~"trying|ringing|incall"})
 
-# Setup time p95
+# Post-dial delay p95
 histogram_quantile(0.95, rate(sipnab_pdd_seconds_bucket[5m]))
 
-# RTP MOS p10 (worst 10%)
+# RTP MOS p10 (worst 10% of the streams that ended)
 histogram_quantile(0.1, rate(sipnab_mos_bucket[5m]))
 ```
 
 **Pitfalls:**
 
 - The dashboard ships with the metric names sipnab actually emits.
+  - Its Active Dialogs panel reads `sipnab_dialogs`, which sipnab has from 0.6.11. A dashboard you imported before that reads `sipnab_dialogs_total` and shows no data now: import it again, or change that one name.
   - If you wrote a custom panel using older docs, double-check against [the Prometheus metrics reference](prometheus-metrics.md).
-- `sipnab_security_alerts_total{type}` carries only the alert types that have fired.
-  - It is absent from the scrape until the first one does.
-  - An absent series means no alert of that type fired since the process started.
-  - It does not mean that the metric is unavailable.
+- `sipnab_security_alerts_total{type}` reports `scanner`, `fraud`, `digest` and `reg_flood` on every scrape, at `0` until one fires.
 - `sipnab_responses_total{code}` reports every response class on every scrape.
   - It reports `0` where the capture saw none.
 - [The Prometheus metrics reference](prometheus-metrics.md) describes both.
@@ -7207,17 +7205,39 @@ sipnab -N -I tests/pcap-samples/sip-sdp-example.pcap --api 127.0.0.1:19392 \
 From a second terminal, read it:
 
 ```bash
-curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 16
+curl --cacert tls/ca.pem -s https://127.0.0.1:19392/metrics | head -n 38
 ```
 
-The first 16 lines of the scrape:
+The first 38 lines of the scrape:
 
 ```text
-# HELP sipnab_dialogs_total Total SIP dialogs by state
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
 # TYPE sipnab_dialogs_total counter
+sipnab_dialogs_total{state="canceled"} 0
 sipnab_dialogs_total{state="completed"} 1
+sipnab_dialogs_total{state="expired"} 0
+sipnab_dialogs_total{state="failed"} 0
+sipnab_dialogs_total{state="redirected"} 0
+sipnab_dialogs_total{state="registered"} 0
+sipnab_dialogs_total{state="terminated"} 0
 
-# HELP sipnab_messages_total SIP messages in tracked dialogs, labeled by the method that opened each dialog
+# HELP sipnab_dialogs SIP dialogs held now, by state
+# TYPE sipnab_dialogs gauge
+sipnab_dialogs{state="active"} 0
+sipnab_dialogs{state="canceled"} 0
+sipnab_dialogs{state="completed"} 1
+sipnab_dialogs{state="expired"} 0
+sipnab_dialogs{state="failed"} 0
+sipnab_dialogs{state="incall"} 0
+sipnab_dialogs{state="pending"} 0
+sipnab_dialogs{state="redirected"} 0
+sipnab_dialogs{state="registered"} 0
+sipnab_dialogs{state="ringing"} 0
+sipnab_dialogs{state="terminated"} 0
+sipnab_dialogs{state="transferring"} 0
+sipnab_dialogs{state="trying"} 0
+
+# HELP sipnab_messages_total SIP messages since the start, labeled by the method that opened each dialog
 # TYPE sipnab_messages_total counter
 sipnab_messages_total{method="INVITE"} 7
 
@@ -7308,7 +7328,8 @@ The metric families:
 
 | Metric | Type | Notes |
 |---|---|---|
-| `sipnab_dialogs_total{state}` | counter | Tracked dialogs grouped by `DialogState` (`Trying`, `Ringing`, `InCall`, `Completed`, `Canceled`, `Failed`, `Redirected`, `Registered`, `Expired`, `Pending`, `Active`, `Terminated`, `Transferring`). State values are lowercase: `state="completed"`. |
+| `sipnab_dialogs_total{state}` | counter | Times a dialog reached a state that ends it, since the process started: `completed`, `canceled`, `failed`, `redirected`, `registered`, `expired`, `terminated`. Every one of them appears on every scrape, at `0` where it has not happened. A dialog counts again when it reaches such a state again, such as a phone that registers after its registration ran out. Up to 0.6.10 this family held the dialogs in memory, in every state, and fell; for that number use `sipnab_dialogs{state}`. |
+| `sipnab_dialogs{state}` | gauge | From 0.6.11. Dialogs sipnab holds now, by state: the seven above and `trying`, `ringing`, `incall`, `transferring`, `pending`, `active`. Every state appears on every scrape. A finished dialog stays until `--limit` makes room for a new one. |
 | `sipnab_dialogs_active` | gauge | Dialogs in one of six active states: `Trying`, `Ringing`, `InCall`, `Transferring`, `Pending`, `Active`. `Pending` and `Active` are SUBSCRIBE dialogs, which carry no media, so **this is not a count of calls**: a host serving presence traffic reports a non-zero value with no call up. For calls, use `sipnab_calls_active`. |
 | `sipnab_calls_active` | gauge | Calls that are up right now: dialogs in `InCall`, and nothing else. A dialog enters `InCall` on the 200 OK to its INVITE and leaves on the BYE. Compare it against a carrier's simultaneous-call limit. Never greater than `sipnab_dialogs_active`; the difference is calls still in setup plus subscriptions. |
 | `sipnab_th_mapping_events_total{outcome}` | counter | OpenSIPS `E_SIPNAB_TH_MAP` events the HEP listener accepted from a `--hep-allow` sender, by outcome: `accepted` (a new mapping), `duplicate` (one already held), `conflict` (a Call-ID already mapped to another partner; refused, and the held mapping stops joining), `malformed` (not a valid event) and `refused_full` (the table held `[sip] th_mapping_max`). Every outcome appears on every scrape, at `0` where none happened. See [Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping). |
@@ -7317,10 +7338,11 @@ The metric families:
 | `sipnab_th_mappings_pending` | gauge | Mappings held whose two legs are not both captured. A value that stays up means the SIP the events name is not reaching sipnab: with `--hep-listen` as well as `-d` and no filter of your own, the interface takes media only. To see which mappings, use [`GET /v1/th-mappings?state=pending`](api-routes-counts.md#get-v1th-mappings), the MCP `th_mappings` tool, or `--th-mappings`. |
 | `sipnab_th_callid_legs{status}` | gauge | OpenSIPS topology-hiding legs held now, by status: `decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped` and `conflict`, the values `th_callid` takes on `/v1/dialogs/{call_id}/correlated`. Every status appears on every scrape, at `0` where the store holds none. No per-call label. |
 | `sipnab_th_callid_undecoded_with_peer` | gauge | Of the `undecodable` and `unmatched` legs, those whose From tag is on a captured caller leg. sipnab captured the caller side, so a non-zero value points at `[sip] th_callid_secret_file` or `th_callid_prefix` rather than the capture. |
-| `sipnab_messages_total{method}` | counter | SIP messages in the tracked dialogs, labeled by the method that opened each dialog. Every message of an INVITE dialog, its responses, `ACK` and `BYE` included, counts under `method="INVITE"`. |
-| `sipnab_responses_total{code}` | counter | SIP responses in the tracked dialogs, grouped by class: `1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `6xx`. Every class appears on every scrape, at `0` where the capture saw none. |
-| `sipnab_rtp_streams_active` | gauge | RTP streams a dialog claims, however long ago their last packet arrived: the same population as `sipnab_rtp_streams_total{status="established"}`. A call whose media stopped five minutes ago still counts until sipnab drops its dialog. |
-| `sipnab_rtp_streams_total{status}` | counter | RTP streams by status: `orphaned` when no dialog claims the stream, `established` when one does. No age threshold applies: a stream unclaimed for two seconds counts as `orphaned`. |
+| `sipnab_messages_total{method}` | counter | SIP messages sipnab put into a dialog since the process started, labeled by the method that opened the dialog. Every message of an INVITE dialog, its responses, `ACK` and `BYE` included, counts under `method="INVITE"`. At most 64 methods (`MAX_CUSTOM_METHODS`) that sipnab does not know by name have their own label; any beyond that count under `method="other"`. |
+| `sipnab_responses_total{code}` | counter | SIP responses sipnab put into a dialog since the process started, grouped by class: `1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `6xx`. Every class appears on every scrape, at `0` where the capture saw none. |
+| `sipnab_rtp_streams_active` | gauge | RTP streams a dialog claims, however long ago their last packet arrived: the same number as `sipnab_rtp_streams{status="established"}`. A call whose media stopped five minutes ago still counts until `--max-streams` makes room for a new one. |
+| `sipnab_rtp_streams_total{status}` | counter | RTP streams since the process started: `established` counts a stream once a dialog claims it, `orphaned` counts a stream that [ended](#when-a-stream-or-a-call-counts) with no dialog claiming it. |
+| `sipnab_rtp_streams{status}` | gauge | From 0.6.11. RTP streams sipnab holds now: `established` when a dialog claims the stream, `orphaned` when none does. No age threshold applies: a stream unclaimed for two seconds counts as `orphaned`. |
 | `sipnab_kill_responses_sent_total{mode}` | counter | Scanner-kill responses sent, by source mode: `raw` (source-spoofed via a raw socket) or `ephemeral` (sipnab's own port). Alert on unexpected `ephemeral` to catch a silent spoof fallback. |
 | `sipnab_capture_packets_total` | counter | Packets the capture handed to the processing pipeline since the process started, counted before parsing. A frame sipnab cannot parse still counts, so read it with `sipnab_capture_undecoded_fraction`. One process-wide total covering every input (`-I` files, live devices, HEP) and every worker of the parallel pipeline. A line that stops climbing means packets stopped arriving. |
 | `sipnab_reassembly_timeouts_total` | counter | IP fragments whose datagram never completed, plus TCP streams that went idle, dropped once older than the 30-second reassembly TTL. Entries evicted because the reassembly table was full are not counted here. |
@@ -7357,69 +7379,58 @@ The metric families:
 | `sipnab_tls_unapproved_last_use_timestamp_seconds{direction,algorithm}` | gauge | From 0.6.0 on: when a TLS connection of sipnab's own last used an algorithm that `--tls-profile approved` does not offer, in Unix seconds, since the process started. `algorithm` is `X25519` (alone) or `ChaCha20-Poly1305`; `direction` is `inbound` for a client of a listener and `outbound` for a server sipnab connects to. Absent while no connection has used one. No series names a peer; the log does. See [The coming default](post-quantum-tls.md#the-coming-default). |
 | `sipnab_tls_certificate_expiry_seconds{listener}` | gauge | From 0.6.0 on: the seconds until the certificate of a TLS listener expires, negative once it has. For a listener with two certificates, the one that expires first. `listener` is `api` (the fleet center's too), `mcp`, `metrics` or `hep`. Absent on a run with no TLS listener. The log warns once a day from 14 days before the end; `sipnab_tls_certificate_expiry_seconds < 1209600` alerts at the same time. |
 | `sipnab_listener_connections_dropped_total{listener,reason}` | counter | From 0.6.2 on: connections a listener of sipnab closed before it answered them, or while it did. `listener` is `api`, `mcp` or `metrics`. `reason` is `full` (as many connections as the listener keeps, or keeps for one address, were open), `slow` (the handshake or the request took too long) or `stalled` (the client took none of the answer). Only pairs that have happened appear. The summary at the end of a run gives the same counts. |
-| `sipnab_diagnosis_total{type}` | counter | Tracked dialogs whose media diagnosis raises each finding. A dialog with two findings counts under both. Three groups of labels: `one_way_audio`, `nat_mismatch` and `no_media` appear on every scrape, at `0` where nothing raises them. `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address) appear once a dialog raises them. `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. Both servers run the diagnosis during the scrape, so scrape cost grows with the number of tracked dialogs (capped by `-l`/`--limit`). |
-| `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. Only types that have fired appear, so the family is absent before the first alert. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
+| `sipnab_diagnosis_total{type}` | counter | Calls that [ended](#when-a-stream-or-a-call-counts) with each media finding, since the process started. A call with two findings counts under both. Five labels appear on every scrape, at `0` where nothing raises them: `one_way_audio`, `nat_mismatch`, `no_media`, `private_media_address` (the SDP `c=` line offered an address the far end cannot route back to) and `private_media_address_confirmed` (the subset where STUN evidence shows nothing rewrote that address). `dead_air` and `clipping` measure the decoded audio, so they appear only on a run started with `--retain-audio`; their absence means the run kept no samples, not that the calls were fine. |
+| `sipnab_security_alerts_total{type}` | counter | Security alerts by the detector that fired: `scanner`, `fraud`, `digest`, `reg_flood`. From 0.6.11 these four appear on every scrape, at `0` until they fire; a rule of your own appears once it has fired. At most 128 distinct names; any beyond that count under `type="other"`, so the total stays right. |
 | `sipnab_mcp_tool_calls_total{tool,outcome}` | counter | MCP tool calls, by the tool asked for and how the call ended: `ok`, `tool_error` (the tool answered with an error), or `refused` (the rate limit, the concurrency limit, a scope check, unknown arguments, or a name no tool answers to). A name no tool answers to still counts. At most 256 distinct tool names; any beyond that count under `tool="other"`. Absent until the first tool call. It always agrees with the `mcp_audit` log lines. |
 | `sipnab_mcp_tool_duration_seconds{tool}` | histogram | How long each MCP tool takes to answer, in seconds, measured from the same instant as the audit line's `elapsed_ms`. Fixed boundaries at 1/5/10/25/50/100/250/500ms and 1/2.5/5/10s. Emits `_bucket{tool,le}`, `_count{tool}`, `_sum{tool}`. |
 | `sipnab_mcp_tool_response_bytes_total{tool}` | counter | Text content bytes each MCP tool has returned: the payload an agent reads, without the JSON-RPC envelope and its escaping. Divide by `sipnab_mcp_tool_duration_seconds_count{tool}` for the average answer size, and see `--mcp-max-rows` and `--mcp-max-body-bytes` to bound it. A refused call returns no content and does not move this counter. |
-| `sipnab_pdd_seconds` | histogram | Post-dial delay distribution. Boundaries at 0.5/1/2/3/5s, then `[diagnosis] post_dial_delay_secs` and twice it (11s and 22s at the default), so a query reproduces the finding sipnab raises. Emits `sipnab_pdd_seconds_bucket{le}`, `_count`, `_sum`. |
-| `sipnab_mos` | histogram | RTP MOS distribution. Boundaries at 1, 2, 2.5, 3, 3.5, 4, 4.5 and 5, plus `[quality] mos_warn` and `mos_bad` (4 and 3 at the shipped settings). |
-| `sipnab_jitter_ms` | histogram | RTP jitter distribution. A ladder at 5/10/20ms, plus `[quality] jitter_warn_ms` and `jitter_bad_ms` and multiples above them (30/50/100/200ms at the shipped settings). |
-| `sipnab_loss_percent` | histogram | RTP packet-loss distribution. A ladder at 0.1/0.5%, plus `[quality] loss_warn_pct` and `loss_bad_pct` and multiples above them (1/2/5/10/20% at the shipped settings). |
+| `sipnab_pdd_seconds` | histogram | Post-dial delay distribution, one value per call, counted when it first rings. Boundaries at 0.5/1/2/3/5s, then `[diagnosis] post_dial_delay_secs` and twice it (11s and 22s at the default), so a query reproduces the finding sipnab raises. Emits `sipnab_pdd_seconds_bucket{le}`, `_count`, `_sum`. |
+| `sipnab_mos` | histogram | RTP MOS distribution, one value per stream, counted when the stream [ends](#when-a-stream-or-a-call-counts). Boundaries at 1, 2, 2.5, 3, 3.5, 4, 4.5 and 5, plus `[quality] mos_warn` and `mos_bad` (4 and 3 at the shipped settings). |
+| `sipnab_jitter_ms` | histogram | RTP jitter distribution, one value per stream that ended. A ladder at 5/10/20ms, plus `[quality] jitter_warn_ms` and `jitter_bad_ms` and multiples above them (30/50/100/200ms at the shipped settings). |
+| `sipnab_loss_percent` | histogram | RTP packet-loss distribution, one value per stream that ended. A ladder at 0.1/0.5%, plus `[quality] loss_warn_pct` and `loss_bad_pct` and multiples above them (1/2/5/10/20% at the shipped settings). |
 
-Two shapes of counter share that table. An alert rule has to know which one it
-reads.
+### Counters only climb
 
-These count events since the process started and only ever climb:
+Every series of type `counter` or `histogram` counts since the process started
+and never falls while it runs. So `rate()` and `increase()` over them mean what
+they say. A restart starts them at `0` again, which Prometheus allows for.
 
-- `sipnab_capture_packets_total`
-- `sipnab_reassembly_timeouts_total`
-- `sipnab_kill_responses_sent_total`
-- `sipnab_capture_backpressure_blocks_total`
-- `sipnab_capture_sources_refused_total`
-- `sipnab_capture_undecodable_frames_total`
-- `sipnab_capture_snapped_frames_total`
-- `sipnab_capture_incomplete_ip_datagrams_total`
-- `sipnab_input_limit_drops_total`
-- the two MCP counters:
-  - `sipnab_mcp_tool_calls_total`
-  - `sipnab_mcp_tool_response_bytes_total`
-- the four capture-quality counters:
-  - `sipnab_capture_kernel_dropped_packets_total`
-  - `sipnab_capture_interface_dropped_packets_total`
-  - `sipnab_capture_unwritten_packets_total`
-  - `sipnab_capture_invalid_timestamps_total`
-- the HEP listener and exporter counters:
-  - `sipnab_hep_datagrams_received_total`
-  - `sipnab_hep_datagrams_refused_total`
-  - `sipnab_hep_export_packets_total`
-  - `sipnab_hep_export_failures_total`
-  - `sipnab_hep_export_queued_total`
-  - `sipnab_hep_export_replayed_total`
-  - `sipnab_hep_export_reconnects_total`
-  - `sipnab_hep_export_dropped_total`
-- the two E_SIPNAB_TH_MAP counters:
-  - `sipnab_th_mapping_events_total`
-  - `sipnab_th_mappings_expired_total`
-- `sipnab_security_alerts_total`
-- `sipnab_listener_connections_dropped_total`
-- the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
+Up to 0.6.10 that was not so for the dialog, message, response, stream and
+diagnosis counters and for the post-dial delay, MOS, jitter and loss
+histograms. They described the calls in memory and fell when a call left, and
+`rate()` read each fall as a restart.
 
-So `rate()` and `increase()` over them mean what they say.
+The gauges say what is true now, and fall as well as rise:
 
-The dialog, message, response, stream and diagnosis families and the four NAT
-gauges describe what sipnab tracks right now. Every one of them falls as well
-as rises:
-
-- dialogs and streams age out of their stores,
+- `sipnab_dialogs`, `sipnab_dialogs_active`, `sipnab_calls_active`,
+  `sipnab_rtp_streams` and `sipnab_rtp_streams_active` follow what sipnab
+  holds,
 - a late STUN answer clears an unanswered request,
 - a TURN Refresh unsays a lapsed allocation.
 
-Alert on the current value or on a ratio there, never on `increase()`.
+Alert on the value of a gauge, never on its `rate()` or `increase()`.
 
-`sipnab_security_alerts_total{type}` carries only the types that have fired,
-and is absent from the scrape until the first alert. An absent series means
-no alert of that type has fired since the process started.
+### When a stream or a call counts
+
+The quality of a stream and the findings of a call are final only at the end,
+so sipnab counts them then, once:
+
+- **A stream ends** after 30 seconds without a packet, when `--max-streams`
+  makes room for a new one, or at the end of the input. One that sends again
+  after such a pause is not counted a second time.
+- **A call ends** 30 seconds after the last message of a dialog in a state
+  that ends it, or at the end of the input. A call whose `BYE` the capture
+  missed ends after 5 minutes with no message, once its streams have ended.
+
+An hour-long call with poor audio is therefore in `sipnab_mos` at its end, not
+during it. To look at the calls of this moment, use
+[`GET /v1/streams`](api-routes-calls.md#get-v1streams) or the MCP tools.
+
+With a small `--limit`, a call can leave memory within those 30 seconds. Then
+its findings are not counted.
+
+The four types of `sipnab_security_alerts_total{type}` read `0` until one fires,
+whether or not the run has its detector on.
 
 ### vCon export spools
 
@@ -7507,7 +7518,7 @@ scrape_configs:
 issued it ([Make a certificate](auth.md#make-a-certificate)).
 
 A scrape interval of 5 to 15 seconds suits the endpoint. Scrape cost grows
-with the number of tracked dialogs (see `sipnab_diagnosis_total`).
+with the number of dialogs held (`--limit`).
 
 ## Metrics TLS
 
@@ -12268,7 +12279,7 @@ console.log(await resp.text()); // "ok"
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 69 Prometheus metrics. The listener that serves them is off
+sipnab exports 71 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -14890,7 +14901,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.9 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.6.10 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14913,7 +14924,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.9` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.6.10` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -15146,7 +15157,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.6.9) | Plugin | `Recommends` |
+| Artifact (0.6.10) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -15186,11 +15197,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.6.9 for the
+it first, in the same shell, to the release you want, e.g. 0.6.10 for the
 latest:
 
 ```bash
-VERSION=0.6.9
+VERSION=0.6.10
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -15331,13 +15342,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.6.9, as in
+you want, e.g. 0.6.10, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.6.9
+   VERSION=0.6.10
    ```
 
 - Download the package:
@@ -15458,25 +15469,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.9-1.x86_64.rpm
+sudo dnf install ./sipnab-0.6.10-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.6.9-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.10-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.6.9-1.aarch64.rpm
+sudo dnf install ./sipnab-0.6.10-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.6.9-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.6.10-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15967,14 +15978,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.9
+docker pull ghcr.io/normb/sipnab:0.6.10
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.6.9` | That release |
+| `0.6.10` | That release |
 | `0.6` | The newest release in the 0.6 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -16011,7 +16022,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.6.9 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.6.10 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -16024,11 +16035,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.6.9 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.6.10 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.6.9` that is
-`.github/workflows/docker.yml@refs/tags/v0.6.9`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.6.10` that is
+`.github/workflows/docker.yml@refs/tags/v0.6.10`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -16230,7 +16241,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.6.10 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.6.11 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -16454,7 +16465,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.6.9
+docker pull ghcr.io/normb/sipnab:0.6.10
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -16935,7 +16946,10 @@ grep -E '^homer' /etc/rtpengine/rtpengine.conf
 ```
 
 You want `homer-enable-ng = true` in that output. Without it, rtpengine sends
-RTCP statistics only. Those carry no Call-ID and no SDP.
+RTCP statistics only. Each names its call in the HEP correlation ID, but they
+hold no SDP, so they do not say which media ports the call uses. They are JSON
+and not RTCP packets, and sipnab does not read them. That is what rtpengine's
+source does at [`2c2dc7f9d`](https://github.com/sipwise/rtpengine/blob/2c2dc7f9d521c0a3da5433d3769d89ede9d20255/daemon/rtcp.c#L1131), its master on 2026-12-31.
 
 ### If it reports nowhere yet
 
@@ -18025,8 +18039,8 @@ samples did, and they do not change the MOS.
   - Something upstream is driving the encoder into its ceiling.
   - No network change fixes it.
 
-`sipnab_diagnosis_total{kind="dead_air"}` and `{kind="clipping"}` count calls
-where the measurement fired. Neither ticks on a run that kept no audio.
+`sipnab_diagnosis_total{type="dead_air"}` and `{type="clipping"}` count calls
+that ended with that finding. Neither ticks on a run that kept no audio.
 
 ## Poor call quality
 
@@ -43623,7 +43637,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.6.10 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.6.11 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -44370,7 +44384,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.10"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.11"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -45066,7 +45080,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.6.10",
+  "version": "0.6.11",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -46024,7 +46038,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.10"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.6.11"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -46595,10 +46609,10 @@ sees calls from the whole estate. The HEP listener is a plain UDP socket:
 
 ### Coexisting with Homer (or any observability host)
 
-A Homer / heplify-server host already receives HEP from the proxies, so
+A Homer host already receives HEP from the proxies, so
 sipnab can run there. Arrange two things:
 
-- **Port**: heplify-server owns udp/9060. So sipnab takes its own
+- **Port**: Homer owns udp/9060. So sipnab takes its own
   (udp/9063 above), and each proxy mirrors to **both** destinations.
   - OpenSIPS: add a second `trace_id` and a second `trace()` call.
   - Kamailio's `siptrace` sends to one `duplicate_uri`, and a second one
@@ -59271,7 +59285,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 69 Prometheus metrics, and the listener that serves them is off by
+exports 71 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -59864,7 +59878,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.6.10",
+  "version": "0.6.11",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -65423,8 +65437,8 @@ sender in `plain` mode met a refusal on every packet, as `hmac_bad_format`.
   listener's clock (30 by default, at most 300). A sender with a wrong clock is
   refused as `hmac_timestamp_out_of_window`. Fix its NTP rather than widen the
   window: the window is how long a captured packet stays replayable.
-- `heplify-server` has no option that checks a key, so Homer accepts a feed
-  with or without one.
+- Homer has no option that checks a key, neither `heplify-server` nor Homer
+  11.0.394. So it accepts a feed with or without one.
 
 ## Carry HEP over TCP or TLS
 
@@ -65585,7 +65599,7 @@ forwards it. Name the interface the SIP crosses:
 sudo sipnab -N -d eth0 --hep-send 198.51.100.30:9060 --hep-id 2002
 ```
 
-- SIP goes as HEP type 1. RTCP goes as type 5, as the JSON heplify-server
+- SIP goes as HEP type 1. RTCP goes as type 5, as the JSON Homer
   stores, with the call's Call-ID, and only for calls whose SDP sipnab saw.
   RTP is never forwarded.
 - `--hep-id` is the capture id Homer shows. Give each agent its own.
@@ -77186,7 +77200,7 @@ curl --cacert ca.pem -u "$(cat metrics.auth)" -s https://capture01.example.net:9
 ```text
 ok
 200
-# HELP sipnab_responses_total Total SIP responses by code class
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
 ```
 
 What a client sees when something is missing:
@@ -79104,9 +79118,9 @@ curl --cacert /etc/sipnab/tls/ca.pem -s https://127.0.0.1:9090/metrics | head -3
 ```
 
 ```text
-# HELP sipnab_responses_total Total SIP responses by code class
-# TYPE sipnab_responses_total counter
-sipnab_responses_total{code="1xx"} 0
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
+# TYPE sipnab_dialogs_total counter
+sipnab_dialogs_total{state="canceled"} 0
 ```
 
 Confirm it runs as `sipnab` and has given its capabilities up once the
@@ -84454,7 +84468,10 @@ sudo systemctl restart ngcp-rtpengine-daemon
 
 - `homer-enable-ng = true` is the line that matters.
   - Without it, rtpengine sends only RTCP statistics.
-  - RTCP statistics carry no Call-ID.
+  - They name the call but not its media ports, and sipnab does not read
+    them: they are JSON, not RTCP packets. Read in rtpengine's source at
+    [`2c2dc7f9d`](https://github.com/sipwise/rtpengine/blob/2c2dc7f9d521c0a3da5433d3769d89ede9d20255/daemon/rtcp.c#L1131),
+    its master on 2026-12-31.
 - `homer-id` identifies this relay when you have several. So give each one
   its own.
 
@@ -87893,7 +87910,8 @@ homer-enable-ng = true
 - `192.0.2.40` is the host where sipnab runs. On that host's own engine you
   can write `homer = 127.0.0.1:9060`.
 - sipnab needs `homer-enable-ng = true`. Without it rtpengine sends RTCP
-  statistics only, and they name no call.
+  statistics only, as JSON, which sipnab does not read (rtpengine master
+  `2c2dc7f9d`, 2026-12-31).
 - Start sipnab before the engines send, because rtpengine stops sending to a
   destination that refused it. See
   [Let sipnab name rtpengine's media](rtpengine-sipnab.md#when-something-does-not-work).
@@ -88207,6 +88225,10 @@ This guide stands up Homer beside an OpenSIPS proxy and has OpenSIPS send it
 every call. With Kamailio instead, [one section](#with-kamailio) replaces
 the OpenSIPS steps.
 
+This guide installs Homer 11. Homer 7, which earlier versions of this page
+installed, was three programs: heplify-server, PostgreSQL and homer-app.
+[If you run Homer 7](#if-you-run-homer-7) says what changes.
+
 This guide does not use sipnab. When you have this working,
 [Connect sipnab to Homer](homer-sipnab.md) adds sipnab:
 
@@ -88217,10 +88239,8 @@ The parts, and what each one does:
 
 | Part | Role |
 |---|---|
-| **heplify-server** | Receives HEP on UDP port 9060 and writes each message into PostgreSQL. |
-| **PostgreSQL** | Stores the messages, one table per message type and day. |
-| **homer-app** | The web interface and its API, on port 9080. It reads what heplify-server stored. |
-| **OpenSIPS** | Your SIP proxy. Its `tracer` module copies every message of a call to heplify-server over HEP. |
+| **Homer** | One program in one container. It receives HEP on UDP port 9060, stores each message in files of its own, and serves the web interface and its API on port 8080. |
+| **OpenSIPS** | Your SIP proxy. Its `tracer` module copies every message of a call to Homer over HEP. |
 
 Everything below runs on one machine, which keeps the example short. The
 [last section](#put-the-parts-on-different-machines) says what changes when
@@ -88228,37 +88248,36 @@ they are apart.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-10-01. The machines
-were clean x86_64 virtual machines with 2 cores and 3 GB of memory:
+Every block on this page ran as written, in order, on 2027-01-01, with Homer
+11.0.394. The machines were clean x86_64 runners of GitHub Actions with Ubuntu
+24.04:
 
-- Debian 13 (kernel 6.12.63),
-- Ubuntu 24.04 (kernel 6.8.0).
+- one with OpenSIPS built from source,
+- one with the OpenSIPS 4.0 packages,
+- one with Kamailio.
 
-The test calls carried real audio both ways. A check compared what each step
-says it prints or stores with what it printed and stored.
+On each, the test call gave the 13 rows that the page shows, before and after a
+restart of Homer. Homer used less than 100 MB of memory.
 
-On each system, it ran:
+- In [Put the parts on different machines](#put-the-parts-on-different-machines),
+  a second network namespace took the place of the second machine. It had its
+  own address, and passed the HEP on to the one Homer.
+- A wrong password gave the `401` under
+  [When something does not work](#when-something-does-not-work). We
+  caused the other faults of that list on 2026-10-01, with Homer 7.
 
-- With OpenSIPS built from source on a machine with nothing installed.
-- With the OpenSIPS 4.0 packages.
-- [With Kamailio](#with-kamailio), and beside OpenSIPS on one machine.
-- [The different-machines blocks](#put-the-parts-on-different-machines), with
-  the proxy's own machine standing in for the Homer machine. Homer on a
-  machine of its own was last run on 2026-09-28.
+Nobody has run these for this page:
 
-On both systems, causing each fault under
-[When something does not work](#when-something-does-not-work) produced what
-it describes. The commands pin the components to the versions below.
+- Homer 11 on Debian 13 or on an arm64 machine. The image exists for arm64.
+- The web interface, beyond that it answers.
+- OpenSIPS and Kamailio side by side on one machine, with Homer 11.
 
 | Software | Version or commit |
 |---|---|
-| Docker Engine / Compose | from the Docker apt repository |
-| heplify-server | `ghcr.io/sipcapture/heplify-server:1.60.9` |
-| homer-app | `ghcr.io/sipcapture/homer-app:1.5.21` |
-| PostgreSQL | `postgres:18.7-alpine` |
-| OpenSIPS, built here | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
-| OpenSIPS, from packages | 4.0.2, installed as [the OpenSIPS guide](opensips.md) installs it |
-| Kamailio | 6.1.4, installed as [the Kamailio guide](kamailio.md) installs it |
+| Homer | [11.0.394](https://github.com/sipcapture/homer/releases/tag/11.0.394), the release current on 2027-01-01 |
+| OpenSIPS, from packages | 4.0.4, from the OpenSIPS project's own package repository |
+| OpenSIPS, from source | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
+| Kamailio | 6.1.6, from the Kamailio project's own package repository |
 | SIPp (for the test call) | the distribution's `sip-tester` |
 
 The examples use `192.0.2.10` as the machine's address. Replace it with yours
@@ -88328,104 +88347,79 @@ docker compose version
 
 ## Start Homer
 
-The three services below are the ones in the sipcapture project's own
-[homer7-docker](https://github.com/sipcapture/homer7-docker) recipe. They leave
-out the Prometheus, Grafana and Loki it also bundles.
-
-Choose a database password and put it in `.env`, where Compose reads it:
+Homer is one container, from the
+[sipcapture project's own image](https://github.com/sipcapture/homer/pkgs/container/homer).
+Everything it stores goes into one Docker volume:
 
 ```bash
 # Run all of these, in order.
 sudo mkdir -p /opt/homer && sudo chown "$USER": /opt/homer
 cd /opt/homer
-echo "DB_PASS=$(openssl rand -hex 16)" > .env
-chmod 600 .env
-cat > init-user-db.sh <<'EOF'
-#!/bin/bash
-set -e
-psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL
-	CREATE DATABASE homer_config;
-EOSQL
-EOF
 cat > docker-compose.yml <<'EOF'
 services:
-  db:
-    image: postgres:18.7-alpine
-    environment:
-      POSTGRES_USER: root
-      POSTGRES_PASSWORD: ${DB_PASS}
-    volumes:
-      - ./init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh:ro
-      - db-data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "psql -h localhost -U root -c '\\l'"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-    restart: unless-stopped
-
-  heplify-server:
-    image: ghcr.io/sipcapture/heplify-server:1.60.9
-    command: ["./heplify-server"]
+  homer:
+    image: ghcr.io/sipcapture/homer:11.0.394
     ports:
       - "9060:9060/udp"
+      - "8080:8080"
     environment:
-      HEPLIFYSERVER_HEPADDR: "0.0.0.0:9060"
-      HEPLIFYSERVER_DBSHEMA: homer7
-      HEPLIFYSERVER_DBDRIVER: postgres
-      HEPLIFYSERVER_DBADDR: "db:5432"
-      HEPLIFYSERVER_DBUSER: root
-      HEPLIFYSERVER_DBPASS: ${DB_PASS}
-      HEPLIFYSERVER_DBDATATABLE: homer_data
-      HEPLIFYSERVER_DBCONFTABLE: homer_config
-      HEPLIFYSERVER_DBROTATE: "true"
-      HEPLIFYSERVER_DBDROPDAYS: "7"
-      HEPLIFYSERVER_LOGLVL: info
-      HEPLIFYSERVER_LOGSTD: "true"
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
-  homer-app:
-    image: ghcr.io/sipcapture/homer-app:1.5.21
-    environment:
-      DB_HOST: db
-      DB_USER: root
-      DB_PASS: ${DB_PASS}
-    ports:
-      - "9080:80"
-    depends_on:
-      db:
-        condition: service_healthy
+      # Receive HEP over UDP, and nothing else.
+      HOMER_INGEST_UDP_PORT: "9060"
+      HOMER_INGEST_HTTP_ENABLE: "false"
+      # Write what arrives to disk every 5 seconds, and keep it for 7 days.
+      HOMER_STORAGE_DUCKLAKE_CATALOG_PATH: /data/homer/homer_catalog.sqlite
+      HOMER_STORAGE_DUCKLAKE_DATA_PATH: /data/homer/parquet
+      HOMER_STORAGE_DUCKLAKE_FLUSH_INTERVAL_SEC: "5"
+      HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS: "7"
+      HOMER_STORAGE_DUCKLAKE_TUNING_MEMORY_LIMIT: "1GB"
+      # Read it back.
+      HOMER_NODE_ENABLE: "true"
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_NAME: default
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_TYPE: local
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_CATALOG_TYPE: sqlite
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_CATALOG_PATH: /data/homer/homer_catalog.sqlite
+      HOMER_NODE_DUCKLAKE_VOLUMES_0_PATH: /data/homer/parquet
+      # The web interface and its API.
+      HOMER_COORDINATOR_ENABLE: "true"
+      HOMER_COORDINATOR_HTTP_SERVER_PORT: "8080"
+      HOMER_COORDINATOR_HTTP_SERVER_STATIC_PATH: /usr/local/homer-core/dist
+      HOMER_COORDINATOR_NODES_0_NAME: local
+      HOMER_COORDINATOR_NODES_0_HOST: 127.0.0.1
+      HOMER_COORDINATOR_NODES_0_PORT: "50051"
+      HOMER_COORDINATOR_SETTINGS_DB_PATH: /data/homer/homer_settings.sqlite
+    volumes:
+      - homer-data:/data/homer
     restart: unless-stopped
 
 volumes:
-  db-data:
+  homer-data:
 EOF
 docker compose up -d
+until curl -fs -o /dev/null localhost:8080; do sleep 2; done; echo ready
 ```
 
-`HEPLIFYSERVER_DBDROPDAYS` is how long Homer keeps messages. Here,
-heplify-server drops each day's tables after 7 days.
+- `HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS` is how long Homer keeps
+  messages. Here, it deletes them after 7 days.
+- `HOMER_STORAGE_DUCKLAKE_FLUSH_INTERVAL_SEC` is how long a message can wait
+  before a search finds it.
+- `HOMER_STORAGE_DUCKLAKE_TUNING_MEMORY_LIMIT` bounds what its database may
+  use. Homer itself took 60 MB with a few calls stored.
 
-The first start creates the tables. That took about 30 seconds on the test
-machines.
-
-- heplify-server holds back what arrives until then.
-- So a search before it has finished finds nothing.
-- Wait until it logs that it has finished, and the web interface answers:
+On its first start, Homer makes the account `admin` with a random password,
+and writes the password to its log once. Keep it in a file that only you can
+read:
 
 ```bash
 # Run all of these, in order.
 cd /opt/homer
-until docker compose logs heplify-server | grep -q 'end creating tables'; do sleep 2; done
-until curl -fs -o /dev/null localhost:9080; do sleep 2; done; echo ready
+(umask 077; docker compose logs --no-color homer \
+  | sed -n 's/.*bootstrap_password=\([A-Za-z0-9_-]*\).*/\1/p' > admin-password)
+cat admin-password
 ```
 
-Open `http://192.0.2.10:9080` and log in as `admin`, password `sipcapture`.
-Change that password under the user settings before anything else can reach
-the port.
+Open `http://192.0.2.10:8080` and log in as `admin` with that password. When
+you change it in the web interface, write the new one to
+`/opt/homer/admin-password` too: the searches below read it from there.
 
 ## Build OpenSIPS
 
@@ -88568,7 +88562,7 @@ What the tracing lines do:
 - `socket=hep_udp:127.0.0.1:6061` gives OpenSIPS a socket to send HEP from. Without it,
   OpenSIPS refuses to start: `No binding found for protocol proto_hep`.
 - `hep_id` names a HEP destination, `homer`.
-  - It is heplify-server on this machine, HEP version 3 over UDP.
+  - It is Homer on this machine, HEP version 3 over UDP.
   - Without `transport=udp`, OpenSIPS picks HEP over TCP, has no `hep_tcp`
     socket to send it from, and sends nothing.
 - `hep_capture_id` is the number Homer shows as the source of these messages.
@@ -88667,28 +88661,32 @@ ends, at the addresses and ports their SDP names.
 
 ## Find the call in Homer
 
-The web interface at `http://192.0.2.10:9080` searches what heplify-server
-stored. To check from the command line, query the database heplify-server
-writes.
+The web interface at `http://192.0.2.10:8080` searches what Homer stored. To
+check from the command line, use the search that comes in the same container.
 
 ### Check that Homer stored the call
 
-- heplify-server writes in batches, at least every 4 seconds. So the first
-  line waits for the last batch.
+- Homer writes what it received every 5 seconds. So the first line waits for
+  that.
 - Each row is one message.
 - OpenSIPS sent each message twice, as it arrived and as it left, except the
   `100` it answers the caller with itself. So the test call gives 13 rows:
 
 ```bash
 # Run all of these, in order.
-sleep 5
+sleep 10
 cd ~/sipp
 CALL=$(grep -m1 -i '^Call-ID:' uac.msg | awk '{print $2}' | tr -d '\r')
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select create_date, data_header->>'method' as method
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' order by create_date"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" \
+  --call-id "$CALL" --order-by timestamp --format csv --fields timestamp,method
 ```
+
+The search covers the last hour. `--from 1d` looks back further.
+
+`HOME=/none` leaves the command no place to save its login. With one, it would
+use the saved login from then on, and fail when that ends after a day.
 
 In the web interface, search for that Call-ID and open the call. Its call flow
 draws the same 13 messages as a ladder between the caller, OpenSIPS and the
@@ -88701,27 +88699,23 @@ callee.
 ```bash
 # Run all of these, in order.
 cd /opt/homer && docker compose ps
-docker compose logs --tail 20 heplify-server
+docker compose logs --tail 20 homer
 systemctl is-active opensips
 ```
 
-heplify-server logs a line of statistics every five minutes. It counts:
-
-- the HEP packets it received,
-- any it filtered or failed to store.
-
-**Keep more or fewer days.** Change `HEPLIFYSERVER_DBDROPDAYS` in
-`/opt/homer/docker-compose.yml` and recreate heplify-server:
+**Keep more or fewer days.** Change
+`HOMER_STORAGE_DUCKLAKE_COMPACTION_RETENTION_DAYS` in
+`/opt/homer/docker-compose.yml` and start Homer again:
 
 ```bash
 # Run all of these, in order.
 cd /opt/homer
-sed -i 's/HEPLIFYSERVER_DBDROPDAYS: "7"/HEPLIFYSERVER_DBDROPDAYS: "14"/' docker-compose.yml
-docker compose up -d heplify-server
+sed -i 's/RETENTION_DAYS: "7"/RETENTION_DAYS: "14"/' docker-compose.yml
+docker compose up -d
 ```
 
-**Restart.** A restart of heplify-server loses the HEP packets sent while it
-is down. HEP over UDP is not retried.
+**Restart.** A restart of Homer loses the HEP packets sent while it is down.
+HEP over UDP is not retried.
 
 ```bash
 # Run all of these, in order.
@@ -88729,8 +88723,8 @@ cd /opt/homer && docker compose restart
 sudo systemctl restart opensips
 ```
 
-**Uninstall.** `docker compose down -v` removes the containers *and* the
-database volume. That volume is every stored message:
+**Uninstall.** `docker compose down -v` removes the container *and* its
+volume. That volume is every stored message:
 
 ```bash
 # Run all of these, in order.
@@ -88773,7 +88767,7 @@ loadmodule "kex.so"
 loadmodule "corex.so"
 loadmodule "ctl.so"
 
-# tracing: HEP version 3 to heplify-server, for every message
+# tracing: HEP version 3 to Homer, for every message
 loadmodule "siptrace.so"
 modparam("siptrace", "duplicate_uri", "sip:127.0.0.1:9060")
 modparam("siptrace", "hep_mode_on", 1)
@@ -88829,7 +88823,7 @@ systemctl is-active kamailio
 
 What the tracing lines do:
 
-- `duplicate_uri` is where the copies go: heplify-server on this machine.
+- `duplicate_uri` is where the copies go: Homer on this machine.
 - `hep_mode_on` and `hep_version` wrap each copy in HEP version 3, over UDP.
 - `hep_capture_id` is the number Homer shows as the source of these messages.
   Give each SIP server its own.
@@ -88842,7 +88836,7 @@ The steps from Place a test call to Operate it then work unchanged. Use
 `kamailio` in place of `opensips` in the `systemctl` commands.
 
 Kamailio, too, sends each message twice, as it arrived and as it left, except
-its own `100`. The test call's query in the Find the call in Homer step returns
+its own `100`. The test call's search in the Find the call in Homer step returns
 13 rows.
 
 **With OpenSIPS on the same machine,** Kamailio listens on 5062, as
@@ -88852,7 +88846,7 @@ sets it up.
 - Change `5060` to `5062` in the `listen` line above.
 - Give it its own `hep_capture_id`, such as `102`. Then Homer shows which proxy
   saw each message.
-- Both send to the same heplify-server.
+- Both send to the same Homer.
 
 ## Put the parts on different machines
 
@@ -88874,24 +88868,24 @@ sudo grep -nE 'hep_id|hep_udp|duplicate_uri' "$C"
 case "$C" in */kamailio/*) sudo systemctl restart kamailio;; *) sudo systemctl restart opensips;; esac
 ```
 
-Open UDP 9060 on the Homer machine to your SIP servers only. Open port 9080 to
+Open UDP 9060 on the Homer machine to your SIP servers only. Open port 8080 to
 the people who use the interface.
 
 - Place the Place a test call step's test call on the proxy's machine.
 - Its last line prints the call's Call-ID.
 - Find the call on the Homer machine, with that Call-ID in place of the
   example's.
-- As in the Find the call in Homer step, the first line waits for
-  heplify-server's last batch:
+- As in the Find the call in Homer step, the first line waits until Homer has
+  written it:
 
 ```bash
 # Run all of these, in order.
-sleep 5
+sleep 10
 CALL=1-1234@192.0.2.10
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select create_date, data_header->>'method' as method
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' order by create_date"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" \
+  --call-id "$CALL" --order-by timestamp --format csv --fields timestamp,method
 ```
 
 **Several SIP servers.** Give each one the same destination and its own
@@ -88899,17 +88893,34 @@ capture id. Then Homer shows which server saw each message. OpenSIPS and
 Kamailio on one machine is that case, and
 [With Kamailio](#with-kamailio) sets it up.
 
+## If you run Homer 7
+
+Homer 7 and Homer 11 receive the same HEP on the same port, so nothing changes
+on your SIP servers. What changes on the Homer machine:
+
+- The web interface moves from port 9080 to 8080.
+- heplify-server, homer-app and PostgreSQL go. So queries that you run against
+  PostgreSQL have to become Homer searches.
+- Homer 11 does not read the stored messages of Homer 7. Its `homer migrate`
+  command copies settings and messages from the PostgreSQL database. Nobody has
+  run that for this page.
+
+Stop the old stack before you start the new one, because both need UDP port
+9060.
+
 ## When something does not work
 
 - **OpenSIPS does not start: `No binding found for protocol proto_hep`.** The
   configuration loads `proto_hep` but has no `socket=hep_udp:` line, such as
   `socket=hep_udp:127.0.0.1:6061`.
 - **The search finds nothing.**
-  - Check that heplify-server received anything:
-    `docker compose logs heplify-server`.
-  - If it logged no packets, check the `hep_id` address and `transport=udp`.
+  - Look for the HEP on its way in: `sudo tcpdump -ni any udp port 9060`.
+  - If nothing passes, check the `hep_id` address and `transport=udp`.
+- **The search answers `401`.** `/opt/homer/admin-password` does not hold the
+  password of `admin`. Homer writes the first one to its log once, when it makes
+  the account.
 - **`hep_id` without `transport=udp`.** OpenSIPS then sends nothing at all to
-  heplify-server, by TCP or by UDP, and logs
+  Homer, by TCP or by UDP, and logs
   `trying to using proto hep_tcp/11 which is not initialized!`.
   Keep `transport=udp` in `hep_id`.
 - **The test call's `BYE` gets `404 Not here`.** The caller ignored the route
@@ -88962,45 +88973,29 @@ sipnab as a source for Homer step is the same for both.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-10-01, with
-sipnab 0.5.199 from its release package.
+Every block on this page ran as written, in order, on 2027-01-01, with
+sipnab 0.6.10 from its release package and Homer 11.0.394 as
+[the Homer guide](homer.md) installs it. The machines were clean x86_64 runners
+of GitHub Actions with Ubuntu 24.04:
 
-- The machines were clean x86_64 virtual machines with 2 cores and 3 GB of
-  memory:
-  - Debian 13 (kernel 6.12.63),
-  - Ubuntu 24.04 (kernel 6.8.0).
-- The test calls carried real audio both ways.
-- It ran with OpenSIPS, from source and from the packages.
-- It ran with Kamailio.
+- one with OpenSIPS built from source,
+- one with the OpenSIPS 4.0 packages,
+- one with Kamailio.
+
+The test calls carried real audio both ways.
+
 - The second machine in the sipnab as a source for Homer step was a network
-  namespace on the same virtual machine. It had its own address, its own link
-  and its own capture, and shared the first machine's files.
+  namespace on the same machine. It had its own address, its own link and its
+  own capture, and shared the first machine's files.
+- For the RTCP, `tcpreplay` played
+  [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap),
+  a call with SDP and RTCP, on the second machine's link. Homer stored the
+  call's 13 SIP messages and its 7 RTCP reports under capture id 2002, with the
+  call's Call-ID.
 
-That run predates the RTCP form described in the sipnab as a source for Homer
-step: sipnab 0.5.199 sent RTCP without the call's Call-ID, and Homer stored
-none of it.
-
-On 2026-11-03 the sipnab as a source for Homer step ran again, with sipnab
-0.5.232 built from source, on Ubuntu 24.04.5 (aarch64, kernel 6.8.12) with
-Docker 29.9.2:
-
-- Homer was the stack from [Start Homer](homer.md#start-homer) as it stood
-  on that date: heplify-server 1.60.9, homer-app 1.5.21 and PostgreSQL 17.11.
-  Start Homer now pins PostgreSQL 18.7, and nobody has run this step against
-  that stack.
-- No SIP server or SIPp ran. sipnab captured the loopback interface while
-  `tcpreplay` replayed [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap), a call
-  with SDP and RTCP, and sent HEP to heplify-server on the Docker bridge
-  address.
-- Homer stored the call's 13 SIP messages under capture id 2002, and 7 RTCP
-  reports in `hep_proto_5_default` with the call's Call-ID as their `sid`.
-- The sipnab as a second receiver step did not run again: it needs a SIP
-  server sending HEP to two places.
-
-On both systems, causing the first fault under
-[When something does not work](#when-something-does-not-work) produced what
-it describes. The second needs a firewall between two machines, and did not
-run.
+Nobody has run this page on Debian 13 or on arm64 with Homer 11. The faults
+under [When something does not work](#when-something-does-not-work) did not run
+again either: the first ran on 2026-10-01, with Homer 7.
 
 The examples use two addresses. Replace them with yours.
 
@@ -89123,7 +89118,7 @@ none of that call.
 ## sipnab as a source for Homer
 
 On the second machine, sipnab captures SIP off the wire and forwards it to
-heplify-server. Give it a capture id of its own. Then Homer can tell its copies
+Homer. Give it a capture id of its own. Then Homer can tell its copies
 from your SIP server's:
 
 ```bash
@@ -89137,8 +89132,8 @@ sipnab sends each RTCP report in the form Homer stores:
 
 - The report is JSON, as heplify sends it.
 - It carries the Call-ID of the call it belongs to, as its correlation ID.
-  heplify-server stores an RTCP report only under that ID, and Homer shows it
-  in the call's media quality (QoS) view.
+  Homer stores the report under that ID, and shows it in the call's media
+  quality (QoS) view.
 - sipnab finds the call from the SDP that set up the media. RTCP for a call
   whose SDP sipnab did not capture is not sent, because Homer would store none
   of it.
@@ -89185,9 +89180,10 @@ On the Homer machine, use the Call-ID the last command printed:
 # On 192.0.2.10:
 CALL=1-1234@192.0.2.20
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select protocol_header->>'captureId' as capture_id, count(*)
-     from hep_proto_1_call where data_header->>'callid' = '$CALL' group by 1"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" --call-id "$CALL" \
+  --select "node_id, count(*) as messages" --group-by node_id --order-by node_id \
+  --format csv --fields node_id,messages
 ```
 
 The test call gave 13 messages under capture id 101 and 7 under 2002.
@@ -89198,24 +89194,24 @@ The test call gave 13 messages under capture id 101 and 7 under 2002.
 - sipnab saw the call's audio there too, 246 RTP packets each way, and
   forwarded none of it.
 
-**Find the call's RTCP.** heplify-server stores RTCP in its own table, under
-the call's Call-ID:
+**Find the call's RTCP.** Homer stores RTCP apart from SIP, under the call's
+Call-ID:
 
 ```bash
 # Run all of these, in order.
 # On 192.0.2.10:
 cd /opt/homer
-docker compose exec -T db psql -U root -d homer_data -c \
-  "select protocol_header->>'captureId' as capture_id, count(*)
-     from hep_proto_5_default where sid = '$CALL' group by 1"
+docker compose exec -T -e HOME=/none homer /homer search --host 127.0.0.1:8080 \
+  --user admin --pass "$(cat admin-password)" --proto rtcp --event-type default \
+  --call-id "$CALL" --select "node_id, count(*) as reports" \
+  --group-by node_id --order-by node_id --format csv --fields node_id,reports
 ```
 
 The SIPp call above sends no RTCP, so this finds no row for it. For a call
 between phones that send RTCP it counts the reports sipnab forwarded. The
-2026-11-03 run under [Tested on](#tested-on), a replayed call with RTCP,
-counted 7 under capture id 2002.
+replayed call under [Tested on](#tested-on) counted 7 under capture id 2002.
 
-HEP over UDP carries no authentication of its own. heplify-server accepts it
+HEP over UDP carries no authentication of its own. Homer accepts it
 from anyone who can reach port 9060. So open that port only to:
 
 - your SIP servers,
@@ -109669,6 +109665,7 @@ Each successful run gets a row here.
 | 0.6.7 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-31 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.8 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2027-01-01 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.6.9 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2027-01-01 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.6.10 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2027-01-01 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
@@ -114789,18 +114786,39 @@ or a HEP sender. Any other run leaves them out. An alert rule watching for the f
 `auth_mismatch` or the first `one_way_audio` then reads zero rather than
 no-data.
 
-`sipnab_security_alerts_total` is the exception: `AlertEngine::fire` records
-each alert under its rule name, so the family carries only types that have
-fired. `firing_an_alert_moves_the_metric` in
-[`tests/metrics_alert_wiring_test.rs`](../../tests/metrics_alert_wiring_test.rs)
-holds the recording call to that behavior. A rule name can come from packet
+`sipnab_security_alerts_total` does the same for the types of the built-in
+detectors. Without it the series of the first alert appears at `1`, and
+`increase()` over a series that never was `0` is `0`: the shipped rule on
+`scanner` stayed silent for the first scanner of a run. `AlertEngine::fire`
+records each alert under its rule name, and `firing_an_alert_moves_the_metric`
+in [`tests/metrics_alert_wiring_test.rs`](../../tests/metrics_alert_wiring_test.rs)
+holds the recording call to that. A rule name can come from packet
 data, so sipnab caps the family at 128 names and folds the rest into
 `type="other"`.
 
+### Counters count events as they happen, not the calls at the scrape
+
+Until 0.6.10 a scrape counted the calls in the stores. Such a number falls when
+a call changes state or `--limit` evicts it, and Prometheus reads any fall
+of a counter as a restart: it adds the whole new value, so `rate()` reported
+traffic that never was. The stores now keep the counts beside what they track
+([`src/event_counts.rs`](../../src/event_counts.rs)) and nothing that leaves a store takes from them.
+[`tests/metrics_never_fall_test.rs`](../../tests/metrics_never_fall_test.rs) scrapes after every message and packet
+of twelve calls in stores with room for four.
+
+- The five-second sweep finds the calls and streams that ended. It counts
+  sweeps without a packet rather than comparing packet times with the clock: a
+  HEP sender stamps packets with its own.
+- A process that answers no scrape skips that sweep.
+- `sipnab_dialogs_total` has no series for the states a dialog passes through.
+  Dashboards summed `trying|ringing|incall` over it for the calls in progress; a
+  count of entries under the same name would have climbed for ever in that
+  panel, where a missing series shows as no data.
+
 ### `sipnab_messages_total` labels by the dialog's method
 
-The collector in [`src/output/prometheus.rs`](../../src/output/prometheus.rs) adds each tracked dialog's message
-count under the dialog's opening method (`d.method`), so responses, `ACK` and
+The dialog store counts each message under its dialog's opening method
+(`d.method`) as it arrives, in [`src/event_counts.rs`](../../src/event_counts.rs), so responses, `ACK` and
 `BYE` of an INVITE dialog count under `INVITE`. A scrape of
 [`tests/pcap-samples/sip-sdp-example.pcap`](../../tests/pcap-samples/sip-sdp-example.pcap) (INVITE, 100, 180, 200, ACK, BYE,
 200) reports `sipnab_messages_total{method="INVITE"} 7`.

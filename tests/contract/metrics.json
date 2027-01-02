@@ -76,6 +76,12 @@
       ],
       "type": "counter"
     },
+    "sipnab_dialogs": {
+      "labels": [
+        "state"
+      ],
+      "type": "gauge"
+    },
     "sipnab_dialogs_active": {
       "labels": [],
       "type": "gauge"
@@ -245,6 +251,12 @@
         "code"
       ],
       "type": "counter"
+    },
+    "sipnab_rtp_streams": {
+      "labels": [
+        "status"
+      ],
+      "type": "gauge"
     },
     "sipnab_rtp_streams_active": {
       "labels": [],

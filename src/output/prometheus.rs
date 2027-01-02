@@ -14,155 +14,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
 use crate::capture::input_limits::InputLimit;
+use crate::event_counts::{Histogram, HistogramBuckets, configured_buckets};
+use crate::sip::dialog::DialogState;
+use crate::sip::dialog_store::DialogStore;
 
 // ── Public types ─────────────────────────────────────────────────────
-
-/// The `le` boundaries the four histogram families publish.
-///
-/// Derived from the thresholds this run already resolved rather than written
-/// again here, and that is the whole point of the type. The shipped sets were
-/// literals beside the diagnosis thresholds and the quality bands, and they
-/// disagreed with them: the post-dial-delay buckets stopped at 10 s while the
-/// shipped `[diagnosis] post_dial_delay_secs` is 11, so no query over this
-/// endpoint could reproduce the finding sipnab itself raised, and on an
-/// international trunk — where a PDD past ten seconds is ordinary — every
-/// observation landed in `+Inf` and carried no information at all. The jitter
-/// buckets carried the 50 ms bad boundary and not the 30 ms warn boundary
-/// under it.
-///
-/// Prometheus buckets are `le`, "at or below", and each sipnab boundary is the
-/// point at which a value stops being acceptable. So the bucket AT a boundary
-/// counts the observations that met it, and the ratio of that bucket to
-/// `_count` is the compliance figure — the same question sipnab answers, asked
-/// of the same number.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HistogramBuckets {
-    /// Post-dial delay boundaries, in seconds.
-    pub pdd_seconds: Vec<f64>,
-    /// Mean Opinion Score boundaries.
-    pub mos: Vec<f64>,
-    /// Jitter boundaries, in milliseconds.
-    pub jitter_ms: Vec<f64>,
-    /// Packet loss boundaries, as a percentage.
-    pub loss_percent: Vec<f64>,
-}
-
-/// Resolution below the shipped post-dial-delay threshold: a ladder over the
-/// range where answering is still fast, which no threshold names.
-const PDD_HEALTHY_LADDER: &[f64] = &[0.5, 1.0, 2.0, 3.0, 5.0];
-/// Resolution below the shipped jitter boundaries, for the same reason.
-const JITTER_HEALTHY_LADDER: &[f64] = &[5.0, 10.0, 20.0];
-/// Resolution below the shipped loss boundaries.
-const LOSS_HEALTHY_LADDER: &[f64] = &[0.1, 0.5];
-/// Half-steps up the MOS scale. Unlike the three above, MOS is a bounded
-/// 1..=5 score, so its ladder spans the whole scale rather than only the
-/// healthy end of it, and 5.0 closes it: a score cannot exceed 5, so nothing
-/// belongs in `+Inf` at all.
-const MOS_SCALE: &[f64] = &[1.0, 2.0, 2.5, 3.5, 4.5, 5.0];
-
-impl HistogramBuckets {
-    /// Compose the boundaries from thresholds that were already resolved.
-    ///
-    /// Takes the resolved sets rather than a `Cli` and a `Config` so no fourth
-    /// precedence chain exists here — the same reason
-    /// `crate::sip::dsl::AliasThresholds::from_parts` takes its parts.
-    ///
-    /// Each family is its own resolution ladder — fixed rungs describing how
-    /// finely the range is measured, which no threshold names — plus every
-    /// boundary this run will actually report on, plus multiples above the
-    /// worst of those so a value past the last threshold still lands somewhere
-    /// countable rather than in `+Inf`. At the shipped settings the result is
-    /// the set this endpoint always published, with the boundaries it could
-    /// not express added.
-    #[must_use]
-    pub fn from_parts(
-        signaling: &crate::sip::diagnosis::SignalingThresholds,
-        bands: &crate::rtp::bands::QualityBands,
-    ) -> Self {
-        let pdd = signaling.post_dial_delay_sec;
-        Self {
-            pdd_seconds: ladder(PDD_HEALTHY_LADDER, &[pdd, pdd * 2.0]),
-            // MOS runs the other way — higher is better — so the headroom
-            // bucket belongs BELOW the worst boundary, not above the best.
-            mos: ladder(MOS_SCALE, &[bands.mos_bad, bands.mos_warn]),
-            jitter_ms: ladder(
-                JITTER_HEALTHY_LADDER,
-                &[
-                    bands.jitter_warn_ms,
-                    bands.jitter_bad_ms,
-                    bands.jitter_bad_ms * 2.0,
-                    bands.jitter_bad_ms * 4.0,
-                ],
-            ),
-            loss_percent: ladder(
-                LOSS_HEALTHY_LADDER,
-                &[
-                    bands.loss_warn_pct,
-                    bands.loss_warn_pct * 2.0,
-                    bands.loss_bad_pct,
-                    bands.loss_bad_pct * 2.0,
-                    bands.loss_bad_pct * 4.0,
-                ],
-            ),
-        }
-    }
-}
-
-impl Default for HistogramBuckets {
-    fn default() -> Self {
-        Self::from_parts(
-            &crate::sip::diagnosis::SignalingThresholds::BUILT_IN,
-            &crate::rtp::bands::QualityBands::default(),
-        )
-    }
-}
-
-/// One family's boundaries: the healthy-range ladder and the run's own
-/// boundaries, sorted, with duplicates and non-finite values dropped.
-///
-/// De-duplication is not cosmetic. Prometheus requires strictly increasing
-/// `le` values, and a run whose warn boundary lands exactly on a ladder rung
-/// (30 ms of jitter against a 30 ms rung, say) would otherwise publish the
-/// same boundary twice and produce a histogram no scraper will accept.
-fn ladder(healthy: &[f64], boundaries: &[f64]) -> Vec<f64> {
-    let mut all: Vec<f64> = healthy
-        .iter()
-        .chain(boundaries)
-        .copied()
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .collect();
-    crate::sort::sort_by_dyn(&mut all, &mut |a, b| {
-        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    all.dedup_by(|a, b| (*a - *b).abs() < f64::EPSILON);
-    all
-}
-
-/// The buckets `[diagnosis]` and `[quality]` declared, once the run has read
-/// its config.
-///
-/// Process-global and written once at startup, the same shape as
-/// `crate::sip::diagnosis::set_signaling_thresholds`: the value is a property
-/// of the run, and both metrics surfaces have to agree on it.
-static CONFIGURED_BUCKETS: std::sync::OnceLock<HistogramBuckets> = std::sync::OnceLock::new();
-
-/// Declare the histogram boundaries for this process. Call once, at startup.
-///
-/// # Side effects
-///
-/// Writes a process-global `OnceLock`; the first writer wins, so a later call
-/// is ignored rather than moving the boundaries mid-run — which would break
-/// every counter a scraper had already accumulated.
-pub fn set_histogram_buckets(buckets: HistogramBuckets) {
-    let _ = CONFIGURED_BUCKETS.set(buckets);
-}
-
-/// The boundaries this run publishes: what the config declared, else the
-/// boundaries derived from the shipped thresholds.
-#[must_use]
-pub fn configured_buckets() -> HistogramBuckets {
-    CONFIGURED_BUCKETS.get().cloned().unwrap_or_default()
-}
 
 /// The `le` boundaries `sipnab_mcp_tool_duration_seconds` publishes.
 ///
@@ -333,13 +189,17 @@ fn write_th_callid(out: &mut String, t: &crate::sip::dialog_store::ThCallidSumma
 
 /// Collected metrics for Prometheus exposition.
 ///
-/// All counters use monotonically increasing values. Histograms store
-/// raw observation values that are bucketed during formatting.
+/// A field published as a counter or a histogram holds what was counted since
+/// the process started, and never less than an earlier scrape read.
 #[derive(Debug, Clone, Default)]
 pub struct PrometheusMetrics {
-    /// SIP dialog counts by state (e.g., `"completed"`, `"failed"`).
+    /// Times a SIP dialog reached each state that ends one (e.g.,
+    /// `"completed"`, `"failed"`).
     pub dialogs_total: HashMap<String, u64>,
-    /// SIP message counts by method (e.g., `"INVITE"`, `"REGISTER"`).
+    /// SIP dialogs held now, by state (gauge).
+    pub dialogs_held: HashMap<String, u64>,
+    /// SIP message counts by the method that opened the dialog (e.g.,
+    /// `"INVITE"`, `"REGISTER"`).
     pub messages_total: HashMap<String, u64>,
     /// SIP response counts by code class (e.g., `"2xx"`, `"4xx"`).
     pub responses_total: HashMap<String, u64>,
@@ -363,8 +223,11 @@ pub struct PrometheusMetrics {
     /// OpenSIPS topology-hiding legs held now, by status, from
     /// [`crate::sip::dialog_store::DialogStore::th_callid_summary`].
     pub th_callid: crate::sip::dialog_store::ThCallidSummary,
-    /// RTP stream counts by status (e.g., `"established"`, `"orphaned"`).
+    /// RTP streams a call claimed (`"established"`) and streams that were over
+    /// before one did (`"orphaned"`).
     pub rtp_streams_total: HashMap<String, u64>,
+    /// RTP streams held now, by the same two statuses (gauge).
+    pub rtp_streams_held: HashMap<String, u64>,
     /// Total captured packets.
     pub capture_packets_total: u64,
     /// Frames that reached the parser and produced nothing, by reason label
@@ -388,15 +251,17 @@ pub struct PrometheusMetrics {
     pub capture_backpressure_blocks_total: u64,
     /// Security alert counts by type (e.g., `"reg_flood"`, `"scanner"`).
     pub security_alerts_total: HashMap<String, u64>,
-    /// Post-dial delay observations in seconds for histogram bucketing.
-    pub pdd_histogram: Vec<f64>,
-    /// MOS score observations for histogram bucketing.
-    pub mos_histogram: Vec<f64>,
-    /// Jitter observations in milliseconds for histogram bucketing.
-    pub jitter_histogram: Vec<f64>,
-    /// Packet loss percentage observations for histogram bucketing.
-    pub loss_histogram: Vec<f64>,
-    /// The `le` boundaries the four histogram families above are bucketed at.
+    /// Post-dial delays in seconds. `None` until the first, as for the three
+    /// below.
+    pub pdd_histogram: Option<Histogram>,
+    /// MOS of the streams that are over.
+    pub mos_histogram: Option<Histogram>,
+    /// Jitter of the streams that are over, in milliseconds.
+    pub jitter_histogram: Option<Histogram>,
+    /// Packet loss of the streams that are over, in percent.
+    pub loss_histogram: Option<Histogram>,
+    /// The `le` boundaries the four histogram families above publish at `0`
+    /// until they observe something.
     ///
     /// Carried on the metrics rather than read from the process global inside
     /// the formatter, so `format_metrics` stays a pure function of its input
@@ -714,7 +579,13 @@ pub const RESPONSE_CLASSES: [&str; 6] = ["1xx", "2xx", "3xx", "4xx", "5xx", "6xx
 
 /// Media-diagnosis findings counted by `sipnab_diagnosis_total{type}`, also
 /// zero-initialized on every scrape for the reason above.
-pub const DIAGNOSIS_TYPES: [&str; 3] = ["one_way_audio", "nat_mismatch", "no_media"];
+pub const DIAGNOSIS_TYPES: [&str; 5] = [
+    "one_way_audio",
+    "nat_mismatch",
+    "no_media",
+    "private_media_address",
+    "private_media_address_confirmed",
+];
 
 impl PrometheusMetrics {
     /// Start a scrape: process-wide counters loaded, closed label sets
@@ -772,11 +643,20 @@ impl PrometheusMetrics {
                 undecodable.reasons_dropped,
             );
         }
+        for state in DialogState::ALL {
+            m.dialogs_held.insert(state_label(&state), 0);
+            if !DialogStore::is_active_dialog_state(&state) {
+                m.dialogs_total.insert(state_label(&state), 0);
+            }
+        }
         for class in RESPONSE_CLASSES {
             m.responses_total.insert(class.to_string(), 0);
         }
         for kind in DIAGNOSIS_TYPES {
             m.diagnosis_total.insert(kind.to_string(), 0);
+        }
+        for kind in crate::security::DETECTOR_ALERT_TYPES {
+            m.security_alerts_total.insert(kind.to_string(), 0);
         }
         for (kind, count) in crate::security::alerts_by_type() {
             m.security_alerts_total.insert(kind, count);
@@ -817,112 +697,12 @@ impl PrometheusMetrics {
         }
         self.capture_undecodable_total as f64 / self.capture_packets_total as f64
     }
+}
 
-    /// Count one SIP response under its class label.
-    ///
-    /// # Arguments
-    ///
-    /// * `status_code` — the response's status code (100–699).
-    ///
-    /// # Side effects
-    ///
-    /// Bumps `responses_total` for the class; a code outside 1xx–6xx (which
-    /// the parser does not produce) is ignored rather than inventing a
-    /// label.
-    pub fn record_response(&mut self, status_code: u16) {
-        let Some(class) = RESPONSE_CLASSES.get(usize::from(status_code / 100).wrapping_sub(1))
-        else {
-            return;
-        };
-        *self
-            .responses_total
-            .entry((*class).to_string())
-            .or_insert(0) += 1;
-    }
-
-    /// Count one dialog's media diagnosis, one increment per finding.
-    ///
-    /// A dialog with two findings counts under both — the metric answers
-    /// "how many calls show this problem", per problem.
-    ///
-    /// # Arguments
-    ///
-    /// * `diagnosis` — the media diagnosis computed for one dialog.
-    ///
-    /// # Side effects
-    ///
-    /// Bumps `diagnosis_total` for each flag the diagnosis raised.
-    pub fn record_media_diagnosis(&mut self, diagnosis: &crate::rtp::diagnosis::MediaDiagnosis) {
-        // Destructured rather than field-tested so that adding a flag to
-        // `MediaDiagnosis` without deciding whether it is counted here fails
-        // to compile, instead of quietly never appearing in the metric.
-        let crate::rtp::diagnosis::MediaDiagnosis {
-            one_way_audio,
-            nat_mismatch,
-            no_media,
-            private_media_address,
-            stun_sdp_mismatch,
-            sdp_media: _,
-            actual_media: _,
-            hints: _,
-            codec_asymmetry: _,
-            ptime_asymmetry: _,
-            payload_type_asymmetry: _,
-            duration_asymmetry: _,
-            late_media: _,
-            // Not a finding and deliberately not counted as one: a relayed
-            // call is doing exactly what it was configured to do, and a
-            // series that ticked on every one of them would say only how much
-            // of the fleet uses TURN. The condition that IS a fault — the
-            // allocation lapsing under the media — is already published as
-            // `sipnab_nat_lapsed_turn_allocations`, and counting it a second
-            // time here would double a single problem.
-            media_relay: _,
-            // Counted below, but through `amplitude` rather than as a flag:
-            // absent means the run kept no audio, and a series that treated
-            // "not measured" as "not found" would publish a healthy fleet made
-            // entirely of calls nobody decoded.
-            amplitude,
-        } = diagnosis;
-        for (raised, kind) in [
-            (one_way_audio, "one_way_audio"),
-            (nat_mismatch, "nat_mismatch"),
-            (no_media, "no_media"),
-            // Counted, not merely hinted: a fleet advertising private media
-            // addresses is a misconfiguration with a shape, and one call
-            // showing it is far less interesting than the rate.
-            (private_media_address, "private_media_address"),
-        ] {
-            if *raised {
-                *self.diagnosis_total.entry(kind.to_string()).or_insert(0) += 1;
-            }
-        }
-        // The two amplitude findings, and only when there was audio to look at.
-        // These count calls where the samples were DECODED and the measurement
-        // fired. On a run without `--retain-audio` nothing here ever ticks,
-        // which is correct: the series says "calls found silent", not "calls
-        // that were fine".
-        if let Some(a) = amplitude {
-            for (raised, kind) in [(a.dead_air, "dead_air"), (a.clipping, "clipping")] {
-                if raised {
-                    *self.diagnosis_total.entry(kind.to_string()).or_insert(0) += 1;
-                }
-            }
-        }
-
-        // The escalation, as its own series rather than as a second metric
-        // name: `private_media_address` says an unroutable `c=` line was
-        // offered where it cannot work, and this subset says STUN is on record
-        // proving nothing rewrote it. A dashboard that wants "how many calls
-        // are DEFINITELY broken this way" reads this one; the ratio between
-        // the two is how much of the fleet's warning is confirmed.
-        if stun_sdp_mismatch.is_some() {
-            *self
-                .diagnosis_total
-                .entry("private_media_address_confirmed".to_string())
-                .or_insert(0) += 1;
-        }
-    }
+/// The value of the `state` label for `state`: lowercase, which is what the
+/// shipped dashboards query.
+fn state_label(state: &DialogState) -> String {
+    state.as_str().to_lowercase()
 }
 
 // ── Formatting ───────────────────────────────────────────────────────
@@ -946,15 +726,24 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     format_labeled_counter(
         &mut out,
         "sipnab_dialogs_total",
-        "Total SIP dialogs by state",
+        "SIP dialogs that reached each end state since the start",
         "state",
         &metrics.dialogs_total,
+    );
+
+    format_labeled(
+        &mut out,
+        "sipnab_dialogs",
+        "gauge",
+        "SIP dialogs held now, by state",
+        "state",
+        &metrics.dialogs_held,
     );
 
     format_labeled_counter(
         &mut out,
         "sipnab_messages_total",
-        "SIP messages in tracked dialogs, labeled by the method that opened each dialog",
+        "SIP messages since the start, labeled by the method that opened each dialog",
         "method",
         &metrics.messages_total,
     );
@@ -1006,9 +795,18 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     format_labeled_counter(
         &mut out,
         "sipnab_rtp_streams_total",
-        "Total RTP streams by status",
+        "RTP streams since the start: claimed by a call (established), or ended unclaimed (orphaned)",
         "status",
         &metrics.rtp_streams_total,
+    );
+
+    format_labeled(
+        &mut out,
+        "sipnab_rtp_streams",
+        "gauge",
+        "RTP streams held now, by status",
+        "status",
+        &metrics.rtp_streams_held,
     );
 
     // Capture packets
@@ -1467,7 +1265,7 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     format_labeled_counter(
         &mut out,
         "sipnab_diagnosis_total",
-        "Total media diagnosis findings by type",
+        "Calls that ended with each media finding",
         "type",
         &metrics.diagnosis_total,
     );
@@ -1479,31 +1277,31 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         &mut out,
         "sipnab_pdd_seconds",
         "Post-dial delay in seconds",
-        &metrics.pdd_histogram,
+        metrics.pdd_histogram.as_ref(),
         &metrics.buckets.pdd_seconds,
     );
 
     format_histogram(
         &mut out,
         "sipnab_mos",
-        "Mean Opinion Score",
-        &metrics.mos_histogram,
+        "Mean Opinion Score of each RTP stream that ended",
+        metrics.mos_histogram.as_ref(),
         &metrics.buckets.mos,
     );
 
     format_histogram(
         &mut out,
         "sipnab_jitter_ms",
-        "RTP jitter in milliseconds",
-        &metrics.jitter_histogram,
+        "Jitter in milliseconds of each RTP stream that ended",
+        metrics.jitter_histogram.as_ref(),
         &metrics.buckets.jitter_ms,
     );
 
     format_histogram(
         &mut out,
         "sipnab_loss_percent",
-        "RTP packet loss percentage",
-        &metrics.loss_histogram,
+        "Packet loss percentage of each RTP stream that ended",
+        metrics.loss_histogram.as_ref(),
         &metrics.buckets.loss_percent,
     );
 
@@ -1723,49 +1521,45 @@ fn write_help_type(out: &mut String, name: &str, help: &str, metric_type: &str) 
 ///   already initialized; this only fills what the stores know.
 /// * `dialogs`, `streams` — read under locks the caller holds.
 ///
+/// What is published as a counter or a histogram is read from what the stores
+/// counted as things happened ([`crate::event_counts`]), never from what they
+/// hold now, which falls when a call changes state or leaves memory.
+///
 /// # Side effects
 /// None beyond mutating `metrics`. No locks taken here: the caller owns the
 /// ordering, which every other surface takes dialog-first.
 pub fn populate_from_stores(
     metrics: &mut PrometheusMetrics,
-    dialogs: &crate::sip::dialog_store::DialogStore,
+    dialogs: &DialogStore,
     streams: &crate::rtp::stream_store::StreamStore,
 ) {
-    let capture_media = crate::rtp::diagnosis::CaptureMedia::of_store(streams);
-    // One grouping of the streams for the scrape: a scan of the stream store
-    // per dialog made one scrape cost dialogs x streams steps.
-    let by_call = streams.by_call();
+    let counts = dialogs.counts();
+    for (state, n) in counts.reached() {
+        // A dialog passes through the others, and a count of how often says
+        // nothing about how many are in them: that is `sipnab_dialogs`.
+        if !DialogStore::is_active_dialog_state(state) {
+            metrics.dialogs_total.insert(state_label(state), n);
+        }
+    }
+    for (method, n) in counts.messages() {
+        metrics.messages_total.insert(method.to_string(), n);
+    }
+    for (class, n) in RESPONSE_CLASSES.iter().zip(counts.responses()) {
+        metrics.responses_total.insert((*class).to_string(), n);
+    }
+    for (finding, n) in counts.findings() {
+        metrics.diagnosis_total.insert(finding.to_string(), n);
+    }
+    metrics.pdd_histogram = counts.post_dial_delay().cloned();
+
+    let mut held = [0u64; DialogState::ALL.len()];
     for d in dialogs.iter() {
-        // Lowercase, which is what the shipped dashboards query. `Display`
-        // gives `Completed`; the label has always been meant to be
-        // `completed`.
-        *metrics
-            .dialogs_total
-            .entry(d.state().to_string().to_lowercase())
-            .or_insert(0) += 1;
-
-        if let Some(pdd_ms) = d.timing.pdd_ms() {
-            metrics.pdd_histogram.push(pdd_ms as f64 / 1000.0);
+        if let Some(i) = DialogState::ALL.iter().position(|s| s == d.state()) {
+            held[i] += 1;
         }
-
-        // The metric is named `messages_total`, so it counts MESSAGES.
-        *metrics
-            .messages_total
-            .entry(d.method.to_string())
-            .or_insert(0) += d.messages.len() as u64;
-
-        for msg in &d.messages {
-            if let Some(code) = msg.status_code {
-                metrics.record_response(code);
-            }
-        }
-
-        let dialog_streams = by_call.of(&d.call_id);
-        let media = crate::rtp::diagnosis::MediaContext::for_dialog(d, capture_media);
-        metrics.record_media_diagnosis(&crate::rtp::diagnosis::diagnose_media(
-            dialog_streams,
-            &media,
-        ));
+    }
+    for (state, n) in DialogState::ALL.iter().zip(held) {
+        metrics.dialogs_held.insert(state_label(state), n);
     }
 
     // From the store's own accessors rather than the loop, so these cannot
@@ -1775,48 +1569,50 @@ pub fn populate_from_stores(
     metrics.th_mappings = dialogs.th_mapping_counts();
     metrics.th_callid = dialogs.th_callid_summary();
 
-    let mut established = 0u64;
-    let mut orphaned = 0u64;
-    // Hoisted: the scrape's MOS histogram must describe the same scores the
-    // `/v1/streams` rows carry, so it reads the same evidence rather than a
-    // per-stream reconstruction of it.
-    let delay = crate::rtp::quality::MosDelay::from_capture(streams);
-    for s in streams.iter() {
-        if s.orphaned() {
-            orphaned += 1;
-        } else {
-            established += 1;
-        }
-        metrics.mos_histogram.push(delay.score(s));
-        metrics.jitter_histogram.push(s.jitter);
-        let total = s.packet_count + s.lost_packets;
-        if total > 0 {
-            metrics
-                .loss_histogram
-                .push((s.lost_packets as f64 / total as f64) * 100.0);
-        }
+    let counts = streams.counts();
+    if let Some([mos, jitter, loss]) = counts.quality() {
+        metrics.mos_histogram = Some(mos.clone());
+        metrics.jitter_histogram = Some(jitter.clone());
+        metrics.loss_histogram = Some(loss.clone());
     }
-    // "Active" means established, i.e. not orphaned -- the definition the
-    // `rtp_streams_total{state="established"}` counter beside it uses. The
-    // standalone server used `is_active()`, a 30-second recency window, so
-    // one gauge name carried two populations.
-    metrics.rtp_streams_active = established;
-    metrics
-        .rtp_streams_total
-        .insert("established".to_string(), established);
-    metrics
-        .rtp_streams_total
-        .insert("orphaned".to_string(), orphaned);
+    let orphaned = streams.orphaned_count();
+    let established = streams.len().saturating_sub(orphaned);
+    // "Active" means established, i.e. not orphaned. The standalone server
+    // used `is_active()`, a 30-second recency window, so one gauge name
+    // carried two populations.
+    metrics.rtp_streams_active = established as u64;
+    for (status, total, held) in [
+        ("established", counts.claimed(), established),
+        ("orphaned", counts.unclaimed(), orphaned),
+    ] {
+        metrics.rtp_streams_total.insert(status.to_string(), total);
+        metrics
+            .rtp_streams_held
+            .insert(status.to_string(), held as u64);
+    }
 }
 
-/// Format a labeled counter family (e.g., `sipnab_dialogs_total{state="completed"} 150`).
+/// Format a labeled counter family (e.g., `sipnab_dialogs_total{state="completed"} 150`);
+/// see [`format_labeled`].
+fn format_labeled_counter(
+    out: &mut String,
+    name: &str,
+    help: &str,
+    label: &str,
+    values: &HashMap<String, u64>,
+) {
+    format_labeled(out, name, "counter", help, label, values);
+}
+
+/// Format a family with one label, of type `kind`.
 ///
 /// Appends nothing when `values` is empty; otherwise writes HELP/TYPE,
 /// one line per key in sorted order (label values escaped), and a blank
 /// separator line.
-fn format_labeled_counter(
+fn format_labeled(
     out: &mut String,
     name: &str,
+    kind: &str,
     help: &str,
     label: &str,
     values: &HashMap<String, u64>,
@@ -1825,7 +1621,7 @@ fn format_labeled_counter(
         return;
     }
 
-    write_help_type(out, name, help, "counter");
+    write_help_type(out, name, help, kind);
 
     // Sort keys for deterministic output
     let mut keys: Vec<&String> = values.keys().collect();
@@ -1962,23 +1758,29 @@ fn format_mcp_tool_metrics(out: &mut String, tools: &BTreeMap<String, McpToolTal
 /// Each `le` bucket counts observations `<= le` (cumulative); the `+Inf`
 /// bucket always equals the total count. Bucket boundaries render via
 /// Rust float `Display`, so `1.0` appears as `le="1"`. Appends the
-/// section to `out` followed by a blank line.
+/// section to `out` followed by a blank line. With nothing observed, every
+/// boundary in `buckets` is published at `0`.
 fn format_histogram(
     out: &mut String,
     name: &str,
     help: &str,
-    observations: &[f64],
+    observed: Option<&Histogram>,
     buckets: &[f64],
 ) {
     write_help_type(out, name, help, "histogram");
 
-    let count = observations.len() as u64;
-    let sum: f64 = observations.iter().sum();
+    let empty;
+    let observed = match observed {
+        Some(h) => h,
+        None => {
+            empty = Histogram::new(buckets.to_vec());
+            &empty
+        }
+    };
+    let (count, sum) = (observed.count(), observed.sum());
 
-    // Cumulative bucket counts
-    for &le in buckets {
-        let bucket_count = observations.iter().filter(|&&v| v <= le).count() as u64;
-        let _ = writeln!(out, "{name}_bucket{{le=\"{le}\"}} {bucket_count}");
+    for (le, at_or_below) in observed.cumulative() {
+        let _ = writeln!(out, "{name}_bucket{{le=\"{le}\"}} {at_or_below}");
     }
     // +Inf bucket always equals total count
     let _ = writeln!(out, "{name}_bucket{{le=\"+Inf\"}} {count}");
@@ -1997,11 +1799,20 @@ mod tests {
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
 
-    /// A scrape reads each dialog's streams from one grouping of the store,
-    /// not from a pass over every stream per dialog: on a capture of 100,000
-    /// dialogs that pass made one scrape take about 18 s.
+    /// A histogram with `bounds` that observed `values`.
+    fn observed(bounds: Vec<f64>, values: &[f64]) -> Option<Histogram> {
+        let mut h = Histogram::new(bounds);
+        for v in values {
+            h.observe(*v);
+        }
+        Some(h)
+    }
+
+    /// A scrape does not look up each dialog's streams: on a capture of
+    /// 100,000 dialogs a pass over the streams per dialog made one scrape take
+    /// about 18 s.
     #[test]
-    fn a_scrape_groups_the_streams_once_not_once_per_dialog() -> Result<(), TestError> {
+    fn a_scrape_looks_up_no_dialogs_streams() -> Result<(), TestError> {
         let (ds, ss) = crate::test_utils::calls_with_media(6)?;
         let mut metrics = PrometheusMetrics::default();
         crate::rtp::stream_store::STREAMS_FOR_CALLS.with(|c| c.set(0));
@@ -2013,7 +1824,7 @@ mod tests {
         );
         let text = format_metrics(&metrics);
         assert!(
-            text.contains("sipnab_dialogs_total{state=\"trying\"} 6"),
+            text.contains("sipnab_dialogs{state=\"trying\"} 6"),
             "the six dialogs are still counted:\n{text}"
         );
         Ok(())
@@ -2457,10 +2268,14 @@ mod tests {
         m.security_alerts_total.insert("reg_flood".to_string(), 3);
         m.reassembly_timeouts_total = 7;
         m.diagnosis_total.insert("one_way_audio".to_string(), 4);
-        m.pdd_histogram = vec![0.3, 0.8, 1.2, 2.5, 0.4, 3.1, 0.9, 1.5, 0.6, 4.0];
-        m.mos_histogram = vec![4.3, 3.8, 2.1, 4.0, 3.5, 1.5, 4.2, 3.0, 3.9, 2.8];
-        m.jitter_histogram = vec![5.0, 12.0, 3.0, 25.0, 8.0, 45.0, 2.0, 15.0];
-        m.loss_histogram = vec![0.0, 0.5, 1.2, 0.0, 3.5, 0.1, 0.0, 0.8];
+        let b = HistogramBuckets::default();
+        m.pdd_histogram = observed(
+            b.pdd_seconds,
+            &[0.3, 0.8, 1.2, 2.5, 0.4, 3.1, 0.9, 1.5, 0.6, 4.0],
+        );
+        m.mos_histogram = observed(b.mos, &[4.3, 3.8, 2.1, 4.0, 3.5, 1.5, 4.2, 3.0, 3.9, 2.8]);
+        m.jitter_histogram = observed(b.jitter_ms, &[5.0, 12.0, 3.0, 25.0, 8.0, 45.0, 2.0, 15.0]);
+        m.loss_histogram = observed(b.loss_percent, &[0.0, 0.5, 1.2, 0.0, 3.5, 0.1, 0.0, 0.8]);
         m
     }
 
@@ -2567,7 +2382,7 @@ mod tests {
         let out = format_metrics(&m);
         assert!(
             out.contains(
-                "# HELP sipnab_messages_total SIP messages in tracked dialogs, \
+                "# HELP sipnab_messages_total SIP messages since the start, \
                  labeled by the method that opened each dialog\n"
             ),
             "{out}"
@@ -2873,7 +2688,10 @@ mod tests {
     fn histogram_buckets_are_cumulative() -> Result<(), TestError> {
         // 5 observations: 0.3, 0.8, 1.5, 2.5, 4.0
         let metrics = PrometheusMetrics {
-            pdd_histogram: vec![0.3, 0.8, 1.5, 2.5, 4.0],
+            pdd_histogram: observed(
+                HistogramBuckets::default().pdd_seconds,
+                &[0.3, 0.8, 1.5, 2.5, 4.0],
+            ),
             ..Default::default()
         };
         let output = format_metrics(&metrics);
@@ -2900,7 +2718,7 @@ mod tests {
     #[test]
     fn histogram_sum_correct() -> Result<(), TestError> {
         let metrics = PrometheusMetrics {
-            pdd_histogram: vec![1.0, 2.0, 3.0],
+            pdd_histogram: observed(HistogramBuckets::default().pdd_seconds, &[1.0, 2.0, 3.0]),
             ..Default::default()
         };
         let output = format_metrics(&metrics);

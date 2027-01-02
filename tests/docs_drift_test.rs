@@ -2724,14 +2724,76 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         "ingress-list",
         &["docs/vcon-sipnab.md", "website/content/docs/vcon-sipnab.md"],
     ),
-    // psql's, in the Homer guide's database init script (CREATE DATABASE).
+    // `homer search`'s, in the Homer guides, and `docker compose logs --no-color`.
     (
-        "username",
+        "host",
+        &[
+            "docs/homer.md",
+            "website/content/docs/homer.md",
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "pass",
+        &[
+            "docs/homer.md",
+            "website/content/docs/homer.md",
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "order-by",
+        &[
+            "docs/homer.md",
+            "website/content/docs/homer.md",
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "format",
+        &[
+            "docs/homer.md",
+            "website/content/docs/homer.md",
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "fields",
+        &[
+            "docs/homer.md",
+            "website/content/docs/homer.md",
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "no-color",
         &["docs/homer.md", "website/content/docs/homer.md"],
     ),
     (
-        "dbname",
-        &["docs/homer.md", "website/content/docs/homer.md"],
+        "proto",
+        &[
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "event-type",
+        &[
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
+    ),
+    (
+        "select",
+        &[
+            "docs/homer-sipnab.md",
+            "website/content/docs/homer-sipnab.md",
+        ],
     ),
     // curl's, POSTing a PromQL query to Prometheus's API in the Prometheus guides.
     (

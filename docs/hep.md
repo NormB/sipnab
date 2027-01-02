@@ -340,8 +340,8 @@ sender in `plain` mode met a refusal on every packet, as `hmac_bad_format`.
   listener's clock (30 by default, at most 300). A sender with a wrong clock is
   refused as `hmac_timestamp_out_of_window`. Fix its NTP rather than widen the
   window: the window is how long a captured packet stays replayable.
-- `heplify-server` has no option that checks a key, so Homer accepts a feed
-  with or without one.
+- Homer has no option that checks a key, neither `heplify-server` nor Homer
+  11.0.394. So it accepts a feed with or without one.
 
 ## Carry HEP over TCP or TLS
 
@@ -502,7 +502,7 @@ forwards it. Name the interface the SIP crosses:
 sudo sipnab -N -d eth0 --hep-send 198.51.100.30:9060 --hep-id 2002
 ```
 
-- SIP goes as HEP type 1. RTCP goes as type 5, as the JSON heplify-server
+- SIP goes as HEP type 1. RTCP goes as type 5, as the JSON Homer
   stores, with the call's Call-ID, and only for calls whose SDP sipnab saw.
   RTP is never forwarded.
 - `--hep-id` is the capture id Homer shows. Give each agent its own.

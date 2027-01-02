@@ -6681,7 +6681,7 @@ fn the_collector_guides_name_the_other_systems_and_check_with_their_own_query()
             "## Install Docker",
             "### Check that Homer stored the call",
             "## Operate it",
-            "hep_proto_1_call",
+            "/homer search --host 127.0.0.1:8080",
             "9060",
         ),
         (

@@ -2791,6 +2791,36 @@ mod tests {
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vcon-jose");
 
+    /// A key or certificate that cannot be read as PEM is refused by the kind
+    /// of fault, not its content.
+    #[test]
+    fn unreadable_pem_is_refused_without_its_content() -> TestResult {
+        use crate::broken_pem::{assert_no_content, unreadable};
+        for label in ["PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY"] {
+            for (fault, text) in unreadable(label) {
+                let error = Signer::from_key_pem(&text)
+                    .err()
+                    .ok_or_else(|| format!("{fault}: the signing key must be refused"))?;
+                assert_no_content(&error, fault);
+                let error = decryption_key(&text)
+                    .err()
+                    .ok_or_else(|| format!("{fault}: the decryption key must be refused"))?;
+                assert_no_content(&error, fault);
+            }
+        }
+        for (fault, text) in unreadable("CERTIFICATE") {
+            let error = Recipient::from_cert_pem(&text)
+                .err()
+                .ok_or_else(|| format!("{fault}: the recipient must be refused"))?;
+            assert_no_content(&error, fault);
+            let error = SignerTrust::from_ca_pem(&text, true)
+                .err()
+                .ok_or_else(|| format!("{fault}: the CA file must be refused"))?;
+            assert_no_content(&error, fault);
+        }
+        Ok(())
+    }
+
     fn fixture(name: &str) -> Result<String, Box<dyn std::error::Error>> {
         Ok(std::fs::read_to_string(format!("{FIXTURES}/{name}"))?)
     }

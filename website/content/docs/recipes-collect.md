@@ -72,9 +72,9 @@ and TLS.
 homer = capture.example.com:9060
 homer-protocol = udp
 homer-id = 1
-# Without this, rtpengine mirrors RTCP statistics only -- which carry no
-# Call-ID and no SDP, so nothing sipnab reads can name a call or find a media
-# endpoint. It is the first thing to check when a relay looks silent.
+# Without this, rtpengine mirrors RTCP statistics only. They name the call, but
+# not its media ports, and sipnab does not read them: they are JSON, not RTCP.
+# It is the first thing to check when a relay looks silent.
 homer-enable-ng = true
 ```
 
@@ -519,27 +519,25 @@ curl -s 'http://localhost:9090/api/v1/query?query=rate(sipnab_messages_total[1m]
 ### Query the metrics with PromQL
 
 ```promql
-# Call rate (per method)
+# SIP message rate (per method)
 rate(sipnab_messages_total[5m])
 
 # Active dialogs (in-progress)
-sum(sipnab_dialogs_total{state=~"trying|ringing|incall"})
+sum(sipnab_dialogs{state=~"trying|ringing|incall"})
 
-# Setup time p95
+# Post-dial delay p95
 histogram_quantile(0.95, rate(sipnab_pdd_seconds_bucket[5m]))
 
-# RTP MOS p10 (worst 10%)
+# RTP MOS p10 (worst 10% of the streams that ended)
 histogram_quantile(0.1, rate(sipnab_mos_bucket[5m]))
 ```
 
 **Pitfalls:**
 
 - The dashboard ships with the metric names sipnab actually emits.
+  - Its Active Dialogs panel reads `sipnab_dialogs`, which sipnab has from 0.6.11. A dashboard you imported before that reads `sipnab_dialogs_total` and shows no data now: import it again, or change that one name.
   - If you wrote a custom panel using older docs, double-check against [the Prometheus metrics reference](@/docs/metrics.md).
-- `sipnab_security_alerts_total{type}` carries only the alert types that have fired.
-  - It is absent from the scrape until the first one does.
-  - An absent series means no alert of that type fired since the process started.
-  - It does not mean that the metric is unavailable.
+- `sipnab_security_alerts_total{type}` reports `scanner`, `fraud`, `digest` and `reg_flood` on every scrape, at `0` until one fires.
 - `sipnab_responses_total{code}` reports every response class on every scrape.
   - It reports `0` where the capture saw none.
 - [The Prometheus metrics reference](@/docs/metrics.md) describes both.

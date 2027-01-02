@@ -16,6 +16,9 @@
 
 #![cfg(feature = "full")]
 
+#[path = "support/broken_pem.rs"]
+mod broken_pem;
+
 #[path = "support/secret_file.rs"]
 mod secret_file;
 
@@ -936,6 +939,38 @@ fn keylog_line(fill: char) -> String {
         fill.to_string().repeat(64),
         fill.to_string().repeat(96)
     )
+}
+
+/// A key or certificate file that cannot be read as PEM stops the run with
+/// the name of the file and the kind of fault, not its content.
+#[test]
+fn an_unreadable_pem_file_stops_the_run_without_its_content() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("broken.pem");
+    let path = s(&file)?;
+    let listener = [
+        "--api",
+        "127.0.0.1:0",
+        "--api-tls-cert",
+        path,
+        "--api-tls-key",
+        path,
+    ];
+    for (args, label) in [
+        (&["--tls-key", path][..], "PRIVATE KEY"),
+        (&["--tls-key", path], "RSA PRIVATE KEY"),
+        (&listener, "CERTIFICATE"),
+    ] {
+        for (fault, text) in broken_pem::unreadable(label) {
+            secret_file::write(&file, text)?;
+            let run = sipnab(&[&["-N", "-I", SIP_CALL], args].concat())?;
+            assert_ne!(run.code, Some(0), "{fault}: {}", run.dump());
+            assert!(run.stderr.contains(path), "{fault}: {}", run.dump());
+            broken_pem::assert_no_content(&run.stderr, fault);
+            broken_pem::assert_no_content(&run.stdout, fault);
+        }
+    }
+    Ok(())
 }
 
 /// A `--dtls-keylog` file is loaded and announced with its entry count.

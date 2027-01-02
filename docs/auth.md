@@ -644,7 +644,7 @@ curl --cacert ca.pem -u "$(cat metrics.auth)" -s https://capture01.example.net:9
 ```text
 ok
 200
-# HELP sipnab_responses_total Total SIP responses by code class
+# HELP sipnab_dialogs_total SIP dialogs that reached each end state since the start
 ```
 
 What a client sees when something is missing:

@@ -196,6 +196,7 @@ pub fn start_metrics_server(
 
     let listener = TcpListener::bind(bind_addr)
         .map_err(|e| anyhow::anyhow!("Failed to bind metrics server on {bind_addr}: {e}"))?;
+    crate::event_counts::serve_scrapes();
 
     // Log the actual bound address: with port 0 the OS assigns an ephemeral
     // port, so logging `bind_addr` would print ":0" (mirrors the REST API/HEP).
@@ -784,10 +785,9 @@ pub fn parse_metrics_addr(addr: &str) -> Result<SocketAddr, crate::Error> {
 
 /// Collect current metrics from the dialog and stream stores.
 ///
-/// Populates per-state dialog counts, per-method message counts, per-class
-/// response counts, per-type media diagnosis counts, the active-stream
-/// gauge, and (when a meter is supplied) capture queue depth and
-/// backpressure counters — on top of the process-wide counters
+/// Populates the counters the stores keep, the gauges of what they hold, and
+/// (when a meter is supplied) capture queue depth and backpressure counters —
+/// on top of the process-wide counters
 /// `PrometheusMetrics::for_scrape` loads (captured packets, reassembly
 /// timeouts, security alerts, and the capture-quality block: kernel drops,
 /// interface drops and invalid timestamps).
@@ -1661,7 +1661,7 @@ mod tests {
         assert!(metrics.messages_total.values().sum::<u64>() >= 1);
         assert!(!metrics.dialogs_total.is_empty());
         // `active` means ESTABLISHED -- a dialog claims the stream -- which is
-        // the definition its sibling `rtp_streams_total{status="established"}`
+        // the definition its sibling `rtp_streams{status="established"}`
         // uses. This server used to count `is_active()` instead, a 30-second
         // recency window, so one gauge name carried two populations depending
         // on which port you scraped. The fixture stream has no dialog, so it
@@ -1671,7 +1671,7 @@ mod tests {
             "an unclaimed stream is orphaned, not active"
         );
         assert_eq!(
-            metrics.rtp_streams_total.get("orphaned").copied(),
+            metrics.rtp_streams_held.get("orphaned").copied(),
             Some(1),
             "and it is counted as such, on this server too -- the family used \
              to be absent here entirely, so a panel built on it stayed blank"

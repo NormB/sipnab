@@ -198,7 +198,7 @@ The cheap version — load both captures into one store and add a "capture A / B
 column — cannot work, because the column has nothing to read. There is no field
 to populate. Adding one means touching `Packet`, `ParsedPacket`, `SipMessage`
 and `SipDialog`, which is the zero-copy payload spine (D3) and the hot path;
-`process_message` ([`dialog_store.rs:1968-1970`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1968-L1970)<!-- "// Look up by the borrowed Call-ID" -->) is
+`process_message` ([`dialog_store.rs:2014-2016`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2014-L2016)<!-- "// Look up by the borrowed Call-ID" -->) is
 written to avoid even a single owned-key allocation per message. A per-message
 `String` source label is a straightforward regression of that work.
 
@@ -289,12 +289,12 @@ of them touch something other than the stores: `export_capture`
 ([`server.rs:9265`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9265)<!-- "pub async fn export_capture(" -->) writes a pcap, `export_audio`
 ([`server.rs:9327`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9327)<!-- "pub async fn export_audio(" -->) writes a WAV, `list_captures`
 ([`server.rs:8988`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8988)<!-- "pub async fn list_captures(" -->) reads a directory, and
-`shutdown_server` ([`server.rs:9860`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9860)<!-- "pub async fn shutdown_server(" -->) ends the process.
+`shutdown_server` ([`server.rs:9865`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9865)<!-- "pub async fn shutdown_server(" -->) ends the process.
 
 **None of them mutates a store.** `shutdown_server` reads `dialog_store` and
 `stream_store` for its report, optionally writes a file, and then calls
 `crate::signals::request_shutdown()`
-([`server.rs:9974`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9974)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
+([`server.rs:9979`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9979)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
 rule as written is intact, unqualified, across every tool. It does not need an
 exception because nothing has taken one.
 
@@ -339,14 +339,14 @@ guards, each visible in the code:
    ([`server.rs:1145`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1145)<!-- "pub fn with_shutdown(mut" -->) and only set by `with_shutdown()`
    ([`server.rs:1145`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1145)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
    when `cli.mcp_allow_shutdown` is set
-   ([`servers.rs:1005-1009`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1005-L1009)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
-   statement of the handler ([`server.rs:9866`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9866)<!-- "if !self.allow_shutdown {" -->).
+   ([`servers.rs:1007-1011`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1007-L1011)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
+   statement of the handler ([`server.rs:9871`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9871)<!-- "if !self.allow_shutdown {" -->).
 2. **Dry run by default.** `params.dry_run.unwrap_or(true)`
-   ([`server.rs:9877`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9877)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
+   ([`server.rs:9882`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9882)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
    argument gets a report.
 3. **The destructive path must be named.** An unsaved live capture is refused
    unless `save_to` or `discard_unsaved=true`
-   ([`server.rs:9910-9918`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9910-L9918)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
+   ([`server.rs:9915-9923`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9915-L9923)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
 4. **The blast radius is bounded and legible.** The process either exists or it
    does not; there is no partially-shut-down state to misread. And a live
    capture is the only thing that can be lost, which is exactly what guard 3
@@ -530,7 +530,7 @@ claim: the pure builders `build_ipv4_udp` / `build_ipv6_udp`
 socket opened in the privileged window and handed to the worker
 (`RawKillSocket::open`, [`process_isolation.rs:109`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L109)<!-- "/// Open the raw IPv4 and IPv6 send sockets." -->),
 `--kill-spoof {auto|raw|ephemeral}` with a loud failure for `raw`
-([`bootstrap.rs:5495-5503`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5495-L5503)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
+([`bootstrap.rs:5493-5501`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5493-L5501)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
 matters most — the forged source is never a parameter. It is always the sniffed
 packet's own destination ([`batch.rs:1775-1776`, `:1816-1817`](../../src/app/batch.rs)),
 so `-K` is a targeted transaction reply and not a general spoofer.
@@ -612,10 +612,10 @@ the *action* — a `Finding` has no field saying whether a kill went out. The on
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
 ([`process_isolation.rs:299-311`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L299-L311)<!-- "/// The process-global send counters behind" -->,
-[`prometheus.rs:1435-1450`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1435-L1450)<!-- "let (raw, ephemeral)" -->), which count sends
+[`prometheus.rs:1233-1248`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1233-L1248)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
-([`prometheus.rs:390`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L390)<!-- "pub security_alerts_total:" -->) and formatted
-([`:1424-1428`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1424-L1428)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
+([`prometheus.rs:253`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L253)<!-- "pub security_alerts_total:" -->) and formatted
+([`:1222-1226`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1222-L1226)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
 own tests, so it renders empty in a live process.
 
 ### Why the ledger is deferred, which is not the same as "not now"
@@ -695,7 +695,7 @@ state — needs the same opt-in treatment as shutdown."*
 a flag ([`cli.rs:4695-4708`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4695-L4708)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
 ([`server.rs:195`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L195)<!-- "allow_shutdown: bool, /// Where" -->), a builder
 ([`server.rs:1145`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1145)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
-([`server.rs:9866`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9866)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
+([`server.rs:9871`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9871)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
 nothing.
 
 **The path-confinement problem is solved.** The roadmap's other Tier 3 entry,
@@ -731,7 +731,7 @@ would have to refuse outright when `capture.live`.
 
 **A long read inside a handler stalls every other surface.** The API and MCP
 servers share one thread running one `tokio::runtime::Builder::new_current_thread()`
-([`servers.rs:1167`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1167)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
+([`servers.rs:1169`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1169)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
 inside a tool handler blocks that thread for the duration — every other MCP tool
 call and every REST request behind it. This is not a lock-across-await violation
 (invariant "No lock across `.await`" is enforced by `clippy::await_holding_lock = "deny"` and would not
@@ -842,7 +842,7 @@ decision was taken, not as it stands now:
 The opt-in machinery and the path confinement are already solved and should be
 reused rather than redesigned: the `shutdown_server` flag, off-by-default field,
 builder and first-statement refusal
-([`server.rs:9860-9866`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9860-L9866)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
+([`server.rs:9865-9871`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9865-L9871)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
 `resolve_in_root` ([`server.rs:1441`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1441)<!-- "pub(crate) fn resolve_in_root(" -->).
 
 **What shipped**, against those three:
@@ -862,7 +862,7 @@ rather than `primary_input()`'s first element, with each file's first-packet
 timestamp. `input_set::resolve` already computes that timestamp into
 `ResolvedInput.first_packet` ([`input_set.rs:131-147`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L131-L147)<!-- "pub struct ResolvedInput" -->)
 and `bootstrap` then throws it away —
-[`bootstrap.rs:1546`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L1546)<!-- "let (paths, handed) = resolve_planned_inputs(cli, config, named)?" --> keeps
+[`bootstrap.rs:1544`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L1544)<!-- "let (paths, handed) = resolve_planned_inputs(cli, config, named)?" --> keeps
 only the paths of the judged set. An agent's actual complaint in
 the persistent case is usually *"I do not know what I am holding"*, and that is
 the tool for it. It is Tier 1 by the roadmap's own criterion — *"the agent
