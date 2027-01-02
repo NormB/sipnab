@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A hold through Asterisk no longer counts as packet loss.**
+  - Was: on a call that Asterisk passes on untouched, each packet of the hold counted as lost: 38.5 % in a test where nothing was lost.
+  - Effect: `--problems` no longer lists such a call for its loss, and its MOS is no longer too low.
+  - Effect: the call report and the JSON tell it as a fact of its own, `not_forwarded`, with the time and the length.
+  - Limit: a hold of 2 seconds or less still counts as loss, because Asterisk can mark a real loss of that length the same way.
+  - Docs: [A hold is not a loss](docs/call-quality.md#a-hold-is-not-a-loss)
+
 ## [0.6.11] - 2027-01-01
 
 ### Fixed

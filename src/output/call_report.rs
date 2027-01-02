@@ -573,6 +573,9 @@ fn generate_text_report(
                     let _ = writeln!(out, "    Loss pattern: random (not bursty)");
                 }
             }
+            for pause in &stream.not_forwarded.pauses {
+                let _ = writeln!(out, "    {pause}");
+            }
         }
     }
 
@@ -743,6 +746,16 @@ fn generate_markdown_report(
                 quality.mos_cell(),
                 quality.wideband_cell(),
             );
+        }
+        let mut pauses = streams
+            .iter()
+            .flat_map(|s| s.not_forwarded.pauses.iter().map(move |p| (s.key.ssrc, p)))
+            .peekable();
+        if pauses.peek().is_some() {
+            let _ = writeln!(out);
+        }
+        for (ssrc, pause) in pauses {
+            let _ = writeln!(out, "- 0x{ssrc:08x}: {pause}");
         }
     }
     let _ = writeln!(out);

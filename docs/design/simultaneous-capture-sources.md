@@ -212,7 +212,7 @@ OpenSIPS engages rtpengine or any media relay, the SDP that OpenSIPS *received*
 describes the endpoints as the far side offered them, while media on the NIC
 flows to the relay's rewritten address. If HEP carried only the received message,
 the map entry and the observed socket would never meet and every stream would
-come out orphaned (`RtpStream::orphaned`, [`src/rtp/stream.rs:809`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L809)<!-- "pub fn orphaned(&self) -> bool {" -->).
+come out orphaned (`RtpStream::orphaned`, [`src/rtp/stream.rs:867`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L867)<!-- "pub fn orphaned(&self) -> bool {" -->).
 
 [Section 8, "What would make this not worth doing"](#8-what-would-make-this-not-worth-doing)
 said to answer that before writing code. It was answered — see
@@ -321,7 +321,7 @@ operator discount a suspicious attribution instead of trusting it.
 [`docs/design/packet-provenance.md`](https://github.com/NormB/sipnab/blob/main/docs/design/packet-provenance.md) shipped in five stages. `FrameRef`
 ([`src/capture/packet.rs:828`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L828)<!-- "pub struct FrameRef" -->) resolves a fact to the bytes behind it, and
 `SipMessage::frame` ([`src/sip/message.rs:82`](https://github.com/NormB/sipnab/blob/main/src/sip/message.rs#L82)<!-- "pub frame: Option<crate::capture::packet::FrameRef>," -->), `SipDialog`
-([`src/sip/dialog.rs:162`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L162)<!-- "#[derive(Debug)]" -->), whose `first_frame` field sits at line 148, and `RtpStream` ([`src/rtp/stream.rs:452`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L452)<!-- "#[derive(Debug, Clone)] pub struct RtpStream {" -->) carries the same field at line 323
+([`src/sip/dialog.rs:162`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L162)<!-- "#[derive(Debug)]" -->), whose `first_frame` field sits at line 148, and `RtpStream` ([`src/rtp/stream.rs:499`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L499)<!-- "#[derive(Debug, Clone)] pub struct RtpStream {" -->) carries the same field at line 323
 carry it downstream.
 
 The gap that matters here: `Packet::frame_ref` ([`src/capture/packet.rs:989`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L989)<!-- "pub fn frame_ref(&self)" -->)

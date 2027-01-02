@@ -66,6 +66,29 @@
       "items": { "$ref": "#/$defs/quality_interval" }
     },
     "burst_gap": { "$ref": "#/$defs/burst_gap" },
+    "not_forwarded": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a relay did not pass on, as a PBX does during a hold. Not part of loss_pct. Absent when there was none.",
+      "required": ["packets", "pauses"],
+      "properties": {
+        "packets": { "type": "integer" },
+        "pauses": {
+          "type": "array",
+          "max      tems": 64,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "seconds", "packets"],
+            "properties": {
+              "from": { "type": "string" },
+              "seconds": { "type": "number" },
+              "packets": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
     "frame": {
       "type": "string",
       "description": "Pointer to the frame this stream's first packet arrived in, as `<source>#<ordinal>@<digest>` — feed it to `sipnab --show-frame` to retrieve the bytes, which either returns the frame or refuses because the capture changed. The media analogue of the dialog and message `frame`, and the only way to check an ORPHANED stream, which has no Call-ID to look a dialog up by. Optional, and absent rather than null when the stream has no frame (live capture). Not in `required` for that reason: an absent key means unknown, and a present one is always a real pointer."

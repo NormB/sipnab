@@ -310,6 +310,10 @@ struct StreamJson {
     /// Burst/gap loss-pattern analysis, when computable.
     #[serde(skip_serializing_if = "Option::is_none")]
     burst_gap: Option<crate::rtp::quality::BurstGapAnalysis>,
+    /// What a relay did not pass on, as a PBX does during a hold: the packets,
+    /// and when. Not part of `loss_pct`. Absent when there was none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    not_forwarded: Option<crate::rtp::stream::NotForwarded>,
     /// Pointer to the frame this stream's first packet arrived in, as
     /// `<source>#<ordinal>@<digest>` — feed it to `sipnab --show-frame` to
     /// retrieve the exact bytes, which either returns the frame or refuses
@@ -1144,6 +1148,7 @@ fn build_stream_json(stream: &RtpStream, delay: crate::rtp::quality::MosDelay<'_
         last_seen: stream.last_seen.to_rfc3339(),
         quality_intervals: intervals,
         burst_gap: stream.burst_gap_analysis(),
+        not_forwarded: (stream.not_forwarded.packets > 0).then(|| stream.not_forwarded.clone()),
         // The stream's own record of where it began, stamped at creation --
         // nothing downstream retains the packets it could be re-derived from.
         frame: stream.first_frame.as_ref().map(ToString::to_string),

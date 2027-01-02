@@ -14,6 +14,53 @@ use chrono::{DateTime, Duration, Utc};
 
 use super::parser::RtpHeader;
 
+/// Up to so many missing packets before one with the marker bit are a loss.
+///
+/// Where Asterisk takes the audio through its core, it numbers the packets
+/// itself: a gap of up to 100 passes through, and a longer one it closes
+/// (`rtp_raw_write` in `res_rtp_asterisk.c`). It can set the marker bit after
+/// such a gap, so a marked gap of up to 100 may be a real loss.
+const MAX_MARKED_LOSS: u32 = 100;
+
+/// How many pauses of one stream are kept with their time. The count of the
+/// packets goes on after that.
+const MAX_RELAY_PAUSES: usize = 64;
+
+/// What a relay did not pass on, as a PBX does during a hold.
+///
+/// A fact and not a fault. It is told because a real loss can hide in it: the
+/// packets that were lost just before the pause are in the same gap.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct NotForwarded {
+    /// The packets of all pauses.
+    pub packets: u64,
+    /// The pauses, oldest first, at most the first 64.
+    pub pauses: Vec<RelayPause>,
+}
+
+/// One pause in which a relay passed nothing of a stream on.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct RelayPause {
+    /// When the last packet before it came.
+    pub from: DateTime<Utc>,
+    /// How long it was until the next one.
+    pub seconds: f64,
+    /// How many packets the sender sent in it.
+    pub packets: u64,
+}
+
+impl std::fmt::Display for RelayPause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} packets not forwarded during a pause of {:.1} s, at {} UTC",
+            self.packets,
+            self.seconds,
+            self.from.format("%H:%M:%S"),
+        )
+    }
+}
+
 // ── Quality interval period ──────────────────────────────────────────
 
 /// How often to snapshot quality metrics into a [`QualityInterval`], unless
@@ -692,6 +739,17 @@ pub struct RtpStream {
     /// Read and written by the store alone.
     pub(crate) watched: crate::event_counts::Watched,
 
+    /// What a relay did not pass on because it was sending other audio, or
+    /// none, in its place. Not part of [`Self::lost_packets`].
+    pub not_forwarded: NotForwarded,
+
+    /// RTP timestamp units from one packet to the next, from the last two
+    /// that came in order. 0 until there are two.
+    frame_step: u32,
+
+    /// The marker bit of the last packet.
+    last_marker: bool,
+
     // ── Private state for jitter/interval tracking ───────────────────
     /// Losses this stream retains, read from the process-wide declaration
     /// when the stream was created.
@@ -1019,6 +1077,43 @@ impl RtpStream {
         self.lost_seq_cap
     }
 
+    /// How many packets before `header` a relay held back on purpose, when its
+    /// numbers say so.
+    ///
+    /// A PBX that passes RTP on without touching it keeps the sender's
+    /// sequence numbers. During a hold it drops the sender's packets, and
+    /// plays music to the other side under another SSRC. After the resume the
+    /// old SSRC goes on with the number the sender has reached by then: 502
+    /// packets are missing after ten seconds, and nobody lost them.
+    ///
+    /// Three things together tell that from a loss:
+    ///
+    /// * The marker bit. Asterisk sets it on the first packet after its source
+    ///   changed (`ast_rtp_update_source` in `res_rtp_asterisk.c`). After a
+    ///   loss the next packet has none. A sender that marks every packet says
+    ///   nothing with it, so the packet before must have had none.
+    /// * The timestamp went on by exactly one frame for each missing number,
+    ///   so the sender was sending all the time. A sender that marks the start
+    ///   of speech after silence
+    ///   ([RFC 3551 section 4.1](https://www.rfc-editor.org/rfc/rfc3551.html#section-4.1))
+    ///   has a timestamp ahead of its numbers.
+    /// * More than [`MAX_MARKED_LOSS`] are missing.
+    fn skipped_by_relay(&self, header: &RtpHeader) -> Option<u64> {
+        if !header.marker || self.last_marker || self.frame_step == 0 {
+            return None;
+        }
+        let ahead = header.timestamp.wrapping_sub(self.last_timestamp);
+        // The upper half of the range is a packet from before.
+        if ahead > u32::MAX / 2 || !ahead.is_multiple_of(self.frame_step) {
+            return None;
+        }
+        let skipped = (ahead / self.frame_step).checked_sub(1)?;
+        let missing = header.sequence.wrapping_sub(self.last_seq).wrapping_sub(1);
+        // The numbers wrap at 65536, which a hold of 22 minutes reaches.
+        (skipped > MAX_MARKED_LOSS && skipped % (1 << 16) == u32::from(missing))
+            .then_some(u64::from(skipped))
+    }
+
     /// Seconds between this stream's quality snapshots.
     ///
     /// The period the stream was CREATED under, not the current process
@@ -1134,6 +1229,9 @@ impl RtpStream {
             binding_seq_at_start: 0,
             recheck_call: false,
             watched: crate::event_counts::Watched::default(),
+            not_forwarded: NotForwarded::default(),
+            frame_step: 0,
+            last_marker: header.marker,
             sdp_ptime_ms: None,
             amr_packing: None,
             amr_frame_types_seen: 0,
@@ -1185,13 +1283,24 @@ impl RtpStream {
     pub fn update(&mut self, header: &RtpHeader, timestamp: DateTime<Utc>, payload_len: usize) {
         self.packet_count += 1;
         self.octet_count += payload_len as u64;
-        self.last_seen = timestamp;
+        let previous = std::mem::replace(&mut self.last_seen, timestamp);
 
         // Detect packet loss from sequence number gaps.
         // Handle wraparound: expected next is last_seq + 1 (mod 65536).
         let expected = self.last_seq.wrapping_add(1);
         if header.sequence == expected {
             // In order: advance the loss cursor.
+            self.last_seq = header.sequence;
+            self.frame_step = header.timestamp.wrapping_sub(self.last_timestamp);
+        } else if let Some(skipped) = self.skipped_by_relay(header) {
+            self.not_forwarded.packets += skipped;
+            if self.not_forwarded.pauses.len() < MAX_RELAY_PAUSES {
+                self.not_forwarded.pauses.push(RelayPause {
+                    from: previous,
+                    seconds: (timestamp - previous).num_milliseconds() as f64 / 1000.0,
+                    packets: skipped,
+                });
+            }
             self.last_seq = header.sequence;
         } else {
             // Gap accounting, with wraparound: a small forward gap (< 32768) is
@@ -1227,6 +1336,8 @@ impl RtpStream {
                 }
             }
         }
+
+        self.last_marker = header.marker;
 
         // Comfort Noise (PT=13) tracking for silence detection.
         //
@@ -1440,10 +1551,12 @@ impl RtpStream {
             return None;
         }
         // Frames spanning the observed window = received + lost; intervals is
-        // one fewer. `lost_packets` comes from RTP sequence-gap accounting on
+        // one fewer. Packets a relay held back took their time as well.
+        // `lost_packets` comes from RTP sequence-gap accounting on
         // the stream, so gaps read as their true multi-frame width rather than
         // a single long inter-arrival interval.
-        let intervals = (self.packet_count + self.lost_packets).saturating_sub(1);
+        let intervals =
+            (self.packet_count + self.lost_packets + self.not_forwarded.packets).saturating_sub(1);
         if intervals == 0 {
             return None;
         }
@@ -2198,6 +2311,88 @@ mod tests {
         let stream = RtpStream::new(make_key(), &make_header(0, 0, 0), ts(0)?);
         assert_eq!(stream.lost_seq_cap(), lost_seq_log_cap());
         Ok(())
+    }
+
+    /// A stream of ten packets, 20 ms and 160 timestamp units apart, and
+    /// then one that is `missing` numbers and `silence` more timestamp units
+    /// further on.
+    fn after_a_gap(missing: u32, silence: u32, marker: bool) -> RtpStream {
+        let t0 = chrono::Utc::now();
+        let mut s = RtpStream::new(make_key(), &make_header(65_530, 0, 0), t0);
+        let at = |n: u32| t0 + Duration::milliseconds(i64::from(n) * 20);
+        for n in 1..10u32 {
+            s.update(
+                &make_header(65_530u16.wrapping_add(n as u16), n * 160, 0),
+                at(n),
+                160,
+            );
+        }
+        let n = 10 + missing;
+        let mut header = make_header(65_530u16.wrapping_add(n as u16), n * 160 + silence, 0);
+        header.marker = marker;
+        s.update(&header, at(n), 160);
+        s
+    }
+
+    /// The numbers of a hold: what the PBX did not pass on is not lost, also
+    /// when the hold was so long that the sequence numbers went round.
+    #[test]
+    fn packets_a_pbx_held_back_are_not_lost() {
+        for missing in [101, 502, 3_000, 40_000, 70_000] {
+            let mut s = after_a_gap(missing, 0, true);
+            assert_eq!(s.lost_packets, 0, "{missing} held back");
+            let told = &s.not_forwarded;
+            assert_eq!(told.packets, u64::from(missing), "the count is told");
+            assert_eq!(told.pauses.len(), 1, "and when: {told:?}");
+            let length = f64::from(missing + 1) * 0.02;
+            assert!(
+                (told.pauses[0].seconds - length).abs() < 0.002,
+                "{missing} held back, {length} s: {told:?}"
+            );
+            assert_eq!(s.ptime_ms(), 20.0, "{missing} held back: the packet time");
+
+            // A loss burst right after the resume is a loss.
+            let n = 10 + missing + 21;
+            s.update(
+                &make_header(65_530u16.wrapping_add(n as u16), n * 160, 0),
+                s.last_seen + Duration::milliseconds(21 * 20),
+                160,
+            );
+            assert_eq!(s.lost_packets, 20, "20 lost after {missing} held back");
+        }
+    }
+
+    /// What looks like a hold in one thing and not in all is a loss.
+    #[test]
+    fn a_gap_without_every_sign_of_a_hold_is_a_loss() {
+        for (missing, silence, marker, why) in [
+            (502, 0, false, "an outage of ten seconds: no marker"),
+            (100, 0, true, "so few that Asterisk may mark a real loss"),
+            (502, 8_000, true, "the marker of speech after silence"),
+        ] {
+            let s = after_a_gap(missing, silence, marker);
+            assert_eq!(s.lost_packets, u64::from(missing), "{why}");
+            assert_eq!(s.not_forwarded, NotForwarded::default(), "{why}");
+        }
+    }
+
+    /// A sender that marks every packet says nothing with the marker.
+    #[test]
+    fn a_sender_that_marks_every_packet_can_lose_packets() {
+        let t0 = chrono::Utc::now();
+        let marked = |seq: u16, ts: u32| {
+            let mut header = make_header(seq, ts, 0);
+            header.marker = true;
+            header
+        };
+        let mut s = RtpStream::new(make_key(), &marked(1, 0), t0);
+        s.update(&marked(2, 160), t0 + Duration::milliseconds(20), 160);
+        s.update(
+            &marked(505, 504 * 160),
+            t0 + Duration::milliseconds(504 * 20),
+            160,
+        );
+        assert_eq!(s.lost_packets, 502, "an outage of ten seconds");
     }
 
     /// The loss figure is lost over received-PLUS-lost, and an empty stream

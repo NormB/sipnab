@@ -577,3 +577,13 @@ leaves it by gaining a real entry here, or by the file being deleted.
 - **SHA-256:** `da9dc5e659b59dab54e5cd094231a1a0299885089451024b2359e6de1af1ac04`
 - **Holds:** pcapng with a section header and one interface, no frames. A byte-for-byte golden of what the capture
   writer writes, first written with the pcap-file 2.0 encoder.
+
+### tests/fixtures/call-lab/05-hold-and-resume.pcap.gz
+
+- **Category:** synthetic
+- **Generator:** `scripts/call-lab/lab.sh`
+- **SHA-256:** `dc79adb2e6e8b5ccb703c95fecec71872987298a22e5bdc4da8fd1803ce1812c`
+- **Holds:** a call through Asterisk with a hold of ten seconds and a resume.
+  Scripted phones at documentation addresses, and every sound is a tone.
+  `tests/loss_after_hold_test.rs` knows from the phones' own record that
+  nothing was lost.
