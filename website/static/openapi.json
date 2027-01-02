@@ -1468,6 +1468,44 @@
             ],
             "type": "string"
           },
+          "not_forwarded": {
+            "additionalProperties": false,
+            "description": "What a relay did not pass on, as a PBX does during a hold. Not part of loss_pct. Absent when there was none.",
+            "properties": {
+              "packets": {
+                "type": "integer"
+              },
+              "pauses": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "packets": {
+                      "type": "integer"
+                    },
+                    "seconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "seconds",
+                    "packets"
+                  ],
+                  "type": "object"
+                },
+                "max          tems": 64,
+                "type": "array"
+              }
+            },
+            "required": [
+              "packets",
+              "pauses"
+            ],
+            "type": "object"
+          },
           "octets": {
             "minimum": 0,
             "type": "integer"
@@ -5823,6 +5861,44 @@
               "loss_not_computable"
             ],
             "type": "string"
+          },
+          "not_forwarded": {
+            "additionalProperties": false,
+            "description": "What a relay did not pass on, as a PBX does during a hold. Not part of loss_pct. Absent when there was none.",
+            "properties": {
+              "packets": {
+                "type": "integer"
+              },
+              "pauses": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "packets": {
+                      "type": "integer"
+                    },
+                    "seconds": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "seconds",
+                    "packets"
+                  ],
+                  "type": "object"
+                },
+                "max      tems": 64,
+                "type": "array"
+              }
+            },
+            "required": [
+              "packets",
+              "pauses"
+            ],
+            "type": "object"
           },
           "octets": {
             "minimum": 0,

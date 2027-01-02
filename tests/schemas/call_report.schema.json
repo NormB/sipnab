@@ -767,6 +767,29 @@
         "burst_gap": {
           "type": "object"
         },
+        "not_forwarded": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What a relay did not pass on, as a PBX does during a hold. Not part of loss_pct. Absent when there was none.",
+          "required": ["packets", "pauses"],
+          "properties": {
+            "packets": { "type": "integer" },
+            "pauses": {
+              "type": "array",
+              "max          tems": 64,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "seconds", "packets"],
+                "properties": {
+                  "from": { "type": "string" },
+                  "seconds": { "type": "number" },
+                  "packets": { "type": "integer" }
+                }
+              }
+            }
+          }
+        },
         "frame": {
           "type": "string",
           "description": "Pointer to the frame this stream's first packet arrived in, as `<source>#<ordinal>@<digest>`. Follow it with `sipnab --show-frame`, which checks the digest and refuses when the capture changed since the pointer was made. Optional, and absent rather than null when the stream has no frame (live capture): absent means unknown, and a value that is present is always a real pointer."

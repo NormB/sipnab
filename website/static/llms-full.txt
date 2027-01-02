@@ -19877,6 +19877,37 @@ of call time.
 how many lost sequence numbers sipnab keeps per stream for the loss map and
 the burst and gap analysis below.
 
+
+## A hold is not a loss
+
+During a hold, Asterisk can hold back the packets of both phones and keep their
+sequence numbers. After the resume, the numbers of the hold are missing. sipnab
+does not count them as lost when all of this is true:
+
+- The first packet after the gap has the marker bit, and the one before the gap
+  has none.
+- The timestamp went on by one frame for each missing number.
+- More than 100 packets (`MAX_MARKED_LOSS`) are missing, 2 seconds at 20 ms each.
+
+Any other gap is a loss.
+
+The call report tells such a pause below its stream, and the JSON of the stream
+has it as `not_forwarded`, with the time of the first 64 (`MAX_RELAY_PAUSES`):
+
+```text
+RTP 192.0.2.10->192.0.2.11 PCMU SSRC=0xdbf33c75 pkts=803 jitter=0ms loss=0.0% mos=4.36 R=90.8
+  502 packets not forwarded during a pause of 10.1 s, at 02:03:52 UTC
+```
+
+- A real loss just before the hold is part of the same gap. sipnab cannot tell
+  the two apart, so look at the length: a pause much longer than the hold in the
+  SIP messages holds a loss too.
+- The phone's own RTCP report can show loss for the same gap. A receiver counts
+  each missing number of a gap under 3000 packets as lost
+  ([RFC 3550 appendix A.1](https://www.rfc-editor.org/rfc/rfc3550.html#appendix-A.1)).
+  So a report of the phone and the count of sipnab can differ after a hold, and
+  both are right by their own rule.
+
 ## Watch quality in the terminal UI
 
 ```bash

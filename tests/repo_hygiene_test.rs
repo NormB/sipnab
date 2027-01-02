@@ -1218,6 +1218,20 @@ pub(crate) mod shell_flags {
             reason: "cert-expiry.yml runs it on ubuntu-24.04; where `date -d` fails the \
                      empty result is classified WARN on the next line, never a pass",
         },
+        LinuxOnly {
+            path: "scripts/call-lab/build.sh",
+            line: None,
+            guard: Some("[ \"$(uname -s)\" = \"Linux\" ] || {"),
+            reason: "the script exits at its `uname -s` check on every host that is not \
+                     Linux, before its first GNU form (the guard is checked)",
+        },
+        LinuxOnly {
+            path: "scripts/call-lab/lab.sh",
+            line: None,
+            guard: Some("[ \"$(uname -s)\" = \"Linux\" ] || {"),
+            reason: "the script exits at its `uname -s` check on every host that is not \
+                     Linux, before its first GNU form (the guard is checked)",
+        },
     ];
 
     /// Files the gate must scan at least, measured 2026-11-20 on origin/main

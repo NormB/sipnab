@@ -1674,7 +1674,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | `list_dialogs` | `DialogStore::iter` ([`src/sip/dialog_store.rs:2475`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2475)<!-- "pub fn iter(&self) -> impl Iterator<Item = &SipDialog> {" -->) + `FilterExpr::matches_dialog` ([`src/sip/dsl.rs:1348`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L1348)<!-- "/// `true` when the dialog" -->) + `expand_alias` ([`src/sip/dsl.rs:967`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L967)<!-- "pub fn expand_alias(alias:" -->) |
 | `get_dialog` | `DialogStore::get` ([`src/sip/dialog_store.rs:2428`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2428)<!-- "pub fn get(&self," -->) + iterate `dialog.messages` + `output::json::message_to_json` |
 | `get_dialog_report` | `output::generate_call_report` ([`src/output/call_report.rs:58`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L58)<!-- "pub fn generate_call_report(" -->) with `ReportFormat::Json/Markdown/Text` |
-| `get_message` | `output::json::message_to_json` ([`src/output/json.rs:775`](https://github.com/NormB/sipnab/blob/main/src/output/json.rs#L775)<!-- "pub fn message_to_json(msg: &SipMessage) -> String {" -->) |
+| `get_message` | `output::json::message_to_json` ([`src/output/json.rs:779`](https://github.com/NormB/sipnab/blob/main/src/output/json.rs#L779)<!-- "pub fn message_to_json(msg: &SipMessage) -> String {" -->) |
 | `render_ladder` | `output::generate_call_report` with `ReportFormat::Markdown` (v0.4); rich SVG ladder deferred |
 | `rtp_stats` | `StreamStore::iter` ([`src/rtp/stream_store.rs:2832`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2832)<!-- "pub fn iter(&self)" -->) + `rtp::diagnosis::diagnose_media` + `output::json::stream_to_json` |
 | `search_messages` | Same iteration the `--filter` CLI path uses; `FilterExpr` covers most of it |
@@ -1722,7 +1722,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 
 | Phase 8.6 expansion (★) | Wraps |
 |---|---|
-| Quality timeline 680ms intervals | Existing `QualityInterval` in [`src/rtp/stream.rs:319`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L319)<!-- "#[derive(Debug, Clone)] pub struct QualityInterval {" --> — bump interval, add `status` field |
+| Quality timeline 680ms intervals | Existing `QualityInterval` in [`src/rtp/stream.rs:366`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L366)<!-- "#[derive(Debug, Clone)] pub struct QualityInterval {" --> — bump interval, add `status` field |
 | OK/poor/uncertain trichotomy | New classification function alongside existing `estimate_mos` ([`src/rtp/quality.rs:84`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L84)<!-- "pub fn estimate_mos(jitter_ms:" -->) |
 | `.sipnab` project file | New module `src/project.rs`; reuses existing `output::json::dialog_to_json` for report content and `audio_export` for WAV files |
 | `--open <foo.sipnab>` | New CLI dispatch path that bypasses the capture pipeline and rehydrates `DialogStore`/`StreamStore` from `report.json` |
@@ -1731,7 +1731,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | Phase 8.7 surface (★) | Wraps |
 |---|---|
 | `codec_asymmetry` | Compares `RtpStream::codec` (`src/rtp/stream.rs:309 codec_from_pt`) across the two streams of a dialog |
-| `ptime_asymmetry` | Inferred from RTP inter-arrival in `RtpStream::update` ([`src/rtp/stream.rs:1184`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L1184)<!-- "/// the current" -->) or SDP `a=ptime:` parsed in [`src/sip/sdp.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs) |
+| `ptime_asymmetry` | Inferred from RTP inter-arrival in `RtpStream::update` ([`src/rtp/stream.rs:1282`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L1282)<!-- "/// the current" -->) or SDP `a=ptime:` parsed in [`src/sip/sdp.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs) |
 | `payload_asymmetry` | Compares payload types across streams; data already in `RtpStream` |
 | `duration_asymmetry` | Compares stream start/end timestamps already tracked in `RtpStream` |
 | `late_media` | Compares first RTP packet timestamp against dialog's 200 OK timestamp (already tracked in `dialog.timing`) |
